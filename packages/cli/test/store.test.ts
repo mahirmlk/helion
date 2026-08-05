@@ -1,0 +1,200 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { type AgentEvent, useCliStore } from '../src/state/store.js';
+
+function resetStore() {
+  useCliStore.setState({
+    sessionId: 's1',
+    model: 'm',
+    providerId: 'p',
+    cwd: '.',
+    running: false,
+    input: '',
+    messages: [],
+    history: [],
+    stats: { inputTokens: 0, outputTokens: 0, costUsd: 0, steps: 0, startTime: 0 },
+    pendingPermission: null,
+    exitReason: null,
+    error: null,
+    pendingToolCalls: new Map(),
+    permissionQueue: [],
+  });
+}
+
+describe('CliState.applyEvent', () => {
+  beforeEach(() => {
+    resetStore();
+  });
+
+  it('session_start sets running + model', () => {
+    useCliStore
+      .getState()
+      .applyEvent({ type: 'session_start', session_id: 'abc', model: 'gpt-4o' });
+    expect(useCliStore.getState().running).toBe(true);
+    expect(useCliStore.getState().sessionId).toBe('abc');
+    expect(useCliStore.getState().model).toBe('gpt-4o');
+  });
+
+  it('message_start of assistant appends a streaming placeholder', () => {
+    useCliStore.getState().applyEvent({ type: 'message_start', role: 'assistant' });
+    const m = useCliStore.getState().messages[0];
+    expect(m).toBeDefined();
+    expect(m?.kind).toBe('assistant-streaming');
+  });
+
+  it('text_delta appends to the active assistant message', () => {
+    useCliStore.getState().applyEvent({ type: 'message_start', role: 'assistant' });
+    useCliStore.getState().applyEvent({ type: 'text_delta', delta: 'hello ' });
+    useCliStore.getState().applyEvent({ type: 'text_delta', delta: 'world' });
+    const msgs = useCliStore.getState().messages;
+    const last = msgs[msgs.length - 1];
+    expect(last?.kind).toBe('assistant-streaming');
+    if (last?.kind === 'assistant-streaming') {
+      expect(last.text).toBe('hello world');
+    }
+  });
+
+  it('tool_call_start creates a running tool-call', () => {
+    useCliStore.getState().applyEvent({ type: 'tool_call_start', id: 'tc1', name: 'read' });
+    const m = useCliStore
+      .getState()
+      .messages.find((mm) => mm.kind === 'tool-call' && mm.id === 'tc1');
+    expect(m).toBeDefined();
+    if (m && m.kind === 'tool-call') {
+      expect(m.status).toBe('running');
+    }
+  });
+
+  it('tool_result marks tool call done with output', () => {
+    useCliStore.getState().applyEvent({ type: 'tool_call_start', id: 'tc1', name: 'read' });
+    useCliStore.getState().applyEvent({
+      type: 'tool_result',
+      id: 'tc1',
+      name: 'read',
+      output: 'contents',
+      is_error: false,
+      duration_ms: 5,
+    });
+    const m = useCliStore
+      .getState()
+      .messages.find((mm) => mm.kind === 'tool-call' && mm.id === 'tc1');
+    if (m && m.kind === 'tool-call') {
+      expect(m.status).toBe('done');
+      expect(m.output).toBe('contents');
+      expect(m.durationMs).toBe(5);
+    } else {
+      throw new Error('tool-call not found');
+    }
+  });
+
+  it('message_end finalizes the streaming message into a complete one', () => {
+    useCliStore.getState().applyEvent({ type: 'message_start', role: 'assistant' });
+    useCliStore.getState().applyEvent({ type: 'text_delta', delta: 'hi' });
+    useCliStore.getState().applyEvent({ type: 'message_end', finish_reason: 'stop' });
+    const msgs = useCliStore.getState().messages;
+    const last = msgs[msgs.length - 1];
+    expect(last?.kind).toBe('assistant-complete');
+    if (last?.kind === 'assistant-complete') {
+      expect(last.text).toBe('hi');
+    }
+    expect(useCliStore.getState().history.length).toBe(1);
+    expect(useCliStore.getState().history[0]?.role).toBe('assistant');
+  });
+
+  it('usage events accumulate token counts', () => {
+    useCliStore
+      .getState()
+      .applyEvent({ type: 'usage', input_tokens: 10, output_tokens: 5, cost_usd: 0.01 });
+    useCliStore
+      .getState()
+      .applyEvent({ type: 'usage', input_tokens: 3, output_tokens: 2, cost_usd: 0.005 });
+    const s = useCliStore.getState().stats;
+    expect(s.inputTokens).toBe(13);
+    expect(s.outputTokens).toBe(7);
+    expect(s.costUsd).toBeCloseTo(0.015, 6);
+  });
+
+  it('compaction events add an info message', () => {
+    useCliStore.getState().applyEvent({
+      type: 'compaction',
+      before_tokens: 1000,
+      after_tokens: 200,
+      summary: 'short',
+    });
+    const m = useCliStore.getState().messages.find((mm) => mm.kind === 'compaction');
+    expect(m).toBeDefined();
+  });
+
+  it('session_end marks not running and stores reason', () => {
+    useCliStore.getState().applyEvent({ type: 'session_start', session_id: 's', model: 'm' });
+    useCliStore.getState().applyEvent({ type: 'session_end', reason: 'completed' });
+    expect(useCliStore.getState().running).toBe(false);
+    expect(useCliStore.getState().exitReason).toBe('completed');
+  });
+
+  it('error events append an error message', () => {
+    useCliStore.getState().applyEvent({ type: 'error', error: { message: 'boom' } });
+    const m = useCliStore.getState().messages.find((mm) => mm.kind === 'error');
+    expect(m).toBeDefined();
+    expect(useCliStore.getState().error).toBe('boom');
+  });
+
+  it('permission_required is a no-op (handled via enqueuePermission instead)', () => {
+    const ev: AgentEvent = {
+      type: 'permission_required',
+      request: { kind: 'shell', command: 'ls', cwd: '.', reason: 'r' },
+      requestId: 'perm_test',
+    };
+    useCliStore.getState().applyEvent(ev);
+    expect(useCliStore.getState().messages.length).toBe(0);
+  });
+});
+
+describe('CliState.enqueuePermission / resolvePermission', () => {
+  beforeEach(() => {
+    resetStore();
+  });
+
+  it('queues a second permission request while one is pending', () => {
+    useCliStore.getState().enqueuePermission({
+      id: 'a',
+      tool: 'shell',
+      detail: 'cmd1',
+      resolve: () => undefined,
+    });
+    useCliStore.getState().enqueuePermission({
+      id: 'b',
+      tool: 'shell',
+      detail: 'cmd2',
+      resolve: () => undefined,
+    });
+    expect(useCliStore.getState().pendingPermission?.id).toBe('a');
+    expect(useCliStore.getState().permissionQueue.length).toBe(1);
+  });
+
+  it('advances the queue on resolve', () => {
+    let aResolvedWith: string | null = null;
+    let bResolvedWith: string | null = null;
+    useCliStore.getState().enqueuePermission({
+      id: 'a',
+      tool: 'shell',
+      detail: 'cmd1',
+      resolve: (d) => {
+        aResolvedWith = d;
+      },
+    });
+    useCliStore.getState().enqueuePermission({
+      id: 'b',
+      tool: 'shell',
+      detail: 'cmd2',
+      resolve: (d) => {
+        bResolvedWith = d;
+      },
+    });
+    useCliStore.getState().resolvePermission('a', 'allow');
+    expect(aResolvedWith).toBe('allow');
+    expect(useCliStore.getState().pendingPermission?.id).toBe('b');
+    useCliStore.getState().resolvePermission('b', 'deny');
+    expect(bResolvedWith).toBe('deny');
+    expect(useCliStore.getState().pendingPermission).toBeNull();
+  });
+});
