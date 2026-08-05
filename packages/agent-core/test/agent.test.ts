@@ -1,0 +1,294 @@
+import { describe, expect, it } from 'vitest';
+import {
+  Agent,
+  AskAllPermissionEngine,
+  AutoApprovePermissionEngine,
+  DenyAllPermissionEngine,
+} from '../src/index.js';
+import { EchoTool, FailingTool } from './fixtures/echo-tool.js';
+import { NullProvider } from './fixtures/null-provider.js';
+
+async function collect(agent: Agent, input: string) {
+  const events: unknown[] = [];
+  for await (const ev of agent.run([{ role: 'user', content: input }])) {
+    events.push(ev);
+  }
+  return events;
+}
+
+describe('Agent — text-only turn', () => {
+  it('streams text deltas and finishes with session_end', async () => {
+    const provider = new NullProvider({
+      scripts: [
+        {
+          textDeltas: ['Hello, ', 'world!'],
+          finishReason: 'stop',
+        },
+      ],
+    });
+
+    const agent = new Agent({
+      provider,
+      tools: [EchoTool],
+      systemPrompt: 'You are helpful.',
+    });
+
+    const events = await collect(agent, 'Hi');
+
+    const types = events.map((e) => (e as { type: string }).type);
+    expect(types).toEqual([
+      'session_start',
+      'status',
+      'message_start',
+      'text_delta',
+      'text_delta',
+      'message_end',
+      'session_end',
+    ]);
+
+    const sessionEnd = events.at(-1) as { type: 'session_end'; reason: string };
+    expect(sessionEnd.reason).toBe('completed');
+  });
+
+  it('accumulates text content in the assistant message', async () => {
+    const provider = new NullProvider({
+      scripts: [{ textDeltas: ['A', 'B', 'C'] }],
+    });
+    const agent = new Agent({ provider, tools: [], systemPrompt: 'x' });
+    await collect(agent, 'go');
+
+    const lastAssistant = provider.lastRequest?.messages
+      .filter((m) => m.role === 'assistant')
+      .pop();
+    expect(lastAssistant?.content).toBe('ABC');
+  });
+});
+
+describe('Agent — tool call turn', () => {
+  it('executes a single tool call and sends result back', async () => {
+    const provider = new NullProvider({
+      scripts: [
+        {
+          toolCalls: [{ id: 'tc_1', name: 'echo', arguments: { message: 'ping' } }],
+          finishReason: 'tool_use',
+        },
+        {
+          textDeltas: ['done!'],
+          finishReason: 'stop',
+        },
+      ],
+    });
+
+    const agent = new Agent({
+      provider,
+      tools: [EchoTool],
+      systemPrompt: 'Use the echo tool when asked.',
+    });
+
+    const events = await collect(agent, 'echo ping');
+    const types = events.map((e) => (e as { type: string }).type);
+
+    expect(types).toContain('tool_call_start');
+    expect(types).toContain('tool_call_end');
+    expect(types).toContain('tool_result');
+
+    const toolResult = events.find((e) => (e as { type: string }).type === 'tool_result') as {
+      output: string;
+      is_error: boolean;
+    };
+    expect(toolResult.output).toBe('echo: ping');
+    expect(toolResult.is_error).toBe(false);
+
+    expect(provider.callCount).toBe(2);
+    const toolMessage = provider.lastRequest?.messages.find((m) => m.role === 'tool');
+    expect(toolMessage?.content).toBe('echo: ping');
+  });
+
+  it('returns is_error=true when the tool throws', async () => {
+    const provider = new NullProvider({
+      scripts: [
+        {
+          toolCalls: [{ id: 'tc_1', name: 'fail', arguments: {} }],
+          finishReason: 'tool_use',
+        },
+        { textDeltas: ['handled it'] },
+      ],
+    });
+
+    const agent = new Agent({
+      provider,
+      tools: [FailingTool],
+      systemPrompt: 'x',
+    });
+
+    const events = await collect(agent, 'fail');
+    const result = events.find((e) => (e as { type: string }).type === 'tool_result') as {
+      is_error: boolean;
+      output: string;
+    };
+    expect(result.is_error).toBe(true);
+    expect(result.output).toContain('intentional failure');
+  });
+
+  it('returns is_error=true for an unknown tool', async () => {
+    const provider = new NullProvider({
+      scripts: [
+        {
+          toolCalls: [{ id: 'tc_1', name: 'nonexistent', arguments: {} }],
+          finishReason: 'tool_use',
+        },
+        { textDeltas: ['ok'] },
+      ],
+    });
+    const agent = new Agent({
+      provider,
+      tools: [EchoTool],
+      systemPrompt: 'x',
+    });
+    const events = await collect(agent, 'call nonexistent');
+    const result = events.find((e) => (e as { type: string }).type === 'tool_result') as {
+      is_error: boolean;
+      output: string;
+    };
+    expect(result.is_error).toBe(true);
+    expect(result.output).toContain('Tool not found');
+  });
+});
+
+describe('Agent — permissions', () => {
+  it('denies tool calls when engine returns deny', async () => {
+    const provider = new NullProvider({
+      scripts: [
+        {
+          toolCalls: [{ id: 'tc_1', name: 'echo', arguments: { message: 'x' } }],
+          finishReason: 'tool_use',
+        },
+        { textDeltas: ['no'] },
+      ],
+    });
+    const agent = new Agent({
+      provider,
+      tools: [EchoTool],
+      systemPrompt: 'x',
+      permissions: new DenyAllPermissionEngine(),
+    });
+    const events = await collect(agent, 'echo x');
+    const result = events.find((e) => (e as { type: string }).type === 'tool_result') as {
+      is_error: boolean;
+      output: string;
+    };
+    expect(result.is_error).toBe(true);
+    expect(result.output).toContain('Denied by policy');
+  });
+
+  it('prompts the host on ask and respects denial', async () => {
+    const provider = new NullProvider({
+      scripts: [
+        {
+          toolCalls: [{ id: 'tc_1', name: 'echo', arguments: { message: 'x' } }],
+          finishReason: 'tool_use',
+        },
+        { textDeltas: ['ok'] },
+      ],
+    });
+    let prompted = 0;
+    const agent = new Agent({
+      provider,
+      tools: [EchoTool],
+      systemPrompt: 'x',
+      permissions: new AskAllPermissionEngine(),
+      onPermissionRequest: async () => {
+        prompted += 1;
+        return 'deny';
+      },
+    });
+    const events = await collect(agent, 'echo x');
+    expect(prompted).toBe(1);
+    const result = events.find((e) => (e as { type: string }).type === 'tool_result') as {
+      is_error: boolean;
+      output: string;
+    };
+    expect(result.is_error).toBe(true);
+    expect(result.output).toContain('Denied by user');
+  });
+
+  it('auto-approves by default (no engine, no callback)', async () => {
+    const provider = new NullProvider({
+      scripts: [
+        {
+          toolCalls: [{ id: 'tc_1', name: 'echo', arguments: { message: 'x' } }],
+          finishReason: 'tool_use',
+        },
+        { textDeltas: ['done'] },
+      ],
+    });
+    const agent = new Agent({
+      provider,
+      tools: [EchoTool],
+      systemPrompt: 'x',
+    });
+    const events = await collect(agent, 'echo x');
+    const result = events.find((e) => (e as { type: string }).type === 'tool_result') as {
+      is_error: boolean;
+      output: string;
+    };
+    expect(result.is_error).toBe(false);
+    expect(result.output).toBe('echo: x');
+  });
+});
+
+describe('Agent — loop limits', () => {
+  it('emits max_steps when the model keeps calling tools', async () => {
+    const provider = new NullProvider({
+      scripts: Array.from({ length: 5 }, () => ({
+        toolCalls: [{ id: `tc_${Math.random()}`, name: 'echo', arguments: { message: 'x' } }],
+        finishReason: 'tool_use',
+      })),
+    });
+    const agent = new Agent({
+      provider,
+      tools: [EchoTool],
+      systemPrompt: 'x',
+      maxSteps: 3,
+    });
+    const events = await collect(agent, 'loop');
+    const end = events.at(-1) as { type: 'session_end'; reason: string };
+    expect(end.reason).toBe('max_steps');
+    expect(provider.callCount).toBe(3);
+  });
+});
+
+describe('Agent — error handling', () => {
+  it('emits error event and ends session on provider error chunk', async () => {
+    const provider = new NullProvider({
+      scripts: [{ textDeltas: ['before crash'] }],
+    });
+    Object.assign(provider, {
+      async *complete(): AsyncIterable<import('../src/provider.js').CompletionChunk> {
+        yield { type: 'message_start' };
+        yield { type: 'text_delta', text: 'partial' };
+        yield { type: 'error', error: { message: 'kaboom', code: '500' } };
+      },
+    });
+
+    const agent = new Agent({
+      provider,
+      tools: [],
+      systemPrompt: 'x',
+    });
+    const events = await collect(agent, 'go');
+    const error = events.find((e) => (e as { type: string }).type === 'error') as {
+      error: { message: string };
+    };
+    expect(error.error.message).toBe('kaboom');
+    const end = events.at(-1) as { type: 'session_end'; reason: string };
+    expect(end.reason).toBe('error');
+  });
+});
+
+describe('AutoApprovePermissionEngine', () => {
+  it('returns allow for any action', () => {
+    const e = new AutoApprovePermissionEngine();
+    expect(e.check({ kind: 'shell', command: 'rm -rf /', cwd: '/' })).toBe('allow');
+  });
+});
