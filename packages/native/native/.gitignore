@@ -1,0 +1,5 @@
+// NAPI-rs build artifacts
+/target/
+
+// Generated .node addons (built by scripts/build-native.mjs)
+/../*.node
