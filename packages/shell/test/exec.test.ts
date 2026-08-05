@@ -1,0 +1,114 @@
+import { promises as fsp } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { exec } from '../src/exec.js';
+import { buildShellInvocation, isWindows } from '../src/platform.js';
+import { truncate, truncatePair } from '../src/truncate.js';
+
+let tmpDir: string;
+beforeEach(async () => {
+  tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-shell-'));
+});
+afterEach(async () => {
+  await fsp.rm(tmpDir, { recursive: true, force: true });
+});
+
+describe('buildShellInvocation', () => {
+  it('uses sh -c on Unix', () => {
+    if (isWindows()) return;
+    const inv = buildShellInvocation('echo hi');
+    expect(inv.command).toBe('/bin/sh');
+    expect(inv.args).toEqual(['-c', 'echo hi']);
+  });
+
+  it('uses cmd.exe /d /s /c on Windows', () => {
+    if (!isWindows()) return;
+    const inv = buildShellInvocation('echo hi');
+    expect(inv.command.toLowerCase()).toContain('cmd');
+    expect(inv.args[0]).toBe('/d');
+  });
+});
+
+describe('exec — basic', () => {
+  it('captures stdout and exit code', async () => {
+    const cmd = isWindows() ? 'echo hello' : 'echo hello';
+    const r = await exec(cmd, { cwd: tmpDir });
+    expect(r.stdout.trim()).toBe('hello');
+    expect(r.exitCode).toBe(0);
+    expect(r.timedOut).toBe(false);
+  });
+
+  it('captures stderr', async () => {
+    const cmd = isWindows() ? '1>&2 echo oops & exit 1' : 'echo oops 1>&2; exit 1';
+    const r = await exec(cmd, { cwd: tmpDir });
+    expect(r.stderr.trim()).toBe('oops');
+    expect(r.exitCode).toBe(1);
+  });
+
+  it('reports non-zero exit codes', async () => {
+    const cmd = isWindows() ? 'exit 5' : 'exit 5';
+    const r = await exec(cmd, { cwd: tmpDir });
+    expect(r.exitCode).toBe(5);
+  });
+
+  it('respects cwd', async () => {
+    const cmd = isWindows() ? 'cd' : 'pwd';
+    const r = await exec(cmd, { cwd: tmpDir });
+    if (isWindows()) {
+      const norm = r.stdout.trim().toLowerCase().replace(/\\/g, '/');
+      const tmpNorm = tmpDir.toLowerCase().replace(/\\/g, '/');
+      expect(norm).toBe(tmpNorm);
+    } else {
+      const real = await fsp.realpath(tmpDir);
+      expect(r.stdout.trim()).toBe(real);
+    }
+  });
+
+  it('passes environment variables', async () => {
+    const cmd = isWindows() ? 'echo %MY_VAR%' : 'echo "$MY_VAR"';
+    const r = await exec(cmd, { cwd: tmpDir, env: { MY_VAR: 'banana' } });
+    expect(r.stdout.trim()).toBe('banana');
+  });
+});
+
+describe('exec — timeout', () => {
+  it('kills long-running processes', async () => {
+    const cmd = isWindows() ? 'ping -n 30 127.0.0.1 > NUL' : 'sleep 30';
+    const start = Date.now();
+    const r = await exec(cmd, { cwd: tmpDir, timeoutMs: 200 });
+    const elapsed = Date.now() - start;
+    expect(elapsed).toBeLessThan(5_000);
+    expect(r.timedOut).toBe(true);
+  });
+});
+
+describe('exec — abort', () => {
+  it('respects AbortSignal', async () => {
+    const controller = new AbortController();
+    const cmd = isWindows() ? 'ping -n 30 127.0.0.1 > NUL' : 'sleep 30';
+    setTimeout(() => controller.abort(), 100);
+    const r = await exec(cmd, { cwd: tmpDir, signal: controller.signal });
+    expect(r.exitCode).not.toBe(0);
+  });
+});
+
+describe('truncate', () => {
+  it('returns text unchanged when under limit', () => {
+    expect(truncate('hello', 100)).toBe('hello');
+  });
+
+  it('truncates with a marker when over limit', () => {
+    const long = 'x'.repeat(2000);
+    const out = truncate(long, 100);
+    expect(out.length).toBeLessThan(long.length);
+    expect(out).toContain('truncated');
+    expect(out).toContain('omitted');
+  });
+
+  it('truncates pair to half each when total over limit', () => {
+    const out = truncatePair('a'.repeat(200), 'b'.repeat(200), 100);
+    expect(out.stdout).toContain('truncated');
+    expect(out.stderr).toContain('truncated');
+  });
+});
