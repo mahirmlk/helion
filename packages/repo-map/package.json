@@ -1,0 +1,22 @@
+{
+  "name": "@helion/repo-map",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Repo map: ranked symbol overview of the project for the agent's context",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@helion/fs": "0.1.0",
+    "@helion/native": "0.1.0"
+  },
+  "devDependencies": {
+    "vitest": "^2.1.8"
+  }
+}
