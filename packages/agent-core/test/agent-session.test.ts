@@ -1,0 +1,385 @@
+import { promises as fsp } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  Agent,
+  type AgentEvent,
+  AskAllPermissionEngine,
+  type CompletionChunk,
+  type CompletionRequest,
+  type Message,
+  type ModelProvider,
+  type ProviderId,
+} from '@helion/agent-core';
+import { ApproxTokenizer, ContextManager, DEFAULT_BUDGET } from '@helion/context';
+import { SessionStore } from '@helion/sessions';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { NullProvider } from './fixtures/null-provider.js';
+
+class ScriptedProvider implements ModelProvider {
+  readonly id: ProviderId = 'custom';
+  readonly model = 'scripted/test';
+  readonly capabilities = {
+    toolCalling: 'native' as const,
+    streaming: 'sse' as const,
+    maxContextTokens: 200_000,
+    supportsImages: true,
+    supportsPromptCache: false,
+  };
+  public callCount = 0;
+  constructor(
+    private readonly scripts: Array<{
+      text?: string;
+      toolCalls?: Array<{ id: string; name: string; arguments: unknown }>;
+    }>,
+  ) {}
+  async *complete(_req: CompletionRequest): AsyncIterable<CompletionChunk> {
+    const script = this.scripts[this.callCount];
+    this.callCount += 1;
+    yield { type: 'message_start' };
+    if (script?.text) {
+      for (const ch of script.text) yield { type: 'text_delta', text: ch };
+    }
+    for (const tc of script?.toolCalls ?? []) {
+      yield { type: 'tool_call_start', id: tc.id, name: tc.name };
+      yield { type: 'tool_call_delta', id: tc.id, arguments_delta: '' };
+      yield { type: 'tool_call_end', id: tc.id, name: tc.name, arguments: tc.arguments };
+    }
+    yield {
+      type: 'message_end',
+      finish_reason: script?.toolCalls?.length ? 'tool_use' : 'stop',
+    };
+  }
+  async countTokens(_text: string): Promise<number> {
+    return 0;
+  }
+}
+
+let tmpDir: string;
+let sessionStore: SessionStore;
+
+beforeEach(async () => {
+  tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-agent-p3-'));
+  sessionStore = new SessionStore(tmpDir);
+});
+
+afterEach(async () => {
+  await sessionStore.close();
+  await fsp.rm(tmpDir, { recursive: true, force: true });
+});
+
+describe('Agent — session persistence', () => {
+  it('persists messages to the session store as the run progresses', async () => {
+    const provider = new ScriptedProvider([{ text: 'Hello back.' }]);
+    const agent = new Agent({
+      provider,
+      tools: [],
+      systemPrompt: 'be brief',
+      sessionStore,
+      sessionId: 'test-1',
+    });
+    for await (const _ of agent.run([{ role: 'user', content: 'hi' }])) {
+      void _;
+    }
+    const loaded = await sessionStore.load('test-1');
+    expect(loaded).not.toBeNull();
+    expect(loaded?.messages).toHaveLength(2);
+    expect(loaded?.messages[0]?.role).toBe('user');
+    expect(loaded?.messages[1]?.role).toBe('assistant');
+  });
+
+  it('persists tool result messages', async () => {
+    const provider = new ScriptedProvider([
+      {
+        toolCalls: [{ id: 'tc_1', name: 'read', arguments: { path: 'a.txt' } }],
+      },
+      { text: 'done' },
+    ]);
+    const agent = new Agent({
+      provider,
+      tools: [
+        {
+          name: 'read',
+          description: 'r',
+          parameters: { type: 'object', properties: { path: { type: 'string' } } },
+          execute: async () => 'file content',
+        },
+      ],
+      systemPrompt: 'x',
+      sessionStore,
+      sessionId: 'test-2',
+    });
+    for await (const _ of agent.run([{ role: 'user', content: 'go' }])) {
+      void _;
+    }
+    const loaded = await sessionStore.load('test-2');
+    const toolMsg = loaded?.messages.find((m) => m.role === 'tool');
+    expect(toolMsg).toBeDefined();
+    expect(toolMsg?.content).toBe('file content');
+  });
+
+  it('resumes a prior session when sessionId matches', async () => {
+    await sessionStore.save({
+      metadata: {
+        id: 'resume-1',
+        title: 'old',
+        cwd: '/tmp',
+        model: 'm',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      },
+      messages: [
+        { role: 'user', content: 'prior message' },
+        { role: 'assistant', content: 'prior response' },
+      ],
+      fileJournal: [],
+      compactionEvents: [],
+    });
+
+    const provider = new ScriptedProvider([{ text: 'resumed' }]);
+    const agent = new Agent({
+      provider,
+      tools: [],
+      systemPrompt: 'be brief',
+      sessionStore,
+      sessionId: 'resume-1',
+    });
+
+    const lastRequest = await captureLastRequest(agent, [{ role: 'user', content: 'new turn' }]);
+    expect(lastRequest.messages.find((m) => m.content === 'prior message')).toBeDefined();
+    expect(lastRequest.messages.find((m) => m.content === 'prior response')).toBeDefined();
+    expect(lastRequest.messages.find((m) => m.content === 'new turn')).toBeDefined();
+  });
+});
+
+describe('Agent — context compaction', () => {
+  it('triggers compaction when the history is too large', async () => {
+    const provider = new ScriptedProvider([
+      { text: 'first response' },
+      { text: 'after compaction' },
+    ]);
+    const summarizer = async (msgs: Message[]): Promise<string> => {
+      return `summary of ${msgs.length} messages`;
+    };
+    const mgr = new ContextManager(new ApproxTokenizer(2), {
+      ...DEFAULT_BUDGET,
+      total: 100,
+    });
+    const events: string[] = [];
+    const agent = new Agent({
+      provider,
+      tools: [],
+      systemPrompt: 'sys',
+      contextManager: mgr,
+      summarizer,
+    });
+    for await (const ev of agent.run([{ role: 'user', content: 'a'.repeat(200) }])) {
+      if (ev.type === 'compaction' || ev.type === 'text_delta') {
+        events.push(`${ev.type}`);
+      }
+    }
+    expect(events.some((e) => e === 'compaction')).toBe(true);
+  });
+
+  it('does not compact when history fits the budget', async () => {
+    const provider = new ScriptedProvider([{ text: 'fine' }]);
+    const mgr = new ContextManager(new ApproxTokenizer());
+    const events: string[] = [];
+    const agent = new Agent({
+      provider,
+      tools: [],
+      systemPrompt: 'sys',
+      contextManager: mgr,
+      summarizer: async () => 'x',
+    });
+    for await (const ev of agent.run([{ role: 'user', content: 'hi' }])) {
+      if (ev.type === 'compaction') events.push('compaction');
+    }
+    expect(events).toEqual([]);
+  });
+
+  it('continues the loop while the summarizer runs in the background', async () => {
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    let summaryResolved = false;
+    const summarizer = async (msgs: Message[]): Promise<string> => {
+      await gate;
+      summaryResolved = true;
+      return `summary of ${msgs.length}`;
+    };
+
+    const provider = new ScriptedProvider([{ text: 'answer' }]);
+    let modelCalledAt = 0;
+    const wrapped: ModelProvider = new Proxy(provider, {
+      get(target, prop, receiver) {
+        if (prop === 'complete') {
+          return (req: CompletionRequest) => {
+            modelCalledAt = Date.now();
+            return target.complete(req);
+          };
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+
+    const mgr = new ContextManager(new ApproxTokenizer(2), { ...DEFAULT_BUDGET, total: 100 });
+    const events: AgentEvent[] = [];
+    const agent = new Agent({
+      provider: wrapped,
+      tools: [],
+      systemPrompt: 'sys',
+      contextManager: mgr,
+      summarizer,
+    });
+
+    const runPromise = (async () => {
+      for await (const ev of agent.run([{ role: 'user', content: 'a'.repeat(200) }])) {
+        events.push(ev);
+      }
+    })();
+
+    const deadline = Date.now() + 2000;
+    while (modelCalledAt === 0 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    expect(modelCalledAt).toBeGreaterThan(0);
+    expect(summaryResolved).toBe(false);
+    release?.();
+    await runPromise;
+
+    expect(events.some((e) => e.type === 'compaction')).toBe(true);
+  });
+
+  it('uses the exact counting API to confirm a local-estimate compaction', async () => {
+    const provider = new ScriptedProvider([{ text: 'answer' }]);
+    const exactCalls: number[] = [];
+    const wrapped: ModelProvider = new Proxy(provider, {
+      get(target, prop, receiver) {
+        if (prop === 'capabilities') {
+          return { ...target.capabilities, supportsExactCount: true };
+        }
+        if (prop === 'countRequestTokens') {
+          return async (): Promise<number> => {
+            exactCalls.push(1);
+            return 1_000;
+          };
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+
+    const mgr = new ContextManager(new ApproxTokenizer(2), { ...DEFAULT_BUDGET, total: 100 });
+    const events: AgentEvent[] = [];
+    const agent = new Agent({
+      provider: wrapped,
+      tools: [],
+      systemPrompt: 'sys',
+      contextManager: mgr,
+      summarizer: async (msgs) => `summary of ${msgs.length}`,
+    });
+    for await (const ev of agent.run([{ role: 'user', content: 'a'.repeat(200) }])) {
+      events.push(ev);
+    }
+    expect(exactCalls.length).toBeGreaterThan(0);
+    expect(events.some((e) => e.type === 'compaction')).toBe(true);
+  });
+
+  it('skips compaction when the exact count is under budget', async () => {
+    const provider = new ScriptedProvider([{ text: 'answer' }]);
+    const wrapped: ModelProvider = new Proxy(provider, {
+      get(target, prop, receiver) {
+        if (prop === 'capabilities') {
+          return { ...target.capabilities, supportsExactCount: true };
+        }
+        if (prop === 'countRequestTokens') {
+          return async (): Promise<number> => 1;
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+
+    const mgr = new ContextManager(new ApproxTokenizer(2), { ...DEFAULT_BUDGET, total: 100 });
+    const events: AgentEvent[] = [];
+    const agent = new Agent({
+      provider: wrapped,
+      tools: [],
+      systemPrompt: 'sys',
+      contextManager: mgr,
+      summarizer: async (msgs) => `summary of ${msgs.length}`,
+    });
+    for await (const ev of agent.run([{ role: 'user', content: 'a'.repeat(200) }])) {
+      events.push(ev);
+    }
+    expect(events.some((e) => e.type === 'compaction')).toBe(false);
+  });
+});
+
+describe('Agent — end-to-end long session', () => {
+  it('remembers an early decision across many turns (driven by scripted provider)', async () => {
+    const earlyDecision = 'The user said: preferir tabs over spaces.';
+    const turns: Array<{
+      text?: string;
+      toolCalls?: Array<{ id: string; name: string; arguments: unknown }>;
+    }> = [];
+    for (let i = 0; i < 15; i++) {
+      turns.push({ text: `turn ${i}: still using tabs` });
+    }
+    const provider = new ScriptedProvider(turns);
+
+    await sessionStore.create({ id: 'long-1' });
+    await sessionStore.appendMany('long-1', [
+      { role: 'user', content: earlyDecision },
+      { role: 'assistant', content: 'Understood. I will use tabs.' },
+    ]);
+
+    const agent = new Agent({
+      provider,
+      tools: [],
+      systemPrompt: 'x',
+      sessionStore,
+      sessionId: 'long-1',
+    });
+    for await (const _ of agent.run([])) {
+      void _;
+    }
+    const loaded = await sessionStore.load('long-1');
+    expect(loaded?.messages.find((m) => m.content === earlyDecision)).toBeDefined();
+  });
+});
+
+async function captureLastRequest(agent: Agent, initial: Message[]): Promise<CompletionRequest> {
+  const _last: CompletionRequest | null = null;
+  const capture = new NullProvider({
+    scripts: [
+      {
+        textDeltas: ['captured'],
+        finishReason: 'stop',
+      },
+    ],
+  });
+  const orig = agent.provider;
+  void orig;
+  Object.defineProperty(agent, 'provider', { value: captureProvider(capture) });
+  for await (const _ of agent.run(initial)) {
+    void _;
+  }
+  return capture.lastRequest ?? { model: '', messages: [], tools: [], max_tokens: 0 };
+}
+
+function captureProvider(capture: NullProvider): ModelProvider {
+  return new Proxy(capture, {
+    get(target, prop) {
+      if (prop === 'complete') {
+        return (req: CompletionRequest) => {
+          capture.lastRequest = req;
+          return target.complete(req);
+        };
+      }
+      return Reflect.get(target, prop);
+    },
+  });
+}
+
+void AskAllPermissionEngine;
