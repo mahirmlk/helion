@@ -1,0 +1,113 @@
+// Append-only journal log for file snapshots.
+//
+// Item 10 of SCALING.md: "Every successful write also appends to the session's
+// file_journal table" is a write bottleneck under rapid edits. Instead of a
+// synchronous SQLite write per edit, each snapshot is appended to a JSONL log
+// (a cheap sequential write) and the log is batched into SQLite on flush.
+//
+// Layout: one JSON object per line, `<dir>/<id>.journal`:
+//   {"t":"fs","seq":1,"path":"a.ts","content":"v1","recordedAt":123}
+//
+// The log is the fast write path; SQLite is the durable queryable snapshot.
+// `flush()` is idempotent and truncates the log only after a successful batch.
+
+import { promises as fsp } from 'node:fs';
+import path from 'node:path';
+import type { FileJournalEntry } from './types.js';
+
+export type JournalEntry = { seq: number; path: string; content: string; recordedAt: number };
+
+const JOURNAL_SUFFIX = '.journal';
+const JOURNAL_TMP_SUFFIX = '.journal.tmp-';
+
+export function journalPath(dir: string, sessionId: string): string {
+  return path.join(dir, `${sessionId}${JOURNAL_SUFFIX}`);
+}
+
+export function isJournalFile(name: string): boolean {
+  return name.endsWith(JOURNAL_SUFFIX) && !name.includes(JOURNAL_TMP_SUFFIX);
+}
+
+export function journalSessionId(name: string): string {
+  return name.slice(0, -JOURNAL_SUFFIX.length);
+}
+
+export function serializeJournalEntry(e: JournalEntry): string {
+  return JSON.stringify({ t: 'fs', ...e });
+}
+
+export function parseJournalLine(line: string): JournalEntry | null {
+  const trimmed = line.trim();
+  if (trimmed === '') return null;
+  try {
+    const obj = JSON.parse(trimmed) as {
+      t?: unknown;
+      seq?: unknown;
+      path?: unknown;
+      content?: unknown;
+      recordedAt?: unknown;
+    };
+    if (obj.t !== 'fs') return null;
+    if (
+      typeof obj.seq !== 'number' ||
+      typeof obj.path !== 'string' ||
+      typeof obj.content !== 'string'
+    ) {
+      return null;
+    }
+    return {
+      seq: obj.seq,
+      path: obj.path,
+      content: obj.content,
+      recordedAt: typeof obj.recordedAt === 'number' ? obj.recordedAt : Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Appends one entry to the journal log. Returns the entry (with assigned seq). */
+export async function appendJournalEntry(
+  dir: string,
+  sessionId: string,
+  entry: Omit<JournalEntry, 'seq' | 'recordedAt'>,
+  nextSeq: () => number,
+): Promise<FileJournalEntry> {
+  const full: JournalEntry = { seq: nextSeq(), recordedAt: Date.now(), ...entry };
+  const line = `${serializeJournalEntry(full)}\n`;
+  await fsp.appendFile(journalPath(dir, sessionId), line, 'utf8');
+  return full;
+}
+
+/** Reads all entries currently buffered in the log (not yet flushed to SQLite). */
+export async function readJournalEntries(dir: string, sessionId: string): Promise<JournalEntry[]> {
+  const p = journalPath(dir, sessionId);
+  let raw: string;
+  try {
+    raw = await fsp.readFile(p, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw err;
+  }
+  const out: JournalEntry[] = [];
+  for (const line of raw.split('\n')) {
+    const e = parseJournalLine(line);
+    if (e) out.push(e);
+  }
+  return out;
+}
+
+/**
+ * Rewrites the log atomically (write-tmp-then-rename). Used after a successful
+ * SQLite flush to drop the consumed entries.
+ */
+export async function truncateJournal(dir: string, sessionId: string): Promise<void> {
+  const p = journalPath(dir, sessionId);
+  const tmp = `${p}${JOURNAL_TMP_SUFFIX}${process.pid}-${Date.now()}`;
+  await fsp.writeFile(tmp, '', 'utf8');
+  await fsp.rename(tmp, p).catch(() => {});
+}
+
+export async function removeJournal(dir: string, sessionId: string): Promise<void> {
+  await fsp.unlink(journalPath(dir, sessionId)).catch(() => {});
+}
