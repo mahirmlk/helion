@@ -1,0 +1,116 @@
+import type { ToolCall } from './types.js';
+
+/**
+ * Dependency-aware batching for parallel safe tool execution.
+ *
+ * Groups the tool calls of a single turn into `batches` of independent
+ * operations that can run concurrently. Two calls land in the same batch only
+ * when running them in parallel is provably safe:
+ *
+ *   - read -> read:            independent, parallelize
+ *   - read -> write(same path):dependent, keep original order
+ *   - write -> write(same path):dependent, keep original order
+ *   - write -> write(diff path):independent, parallelize
+ *   - shell:                   always sequential unless whitelisted
+ *   - unknown tool:            always sequential
+ *
+ * Ordering is preserved across batches: executing batches strictly in order
+ * (and within a batch, yielding results as they complete) never reorders
+ * dependent operations.
+ */
+
+export const READ_ONLY_TOOLS = new Set(['read', 'glob', 'grep']);
+export const WRITE_TOOLS = new Set(['write', 'edit']);
+export const SHELL_TOOLS = new Set(['bash']);
+export const NETWORK_TOOLS = new Set(['network']);
+
+/** Shell commands that are safe to run concurrently with other reads. */
+const DEFAULT_PARALLEL_BASH_PATTERNS: ReadonlyArray<RegExp> = [
+  /^git\s+(status|diff|log|branch)\b/,
+  /^ls(\s|$)/,
+  /^pwd(\s|$)/,
+];
+
+export type SchedulerOptions = {
+  /**
+   * Shell commands matching any of these patterns may run concurrently with
+   * reads. By default a small safe set is allowed; pass an empty array to make
+   * every shell command strictly sequential.
+   */
+  parallelBashPatterns?: ReadonlyArray<RegExp>;
+};
+
+export function toolCategory(name: string): 'read' | 'write' | 'shell' | 'other' {
+  const n = name.toLowerCase();
+  if (READ_ONLY_TOOLS.has(n)) return 'read';
+  if (WRITE_TOOLS.has(n)) return 'write';
+  if (SHELL_TOOLS.has(n)) return 'shell';
+  return 'other';
+}
+
+export function isSafeToParallelize(call: ToolCall, opts: SchedulerOptions): boolean {
+  const category = toolCategory(call.name);
+  if (category === 'read') return true;
+  if (category === 'write') return true;
+  if (category === 'shell') {
+    const command = stringArg(call.arguments, 'command') ?? '';
+    const patterns = opts.parallelBashPatterns ?? DEFAULT_PARALLEL_BASH_PATTERNS;
+    return patterns.some((re) => re.test(command));
+  }
+  return false;
+}
+
+/**
+ * Splits `calls` into ordered batches of independent tool calls. Within a
+ * batch, calls may be executed concurrently; batches must run strictly in
+ * order. A call that conflicts with anything already in the current batch
+ * starts a new batch.
+ */
+export function executionBatches(calls: ToolCall[], opts: SchedulerOptions = {}): ToolCall[][] {
+  const batches: ToolCall[][] = [];
+  let current: ToolCall[] = [];
+
+  for (const call of calls) {
+    if (!isSafeToParallelize(call, opts)) {
+      if (current.length > 0) {
+        batches.push(current);
+        current = [];
+      }
+      batches.push([call]);
+      continue;
+    }
+
+    const conflicting = current.find((other) => conflict(call, other));
+    if (conflicting) {
+      batches.push(current);
+      current = [call];
+    } else {
+      current.push(call);
+    }
+  }
+
+  if (current.length > 0) batches.push(current);
+  return batches;
+}
+
+function conflict(a: ToolCall, b: ToolCall): boolean {
+  const aCat = toolCategory(a.name);
+  const bCat = toolCategory(b.name);
+  if (aCat === 'read' && bCat === 'read') return false;
+  if (aCat === 'write' && bCat === 'write') {
+    return stringArg(a.arguments, 'path') === stringArg(b.arguments, 'path');
+  }
+  if ((aCat === 'read' && bCat === 'write') || (aCat === 'write' && bCat === 'read')) {
+    return stringArg(a.arguments, 'path') === stringArg(b.arguments, 'path');
+  }
+  // A whitelisted shell command behaves like a read: safe alongside other reads.
+  if (aCat === 'shell' && bCat === 'read') return false;
+  if (aCat === 'read' && bCat === 'shell') return false;
+  return true;
+}
+
+export function stringArg(args: unknown, key: string): string | null {
+  if (typeof args !== 'object' || args === null) return null;
+  const v = (args as Record<string, unknown>)[key];
+  return typeof v === 'string' ? v : null;
+}
