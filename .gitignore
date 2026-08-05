@@ -1,0 +1,93 @@
+# Dependencies
+node_modules/
+.pnp/
+.pnp.js
+
+# Build output
+dist/
+build/
+out/
+*.tsbuildinfo
+
+# Bun
+bun.lockb
+
+# Tauri / Rust
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/Cargo.lock
+apps/desktop/src-tauri/gen/
+packages/security/target/
+packages/repo-map/native/target/
+
+# Compiled binaries
+helion
+helion.exe
+*.exe
+*.dll
+*.dylib
+*.so
+
+# Editors
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# OS
+.darwin/
+.rwxrwxrwx
+*~
+.cache/
+.local/
+
+# Logs
+*.log
+logs/
+pino-*.log
+
+# Env
+.env
+.env.local
+.env.*.local
+.env.production
+.env.development
+
+# Sessions and local data
+.helion/
+.helion.local/
+permissions.local.json
+sessions.db
+sessions.db-journal
+sessions.db-wal
+sessions.db-shm
+
+# Eval results (keep the structure, ignore runtime output)
+evals/results/
+evals/.tmp/
+
+# Test artifacts
+coverage/
+.nyc_output/
+playwright-report/
+test-results/
+*.lcov
+
+# Telemetry
+.telemetry/
+.helion-telemetry/
+
+# OS-specific
+.DS_Store
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Desktop.ini
+
+# Misc
+*.tgz
+*.tar.gz
+.pnp.*
+.tsbuildinfo
+.history/
