@@ -1,0 +1,156 @@
+import { PassThrough } from 'node:stream';
+import type { Message, ModelProvider, Tool } from '@helion/agent-core';
+import { describe, expect, it } from 'vitest';
+import { runHeadless } from '../src/commands/headless.js';
+
+function echoProvider(): ModelProvider {
+  return {
+    id: 'test',
+    model: 'echo-1',
+    capabilities: {
+      toolCalling: 'native',
+      streaming: 'sse',
+      maxContextTokens: 4096,
+      supportsImages: false,
+      supportsPromptCache: false,
+    },
+    async *complete(req: { messages: Message[] }) {
+      const last = req.messages[req.messages.length - 1];
+      const text = last && typeof last.content === 'string' ? last.content : '';
+      yield { type: 'text_delta', text: `echo: ${text}` };
+      yield { type: 'message_end', finish_reason: 'stop' };
+      yield { type: 'session_end', reason: 'completed' };
+    },
+    async countTokens() {
+      return 0;
+    },
+  };
+}
+
+const NO_TOOLS: Tool[] = [];
+
+function sink(stream: PassThrough): { read(): string } {
+  const chunks: Buffer[] = [];
+  stream.on('data', (c: Buffer) => chunks.push(c));
+  return {
+    read(): string {
+      return Buffer.concat(chunks).toString('utf8');
+    },
+  };
+}
+
+describe('runHeadless', () => {
+  it('emits session_start and an assistant turn for the initial prompt', async () => {
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    const out = sink(stdout);
+
+    const done = runHeadless({
+      provider: echoProvider(),
+      tools: NO_TOOLS,
+      systemPrompt: 'sys',
+      cwd: process.cwd(),
+      env: {},
+      initialPrompt: 'hello',
+      stdin: stdin as unknown as NodeJS.ReadableStream,
+      stdout: stdout as unknown as NodeJS.WritableStream,
+      stderr: stderr as unknown as NodeJS.WritableStream,
+    });
+
+    await new Promise((r) => setTimeout(r, 50));
+    stdin.end();
+    stdin.destroy();
+
+    const code = await done;
+    expect(code).toBe(0);
+
+    const text = out.read();
+    const lines = text.split('\n').filter((l) => l.length > 0);
+    const events = lines.map((l) => JSON.parse(l) as { type: string });
+    const types = events.map((e) => e.type);
+    expect(types).toContain('session_start');
+    expect(types).toContain('text_delta');
+    expect(types).toContain('message_end');
+    expect(types[types.length - 1]).toBe('session_end');
+  }, 15_000);
+
+  it('handles subsequent user_message JSON-lines from stdin', async () => {
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    const out = sink(stdout);
+
+    const done = runHeadless({
+      provider: echoProvider(),
+      tools: NO_TOOLS,
+      systemPrompt: 'sys',
+      cwd: process.cwd(),
+      env: {},
+      stdin: stdin as unknown as NodeJS.ReadableStream,
+      stdout: stdout as unknown as NodeJS.WritableStream,
+      stderr: stderr as unknown as NodeJS.WritableStream,
+    });
+
+    await new Promise((r) => setTimeout(r, 50));
+    stdin.write('{"type":"user_message","content":"second turn"}\n');
+    await new Promise((r) => setTimeout(r, 100));
+    stdin.end();
+    stdin.destroy();
+
+    const code = await done;
+    expect(code).toBe(0);
+
+    const text = out.read();
+    const events = text
+      .split('\n')
+      .filter((l) => l.length > 0)
+      .map((l) => JSON.parse(l) as { type: string; delta?: string });
+    const types = events.map((e) => e.type);
+    const deltas = events.filter((e) => e.type === 'text_delta').map((e) => e.delta ?? '');
+    if (!deltas.join('').includes('echo: second turn')) {
+      // Surface what we got so a failure isn't silent.
+      throw new Error(
+        `expected echo of "second turn" in text_deltas, got types=[${types.join(',')}] deltas=${JSON.stringify(deltas)} raw=${JSON.stringify(text)}`,
+      );
+    }
+    expect(deltas.join('')).toContain('echo: second turn');
+  }, 15_000);
+
+  it('rejects malformed JSON on stdin without crashing', async () => {
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    const out = sink(stdout);
+
+    const done = runHeadless({
+      provider: echoProvider(),
+      tools: NO_TOOLS,
+      systemPrompt: 'sys',
+      cwd: process.cwd(),
+      env: {},
+      initialPrompt: 'first',
+      stdin: stdin as unknown as NodeJS.ReadableStream,
+      stdout: stdout as unknown as NodeJS.WritableStream,
+      stderr: stderr as unknown as NodeJS.WritableStream,
+    });
+
+    await new Promise((r) => setTimeout(r, 50));
+    stdin.write('not valid json {\n');
+    await new Promise((r) => setTimeout(r, 30));
+    stdin.end();
+    stdin.destroy();
+
+    const code = await done;
+    expect(code).toBe(0);
+
+    const text = out.read();
+    const events = text
+      .split('\n')
+      .filter((l) => l.length > 0)
+      .map((l) => JSON.parse(l) as { type: string });
+    expect(events[0]?.type).toBe('session_start');
+    expect(events.some((e) => e.type === 'text_delta')).toBe(true);
+    expect(events[events.length - 1]?.type).toBe('session_end');
+  }, 15_000);
+});
