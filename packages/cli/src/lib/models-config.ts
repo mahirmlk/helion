@@ -1,0 +1,213 @@
+import { promises as fsp } from 'node:fs';
+import path from 'node:path';
+import process from 'node:process';
+import { type RouterConfig, interpolateEnv, loadRouterConfig } from '@helion/agent-core';
+import yaml from 'js-yaml';
+import { modelsConfigPath, pathExists } from './paths.js';
+
+export type ModelsConfigSource = {
+  config: RouterConfig;
+  providers: ProvidersConfig;
+  path: string | null;
+};
+
+export type ProviderConfig = {
+  type: 'anthropic' | 'openai' | 'custom';
+  apiKey?: string;
+  baseURL?: string;
+  defaultModel?: string;
+  toolCalling?: 'native' | 'prompted' | 'none';
+  protocol?: 'openai';
+  organization?: string;
+};
+
+export type ProvidersConfig = Record<string, ProviderConfig>;
+
+const VALID_TYPES = new Set<ProviderConfig['type']>(['anthropic', 'openai', 'custom']);
+const VALID_TOOL_CALLING = new Set<NonNullable<ProviderConfig['toolCalling']>>([
+  'native',
+  'prompted',
+  'none',
+]);
+
+export async function loadModelsConfig(
+  explicitPath?: string,
+  configDir?: string,
+): Promise<ModelsConfigSource> {
+  const candidates: string[] = [];
+  if (explicitPath) candidates.push(explicitPath);
+  if (process.env.HELION_CONFIG_DIR || configDir) {
+    candidates.push(modelsConfigPath(configDir));
+  } else {
+    candidates.push(path.resolve(process.cwd(), 'models.yaml'));
+    candidates.push(path.resolve(process.cwd(), '.helion', 'models.yaml'));
+    candidates.push(modelsConfigPath());
+  }
+
+  for (const candidate of candidates) {
+    if (await pathExists(candidate)) {
+      const raw = await fsp.readFile(candidate, 'utf8');
+      const parsed = yaml.load(raw);
+      const validated = validateFullConfig(parsed);
+      return validated
+        ? { ...validated, path: candidate }
+        : { config: defaultModelsConfig(), providers: {}, path: candidate };
+    }
+  }
+
+  return { config: defaultModelsConfig(), providers: {}, path: null };
+}
+
+export function validateFullConfig(raw: unknown): {
+  config: RouterConfig;
+  providers: ProvidersConfig;
+} | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw !== 'object') {
+    throw new Error('models.yaml root must be an object');
+  }
+  const root = raw as Record<string, unknown>;
+  const models = root.models;
+  if (models === undefined) return null;
+  const config = loadRouterConfig({ models });
+  const providers = root.providers ? parseProviders(root.providers) : {};
+  return { config, providers };
+}
+
+function parseProviders(raw: unknown): ProvidersConfig {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw new Error('providers must be an object map');
+  }
+  const out: ProvidersConfig = {};
+  for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+      throw new Error(`providers.${id} must be an object`);
+    }
+    const v = value as Record<string, unknown>;
+    const type = v.type;
+    if (typeof type !== 'string' || !VALID_TYPES.has(type as ProviderConfig['type'])) {
+      throw new Error(`providers.${id}.type must be one of: ${[...VALID_TYPES].join(', ')}`);
+    }
+    const config: ProviderConfig = { type: type as ProviderConfig['type'] };
+    if (v.apiKey !== undefined) {
+      if (typeof v.apiKey !== 'string') throw new Error(`providers.${id}.apiKey must be a string`);
+      config.apiKey = v.apiKey;
+    }
+    if (v.baseURL !== undefined) {
+      if (typeof v.baseURL !== 'string') {
+        throw new Error(`providers.${id}.baseURL must be a string`);
+      }
+      config.baseURL = v.baseURL;
+    }
+    if (v.defaultModel !== undefined) {
+      if (typeof v.defaultModel !== 'string') {
+        throw new Error(`providers.${id}.defaultModel must be a string`);
+      }
+      config.defaultModel = v.defaultModel;
+    }
+    if (v.toolCalling !== undefined) {
+      if (
+        typeof v.toolCalling !== 'string' ||
+        !VALID_TOOL_CALLING.has(v.toolCalling as NonNullable<ProviderConfig['toolCalling']>)
+      ) {
+        throw new Error(
+          `providers.${id}.toolCalling must be one of: ${[...VALID_TOOL_CALLING].join(', ')}`,
+        );
+      }
+      config.toolCalling = v.toolCalling as NonNullable<ProviderConfig['toolCalling']>;
+    }
+    if (v.protocol !== undefined) {
+      if (typeof v.protocol !== 'string') {
+        throw new Error(`providers.${id}.protocol must be a string`);
+      }
+      config.protocol = v.protocol as 'openai';
+    }
+    if (v.organization !== undefined) {
+      if (typeof v.organization !== 'string') {
+        throw new Error(`providers.${id}.organization must be a string`);
+      }
+      config.organization = v.organization;
+    }
+    out[id] = config;
+  }
+  return out;
+}
+
+export function defaultModelsConfig(): RouterConfig {
+  return {
+    default: {
+      providerId: process.env.HELION_DEFAULT_PROVIDER ?? 'anthropic',
+      model: process.env.HELION_DEFAULT_MODEL ?? 'claude-sonnet-4-5',
+    },
+  };
+}
+
+export function resolveEnvInterpolation(
+  cfg: RouterConfig,
+  providers: ProvidersConfig = {},
+): { config: RouterConfig; providers: ProvidersConfig } {
+  const resolvedProviders: ProvidersConfig = {};
+  for (const [id, p] of Object.entries(providers)) {
+    resolvedProviders[id] = interpolateProviderConfig(p);
+  }
+  return {
+    config: {
+      default: interpolateModelConfig(cfg.default),
+      ...(cfg.small ? { small: interpolateModelConfig(cfg.small) } : {}),
+      ...(cfg.local ? { local: interpolateModelConfig(cfg.local) } : {}),
+      ...(cfg.review ? { review: interpolateModelConfig(cfg.review) } : {}),
+      ...(cfg.byKind
+        ? {
+            byKind: Object.fromEntries(
+              Object.entries(cfg.byKind).map(([k, v]) => [k, interpolateModelConfig(v)]),
+            ),
+          }
+        : {}),
+      ...(cfg.byCapability
+        ? {
+            byCapability: Object.fromEntries(
+              Object.entries(cfg.byCapability).map(([k, v]) => [k, interpolateModelConfig(v)]),
+            ),
+          }
+        : {}),
+    },
+    providers: resolvedProviders,
+  };
+}
+
+function interpolateProviderConfig(p: ProviderConfig): ProviderConfig {
+  return {
+    type: p.type,
+    ...(p.apiKey !== undefined ? { apiKey: interpolateEnv(p.apiKey) } : {}),
+    ...(p.baseURL !== undefined ? { baseURL: interpolateEnv(p.baseURL) } : {}),
+    ...(p.defaultModel !== undefined ? { defaultModel: interpolateEnv(p.defaultModel) } : {}),
+    ...(p.toolCalling !== undefined ? { toolCalling: p.toolCalling } : {}),
+    ...(p.protocol !== undefined ? { protocol: p.protocol } : {}),
+    ...(p.organization !== undefined ? { organization: interpolateEnv(p.organization) } : {}),
+  };
+}
+
+function interpolateModelConfig(c: RouterConfig['default']): RouterConfig['default'] {
+  return {
+    providerId: interpolateEnv(c.providerId),
+    model: interpolateEnv(c.model),
+    ...(c.options
+      ? {
+          options: Object.fromEntries(
+            Object.entries(c.options).map(([k, v]) => [k, interpolateValue(v)]),
+          ),
+        }
+      : {}),
+  };
+}
+
+function interpolateValue(v: unknown): unknown {
+  if (typeof v === 'string') return interpolateEnv(v);
+  if (Array.isArray(v)) return v.map(interpolateValue);
+  if (v && typeof v === 'object') {
+    return Object.fromEntries(
+      Object.entries(v as Record<string, unknown>).map(([k, vv]) => [k, interpolateValue(vv)]),
+    );
+  }
+  return v;
+}
