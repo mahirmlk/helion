@@ -1,0 +1,486 @@
+import type { AgentEvent, Message, ToolCall } from '@helion/agent-core';
+
+export type { AgentEvent };
+import { create } from 'zustand';
+
+export type DisplayMessage =
+  | { kind: 'user'; id: string; text: string; at: number }
+  | { kind: 'assistant-streaming'; id: string; text: string; at: number }
+  | { kind: 'assistant-complete'; id: string; text: string; toolCalls: ToolCall[]; at: number }
+  | {
+      kind: 'tool-call';
+      id: string;
+      name: string;
+      args: unknown;
+      parsedArgs?: unknown;
+      at: number;
+      status: 'running' | 'done' | 'error';
+      output?: string;
+      durationMs?: number;
+    }
+  | { kind: 'error'; id: string; message: string; at: number }
+  | {
+      kind: 'compaction';
+      id: string;
+      beforeTokens: number;
+      afterTokens: number;
+      summary: string;
+      at: number;
+    }
+  | {
+      kind: 'plan';
+      id: string;
+      steps: Array<{ id: string; tool: string; args: unknown; rationale: string }>;
+      text: string;
+      at: number;
+    }
+  | { kind: 'info'; id: string; text: string; at: number };
+
+export type AgentStats = {
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  steps: number;
+  startTime: number;
+};
+
+export type PermissionDecisionLiteral =
+  | 'allow'
+  | 'deny'
+  | 'allow_session'
+  | 'allow_always'
+  | 'deny_always';
+
+export type AgentPhase = 'idle' | 'thinking' | 'tool_executing' | 'running';
+
+export type DiffEntry = {
+  id: string;
+  path: string;
+  before: string;
+  after: string;
+  at: number;
+};
+
+export type PendingPermission = {
+  id: string;
+  tool: string;
+  detail: string;
+  cwd?: string;
+  resolve: (decision: PermissionDecisionLiteral) => void;
+};
+
+export type CliState = {
+  sessionId: string;
+  model: string;
+  providerId: string;
+  cwd: string;
+  running: boolean;
+  input: string;
+  messages: DisplayMessage[];
+  history: Message[];
+  stats: AgentStats;
+  pendingPermission: PendingPermission | null;
+  exitReason: 'completed' | 'aborted' | 'error' | 'budget_exceeded' | 'max_steps' | 'plan' | null;
+  error: string | null;
+  pendingToolCalls: Map<string, { name: string; args: string; resolvedArgs?: unknown }>;
+  permissionQueue: PendingPermission[];
+  themeId: string;
+  showSessions: boolean;
+  showContext: boolean;
+  searchQuery: string;
+  searchMode: boolean;
+  planMode: boolean;
+  overlay: 'none' | 'command-palette' | 'search' | 'diff';
+  phase: AgentPhase;
+  sessionsWidth: number;
+  contextWidth: number;
+  diffEntries: DiffEntry[];
+  bgCount: number;
+
+  setInput: (s: string) => void;
+  setModel: (model: string, providerId: string) => void;
+  setRunning: (running: boolean) => void;
+  setExitReason: (reason: CliState['exitReason']) => void;
+  setError: (err: string | null) => void;
+  setSessionId: (id: string) => void;
+  setThemeId: (id: string) => void;
+  toggleSessions: () => void;
+  toggleContext: () => void;
+  setSearchMode: (on: boolean) => void;
+  setSearchQuery: (q: string) => void;
+  setPlanMode: (v: boolean) => void;
+  setOverlay: (v: CliState['overlay']) => void;
+  setPhase: (p: AgentPhase) => void;
+  setSessionsWidth: (w: number) => void;
+  setContextWidth: (w: number) => void;
+  resizeSessions: (delta: number) => void;
+  resizeContext: (delta: number) => void;
+  clearDiffs: () => void;
+  setBgCount: (n: number) => void;
+  enqueuePermission: (p: PendingPermission) => void;
+  resolvePermission: (id: string, decision: PermissionDecisionLiteral) => void;
+  pushMessage: (m: DisplayMessage) => void;
+  applyEvent: (e: AgentEvent) => void;
+  reset: (opts: { sessionId: string; model: string; providerId: string; cwd: string }) => void;
+  newAssistantId: () => string;
+  newId: () => string;
+};
+
+let counter = 0;
+function makeId(prefix: string): string {
+  counter = (counter + 1) % 1_000_000;
+  return `${prefix}_${Date.now().toString(36)}_${counter.toString(36)}`;
+}
+
+export const useCliStore = create<CliState>((set, get) => ({
+  sessionId: 'unset',
+  model: 'unknown',
+  providerId: 'unknown',
+  cwd: process.cwd(),
+  running: false,
+  input: '',
+  messages: [],
+  history: [],
+  stats: { inputTokens: 0, outputTokens: 0, costUsd: 0, steps: 0, startTime: 0 },
+  pendingPermission: null,
+  exitReason: null,
+  error: null,
+  pendingToolCalls: new Map(),
+  permissionQueue: [],
+  themeId: 'opencode-dark',
+  showSessions: false,
+  showContext: false,
+  searchQuery: '',
+  searchMode: false,
+  planMode: false,
+  overlay: 'none',
+  phase: 'idle',
+  sessionsWidth: 22,
+  contextWidth: 30,
+  diffEntries: [],
+  bgCount: 0,
+
+  setInput: (s) => set({ input: s }),
+  setModel: (model, providerId) => set({ model, providerId }),
+  setRunning: (running) => set({ running }),
+  setExitReason: (reason) => set({ exitReason: reason }),
+  setError: (err) => set({ error: err }),
+  setSessionId: (id) => set({ sessionId: id }),
+  setThemeId: (id) => set({ themeId: id }),
+  toggleSessions: () => set((s) => ({ showSessions: !s.showSessions })),
+  toggleContext: () => set((s) => ({ showContext: !s.showContext })),
+  setSearchMode: (on) => set({ searchMode: on, searchQuery: on ? '' : '' }),
+  setSearchQuery: (q) => set({ searchQuery: q }),
+  setPlanMode: (v) => set({ planMode: v }),
+  setOverlay: (v) => set({ overlay: v }),
+  setPhase: (phase) => set({ phase }),
+  setSessionsWidth: (w) => set({ sessionsWidth: clampWidth(w) }),
+  setContextWidth: (w) => set({ contextWidth: clampWidth(w) }),
+  resizeSessions: (delta) => set((s) => ({ sessionsWidth: clampWidth(s.sessionsWidth + delta) })),
+  resizeContext: (delta) => set((s) => ({ contextWidth: clampWidth(s.contextWidth + delta) })),
+  clearDiffs: () => set({ diffEntries: [] }),
+  setBgCount: (bgCount) => set({ bgCount }),
+
+  enqueuePermission: (p) => {
+    const cur = get().pendingPermission;
+    if (cur) {
+      set({ permissionQueue: [...get().permissionQueue, p] });
+    } else {
+      set({ pendingPermission: p });
+    }
+  },
+
+  resolvePermission: (id, decision) => {
+    const cur = get().pendingPermission;
+    const queue = get().permissionQueue;
+    if (cur && cur.id === id) {
+      cur.resolve(decision);
+      const next = queue[0];
+      if (next) {
+        set({ pendingPermission: next, permissionQueue: queue.slice(1) });
+      } else {
+        set({ pendingPermission: null });
+      }
+      return;
+    }
+    const idx = queue.findIndex((p) => p.id === id);
+    if (idx >= 0) {
+      const target = queue[idx]!;
+      target.resolve(decision);
+      set({ permissionQueue: queue.filter((_, i) => i !== idx) });
+    }
+  },
+
+  pushMessage: (m) => set({ messages: [...get().messages, m] }),
+
+  applyEvent: (e) => {
+    switch (e.type) {
+      case 'session_start':
+        set({
+          sessionId: e.session_id,
+          model: e.model,
+          running: true,
+          phase: 'thinking',
+          stats: { inputTokens: 0, outputTokens: 0, costUsd: 0, steps: 0, startTime: Date.now() },
+        });
+        break;
+      case 'status':
+        if (e.status === 'thinking') set({ phase: 'thinking' });
+        else set({ phase: 'tool_executing' });
+        break;
+      case 'message_start':
+        if (e.role === 'assistant') {
+          const id = makeId('asst');
+          set({
+            messages: [
+              ...get().messages,
+              { kind: 'assistant-streaming', id, text: '', at: Date.now() },
+            ],
+          });
+        }
+        break;
+      case 'text_delta': {
+        const msgs = get().messages;
+        for (let i = msgs.length - 1; i >= 0; i--) {
+          const m = msgs[i]!;
+          if (m.kind === 'assistant-streaming') {
+            const targetId = m.id;
+            const next = msgs.map((mm): DisplayMessage => {
+              if (mm.id !== targetId) return mm;
+              if (mm.kind !== 'assistant-streaming') return mm;
+              return { ...mm, text: mm.text + e.delta };
+            });
+            set({ messages: next });
+            break;
+          }
+        }
+        break;
+      }
+      case 'tool_call_start': {
+        const next = new Map(get().pendingToolCalls);
+        next.set(e.id, { name: e.name, args: '' });
+        set({ pendingToolCalls: next });
+        set({
+          messages: [
+            ...get().messages,
+            {
+              kind: 'tool-call',
+              id: e.id,
+              name: e.name,
+              args: '',
+              at: Date.now(),
+              status: 'running',
+            },
+          ],
+        });
+        break;
+      }
+      case 'tool_call_delta': {
+        const next = new Map(get().pendingToolCalls);
+        const cur = next.get(e.id);
+        let parsed: unknown;
+        if (cur) {
+          const acc = cur.args + e.arguments_delta;
+          parsed = tryParseJson(acc);
+          next.set(e.id, {
+            ...cur,
+            args: acc,
+            ...(parsed !== undefined ? { resolvedArgs: parsed } : {}),
+          });
+          set({ pendingToolCalls: next });
+        }
+        set({
+          messages: get().messages.map((m) =>
+            m.kind === 'tool-call' && m.id === e.id
+              ? {
+                  ...m,
+                  args: (typeof m.args === 'string' ? m.args : '') + e.arguments_delta,
+                  ...(parsed !== undefined ? { parsedArgs: parsed } : {}),
+                }
+              : m,
+          ),
+        });
+        break;
+      }
+      case 'tool_call_end': {
+        const next = new Map(get().pendingToolCalls);
+        const cur = next.get(e.id);
+        if (cur) {
+          next.set(e.id, { ...cur, resolvedArgs: e.arguments });
+          set({ pendingToolCalls: next });
+        }
+        set({
+          messages: get().messages.map((m) =>
+            m.kind === 'tool-call' && m.id === e.id ? { ...m, args: e.arguments } : m,
+          ),
+        });
+        if (e.name === 'edit') {
+          const a = e.arguments as
+            | { path?: unknown; old?: unknown; new?: unknown }
+            | null
+            | undefined;
+          if (
+            a &&
+            typeof a.path === 'string' &&
+            typeof a.old === 'string' &&
+            typeof a.new === 'string'
+          ) {
+            const entry: DiffEntry = {
+              id: makeId('diff'),
+              path: a.path,
+              before: a.old,
+              after: a.new,
+              at: Date.now(),
+            };
+            set({ diffEntries: [...get().diffEntries, entry] });
+          }
+        }
+        break;
+      }
+      case 'tool_result': {
+        set({
+          messages: get().messages.map((m) =>
+            m.kind === 'tool-call' && m.id === e.id
+              ? {
+                  ...m,
+                  status: e.is_error ? 'error' : 'done',
+                  output: e.output,
+                  durationMs: e.duration_ms,
+                }
+              : m,
+          ),
+        });
+        const next = new Map(get().pendingToolCalls);
+        next.delete(e.id);
+        set({ pendingToolCalls: next });
+        break;
+      }
+      case 'message_end': {
+        const msgs = get().messages;
+        for (let i = msgs.length - 1; i >= 0; i--) {
+          const m = msgs[i]!;
+          if (m.kind === 'assistant-streaming') {
+            const toolCalls: ToolCall[] = [];
+            for (let j = i + 1; j < msgs.length; j++) {
+              const t = msgs[j]!;
+              if (t.kind === 'tool-call') {
+                toolCalls.push({ id: t.id, name: t.name, arguments: t.args });
+              }
+            }
+            const assistantMsg: Message = {
+              role: 'assistant',
+              content: m.text,
+              ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+              finish_reason: e.finish_reason,
+            };
+            set({
+              messages: msgs.map((mm, idx) =>
+                idx === i ? { ...m, kind: 'assistant-complete' as const, toolCalls } : mm,
+              ),
+              history: [...get().history, assistantMsg],
+              stats: { ...get().stats, steps: get().stats.steps + 1 },
+            });
+            break;
+          }
+        }
+        break;
+      }
+      case 'usage':
+        set({
+          stats: {
+            ...get().stats,
+            inputTokens: get().stats.inputTokens + e.input_tokens,
+            outputTokens: get().stats.outputTokens + e.output_tokens,
+            costUsd: get().stats.costUsd + e.cost_usd,
+          },
+        });
+        break;
+      case 'compaction':
+        set({
+          messages: [
+            ...get().messages,
+            {
+              kind: 'compaction',
+              id: makeId('compact'),
+              beforeTokens: e.before_tokens,
+              afterTokens: e.after_tokens,
+              summary: e.summary,
+              at: Date.now(),
+            },
+          ],
+        });
+        break;
+      case 'plan_proposed':
+        set({
+          messages: [
+            ...get().messages,
+            {
+              kind: 'plan',
+              id: makeId('plan'),
+              steps: e.steps,
+              text: e.text,
+              at: Date.now(),
+            },
+          ],
+        });
+        break;
+      case 'error':
+        set({
+          error: e.error.message,
+          phase: 'idle',
+          messages: [
+            ...get().messages,
+            { kind: 'error', id: makeId('err'), message: e.error.message, at: Date.now() },
+          ],
+        });
+        break;
+      case 'session_end':
+        set({ running: false, phase: 'idle', exitReason: e.reason });
+        break;
+      case 'permission_required':
+      case 'permission_resolved':
+        break;
+    }
+  },
+
+  reset: (opts) =>
+    set({
+      sessionId: opts.sessionId,
+      model: opts.model,
+      providerId: opts.providerId,
+      cwd: opts.cwd,
+      running: false,
+      input: '',
+      messages: [],
+      history: [],
+      stats: { inputTokens: 0, outputTokens: 0, costUsd: 0, steps: 0, startTime: 0 },
+      pendingPermission: null,
+      exitReason: null,
+      error: null,
+      pendingToolCalls: new Map(),
+      permissionQueue: [],
+      showSessions: false,
+      showContext: false,
+      searchQuery: '',
+      searchMode: false,
+      phase: 'idle',
+      diffEntries: [],
+      bgCount: 0,
+    }),
+
+  newAssistantId: () => makeId('asst'),
+  newId: () => makeId('msg'),
+}));
+
+function tryParseJson(s: string): unknown | undefined {
+  if (s.trim().length === 0) return undefined;
+  try {
+    return JSON.parse(s);
+  } catch {
+    return undefined;
+  }
+}
+
+function clampWidth(w: number): number {
+  return Math.min(60, Math.max(14, Math.round(w)));
+}
