@@ -1,0 +1,29 @@
+{
+  "$schema": "../../docs/mcp/configuration.md",
+  "servers": {
+    "filesystem": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "${env:HELION_REPO}/packages/mcp-servers/filesystem/src/index.ts",
+        "${env:HELION_REPO}"
+      ],
+      "env": {}
+    },
+    "repo": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "${env:HELION_REPO}/packages/mcp-servers/repo-context/src/index.ts",
+        "${env:HELION_REPO}"
+      ],
+      "env": {}
+    },
+    "web": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["${env:HELION_REPO}/packages/mcp-servers/web-search/src/index.ts"],
+      "env": {}
+    }
+  }
+}

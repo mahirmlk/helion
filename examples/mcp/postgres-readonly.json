@@ -1,0 +1,15 @@
+{
+  "$schema": "../../docs/mcp/configuration.md",
+  "servers": {
+    "postgres": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-postgres",
+        "postgresql://readonly:${env:DB_PASSWORD}@localhost:5432/${env:DB_NAME}"
+      ],
+      "env": {}
+    }
+  }
+}
