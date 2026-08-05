@@ -1,0 +1,222 @@
+import { promises as fsp } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { Message } from '@helion/agent-core';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { SessionStore } from '../src/index.js';
+
+let tmpDir: string;
+let store: SessionStore;
+
+beforeEach(async () => {
+  tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-sessions-'));
+  store = new SessionStore(tmpDir);
+});
+
+afterEach(async () => {
+  await store.close();
+  await fsp.rm(tmpDir, { recursive: true, force: true });
+});
+
+const sampleMessages: Message[] = [
+  { role: 'system', content: 'be brief' },
+  { role: 'user', content: 'hello' },
+  { role: 'assistant', content: 'hi there' },
+];
+
+describe('SessionStore — create / save / load', () => {
+  it('creates a new session and persists it', async () => {
+    const rec = await store.create({ title: 'Test', cwd: '/tmp', model: 'm1' });
+    expect(rec.metadata.title).toBe('Test');
+    expect(rec.messages).toEqual([]);
+    const loaded = await store.load(rec.metadata.id);
+    expect(loaded).not.toBeNull();
+    expect(loaded?.metadata.id).toBe(rec.metadata.id);
+  });
+
+  it('persists git branch metadata on create and load', async () => {
+    const rec = await store.create({
+      title: 'branchy',
+      originalBranch: 'main',
+      currentBranch: 'helion/session-sess_abc',
+    });
+    const loaded = await store.load(rec.metadata.id);
+    expect(loaded?.metadata.originalBranch).toBe('main');
+    expect(loaded?.metadata.currentBranch).toBe('helion/session-sess_abc');
+  });
+
+  it('keeps original_branch stable across saves', async () => {
+    const rec = await store.create({ originalBranch: 'main', currentBranch: 'helion/session-x' });
+    await store.save({ ...rec, messages: sampleMessages });
+    const loaded = await store.load(rec.metadata.id);
+    expect(loaded?.metadata.originalBranch).toBe('main');
+    expect(loaded?.metadata.currentBranch).toBe('helion/session-x');
+  });
+
+  it('saves messages', async () => {
+    const rec = await store.create({ title: 'Test' });
+    await store.save({ ...rec, messages: sampleMessages });
+    const loaded = await store.load(rec.metadata.id);
+    expect(loaded?.messages).toHaveLength(3);
+    expect(loaded?.messages[2]?.content).toBe('hi there');
+  });
+
+  it('load returns null for missing session', async () => {
+    expect(await store.load('nope')).toBeNull();
+  });
+
+  it('updates the updatedAt timestamp on save', async () => {
+    const rec = await store.create({});
+    const first = rec.metadata.updatedAt;
+    await new Promise((r) => setTimeout(r, 5));
+    await store.save(rec);
+    const loaded = await store.load(rec.metadata.id);
+    expect(loaded?.metadata.updatedAt).toBeGreaterThan(first);
+  });
+});
+
+describe('SessionStore — appendMessage / appendMany', () => {
+  it('appends a single message', async () => {
+    const rec = await store.create({});
+    await store.appendMessage(rec.metadata.id, { role: 'user', content: 'hi' });
+    const loaded = await store.load(rec.metadata.id);
+    expect(loaded?.messages).toHaveLength(1);
+  });
+
+  it('appends many messages atomically', async () => {
+    const rec = await store.create({});
+    await store.appendMany(rec.metadata.id, sampleMessages);
+    const loaded = await store.load(rec.metadata.id);
+    expect(loaded?.messages).toHaveLength(3);
+  });
+
+  it('appendMany with empty array is a no-op', async () => {
+    const rec = await store.create({});
+    await store.appendMany(rec.metadata.id, []);
+    const loaded = await store.load(rec.metadata.id);
+    expect(loaded?.messages).toEqual([]);
+  });
+
+  it('appendMessage auto-creates the session if it does not exist', async () => {
+    await store.appendMessage('missing', { role: 'user', content: 'x' });
+    const loaded = await store.load('missing');
+    expect(loaded).not.toBeNull();
+    expect(loaded?.messages).toHaveLength(1);
+  });
+});
+
+describe('SessionStore — file journal', () => {
+  it('records file snapshots with auto-incrementing seq', async () => {
+    const rec = await store.create({});
+    const e1 = await store.appendFileSnapshot(rec.metadata.id, { path: 'a.ts', content: 'v1' });
+    const e2 = await store.appendFileSnapshot(rec.metadata.id, { path: 'a.ts', content: 'v2' });
+    expect(e1.seq).toBe(1);
+    expect(e2.seq).toBe(2);
+    const loaded = await store.load(rec.metadata.id);
+    expect(loaded?.fileJournal).toHaveLength(2);
+  });
+});
+
+describe('SessionStore — compaction events', () => {
+  it('records compaction events and updates the session summary', async () => {
+    const rec = await store.create({});
+    await store.appendCompaction(rec.metadata.id, {
+      beforeTokens: 100_000,
+      afterTokens: 5_000,
+      summary: 'Earlier the user wanted X.',
+    });
+    const loaded = await store.load(rec.metadata.id);
+    expect(loaded?.compactionEvents).toHaveLength(1);
+    expect(loaded?.metadata.summary).toBe('Earlier the user wanted X.');
+  });
+});
+
+describe('SessionStore — list and delete', () => {
+  it('lists sessions sorted by updatedAt desc', async () => {
+    const a = await store.create({ title: 'a' });
+    await new Promise((r) => setTimeout(r, 5));
+    const b = await store.create({ title: 'b' });
+    await new Promise((r) => setTimeout(r, 5));
+    const c = await store.create({ title: 'c' });
+    const list = await store.list();
+    expect(list.map((m) => m.id)).toEqual([c.metadata.id, b.metadata.id, a.metadata.id]);
+  });
+
+  it('deletes a session', async () => {
+    const rec = await store.create({});
+    expect(await store.delete(rec.metadata.id)).toBe(true);
+    expect(await store.load(rec.metadata.id)).toBeNull();
+  });
+
+  it('returns false when deleting a missing session', async () => {
+    expect(await store.delete('nope')).toBe(false);
+  });
+
+  it('skips temp files in listing', async () => {
+    const rec = await store.create({});
+    const tmp = path.join(tmpDir, `${rec.metadata.id}.json.tmp-123-456`);
+    await fsp.writeFile(tmp, '{}', 'utf8');
+    const list = await store.list();
+    expect(list).toHaveLength(1);
+  });
+});
+
+describe('SessionStore — replaceMessages', () => {
+  it('replaces the message list', async () => {
+    const rec = await store.create({});
+    await store.appendMany(rec.metadata.id, sampleMessages);
+    const newMsgs: Message[] = [{ role: 'user', content: 'fresh' }];
+    await store.replaceMessages(rec.metadata.id, newMsgs);
+    const loaded = await store.load(rec.metadata.id);
+    expect(loaded?.messages).toEqual(newMsgs);
+  });
+});
+
+describe('SessionStore — replay persistence (Phase 9-F)', () => {
+  it('appends and loads replay lines', async () => {
+    const rec = await store.create({});
+    await store.appendReplayLine(rec.metadata.id, '{"t":0,"event":"x"}');
+    await store.appendReplayLines(rec.metadata.id, ['{"t":1,"event":"y"}', '{"t":2,"event":"z"}']);
+    const lines = await store.loadReplayLines(rec.metadata.id);
+    expect(lines).toHaveLength(3);
+    expect(store.hasReplay(rec.metadata.id)).resolves.toBe(true);
+  });
+
+  it('returns null for sessions without replay data', async () => {
+    const rec = await store.create({});
+    expect(await store.loadReplayLines(rec.metadata.id)).toBeNull();
+    expect(await store.hasReplay(rec.metadata.id)).toBe(false);
+  });
+
+  it('deletes the replay file with the session', async () => {
+    const rec = await store.create({});
+    await store.appendReplayLine(rec.metadata.id, 'line');
+    expect(await store.hasReplay(rec.metadata.id)).toBe(true);
+    await store.delete(rec.metadata.id);
+    expect(await store.hasReplay(rec.metadata.id)).toBe(false);
+  });
+
+  it('survives close and reopen', async () => {
+    const rec = await store.create({});
+    await store.appendReplayLine(rec.metadata.id, '{"t":0,"event":"x"}');
+    const store2 = new SessionStore(tmpDir);
+    const lines = await store2.loadReplayLines(rec.metadata.id);
+    expect(lines).toEqual(['{"t":0,"event":"x"}']);
+    await store2.close();
+  });
+});
+
+describe('SessionStore — persistence roundtrip', () => {
+  it('survives close and reopen', async () => {
+    const rec = await store.create({ title: 'roundtrip' });
+    await store.appendMany(rec.metadata.id, sampleMessages);
+    await store.appendFileSnapshot(rec.metadata.id, { path: 'a.ts', content: 'x' });
+
+    const store2 = new SessionStore(tmpDir);
+    const loaded = await store2.load(rec.metadata.id);
+    expect(loaded?.messages).toHaveLength(3);
+    expect(loaded?.fileJournal).toHaveLength(1);
+    expect(loaded?.metadata.title).toBe('roundtrip');
+    await store2.close();
+  });
+});

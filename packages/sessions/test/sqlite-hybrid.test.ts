@@ -1,0 +1,240 @@
+// Phase 2 tests: SQLite + append-only journal hybrid.
+// Covers the behavior that differs from the old JSON-per-file store.
+
+import { promises as fsp } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { Message } from '@helion/agent-core';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { openDatabase } from '../src/db.js';
+import { type FileJournalEntry, SessionStore } from '../src/index.js';
+import { journalPath, readJournalEntries } from '../src/journal.js';
+
+let tmpDir: string;
+let store: SessionStore;
+
+beforeEach(async () => {
+  tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-sessions2-'));
+  store = new SessionStore(tmpDir);
+});
+
+afterEach(async () => {
+  await store.close();
+  await fsp.rm(tmpDir, { recursive: true, force: true });
+});
+
+describe('SessionStore — SQLite storage', () => {
+  it('creates a WAL database file', async () => {
+    await store.create({ title: 'x' });
+    const files = await fsp.readdir(tmpDir);
+    expect(files).toContain('helion.db');
+    expect(files.some((f) => f.startsWith('helion.db-wal'))).toBe(true);
+  });
+
+  it('loads messages with tool calls and finish reason intact', async () => {
+    const rec = await store.create({});
+    const msgs: Message[] = [
+      {
+        role: 'assistant',
+        content: 'calling',
+        tool_calls: [{ id: 't1', name: 'read', arguments: { path: 'a.ts' } }],
+        finish_reason: 'tool_calls',
+      },
+      { role: 'tool', tool_call_id: 't1', name: 'read', content: 'file body' },
+    ];
+    await store.appendMany(rec.metadata.id, msgs);
+    const loaded = await store.load(rec.metadata.id);
+    expect(loaded?.messages).toEqual(msgs);
+  });
+
+  it('loads structured user content (ContentBlock[])', async () => {
+    const rec = await store.create({});
+    await store.appendMessage(rec.metadata.id, {
+      role: 'user',
+      content: [
+        { type: 'image', source: { kind: 'base64', data: 'aGVsbG8=', mime_type: 'image/png' } },
+      ],
+    });
+    const loaded = await store.load(rec.metadata.id);
+    expect(loaded?.messages[0]).toEqual({
+      role: 'user',
+      content: [
+        { type: 'image', source: { kind: 'base64', data: 'aGVsbG8=', mime_type: 'image/png' } },
+      ],
+    });
+  });
+});
+
+describe('SessionStore — journal buffering', () => {
+  it('appends to the JSONL journal file, not SQLite, until flush', async () => {
+    const rec = await store.create({});
+    await store.appendFileSnapshot(rec.metadata.id, { path: 'a.ts', content: 'v1' });
+
+    const journal = await readJournalEntries(tmpDir, rec.metadata.id);
+    expect(journal).toHaveLength(1);
+    expect(journal[0]).toMatchObject({ seq: 1, path: 'a.ts', content: 'v1' });
+
+    const flushed = await store.flushJournal(rec.metadata.id);
+    expect(flushed).toBe(1);
+    expect(await readJournalEntries(tmpDir, rec.metadata.id)).toHaveLength(0);
+  });
+
+  it('flushJournal is idempotent when nothing is buffered', async () => {
+    const rec = await store.create({});
+    expect(await store.flushJournal(rec.metadata.id)).toBe(0);
+  });
+
+  it('recomputes seq across buffered + flushed entries', async () => {
+    const rec = await store.create({});
+    const e1 = await store.appendFileSnapshot(rec.metadata.id, { path: 'a.ts', content: 'v1' });
+    await store.flushJournal(rec.metadata.id);
+    const e2 = await store.appendFileSnapshot(rec.metadata.id, { path: 'a.ts', content: 'v2' });
+    expect(e1.seq).toBe(1);
+    expect(e2.seq).toBe(2);
+  });
+
+  it('load() flushes the buffered journal first', async () => {
+    const rec = await store.create({});
+    await store.appendFileSnapshot(rec.metadata.id, { path: 'a.ts', content: 'v1' });
+    const loaded = await store.load(rec.metadata.id);
+    expect(loaded?.fileJournal).toHaveLength(1);
+    expect(await readJournalEntries(tmpDir, rec.metadata.id)).toHaveLength(0);
+  });
+
+  it('flushAllJournals flushes every session', async () => {
+    const a = await store.create({ title: 'a' });
+    const b = await store.create({ title: 'b' });
+    await store.appendFileSnapshot(a.metadata.id, { path: 'x', content: '1' });
+    await store.appendFileSnapshot(b.metadata.id, { path: 'y', content: '2' });
+    const flushed = await store.flushAllJournals();
+    expect(flushed).toBe(2);
+  });
+});
+
+describe('SessionStore — proactive journal flush', () => {
+  it('flushes automatically once the threshold of buffered entries is crossed', async () => {
+    const onlyThreshold = new SessionStore(tmpDir, { journalFlushIntervalMs: 0 });
+    try {
+      const rec = await onlyThreshold.create({});
+      for (let i = 1; i <= 50; i++) {
+        await onlyThreshold.appendFileSnapshot(rec.metadata.id, {
+          path: `f${i}.ts`,
+          content: `v${i}`,
+        });
+      }
+
+      expect(await readJournalEntries(tmpDir, rec.metadata.id)).toHaveLength(0);
+      expect(await onlyThreshold.flushJournal(rec.metadata.id)).toBe(0);
+
+      const loaded = await onlyThreshold.load(rec.metadata.id);
+      expect(loaded?.fileJournal).toHaveLength(50);
+    } finally {
+      await onlyThreshold.close();
+    }
+  });
+
+  it('keeps seq continuity across an automatic flush', async () => {
+    const onlyThreshold = new SessionStore(tmpDir, { journalFlushIntervalMs: 0 });
+    try {
+      const rec = await onlyThreshold.create({});
+      for (let i = 1; i <= 50; i++) {
+        await onlyThreshold.appendFileSnapshot(rec.metadata.id, { path: 'a.ts', content: `v${i}` });
+      }
+      let last: FileJournalEntry = { seq: 0, path: '', content: '', recordedAt: 0 };
+      for (let i = 51; i <= 60; i++) {
+        last = await onlyThreshold.appendFileSnapshot(rec.metadata.id, {
+          path: 'a.ts',
+          content: `v${i}`,
+        });
+        expect(last.seq).toBe(i);
+      }
+
+      expect(last.seq).toBe(60);
+      expect(await onlyThreshold.flushJournal(rec.metadata.id)).toBe(10);
+    } finally {
+      await onlyThreshold.close();
+    }
+  });
+
+  it('flushes once entries have been buffered past the interval', async () => {
+    const fast = new SessionStore(tmpDir, {
+      journalFlushThreshold: 1000,
+      journalFlushIntervalMs: 1,
+    });
+    try {
+      const rec = await fast.create({});
+      await fast.appendFileSnapshot(rec.metadata.id, { path: 'a.ts', content: 'v1' });
+      await new Promise((r) => setTimeout(r, 25));
+      await fast.appendFileSnapshot(rec.metadata.id, { path: 'a.ts', content: 'v2' });
+
+      expect(await readJournalEntries(tmpDir, rec.metadata.id)).toHaveLength(0);
+      const loaded = await fast.load(rec.metadata.id);
+      expect(loaded?.fileJournal).toHaveLength(2);
+    } finally {
+      await fast.close();
+    }
+  });
+
+  it('interval flush can be disabled', async () => {
+    const slow = new SessionStore(tmpDir, { journalFlushIntervalMs: 0 });
+    try {
+      const rec = await slow.create({});
+      await slow.appendFileSnapshot(rec.metadata.id, { path: 'a.ts', content: 'v1' });
+      await new Promise((r) => setTimeout(r, 25));
+      await slow.appendFileSnapshot(rec.metadata.id, { path: 'a.ts', content: 'v2' });
+
+      expect(await readJournalEntries(tmpDir, rec.metadata.id)).toHaveLength(2);
+    } finally {
+      await slow.close();
+    }
+  });
+
+  it('deferred session touch is drained by list()', async () => {
+    const rec = await store.create({ title: 'a' });
+    await store.appendFileSnapshot(rec.metadata.id, { path: 'x', content: '1' });
+    const before = (await store.load(rec.metadata.id))?.metadata.updatedAt ?? 0;
+    await new Promise((r) => setTimeout(r, 5));
+    await store.appendFileSnapshot(rec.metadata.id, { path: 'x', content: '2' });
+
+    const list = await store.list();
+    const meta = list.find((m) => m.id === rec.metadata.id);
+    expect(meta?.updatedAt).toBeGreaterThan(before);
+  });
+});
+
+describe('SessionStore — delete cascades', () => {
+  it('removes messages, journal entries and compaction events on delete', async () => {
+    const rec = await store.create({});
+    await store.appendMany(rec.metadata.id, [{ role: 'user', content: 'x' }]);
+    await store.appendFileSnapshot(rec.metadata.id, { path: 'a.ts', content: 'v1' });
+    await store.flushJournal(rec.metadata.id);
+    await store.appendCompaction(rec.metadata.id, {
+      beforeTokens: 10,
+      afterTokens: 2,
+      summary: 's',
+    });
+
+    expect(await store.delete(rec.metadata.id)).toBe(true);
+    expect(
+      await fsp.access(journalPath(tmpDir, rec.metadata.id)).then(
+        () => true,
+        () => false,
+      ),
+    ).toBe(false);
+
+    const db = await openDatabase(path.join(tmpDir, 'helion.db'));
+    const messages = db
+      .prepare('SELECT COUNT(*) AS c FROM messages WHERE session_id = ?')
+      .get(rec.metadata.id);
+    const journal = db
+      .prepare('SELECT COUNT(*) AS c FROM file_journal WHERE session_id = ?')
+      .get(rec.metadata.id);
+    const compaction = db
+      .prepare('SELECT COUNT(*) AS c FROM compaction_events WHERE session_id = ?')
+      .get(rec.metadata.id);
+    db.close();
+    expect(Number(messages?.c)).toBe(0);
+    expect(Number(journal?.c)).toBe(0);
+    expect(Number(compaction?.c)).toBe(0);
+  });
+});
