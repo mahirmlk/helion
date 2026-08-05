@@ -1,0 +1,285 @@
+import { promises as fsp } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import pc from 'picocolors';
+
+export type CheckResult = {
+  name: string;
+  status: 'pass' | 'warn' | 'fail';
+  message: string;
+  details?: string[];
+};
+
+export type DoctorOptions = {
+  cwd?: string;
+  dataDir?: string;
+  configDir?: string;
+  modelsConfigPath?: string | null;
+  providers?: string[];
+  fetchImpl?: typeof fetch;
+};
+
+export type DoctorReport = {
+  results: CheckResult[];
+  ok: boolean;
+};
+
+export async function runDoctor(opts: DoctorOptions = {}): Promise<DoctorReport> {
+  const cwd = opts.cwd ?? process.cwd();
+  const results: CheckResult[] = [];
+
+  results.push(await checkNode());
+  results.push(checkWorkingDir(cwd));
+  results.push(await checkHelionDataDir(opts.dataDir));
+  results.push(await checkHelionConfigDir(opts.configDir));
+  results.push(await checkModelsConfig(opts.modelsConfigPath));
+  results.push(await checkPermissions(cwd));
+  results.push(await checkSessions(opts.dataDir, cwd));
+  results.push(await checkMcpConfig(cwd));
+
+  if (opts.providers && opts.providers.length > 0) {
+    for (const p of opts.providers) {
+      results.push(await checkProviderConnectivity(p, opts.fetchImpl));
+    }
+  }
+
+  const ok = results.every((r) => r.status !== 'fail');
+  return { results, ok };
+}
+
+async function checkNode(): Promise<CheckResult> {
+  const v = process.versions.node;
+  const [major] = v.split('.').map((n) => Number(n));
+  if (typeof major === 'number' && major >= 20) {
+    return { name: 'node', status: 'pass', message: `Node ${v}` };
+  }
+  return {
+    name: 'node',
+    status: 'fail',
+    message: `Node ${v} (need >= 20)`,
+  };
+}
+
+function checkWorkingDir(cwd: string): CheckResult {
+  if (!path.isAbsolute(cwd)) {
+    return { name: 'cwd', status: 'warn', message: `cwd is not absolute: ${cwd}` };
+  }
+  return { name: 'cwd', status: 'pass', message: cwd };
+}
+
+async function checkHelionDataDir(dataDir?: string): Promise<CheckResult> {
+  const dir = dataDir ?? defaultDataDir();
+  try {
+    await fsp.mkdir(dir, { recursive: true });
+    await fsp.access(dir);
+    return { name: 'data-dir', status: 'pass', message: dir };
+  } catch (err) {
+    return {
+      name: 'data-dir',
+      status: 'fail',
+      message: dir,
+      details: [err instanceof Error ? err.message : String(err)],
+    };
+  }
+}
+
+async function checkHelionConfigDir(configDir?: string): Promise<CheckResult> {
+  const dir = configDir ?? defaultConfigDir();
+  try {
+    await fsp.mkdir(dir, { recursive: true });
+    return { name: 'config-dir', status: 'pass', message: dir };
+  } catch (err) {
+    return {
+      name: 'config-dir',
+      status: 'fail',
+      message: dir,
+      details: [err instanceof Error ? err.message : String(err)],
+    };
+  }
+}
+
+async function checkModelsConfig(p?: string | null): Promise<CheckResult> {
+  if (p) {
+    return { name: 'models-config', status: 'pass', message: p };
+  }
+  return {
+    name: 'models-config',
+    status: 'warn',
+    message: 'no models.yaml found — using built-in defaults (anthropic, claude-3-5-sonnet)',
+  };
+}
+
+async function checkPermissions(cwd: string): Promise<CheckResult> {
+  const p = path.join(cwd, 'permissions.json');
+  try {
+    const raw = await fsp.readFile(p, 'utf8');
+    const parsed = JSON.parse(raw) as unknown;
+    if (typeof parsed !== 'object' || parsed === null) {
+      return { name: 'permissions', status: 'warn', message: `${p} is not an object` };
+    }
+    return { name: 'permissions', status: 'pass', message: p };
+  } catch (err) {
+    const e = err as NodeJS.ErrnoException;
+    if (e.code === 'ENOENT') {
+      return {
+        name: 'permissions',
+        status: 'warn',
+        message: 'no permissions.json — using built-in defaults',
+      };
+    }
+    return {
+      name: 'permissions',
+      status: 'fail',
+      message: p,
+      details: [e.message],
+    };
+  }
+}
+
+async function checkSessions(dataDir: string | undefined, cwd: string): Promise<CheckResult> {
+  const dir = path.join(dataDir ?? defaultDataDir(), 'sessions', projectHash(cwd));
+  try {
+    await fsp.mkdir(dir, { recursive: true });
+    return { name: 'sessions', status: 'pass', message: dir };
+  } catch (err) {
+    return {
+      name: 'sessions',
+      status: 'fail',
+      message: dir,
+      details: [err instanceof Error ? err.message : String(err)],
+    };
+  }
+}
+
+async function checkMcpConfig(cwd: string): Promise<CheckResult> {
+  const candidates = [path.join(cwd, 'mcp.json'), path.join(cwd, '.helion', 'mcp.json')];
+  for (const p of candidates) {
+    try {
+      await fsp.access(p);
+      const raw = await fsp.readFile(p, 'utf8');
+      const parsed = JSON.parse(raw) as { servers?: unknown };
+      const count =
+        parsed.servers && typeof parsed.servers === 'object'
+          ? Object.keys(parsed.servers).length
+          : 0;
+      return {
+        name: 'mcp',
+        status: 'pass',
+        message: `${p} (${count} server${count === 1 ? '' : 's'})`,
+      };
+    } catch {}
+  }
+  return {
+    name: 'mcp',
+    status: 'warn',
+    message: 'no mcp.json found — MCP disabled',
+  };
+}
+
+async function checkProviderConnectivity(
+  providerId: string,
+  fetchImpl?: typeof fetch,
+): Promise<CheckResult> {
+  const f = fetchImpl ?? (globalThis.fetch as typeof fetch);
+  const target = providerTarget(providerId);
+  if (!target) {
+    return {
+      name: `provider:${providerId}`,
+      status: 'warn',
+      message: `no known endpoint for "${providerId}"`,
+    };
+  }
+  try {
+    const res = await f(target.url, { method: 'GET' });
+    if (res.status >= 200 && res.status < 500) {
+      return {
+        name: `provider:${providerId}`,
+        status: 'pass',
+        message: `${target.url} → ${String(res.status)}`,
+      };
+    }
+    return {
+      name: `provider:${providerId}`,
+      status: 'fail',
+      message: `${target.url} → ${String(res.status)}`,
+    };
+  } catch (err) {
+    return {
+      name: `provider:${providerId}`,
+      status: 'fail',
+      message: target.url,
+      details: [err instanceof Error ? err.message : String(err)],
+    };
+  }
+}
+
+function providerTarget(providerId: string): { url: string } | null {
+  switch (providerId) {
+    case 'anthropic':
+      return { url: 'https://api.anthropic.com/v1/models' };
+    case 'openai':
+      return { url: 'https://api.openai.com/v1/models' };
+    case 'groq':
+      return { url: 'https://api.groq.com/openai/v1/models' };
+    case 'ollama':
+      return { url: 'http://localhost:11434/v1/models' };
+    case 'vllm':
+      return { url: 'http://localhost:8000/v1/models' };
+    default:
+      return null;
+  }
+}
+
+function defaultDataDir(): string {
+  if (process.env.HELION_DATA_DIR) return process.env.HELION_DATA_DIR;
+  if (process.platform === 'win32') {
+    const appdata = process.env.APPDATA ?? '';
+    return path.join(appdata, 'helion');
+  }
+  if (process.env.XDG_DATA_HOME) return path.join(process.env.XDG_DATA_HOME, 'helion');
+  return path.join(fileURLToPath(new URL('..', import.meta.url)), '.local', 'share', 'helion');
+}
+
+function defaultConfigDir(): string {
+  if (process.env.HELION_CONFIG_DIR) return process.env.HELION_CONFIG_DIR;
+  if (process.platform === 'win32') {
+    const appdata = process.env.APPDATA ?? '';
+    return path.join(appdata, 'helion');
+  }
+  if (process.env.XDG_CONFIG_HOME) return path.join(process.env.XDG_CONFIG_HOME, 'helion');
+  return path.join(fileURLToPath(new URL('..', import.meta.url)), '..', '..', 'config');
+}
+
+function projectHash(cwd: string): string {
+  let h = 0;
+  const norm = path.resolve(cwd);
+  for (let i = 0; i < norm.length; i++) {
+    h = (h * 31 + norm.charCodeAt(i)) | 0;
+  }
+  return Math.abs(h).toString(36);
+}
+
+export function formatReport(report: DoctorReport): string {
+  const lines: string[] = [];
+  lines.push(pc.bold('helion doctor'));
+  lines.push('');
+  for (const r of report.results) {
+    const icon =
+      r.status === 'pass'
+        ? pc.green('\u2713')
+        : r.status === 'warn'
+          ? pc.yellow('!')
+          : pc.red('\u2717');
+    lines.push(`  ${icon} ${pc.bold(r.name)}: ${r.message}`);
+    if (r.details) {
+      for (const d of r.details) lines.push(`      ${pc.gray(d)}`);
+    }
+  }
+  lines.push('');
+  lines.push(
+    report.ok
+      ? pc.green('all critical checks passed')
+      : pc.red('one or more critical checks failed'),
+  );
+  return lines.join('\n');
+}
