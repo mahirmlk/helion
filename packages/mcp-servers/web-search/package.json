@@ -1,0 +1,21 @@
+{
+  "name": "@helion/mcp-server-web-search",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MCP reference server: web search via DuckDuckGo (no API key required)",
+  "type": "module",
+  "main": "./src/index.ts",
+  "bin": {
+    "helion-mcp-web-search": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.0",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "vitest": "^2.1.8"
+  }
+}
