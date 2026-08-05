@@ -1,0 +1,833 @@
+# Helion — Architecture
+
+> **Status:** locked-in design. Any deviation from this document requires updating this file in the same PR.
+
+This document is the canonical technical reference for Helion. It answers: *what are the major subsystems, how do they talk, what are the key interfaces, and what are the non-negotiable constraints?*
+
+For *what gets built and when*, see [`plans/`](./plans/).
+For *how agents operate within the project*, see [`AGENTS.md`](./AGENTS.md).
+For *how to contribute*, see [`CONTRIBUTING.md`](./CONTRIBUTING.md).
+
+---
+
+## 1. System Overview
+
+Helion is a **headless agent core** consumed by **two UIs** (CLI, Desktop). The core exposes an `AsyncIterable<AgentEvent>` stream; the UIs render it. Nothing about the UI is allowed to leak into the core, and nothing about a specific provider is allowed to leak into the core.
+
+```
+┌─────────────────────────────────────────────────────────────────────┐
+│                            UIs (presentation)                       │
+│  ┌─────────────────────────────┐    ┌──────────────────────────────┐ │
+│  │  CLI (Ink + React)          │    │  Desktop (Tauri + React)     │ │
+│  │  packages/cli               │    │  apps/desktop                │ │
+│  └─────────────┬───────────────┘    └──────────────┬───────────────┘ │
+│                │                                   │                 │
+│                └─────────────┬─────────────────────┘                 │
+│                              │ consumes AgentEvent                  │
+└──────────────────────────────┼──────────────────────────────────────┘
+                               │
+┌──────────────────────────────┼──────────────────────────────────────┐
+│  Headless Core               │                                      │
+│  ┌───────────────────────────▼───────────────────────────────────┐   │
+│  │  Agent Loop  (ReAct + plan-checkpoint)                        │   │
+│  │  packages/agent-core                                         │   │
+│  └──────┬─────────────┬──────────────┬──────────────┬───────────┘   │
+│         │             │              │              │               │
+│  ┌──────▼─────┐  ┌────▼─────┐  ┌─────▼──────┐  ┌────▼─────┐         │
+│  │ Context    │  │ Tools    │  │ Permission │  │ Session  │         │
+│  │ Manager    │  │ Registry │  │ Engine     │  │ Store    │         │
+│  └──────┬─────┘  └────┬─────┘  └─────┬──────┘  └────┬─────┘         │
+│         │             │              │              │               │
+│  ┌──────▼─────────────▼──────────────▼──────────────▼───────────┐   │
+│  │              Shared Infrastructure                            │   │
+│  │   FileStore   ShellExec   Tokenizer   UsageTracker   Retrieval│   │
+│  └───────────────────────────────────────────────────────────────┘   │
+└─────────────────────────────────────────────────────────────────────┘
+                               │
+┌──────────────────────────────┼──────────────────────────────────────┐
+│  Provider Layer (swap-able, no core imports)                        │
+│  ┌─────────────────┐  ┌─────────────────┐  ┌────────────────────┐    │
+│  │  Anthropic      │  │  OpenAI-compat  │  │  Prompted fallback │    │
+│  │  packages/      │  │  (OpenAI, Groq, │  │  (wraps any text   │    │
+│  │  provider-      │  │  Ollama, vLLM)  │  │  completion)       │    │
+│  │  anthropic      │  │  packages/      │  │  packages/         │    │
+│  │                 │  │  provider-openai│  │  provider-prompted │    │
+│  └─────────────────┘  └─────────────────┘  └────────────────────┘    │
+└─────────────────────────────────────────────────────────────────────┘
+                               │
+┌──────────────────────────────┼──────────────────────────────────────┐
+│  External Surfaces                                                    │
+│  • Cloud APIs (Anthropic, OpenAI, Groq)                                │
+│  • Local servers (Ollama, vLLM, LM Studio)                            │
+│  • MCP servers (stdio + HTTP+SSE)                                     │
+│  • Local filesystem + sandboxed shell                                 │
+└─────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 2. Repository Layout
+
+Helion is a **Bun workspace** monorepo.
+
+```
+helion/
+├── README.md
+├── ARCHITECTURE.md              ← you are here
+├── AGENTS.md                    ← agent definitions for the project
+├── CONTRIBUTING.md
+├── LICENSE
+├── package.json                 ← root: workspaces, scripts, devDeps
+├── tsconfig.base.json
+├── biome.json
+├── vitest.config.ts
+├── .gitignore
+│
+├── packages/                    ← libraries, no UI
+│   ├── agent-core/              ← the loop, types, events, usage, cache strategy
+│   ├── provider-anthropic/      ← Anthropic Messages API (with prompt caching)
+│   ├── provider-openai/         ← OpenAI-compat: OpenAI, Groq, Ollama, vLLM
+│   ├── provider-shared/         ← shared connection pooling (keep-alive agent)
+│   ├── provider-prompted/       ← fallback for models without native tool use
+│   ├── tools/                   ← tool registry + built-in tools
+│   ├── fs/                      ← FileStore, edit engine, path-jail
+│   ├── shell/                   ← sandboxed shell executor
+│   ├── permissions/             ← static + interactive engine
+│   ├── context/                 ← context manager, compact, tokenizer
+│   ├── repo-map/                ← ranked symbol overview (TS, in @helion/native)
+│   ├── rag/                     ← retrieval layer: chunking + BM25 ranking
+│   ├── sessions/                ← SQLite + append-only journal hybrid store
+│   ├── native/                  ← tokenizer, streaming tool-call parser, repo map
+│   ├── mcp/                     ← MCP client + adapter
+│   ├── security/                ← sandbox policy + escape-test definitions
+│   ├── board/                  ← per-session kanban board
+│   ├── chat-gateway/        ← chat bot gateway
+│   ├── subagents/               ← user-defined @-invoked subagents
+│   ├── skills/                  ← reusable procedures (markdown)
+│   ├── hooks/                   ← pre/post-tool-event shell hooks
+│   ├── plugins/                 ← installable bundles
+│   ├── daemon/                  ← persistent background daemon
+│   ├── lsp/                     ← LSP client (diagnostics, semantic queries)
+│   ├── reach/                   ← internet-access tools for agents
+│   ├── mcp-servers/             ← in-repo MCP servers (examples)
+│   ├── telemetry/               ← opt-in telemetry
+│   └── ui/                      ← shared React components
+│
+├── apps/
+│   └── desktop/                 ← Tauri app (React frontend + Rust shell)
+│
+├── evals/                       ← eval cases, runner, results
+├── docs/                        ← VitePress site source
+├── examples/                    ← example mcp.json, models.yaml
+└── scripts/                     ← release, ci helpers
+```
+
+### Why this layout?
+
+- **`packages/*` are libraries, not apps.** They have a single `index.ts` entry, are published to a workspace registry, and have no UI dependencies.
+- **`apps/desktop` is the only "app."** The CLI is treated as a library + binary, not an app — its entry is `packages/cli/src/bin/helion.ts`.
+- **`packages/ui` is shared components** that both the CLI and the Desktop import. This is what makes the two UIs consistent.
+- **`packages/agent-core` is the heart.** It depends on other packages but no package depends on it back except `tools`, `permissions`, `context`, `mcp`, and the two UIs.
+
+---
+
+## 3. Core Types & Interfaces
+
+These are the contracts that hold the system together. They live in `packages/agent-core/src/`.
+
+### 3.1 `AgentEvent` — the event stream
+
+Every interaction between the core and the UIs is an `AsyncIterable<AgentEvent>`. The UIs do not call into the agent; they consume events and emit user inputs (messages, permission decisions, model switches) through separate channels.
+
+```ts
+export type AgentEvent =
+  | { type: 'session_start'; session_id: string; model: string }
+  | { type: 'message_start'; role: 'assistant' }
+  | { type: 'text_delta'; delta: string }
+  | { type: 'tool_call_start'; id: string; name: string }
+  | { type: 'tool_call_delta'; id: string; arguments_delta: string }
+  | { type: 'tool_call_end'; id: string; arguments: unknown }
+  | { type: 'tool_result'; id: string; name: string; output: string; is_error: boolean; duration_ms: number }
+  | { type: 'permission_required'; request: PermissionRequest; requestId: string }
+  | { type: 'permission_resolved'; request: PermissionRequest; requestId: string; decision: 'allow' | 'deny' }
+  | { type: 'usage'; input_tokens: number; output_tokens: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number; cost_usd: number }
+  | { type: 'compaction'; before_tokens: number; after_tokens: number; summary: string }
+  | { type: 'message_end'; finish_reason: 'stop' | 'tool_use' | 'max_tokens' | 'error' | 'plan' }
+  | { type: 'error'; error: { message: string; code?: string; stack?: string } }
+  | { type: 'session_end'; reason: 'completed' | 'aborted' | 'error' | 'budget_exceeded' };
+```
+
+**Why a single tagged union, not a class hierarchy:** discriminated unions are exhaustive in TypeScript; the UI can render every variant with a switch, and adding a new event type is a single file change that the compiler will surface everywhere it's not handled.
+
+The `usage` event carries prompt-cache metrics when the provider reports them: `cache_read_input_tokens` (tokens served from a cached prefix) and `cache_creation_input_tokens` (tokens written into the cache). Both feed the cost model — cached reads are priced at a fraction of normal input — and are surfaced in the UI as cache hit totals.
+
+### 3.2 `Message` — the conversation log
+
+```ts
+export type Role = 'system' | 'user' | 'assistant' | 'tool';
+
+export type ContentBlock =
+  | { type: 'text'; text: string }
+  | { type: 'image'; source: { kind: 'base64' | 'url'; data: string; mime_type: string } };
+
+export type Message =
+  | { role: 'system'; content: string }
+  | { role: 'user'; content: string | ContentBlock[] }
+  | { role: 'assistant'; content: string; tool_calls?: ToolCall[]; finish_reason?: string }
+  | { role: 'tool'; tool_call_id: string; name: string; content: string };
+```
+
+This is the **canonical** representation. Provider adapters translate to/from their native formats at the boundary.
+
+### 3.3 `Tool` — the tool contract
+
+```ts
+export type JSONSchema = {
+  type: 'object';
+  properties?: Record<string, unknown>;
+  required?: string[];
+  // ...standard JSON Schema draft-07 fields
+} & Record<string, unknown>;
+
+export type Tool = {
+  name: string;             // globally unique
+  description: string;      // what the model sees
+  parameters: JSONSchema;   // validated with ajv before execution
+  execute: (args: unknown, ctx: ToolContext) => Promise<ToolResult>;
+};
+
+export type ToolContext = {
+  cwd: string;
+  env: Readonly<Record<string, string>>;
+  abortSignal: AbortSignal;
+  permissions: PermissionEngine;
+  fs: FileStore;
+  shell: ShellExecutor;
+};
+
+export type ToolResult = string;     // text-only; images via separate `read_image` tool
+```
+
+**Key invariant:** `args` passed to `execute` is **always validated** against `parameters` by the registry. Tools can trust the shape. If the model emits invalid args, the registry returns an error result and the model gets a chance to retry.
+
+### 3.4 `ModelProvider` — the provider contract
+
+```ts
+export type CompletionRequest = {
+  model: string;
+  messages: Message[];
+  tools: Tool[];
+  temperature?: number;
+  max_tokens?: number;
+  stop?: string[];
+  signal?: AbortSignal;
+};
+
+export type CompletionChunk =
+  | { type: 'message_start' }
+  | { type: 'text_delta'; text: string }
+  | { type: 'tool_call_start'; id: string; name: string }
+  | { type: 'tool_call_delta'; id: string; arguments_delta: string }
+  | { type: 'tool_call_end'; id: string; arguments: unknown }
+  | { type: 'message_end'; finish_reason: string; usage?: { input_tokens: number; output_tokens: number } }
+  | { type: 'error'; error: { message: string; code?: string } };
+
+export interface ModelProvider {
+  readonly id: 'anthropic' | 'openai' | 'groq' | 'ollama' | 'vllm' | 'custom';
+  readonly model: string;
+  readonly capabilities: {
+    toolCalling: 'native' | 'prompted' | 'none';
+    streaming: 'sse' | 'none';
+    maxContextTokens: number;
+    supportsImages: boolean;
+    supportsPromptCache: boolean;
+  };
+  complete(req: CompletionRequest): AsyncIterable<CompletionChunk>;
+  countTokens(text: string): Promise<number>;
+}
+```
+
+Provider implementations live in `packages/provider-*`. **None of them are imported by `agent-core`.** The agent loop sees only this interface.
+
+### 3.5 `PermissionEngine` — the safety contract
+
+```ts
+export type PermissionAction =
+  | { kind: 'file_read'; path: string }
+  | { kind: 'file_write'; path: string }
+  | { kind: 'shell'; command: string; cwd: string }
+  | { kind: 'network'; url: string };
+
+export type PermissionDecision = 'allow' | 'deny' | 'ask';
+export type PermissionScope = 'once' | 'session' | 'always';
+
+export interface PermissionEngine {
+  check(action: PermissionAction): PermissionDecision | Promise<PermissionDecision>;
+  remember?(action: PermissionAction, decision: PermissionDecision, scope: PermissionScope): void;
+}
+```
+
+The engine is composed in layers: a `StaticPermissionEngine` reads from `permissions.json`, wrapped by an `InteractivePermissionEngine` that prompts on `ask`. The shell tool, file tool, and network calls all go through this engine.
+
+---
+
+## 4. The Agent Loop
+
+`packages/agent-core/src/agent.ts`:
+
+```ts
+export class Agent {
+  constructor(private opts: AgentOptions) {}
+
+  async *run(
+    history: Message[],
+    session: Session,
+  ): AsyncIterable<AgentEvent> {
+    const ctx = await this.prepareContext(history, session);
+    yield { type: 'session_start', session_id: session.id, model: this.opts.provider.model };
+
+    for (let step = 0; step < (this.opts.maxSteps ?? 50); step++) {
+      // 1. Check budget
+      if (this.opts.usage.wouldExceedBudget()) {
+        yield { type: 'session_end', reason: 'budget_exceeded' };
+        return;
+      }
+
+      // 2. Call the model
+      const stream = this.opts.provider.complete({
+        model: this.opts.provider.model,
+        messages: ctx.history,
+        tools: this.opts.tools.list(),
+        max_tokens: this.opts.maxTokens ?? 8192,
+        signal: this.opts.abortSignal,
+      });
+
+      let assistantMessage: Message = { role: 'assistant', content: '' };
+      const pendingCalls: ToolCall[] = [];
+      let finishReason: string | undefined;
+
+      yield { type: 'message_start', role: 'assistant' };
+      for await (const chunk of stream) {
+        switch (chunk.type) {
+          case 'text_delta':
+            assistantMessage.content += chunk.text;
+            yield { type: 'text_delta', delta: chunk.text };
+            break;
+          case 'tool_call_start':
+            pendingCalls.push({ id: chunk.id, name: chunk.name, arguments: '' });
+            yield chunk;
+            break;
+          case 'tool_call_delta': {
+            const tc = pendingCalls.find(c => c.id === chunk.id)!;
+            tc.arguments = (tc.arguments as string) + chunk.arguments_delta;
+            yield chunk;
+            break;
+          }
+          case 'tool_call_end': {
+            const tc = pendingCalls.find(c => c.id === chunk.id)!;
+            tc.arguments = chunk.arguments;
+            yield chunk;
+            break;
+          }
+          case 'message_end':
+            finishReason = chunk.finish_reason;
+            if (chunk.usage) yield { type: 'usage', ...chunk.usage, cost_usd: this.opts.usage.computeCost(this.opts.provider.model, chunk.usage) };
+            break;
+          case 'error':
+            yield { type: 'error', error: chunk.error };
+            return;
+        }
+      }
+      yield { type: 'message_end', finish_reason: (finishReason as any) ?? 'stop' };
+
+      // 3. Persist + commit
+      assistantMessage.tool_calls = pendingCalls.map(c => ({ id: c.id, name: c.name, arguments: c.arguments }));
+      assistantMessage.finish_reason = finishReason;
+      ctx.history.push(assistantMessage);
+      await this.opts.session.appendMessage(session, assistantMessage);
+
+      // 4. If no tool calls, we're done
+      if (pendingCalls.length === 0) break;
+
+      // 5. Execute each tool call (with permission checks)
+      for (const call of pendingCalls) {
+        const startMs = Date.now();
+        const result = await this.executeWithPermissions(call, session);
+        const duration = Date.now() - startMs;
+        yield { type: 'tool_result', id: call.id, name: call.name, output: result.output, is_error: result.is_error, duration_ms: duration };
+
+        const toolMsg: Message = { role: 'tool', tool_call_id: call.id, name: call.name, content: result.output };
+        ctx.history.push(toolMsg);
+        await this.opts.session.appendMessage(session, toolMsg);
+      }
+    }
+
+    yield { type: 'session_end', reason: 'completed' };
+  }
+}
+```
+
+**Key properties:**
+- **Streams events as they happen** — no buffering, no `await` on UI.
+- **Persists after every message** — the session is durable at all times.
+- **Permission checks are explicit** — every tool call goes through the engine.
+- **Budget is checked every step** — `usage.wouldExceedBudget()` can short-circuit.
+
+---
+
+## 5. Data Flow
+
+### 5.1 Happy path: user asks the agent to read a file
+
+```
+User types "read src/index.ts"
+       │
+       ▼
+CLI/Desktop  ──agent.run([{role:'user', content:'...'}], session)──▶ Agent
+                                                                       │
+                                                                       ▼
+                                                          provider.complete(messages, tools)
+                                                                       │
+                                                                       ▼
+                                                          AnthropicProvider.complete()
+                                                                       │
+                                                                       ▼
+                                                          HTTP POST to api.anthropic.com
+                                                                       │
+                                                                       ▼
+                                                          ◀── SSE stream ──
+                                                                       │
+                                                                       ▼
+   ◀── yield { type: 'message_start' } ─────────────────────────────────┘
+   ◀── yield { type: 'tool_call_start', id, name: 'read' } ─────────────┤
+   ◀── yield { type: 'tool_call_delta', id, arguments_delta: '...' } ────┤
+   ◀── yield { type: 'tool_call_end', id, arguments: {path:'src/index.ts'} } ─┤
+   ◀── yield { type: 'message_end', finish_reason: 'tool_use' } ────────┤
+                                                                       │
+                                                                       ▼
+                                                  tools.execute('read', args, ctx)
+                                                                       │
+                                                                       ▼
+                                                  FileStore.read('src/index.ts')
+                                                                       │
+                                                                       ▼
+                                                  <file content>
+                                                                       │
+                                                                       ▼
+   ◀── yield { type: 'tool_result', id, output: '...' } ────────────────┘
+                                                                       │
+                                                                       ▼
+                                                  (loop: next model call with tool result)
+```
+
+### 5.2 Permission prompt flow
+
+```
+Agent: tools.execute('bash', {command: 'npm test'})
+            │
+            ▼
+   PermissionEngine.check({kind: 'shell', command: 'npm test', cwd})
+            │
+            ├── rule matches "Bash(npm test:*)" → ALLOW
+            │
+            ├── no rule, but rule "ask: Bash" matches → ASK
+            │       │
+            │       ▼
+            │   yield { type: 'permission_required', request: {...} }
+            │       │
+            │       ▼
+            │   UI renders modal, user presses 'y'
+            │       │
+            │       ▼
+            │   ui → agent.grant(requestId, 'allow', 'session')
+            │       │
+            │       └── remember() persists to permissions.local.json
+            │
+            └── rule "deny: Bash(rm -rf:*)" matches → DENY
+                    │
+                    ▼
+                return error result to model
+```
+
+### 5.3 Local model with weak tool calling
+
+```
+ProviderRegistry.select({task: 'code-review'})
+            │
+            ▼
+   local provider (qwen2.5-coder:7b via Ollama)
+            │
+            ▼
+   OpenAICompatProvider.complete() → Ollama HTTP
+            │
+            ▼
+   ◀── text response includes "I'll read the file. <tool_call>{...}</tool_call>"
+            │
+            ▼
+   PromptedProvider wraps raw text:
+     1. Inject tools as XML in system prompt (only on first call)
+     2. Parse response with regex for <tool_call>...</tool_call>
+     3. Validate JSON inside each block
+     4. Emit CompletionChunk events (tool_call_start/delta/end)
+            │
+            ▼
+   Agent loop continues unchanged
+```
+
+---
+
+## 6. Subsystem Design Notes
+
+### 6.1 Tool Registry
+
+A single `ToolRegistry` instance per agent session. Tools are registered at startup (built-ins) and on-demand (MCP, plugins). The registry:
+
+- Validates args with `ajv` before calling `execute()`
+- Returns errors as `{ is_error: true, content: '...' }` rather than throwing (so the model can see what went wrong)
+- Maintains an index by name and by tag (e.g., `read-only`, `destructive`) for permission rules
+
+### 6.2 Context Manager
+
+Lives in `packages/context/`. Operates in three modes:
+
+1. **Build** — assembles the context window from system + repo map + retrieved snippets + working files + history + tools
+2. **Check** — estimates total tokens; if `> budget.historyMax`, mark for compaction
+3. **Compact** — calls the `small` model to summarize the older history into a `<summary>` block; replaces old messages with the summary
+
+The summary is itself a `Message` of role `system` with a `<summary>...</summary>` body, so it can be re-summarized or expanded later.
+
+**Retrieval (RAG):** `build()` accepts a `retrieved` string of pre-rendered snippets (produced by `@helion/rag`'s `formatRetrievedSnippets`). The snippets are embedded in the system prompt as `<retrieved_snippets>` and counted in the token estimate, so compaction reacts to retrieval overflow just like it does to working files.
+
+### 6.3 Repo Map
+
+A graph of code symbols, ranked by relevance to the "currently relevant" set.
+
+`packages/repo-map` is a thin facade over the implementation in `@helion/native` (`packages/native/src/repomap.ts`): parallel symbol extraction, PageRank-style ranking, and an mtime-based cache (SCALING.md item 1's TS-fast-path, delivered as a TypeScript core — the Rust `napi-rs` addon was cancelled). The output is a tag-style summary (~1k tokens) that can be prepended to the system prompt.
+
+**Key files:**
+- `packages/native/src/repomap.ts` — parallel, mtime-cached build
+- `packages/native/src/core.ts` — bounded-concurrency primitives
+- `packages/repo-map/src/index.ts` — public facade (`buildRepoMap`, `rankSymbols`, `formatRepoMap`)
+
+### 6.4 File Store
+
+The single source of truth for project files. All path operations are relative to the project root and jail-checked.
+
+**Atomic writes:** every mutation goes through `tmpfile → fsync → rename`. The agent cannot leave a half-written file even if the process is killed mid-write.
+
+**Journaling:** every successful write appends a content snapshot to the session's file journal, enabling undo. Under rapid edits the journal is an append-only JSONL log that is batch-flushed into SQLite (see §6.6); old entries are GC'd with the session.
+
+**Edit engine:** the `applyEdit()` function is the *only* way the agent modifies a file. It implements the validated search/replace algorithm (see `plans/02-phase-1-tooling.md`).
+
+### 6.5 Permission Engine
+
+Three layers, composed:
+
+1. **Path jail** — a hard lower layer that rejects any file action outside the project root. Cannot be disabled.
+2. **Static rules** — read from `permissions.json`. Three lists: `allow`, `deny`, `ask`. Patterns: `ToolName` or `ToolName(pattern)`.
+3. **Interactive prompts** — wraps the static engine; on `ask`, yields a `permission_required` event and waits for the host to call `grant()`.
+
+Decisions at the interactive level are recorded in `permissions.local.json` (gitignored) with their scope (`session` or `always`).
+
+### 6.6 Session Store
+
+A **hybrid** store in `packages/sessions/`: SQLite + an append-only JSONL journal. One DB file per project at `~/.local/share/helion/<project-hash>/helion.db` (Linux/macOS) or `%APPDATA%\helion\...` (Windows).
+
+**Two write paths:**
+
+- **Messages, compaction, session metadata** go straight into SQLite (WAL mode, `synchronous = NORMAL`, one writer).
+- **File snapshots (the high-frequency edit path)** go to an append-only journal file `<dir>/<id>.journal` — a cheap sequential write — and are batch-inserted into the `file_journal` table on flush (SCALING.md item 10). Flushes are **proactive**: either when 50 entries are buffered or when entries have sat in the journal for 100ms (`journalFlushThreshold` / `journalFlushIntervalMs`, both configurable). `load()` / `list()` / `save()` also flush first. A deferred `touch` batched into the same flush cycle avoids a SQLite write per snapshot. The journal is the durable write path; SQLite is the queryable snapshot — a flush never loses data because the log is truncated only after a successful batch insert.
+
+Schema (`schema_version`, plus):
+- `sessions` — id, title, cwd, model, timestamps, summary
+- `messages` — append-only log of `Message` per session
+- `compaction_events` — what was summarized, when
+- `file_journal` — content snapshots for undo (batch-flushed from the JSONL log)
+
+**Performance:** WAL mode; one writer, many readers; sessions are typically <10 MB even after 100 turns. The hot snapshot path stays O(1) per append via an in-memory sequence cache.
+
+### 6.7 MCP Client
+
+A thin wrapper around `@modelcontextprotocol/sdk` that:
+- Loads `mcp.json` (project + user)
+- Spawns stdio servers or connects to HTTP+SSE servers
+- On `listTools()`, converts MCP `Tool` schemas to Helion `Tool` (prefixed with `mcp_<server>_`)
+- On disconnect, marks tools as unavailable and emits a `mcp_server_crashed` event
+
+**The MCP layer is *not* a separate tool type** — its tools go into the same registry and are indistinguishable from built-in tools. This is the whole point of normalizing at the boundary.
+
+### 6.8 Retrieval Layer (RAG)
+
+`packages/rag` provides the vector-search layer for large codebases (SCALING.md item 12): instead of dumping the whole repo into context, only the chunks most relevant to the user's query are retrieved.
+
+Dependency-free and offline by design — the default `Embedder` is **lexical** (sparse token vectors + BM25), so the whole layer is deterministic and testable with no model server. The `Embedder` interface is the seam where a dense model (Ollama, OpenAI embeddings) can be swapped in later.
+
+**Pipeline:**
+1. **Chunk** — `chunkText()` splits files into fixed-line chunks with a sliding overlap; each chunk carries `path`, `startLine`, `endLine`.
+2. **Tokenize** — `tokenizeCode()` splits camelCase/snake_case identifiers into word terms, drops stopwords and pure numbers.
+3. **Index** — `RagIndex.addFile()` stores chunks + their token vectors; `buildIndexFromDir()` walks a repo (skipping `.git`, `node_modules`, `dist`, …) and probes for binary files.
+4. **Rank** — `retrieve(query, topK)` scores chunks with Okapi BM25 (inverse-document-frequency down-weights ubiquitous tokens like `function`).
+5. **Render** — `formatRetrievedSnippets()` turns hits into `<file path lines="1-60">…</file>` blocks for the context manager (§6.2).
+6. **Persist** — `serialize()` / `deserialize()` round-trip the index as JSON (chunks are re-tokenized on load).
+
+**Key files:** `packages/rag/src/{tokenize,chunk,bm25,store,walk}.ts`
+
+---
+
+## 7. UI Layer
+
+### 7.1 CLI (`packages/cli`)
+
+Built on **Ink** (React for CLI). Components live in `packages/ui/src/` and are wrapped in Ink-specific components in `packages/cli/src/components/`.
+
+**Streaming strategy:**
+- Agent events flow through a Zustand store
+- `MessageStream` consumes the store and renders incremental markdown
+- Frame-bounded rendering via `useEffect` + React's batching (target: 16ms redraw cap)
+- Completed code blocks are frozen in `useRef` to avoid re-render
+
+**Key components:**
+- `App` — root, dispatches subcommand
+- `Sidebar` — session list
+- `ChatPane` — message stream + input
+- `PermissionPrompt` — modal overlay for `permission_required` events
+- `StatusBar` — model name, token count, cost, session id
+
+### 7.2 Desktop (`apps/desktop`)
+
+Built on **Tauri 2** with React + Vite frontend. Three-pane layout:
+- **Left**: session list + project switcher
+- **Center**: chat stream (reuses `MessageStream` from `packages/ui`)
+- **Right**: file tree + Monaco editor + diff viewer
+
+**IPC:**
+- Frontend calls Rust via Tauri commands
+- Rust pushes `AgentEvent`s to the frontend via Tauri events
+- The agent loop runs in Rust (via `napi-rs` linking against `agent-core` compiled to `.node`) for performance
+
+**Sandbox:**
+- `apps/desktop/src-tauri/src/sandbox.rs` implements the cross-platform sandbox
+- macOS: `sandbox-exec`
+- Linux: `bwrap` (bubblewrap)
+- Windows: AppContainer + Job Objects
+
+### 7.3 Shared UI (`packages/ui`)
+
+All cross-UI components live here. They render to plain DOM (not Ink primitives) and are styled with CSS modules. The CLI wraps them in Ink, the Desktop uses them directly.
+
+Components:
+- `MessageStream`
+- `ToolCallView`
+- `PermissionPrompt`
+- `Markdown` (with `shiki` highlighting)
+- `DiffView` (uses Monaco's `DiffEditor` in web, custom in CLI)
+
+---
+
+## 8. Provider Implementation Notes
+
+### 8.1 `provider-anthropic`
+
+- Uses `@anthropic-ai/sdk`
+- Maps `Message[]` → `MessageParam[]`:
+  - assistant with `tool_calls` → `content: [{ type: 'tool_use', id, name, input }]`
+  - tool results → `content: [{ type: 'tool_result', tool_use_id, content }]`
+- Streams `messages.stream({...})`; translates events:
+  - `message_start` → `message_start`
+  - `content_block_start` (text) → `text_delta` (empty)
+  - `content_block_delta` (text_delta) → `text_delta`
+  - `content_block_start` (tool_use) → `tool_call_start`
+  - `content_block_delta` (input_json_delta) → `tool_call_delta`
+  - `content_block_stop` (tool_use) → `tool_call_end` (with parsed JSON)
+  - `message_delta` → `message_end` with usage
+- Handles `AbortSignal` from request
+- **Prompt caching** (SCALING.md item 9): streams via the beta prompt-caching client (`client.beta.promptCaching.messages.stream`); `cache_control: { type: 'ephemeral' }` breakpoints are emitted on stable prefixes (system prompt, tools, conversation). Reads cache usage from `message_start` and reports it as `cache_read_input_tokens` / `cache_creation_input_tokens` on the `usage` event.
+- **Exact token counting** (SCALING.md item 15): optional `useExactCounting` calls the official count-tokens API via `countRequestTokens(request)` (reuses the prompt-caching translation to build the exact request body) and returns `input_tokens`, falling back to the local estimator on error; advertises `supportsExactCount`. `countTokens(text)` uses `createTokenizer` (`tokenizerEncoding` option, default cl100k).
+
+### 8.2 `provider-openai`
+
+- Uses `openai` SDK, but targets the OpenAI-compatible protocol
+- Works against OpenAI, Groq, Ollama, vLLM, LM Studio with no code changes
+- Maps `Message[]` → `ChatCompletionMessageParam[]`:
+  - assistant with `tool_calls` → `{ role: 'assistant', content, tool_calls: [...] }`
+  - tool results → `{ role: 'tool', tool_call_id, content }`
+- Streams `client.chat.completions.create({stream: true, ...})`; translates SSE:
+  - `choices[0].delta.content` → `text_delta`
+  - `choices[0].delta.tool_calls` → `tool_call_start/delta/end`
+  - `choices[0].finish_reason` → `message_end`
+  - `usage` (with `stream_options.include_usage = true`) → final usage chunk
+- `countTokens()` counts with the accurate `BpeTokenizer` (cl100k/o200k from `gpt-tokenizer`) or the `UnicodeTokenizer` heuristic, selected via `createTokenizer()` (`tokenizerEncoding` option)
+
+### 8.4 `provider-shared` (connection pooling)
+
+SCALING.md item 13. Both concrete providers already create a single SDK client **once per session** and reuse it for every turn, so the TLS handshake is amortized across the conversation. `provider-shared` makes that pool explicit and shared:
+
+- `createPooledAgent(options)` — a keep-alive `agentkeepalive.HttpsAgent` with a bounded socket pool (`maxSockets` default 10, `maxFreeSockets` 10, `keepAliveMsecs` 30s, `freeSocketTimeout`, `timeout`). Sockets are reused across requests instead of torn down per request.
+- `DEFAULT_AGENT` — a process-wide shared instance. `AnthropicProvider` and `OpenAICompatProvider` accept an optional `httpAgent` and default to `DEFAULT_AGENT`, so multiple provider instances in one process share the same pool.
+- The OpenAI-compat provider only injects the pooled HTTPS agent for `https:` endpoints; local `http://` servers (Ollama, vLLM, LM Studio) keep the SDK's own scheme-appropriate default agent.
+
+### 8.3 `provider-prompted`
+
+The fallback for models that can't do native tool use. Wraps *any* text completion provider.
+
+**At registration time:** injects tool definitions into the system prompt in a structured format:
+```
+You have access to tools. To call a tool, respond with a <tool_call>...</tool_call> block.
+
+Example:
+<tool_call>
+{"name": "read", "arguments": {"path": "src/index.ts"}}
+</tool_call>
+```
+
+**At response time:** parses the model's output with `ToolCallStreamParser` (`packages/native/src/toolcall.ts`) — a streaming state machine that recognizes `<tool_call>` blocks as tokens arrive. The parser tracks non-tool "prose" text, which the provider streams as `text_delta` as it arrives, and emits `tool_call_start/delta/end` when a block closes. Markdown-fence variants and partial (truncated) blocks are handled by re-prompting.
+
+**Re-prompt logic:** if parsing yields 0 valid calls but the text looks truncated, inject a follow-up user message: "Your previous response was incomplete; please finish the <tool_call> block or re-respond." Capped at 2 re-prompts per turn.
+
+**Translates to the same `CompletionChunk` events** as the native path. The agent loop is unaware that it's running on a weak model.
+
+### 8.5 Token counting & safety margins
+
+SCALING.md item 15. `@helion/native` is the source of truth for token counting:
+
+- `BpeTokenizer` wraps `gpt-tokenizer`'s bundled OpenAI BPE vocabularies (`cl100k_base` via `gpt-tokenizer/encoding/cl100k_base`, `o200k_base` for newer models). No external data files — works offline and bundles into the compiled CLI binary. `createTokenizer(encoding)` returns a BPE tokenizer for `cl100k`/`o200k` or the fast `UnicodeTokenizer` heuristic otherwise.
+- Providers count locally: `OpenAICompatProvider` uses a per-instance `tokenizer` (module-level `defaultTokenizer` shared as a fast path) with the `tokenizerEncoding` option; `AnthropicProvider` does the same plus an optional `useExactCounting` that calls the official Anthropic count-tokens API through `countRequestTokens(request)` (reusing `toAnthropicMessages`/`toAnthropicTools` to build the exact request body). `ModelProvider` gains optional `countRequestTokens?(request)` and a `supportsExactCount` capability.
+- **Safety margin**: `budgetForMaxContext(maxContextTokens, { marginRatio = 0.05 })` derives a `ContextBudget` that keeps 5% of the provider's real window free; `countWithMargin(text, marginRatio)` and `wouldExceedMaxTokens(tokenizer, text, max)` apply the same per-string margin.
+- **Compaction confirmation**: when the provider advertises `supportsExactCount`, the agent verifies a local-estimate compaction trigger with the exact API before summarizing, skipping the summarization pass when the exact count is actually under budget.
+
+---
+
+## 9. Configuration
+
+### 9.1 `models.yaml`
+
+```yaml
+# ~/.config/helion/models.yaml (or project root: .helion/models.yaml)
+providers:
+  anthropic:
+    type: anthropic
+    apiKey: ${env:ANTHROPIC_API_KEY}
+  openai:
+    type: openai
+    apiKey: ${env:OPENAI_API_KEY}
+  groq:
+    type: openai
+    baseUrl: https://api.groq.com/openai/v1
+    apiKey: ${env:GROQ_API_KEY}
+  ollama:
+    type: openai
+    baseUrl: http://localhost:11434/v1
+    apiKey: ollama
+  vllm:
+    type: openai
+    baseUrl: http://localhost:8000/v1
+    apiKey: dummy
+
+models:
+  default:
+    providerId: anthropic
+    model: claude-3-5-sonnet-20241022
+  small:
+    providerId: anthropic
+    model: claude-3-5-haiku-20241022
+  local:
+    providerId: ollama
+    model: qwen2.5-coder:7b
+  review:
+    providerId: anthropic
+    model: claude-3-5-sonnet-20241022
+```
+
+### 9.2 `permissions.json`
+
+```json
+{
+  "allow": ["Read", "Glob", "Grep", "Bash(git:*)", "Bash(npm test:*)"],
+  "deny": ["Bash(rm -rf:*)", "Bash(sudo:*)", "Write(/etc/*)"],
+  "ask": ["Bash", "Write", "Edit", "mcp_*"]
+}
+```
+
+### 9.3 `mcp.json`
+
+```json
+{
+  "servers": {
+    "filesystem": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "."]
+    },
+    "github": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": { "GITHUB_TOKEN": "${env:GITHUB_TOKEN}" }
+    }
+  }
+}
+```
+
+### 9.4 Config resolution
+
+1. CLI flags override everything (`--model`, `--mcp-config`, etc.)
+2. Project root: `.helion/`, `.helion.{yaml,json}`
+3. User config: `~/.config/helion/`
+4. Defaults baked into the binary
+
+---
+
+## 10. Non-Negotiable Constraints
+
+These are the rules every PR must respect. Violations are blocking.
+
+1. **`packages/agent-core` may not import any provider SDK** (`@anthropic-ai/sdk`, `openai`, etc.). The provider boundary is sacred.
+2. **No `any`, no `as unknown as X` casts in `agent-core`**. All type narrowing happens at the boundary.
+3. **Every file mutation goes through `FileStore.applyEdit()`** and is journaled before disk write. No `fs.writeFile` in tool implementations.
+4. **Every tool call is validated against its JSON Schema** before execution.
+5. **Every shell command runs inside the sandbox** (Phase 7). No raw `child_process.exec`.
+6. **Every `AgentEvent` is a tagged union variant.** Adding a new variant is a single-file change but the compiler enforces exhaustive handling.
+7. **The CLI and Desktop consume the same `AsyncIterable<AgentEvent>`.** No UI-specific events in the stream.
+8. **No feature is "Desktop-only" or "CLI-only"** — both surfaces expose parity. (Phase 6 exit criterion.)
+
+---
+
+## 11. Performance Budgets
+
+| Operation | Budget | Notes |
+|---|---|---|
+| Single message stream latency (first chunk) | ≤ 1.5s p95 | Excludes network |
+| Single tool call (file read) | ≤ 50ms p95 | Excludes disk seek |
+| Search/replace edit (10k-line file) | ≤ 100ms p95 | |
+| Repo map generation (10k-file project) | ≤ 5s p95 first time, ≤ 200ms cached | |
+| Retrieval query (100k chunks indexed) | ≤ 100ms p95 | BM25 over sparse vectors |
+| Journal snapshot append | ≤ 5ms p95 | JSONL append; SQLite flush is batched |
+| Context compaction | ≤ 10s p95 | For 100k → 5k token summary |
+| TUI render (per event) | ≤ 16ms p95 | One frame |
+| Desktop IPC roundtrip | ≤ 5ms p95 | Tauri local |
+| CLI startup (cold) | ≤ 200ms p95 | Bun binary |
+| Desktop startup (cold) | ≤ 1.5s p95 | Tauri |
+
+---
+
+## 12. Open Questions
+
+These are intentionally unresolved. They need user research or in-the-wild experience.
+
+1. **Should MCP tool names be prefixed with the server name?** Currently yes (`mcp_github_create_issue`); some users find it noisy. Consider a UI option to display short names.
+2. **Should context compaction be visible to the user?** Currently it emits a `compaction` event but the summary isn't shown by default. Some users may want to see it.
+3. **Should the CLI be the default or the Desktop?** TBD based on Phase 4–6 feedback.
+4. **How aggressive should the sandbox be by default?** Currently a moderate policy. May need per-OS tuning based on real-world usage.
+5. **What's the right eval-case mix?** Currently 10 trivial + 10 medium + 10 hard. May need domain-specific subsets (frontend, backend, ML).
+
+---
+
+## 13. External specifications
+
+The implementation is informed by a small number of open specifications, not by other agent products:
+
+- **Model Context Protocol** — `modelcontextprotocol/specification` (the tool-server standard that the `mcp/` package speaks)
+- **JSON Schema draft-07** — used for tool parameter validation via `ajv`
+- **OpenAI Chat Completions** — the wire format that `provider-openai` speaks, also used by Groq, Ollama, vLLM, LM Studio, OpenRouter, LiteLLM, and any other OpenAI-compatible endpoint
+- **ULID** — used for session and task identifiers
+- **SQLite** — the on-disk format for session storage
