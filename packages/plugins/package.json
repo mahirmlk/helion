@@ -1,0 +1,24 @@
+{
+  "name": "@helion/plugins",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Installable bundles composing commands + subagents + skills + hooks",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@helion/hooks": "0.1.0",
+    "@helion/skills": "0.1.0",
+    "@helion/subagents": "0.1.0"
+  },
+  "devDependencies": {
+    "vitest": "^2.1.8"
+  }
+}
