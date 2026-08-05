@@ -1,0 +1,54 @@
+version: 1
+defaults:
+  max_turns: 8
+  permissions:
+    allow: ['Read', 'Write', 'Edit']
+    deny: []
+
+cases:
+  - id: session-persists-tool-call
+    prompt: Read src/a.ts.
+    session_id: persist-1
+    setup_files:
+      - { path: src/a.ts, content: "alpha\n" }
+    script:
+      - { toolCalls: [{ id: 'tc_1', name: read, arguments: { path: src/a.ts } }] }
+      - { text: 'read it' }
+    expect_in_session: "alpha"
+    max_turns: 3
+
+  - id: resume-includes-prior-messages
+    prompt: Now finish it.
+    session_id: resume-1
+    resume_session_id: resume-1
+    prefill_messages:
+      - { role: user, content: "step 1: do X" }
+      - { role: assistant, content: "did X" }
+    script:
+      - { text: "finishing X" }
+    expect_in_session: "step 1: do X"
+    expect_in_session_after: "finishing X"
+    max_turns: 3
+
+  - id: long-session-early-decision-survives
+    prompt: Continue.
+    session_id: long-1
+    setup_files:
+      - { path: src/data.txt, content: "tabs always" }
+    script:
+      - { toolCalls: [{ id: 'tc_read', name: read, arguments: { path: src/data.txt } }] }
+      - { text: "first response" }
+      - { text: "second" }
+      - { text: "third" }
+      - { text: "fourth" }
+      - { text: "fifth" }
+    expect_in_session: "tabs always"
+    max_turns: 6
+
+  - id: compaction-triggers-and-records
+    prompt: Begin.
+    session_id: compact-1
+    compaction_budget: 100
+    script:
+      - { text: "first reply to big input" }
+    max_turns: 1
