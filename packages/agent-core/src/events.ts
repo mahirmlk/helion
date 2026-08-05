@@ -1,0 +1,69 @@
+import type { PermissionAction } from './types.js';
+
+export type AgentEvent =
+  | { type: 'session_start'; session_id: string; model: string }
+  | { type: 'status'; status: 'thinking' }
+  | { type: 'status'; status: 'tool_executing'; tool: string }
+  | { type: 'message_start'; role: 'assistant' | 'user' }
+  | { type: 'text_delta'; delta: string }
+  | { type: 'tool_call_start'; id: string; name: string }
+  | { type: 'tool_call_delta'; id: string; arguments_delta: string }
+  | { type: 'tool_call_end'; id: string; name: string; arguments: unknown }
+  | {
+      type: 'tool_result';
+      id: string;
+      name: string;
+      output: string;
+      is_error: boolean;
+      duration_ms: number;
+    }
+  | { type: 'permission_required'; request: PermissionRequest; requestId: string }
+  | {
+      type: 'permission_resolved';
+      request: PermissionRequest;
+      requestId: string;
+      decision: 'allow' | 'deny';
+    }
+  | {
+      type: 'usage';
+      input_tokens: number;
+      output_tokens: number;
+      cache_read_input_tokens?: number;
+      cache_creation_input_tokens?: number;
+      cost_usd: number;
+    }
+  | {
+      type: 'compaction';
+      before_tokens: number;
+      after_tokens: number;
+      summary: string;
+    }
+  | {
+      type: 'edit_ghost';
+      id: string;
+      name: string;
+      /** Path of the file being edited, once known from the stream. */
+      path?: string;
+      /** True once the full search/replace pair has been detected. */
+      ready: boolean;
+      /** Ghost diff body (the speculative new content), when available. */
+      preview?: string;
+    }
+  | {
+      type: 'plan_proposed';
+      steps: Array<{ id: string; tool: string; args: unknown; rationale: string }>;
+      text: string;
+    }
+  | {
+      type: 'message_end';
+      finish_reason: 'stop' | 'tool_use' | 'max_tokens' | 'error' | 'plan';
+    }
+  | { type: 'error'; error: { message: string; code?: string } }
+  | {
+      type: 'session_end';
+      reason: 'completed' | 'aborted' | 'error' | 'budget_exceeded' | 'max_steps' | 'plan';
+    };
+
+export type PermissionRequest = PermissionAction & {
+  reason: string;
+};
