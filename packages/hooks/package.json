@@ -1,0 +1,20 @@
+{
+  "name": "@helion/hooks",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pre/post-tool-event shell commands, configured in models.yaml",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "vitest": "^2.1.8"
+  }
+}
