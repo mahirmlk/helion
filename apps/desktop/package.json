@@ -1,0 +1,45 @@
+{
+  "name": "@helion/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Helion desktop app: Tauri + React three-pane UI for cloud and local models",
+  "type": "module",
+  "main": "./src/main.tsx",
+  "types": "./src/main.tsx",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build",
+    "build:sidecar": "node ../../scripts/build-sidecar.mjs",
+    "typecheck": "tsc --noEmit -p apps/desktop/tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@monaco-editor/react": "^4.6.0",
+    "@helion/agent-core": "0.1.0",
+    "@helion/ui": "0.1.0",
+    "@tauri-apps/api": "^2.1.1",
+    "@tauri-apps/plugin-dialog": "^2.0.1",
+    "@tauri-apps/plugin-fs": "^2.0.2",
+    "@tauri-apps/plugin-shell": "^2.0.1",
+    "monaco-editor": "^0.52.0",
+    "picomatch": "^4.0.4",
+    "react": "^18.3.1",
+    "react-dom": "18.3.1",
+    "react-resizable-panels": "^2.1.7",
+    "zustand": "^5.0.2"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.1.0",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "jsdom": "^25.0.1",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5",
+    "vitest": "^2.1.8"
+  }
+}
