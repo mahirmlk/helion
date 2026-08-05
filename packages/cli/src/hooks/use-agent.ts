@@ -1,0 +1,86 @@
+import { Agent, type Message, type PermissionAction, type Tool } from '@helion/agent-core';
+import { useEffect, useRef, useState } from 'react';
+import { resolvePermissionViaUI } from '../components/permission-bridge.js';
+import { useCliStore } from '../state/store.js';
+
+export type RunAgentOptions = {
+  provider: import('@helion/agent-core').ModelProvider;
+  tools: Tool[];
+  systemPrompt: string;
+  cwd: string;
+  env: Readonly<Record<string, string>>;
+  abortSignal?: AbortSignal;
+};
+
+export type AgentController = {
+  isRunning: boolean;
+  error: string | null;
+  start: (messages: Message[]) => Promise<void>;
+  abort: () => void;
+  switchProvider: (provider: import('@helion/agent-core').ModelProvider) => void;
+  currentProvider: import('@helion/agent-core').ModelProvider;
+};
+
+export function useAgent(options: RunAgentOptions): AgentController {
+  const [error, setError] = useState<string | null>(null);
+  const providerRef = useRef(options.provider);
+  const abortRef = useRef<AbortController | null>(null);
+  const runningRef = useRef(false);
+  const isRunning = useCliStore((s) => s.running);
+  const setRunning = useCliStore((s) => s.setRunning);
+  const applyEvent = useCliStore((s) => s.applyEvent);
+  const _enqueuePermission = useCliStore((s) => s.enqueuePermission);
+
+  useEffect(() => {
+    providerRef.current = options.provider;
+  }, [options.provider]);
+
+  const start = async (initialMessages: Message[]) => {
+    if (runningRef.current) return;
+    runningRef.current = true;
+    setError(null);
+    setRunning(true);
+    abortRef.current = new AbortController();
+    const signal = abortRef.current.signal;
+
+    const agent = new Agent({
+      provider: providerRef.current,
+      tools: options.tools,
+      systemPrompt: options.systemPrompt,
+      cwd: options.cwd,
+      env: options.env,
+      abortSignal: signal,
+      onPermissionRequest: (request: PermissionAction) => resolvePermissionViaUI(request),
+    });
+
+    try {
+      for await (const event of agent.run(initialMessages)) {
+        applyEvent(event);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(msg);
+      applyEvent({ type: 'error', error: { message: msg } });
+    } finally {
+      runningRef.current = false;
+      setRunning(false);
+    }
+  };
+
+  const abort = () => {
+    if (abortRef.current) abortRef.current.abort();
+  };
+
+  const switchProvider = (next: import('@helion/agent-core').ModelProvider) => {
+    providerRef.current = next;
+  };
+
+  return {
+    isRunning,
+    error,
+    start,
+    abort,
+    switchProvider,
+    currentProvider: providerRef.current,
+  };
+}
