@@ -1,0 +1,22 @@
+{
+  "name": "@helion/provider-prompted",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Prompted tool-calling wrapper for any text-completion model",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@helion/agent-core": "0.1.0",
+    "@helion/native": "0.1.0"
+  },
+  "devDependencies": {
+    "vitest": "^2.1.8"
+  }
+}
