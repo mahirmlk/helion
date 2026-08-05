@@ -1,0 +1,237 @@
+import { type Server, type Socket, createServer } from 'node:net';
+import type { Message, ModelProvider, Tool } from '@helion/agent-core';
+import {
+  type DaemonRequest,
+  type DaemonResponse,
+  LineDecoder,
+  asMessages,
+  asStdinLine,
+  asStringParams,
+  encodeLine,
+  messageOf,
+} from './protocol.js';
+import { SessionRunner } from './session-runner.js';
+
+export type DaemonOptions = {
+  host?: string;
+  port?: number;
+  dataDir: string;
+  sessionDirFor: (cwd: string) => string;
+  provider: ModelProvider;
+  tools: Tool[];
+  systemPrompt: string;
+  env?: Readonly<Record<string, string>>;
+};
+
+export type SessionSnapshot = {
+  messages: Message[];
+  running: boolean;
+};
+
+/**
+ * The persistent daemon. Owns the `SessionRunner`s (one per active session),
+ * accepts JSON-lines RPC over TCP on 127.0.0.1, and fans session events out to
+ * every subscribed socket. Runners outlive individual clients.
+ */
+export class HelionDaemon {
+  private server: Server | null = null;
+  private readonly runners = new Map<string, SessionRunner>();
+  private readonly subscriptions = new Map<string, Set<Socket>>();
+  private readonly sockets = new Set<Socket>();
+  private boundPort = 0;
+
+  constructor(private readonly opts: DaemonOptions) {}
+
+  get port(): number {
+    return this.boundPort;
+  }
+
+  async listen(): Promise<number> {
+    const server = createServer((socket) => this.handleSocket(socket));
+    this.server = server;
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(this.opts.port ?? 0, this.opts.host ?? '127.0.0.1', () => resolve());
+    });
+    const addr = server.address();
+    if (addr && typeof addr === 'object') {
+      this.boundPort = addr.port;
+      return addr.port;
+    }
+    throw new Error('could not determine daemon port');
+  }
+
+  async close(): Promise<void> {
+    for (const runner of [...this.runners.values()]) {
+      await runner.stop();
+    }
+    this.runners.clear();
+    for (const socket of [...this.sockets]) socket.destroy();
+    await new Promise<void>((resolve) => {
+      if (!this.server) {
+        resolve();
+        return;
+      }
+      this.server.close(() => resolve());
+    });
+    this.server = null;
+  }
+
+  private handleSocket(socket: Socket): void {
+    this.sockets.add(socket);
+    socket.setEncoding('utf8');
+    const decoder = new LineDecoder();
+    socket.on('data', (chunk: string) => {
+      for (const line of decoder.push(chunk)) this.handleLine(socket, line);
+    });
+    socket.on('close', () => {
+      this.sockets.delete(socket);
+      for (const subs of this.subscriptions.values()) subs.delete(socket);
+    });
+    socket.on('error', () => {
+      // ignore; the close handler cleans up
+    });
+  }
+
+  private handleLine(socket: Socket, line: string): void {
+    let req: DaemonRequest;
+    try {
+      req = JSON.parse(line) as DaemonRequest;
+    } catch {
+      this.reply(socket, {
+        type: 'error',
+        id: '0',
+        error: { message: 'invalid json', code: 'bad_request' },
+      });
+      return;
+    }
+    void this.handleRequest(socket, req).then(
+      (data) => {
+        this.reply(socket, {
+          type: 'ok',
+          id: req.id,
+          ...(data ? { data } : {}),
+        });
+      },
+      (err: unknown) => {
+        this.reply(socket, {
+          type: 'error',
+          id: req.id,
+          error: { message: messageOf(err) },
+        });
+      },
+    );
+  }
+
+  private async handleRequest(
+    socket: Socket,
+    req: DaemonRequest,
+  ): Promise<Record<string, unknown> | undefined> {
+    switch (req.method) {
+      case 'ping':
+        return { pong: true, port: this.boundPort };
+      case 'list': {
+        const sessions = [...this.runners.entries()].map(([session_id, runner]) => ({
+          session_id,
+          cwd: runner.cwd,
+          running: runner.isRunning(),
+        }));
+        return { sessions };
+      }
+      case 'subscribe': {
+        const { session_id } = asStringParams(req.params, ['session_id']);
+        const runner = this.runners.get(session_id);
+        this.addSubscription(socket, session_id);
+        return { running: runner?.isRunning() ?? false };
+      }
+      case 'unsubscribe': {
+        const { session_id } = asStringParams(req.params, ['session_id']);
+        this.removeSubscription(socket, session_id);
+        return { ok: true };
+      }
+      case 'start': {
+        const { session_id, cwd } = asStringParams(req.params, ['session_id', 'cwd']);
+        const messages = asMessages(req.params?.messages);
+        const runner = this.runnerFor(session_id, cwd);
+        this.addSubscription(socket, session_id);
+        for (const m of messages) {
+          if (m.role === 'user' && typeof m.content === 'string') {
+            runner.enqueue({ type: 'user_message', content: m.content });
+          }
+        }
+        runner.start();
+        return { running: true };
+      }
+      case 'send': {
+        const { session_id } = asStringParams(req.params, ['session_id']);
+        const line = asStdinLine(req.params?.line);
+        const runner = this.runners.get(session_id);
+        if (!runner) throw new Error(`no active session: ${session_id}`);
+        runner.enqueue(line);
+        runner.start();
+        return { ok: true };
+      }
+      case 'abort': {
+        const { session_id } = asStringParams(req.params, ['session_id']);
+        const runner = this.runners.get(session_id);
+        if (runner) runner.abortRun();
+        return { ok: true };
+      }
+      case 'snapshot': {
+        const { session_id } = asStringParams(req.params, ['session_id']);
+        const runner = this.runners.get(session_id);
+        if (!runner) return { messages: [], running: false };
+        const snap = await runner.snapshot();
+        return { messages: snap.messages, running: snap.running };
+      }
+      case 'shutdown':
+        setTimeout(() => void this.close(), 50);
+        return { shutting_down: true };
+      default:
+        throw new Error(`unknown method: ${req.method}`);
+    }
+  }
+
+  private runnerFor(sessionId: string, cwd: string): SessionRunner {
+    const existing = this.runners.get(sessionId);
+    if (existing) return existing;
+    const runner = new SessionRunner({
+      provider: this.opts.provider,
+      tools: this.opts.tools,
+      systemPrompt: this.opts.systemPrompt,
+      cwd,
+      env: this.opts.env ?? {},
+      sessionId,
+      sessionDir: this.opts.sessionDirFor(cwd),
+      onEvent: (event) => this.fanOut(sessionId, event),
+    });
+    this.runners.set(sessionId, runner);
+    return runner;
+  }
+
+  private addSubscription(socket: Socket, sessionId: string): void {
+    let subs = this.subscriptions.get(sessionId);
+    if (!subs) {
+      subs = new Set<Socket>();
+      this.subscriptions.set(sessionId, subs);
+    }
+    subs.add(socket);
+  }
+
+  private removeSubscription(socket: Socket, sessionId: string): void {
+    this.subscriptions.get(sessionId)?.delete(socket);
+  }
+
+  private fanOut(sessionId: string, event: import('@helion/agent-core').AgentEvent): void {
+    const subs = this.subscriptions.get(sessionId);
+    if (!subs) return;
+    const payload = encodeLine({ type: 'event', session_id: sessionId, event });
+    for (const socket of subs) {
+      if (!socket.destroyed) socket.write(payload);
+    }
+  }
+
+  private reply(socket: Socket, response: DaemonResponse): void {
+    if (!socket.destroyed) socket.write(encodeLine(response));
+  }
+}
