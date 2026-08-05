@@ -1,0 +1,117 @@
+export type {
+  ContentBlock,
+  JSONSchema,
+  Message,
+  PermissionAction,
+  PermissionDecision,
+  PermissionEngine,
+  PermissionScope,
+  Role,
+  Tool,
+  ToolCall,
+  ToolContext,
+  ToolResult,
+} from './types.js';
+export { isMessage, isToolCall } from './types.js';
+
+export type {
+  AgentEvent,
+  PermissionRequest,
+} from './events.js';
+
+export type {
+  CompletionChunk,
+  CompletionRequest,
+  ModelProvider,
+  ProviderCapabilities,
+  ProviderId,
+} from './provider.js';
+export { ProviderError } from './provider.js';
+
+export {
+  CacheStrategy,
+  findLastNonSystemIndex,
+  type CacheAnnotations,
+  type CacheBreakpoint,
+  type CacheStrategyOptions,
+  type TokenCounter,
+} from './cache.js';
+
+export {
+  Agent,
+  type AgentOptions,
+  runLoop,
+} from './agent.js';
+
+export {
+  executionBatches,
+  toolCategory,
+  isSafeToParallelize,
+  READ_ONLY_TOOLS,
+  WRITE_TOOLS,
+  SHELL_TOOLS,
+  NETWORK_TOOLS,
+  type SchedulerOptions,
+} from './scheduler.js';
+
+export {
+  PatternIndex,
+  SpeculativeExecutor,
+  speculativeCandidates,
+  namingPairs,
+  callKey,
+  isSpeculatable,
+  type SpeculateFn,
+  type SpeculativeExecutorOptions,
+} from './speculative.js';
+
+export { PlanAgent, type PlanStep } from './plan-agent.js';
+
+export {
+  runSubagent,
+  createSubagentTool,
+  createReviewTool,
+  SUBAGENT_SYSTEM_PROMPT,
+  REVIEW_SYSTEM_PROMPT,
+  type RunSubagentOptions,
+  type SubagentResult,
+  type SubagentToolOptions,
+  type ReviewToolOptions,
+} from './subagent.js';
+
+export {
+  AutoApprovePermissionEngine,
+  DenyAllPermissionEngine,
+  AskAllPermissionEngine,
+  CallbackPermissionEngine,
+} from './permissions.js';
+
+export {
+  recordReplay,
+  replayEvents,
+  replayAll,
+  parseReplayLine,
+  replayLine,
+  type ReplayOptions,
+  type ReplayRecord,
+  type ReplayResult,
+} from './replay.js';
+
+export {
+  ModelRouter,
+  ProviderRegistry,
+  loadRouterConfig,
+  interpolateEnv,
+  type ModelConfig,
+  type RouterConfig,
+  type AgentTask,
+  type ProviderFactory,
+} from './router.js';
+
+export {
+  UsageTracker,
+  MODEL_PRICING,
+  pricingFor,
+  costFor,
+  type ModelPricing,
+} from './usage.js';
