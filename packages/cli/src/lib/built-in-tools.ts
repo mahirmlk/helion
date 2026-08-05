@@ -1,0 +1,117 @@
+import { promises as fsp } from 'node:fs';
+import path from 'node:path';
+import type { Tool, ToolContext } from '@helion/agent-core';
+import { createReviewTool, createSubagentTool } from '@helion/agent-core';
+import { FileStore, IgnoreMatcher, defaultIgnoreRules } from '@helion/fs';
+import { DefaultServerRegistry, LspManager, createLspTools } from '@helion/lsp';
+import { createBuiltinTools } from '@helion/tools';
+
+export type ToolSource =
+  | 'file_read'
+  | 'file_write'
+  | 'shell'
+  | 'search'
+  | 'edit'
+  | 'subagent'
+  | 'lsp';
+
+export type BuiltInToolSpec = {
+  name: string;
+  description: string;
+  source: ToolSource;
+  enabled: boolean;
+};
+
+const TOOL_SPECS: ReadonlyArray<{
+  name: string;
+  description: string;
+  source: ToolSource;
+}> = [
+  { name: 'read', description: 'Read a file from the project', source: 'file_read' },
+  { name: 'write', description: 'Write content to a file', source: 'file_write' },
+  {
+    name: 'edit',
+    description: 'Apply a search/replace edit to a file',
+    source: 'edit',
+  },
+  {
+    name: 'bash',
+    description: 'Run a shell command in the sandboxed executor',
+    source: 'shell',
+  },
+  { name: 'glob', description: 'List files matching a glob', source: 'search' },
+  { name: 'grep', description: 'Search file contents', source: 'search' },
+  {
+    name: 'subagent',
+    description: 'Spawn an isolated subagent with a fresh context for a focused task',
+    source: 'subagent',
+  },
+  {
+    name: 'review',
+    description: 'Spawn a reviewer subagent in a fresh context to verify a change',
+    source: 'subagent',
+  },
+  {
+    name: 'lsp_diagnostics',
+    description: 'Return compiler/language-server diagnostics for a file',
+    source: 'lsp',
+  },
+  {
+    name: 'lsp_definition',
+    description: 'Find the definition of a symbol at a location in a file',
+    source: 'lsp',
+  },
+  {
+    name: 'lsp_references',
+    description: 'Find all references to a symbol at a location in a file',
+    source: 'lsp',
+  },
+];
+
+export type ListBuiltInToolsOptions = {
+  cwd: string;
+  env: Readonly<Record<string, string>>;
+};
+
+const LSP_DISABLED_ENV = 'HELION_LSP_DISABLED';
+
+export async function listBuiltInTools(opts: ListBuiltInToolsOptions): Promise<Tool[]> {
+  const fs = await buildFileStore(opts.cwd);
+  const tools = createBuiltinTools({ fs });
+  const byName = new Map(tools.map((t) => [t.name, t] as const));
+  const subagentTools = ['read', 'glob', 'grep', 'bash']
+    .map((n) => byName.get(n))
+    .filter((t): t is Tool => t !== undefined);
+  const reviewTools = ['read', 'glob', 'grep']
+    .map((n) => byName.get(n))
+    .filter((t): t is Tool => t !== undefined);
+  const lspEnabled = opts.env[LSP_DISABLED_ENV] === undefined;
+  const lspManager = new LspManager({
+    cwd: path.resolve(opts.cwd),
+    env: opts.env,
+    registry: new DefaultServerRegistry(),
+    enabled: lspEnabled,
+  });
+  return [
+    ...tools,
+    createSubagentTool({ tools: subagentTools }),
+    createReviewTool({ tools: reviewTools }),
+    ...(lspEnabled ? createLspTools({ manager: lspManager }) : []),
+  ];
+}
+
+export function listBuiltInToolSpecs(): BuiltInToolSpec[] {
+  return TOOL_SPECS.map((s) => ({ ...s, enabled: true }));
+}
+
+async function buildFileStore(cwd: string): Promise<FileStore> {
+  const root = path.resolve(cwd);
+  const matcher = await IgnoreMatcher.fromProject(root);
+  matcher.add(defaultIgnoreRules());
+  await fsp.access(root).catch(() => {
+    // cwd missing is non-fatal; tools will report errors when invoked.
+  });
+  return new FileStore(root, matcher);
+}
+
+export type { ToolContext };
