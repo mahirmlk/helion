@@ -1,0 +1,7 @@
+{
+  "name": "biome-on-save",
+  "description": "Run biome --write after each edit",
+  "hooks": {
+    "post-edit": "biome check --write $ARGS 2>&1 || true"
+  }
+}
