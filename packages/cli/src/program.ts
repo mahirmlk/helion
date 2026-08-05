@@ -1,0 +1,440 @@
+import { Command } from 'commander';
+import { printCompletion } from './lib/completion.js';
+import { version } from './version.js';
+
+export type ProgramOptions = {
+  providerFactory: (modelHint?: string) => Promise<import('@helion/agent-core').ModelProvider>;
+  toolsLoader: () => Promise<import('@helion/agent-core').Tool[]>;
+  systemPrompt: string;
+};
+
+export function buildProgram(opts: ProgramOptions): Command {
+  const program = new Command();
+  program
+    .name('helion')
+    .description('Helion: dual-interface AI agent harness for cloud and local models')
+    .version(version);
+
+  program
+    .command('chat', { isDefault: true, hidden: false })
+    .description('Start an interactive session (the default: just run `helion`)')
+    .option('-m, --model <model>', 'initial model to use (provider:model syntax)')
+    .option('--cwd <path>', 'working directory', process.cwd())
+    .option('--resume <id>', 'resume a previous session by id')
+    .option('--fork <id>', 'fork a new session from an existing session (git branch)')
+    .option('--system <prompt>', 'override the system prompt')
+    .option('--yolo', 'auto-approve all permission prompts (dangerous)')
+    .option('--plan', 'start in plan mode (agent proposes tools, never executes)')
+    .option('--no-git-branches', 'disable git session branches')
+    .option('--mcp-config <path>', 'path to an mcp.json file (overrides project + user config)')
+    .action(async (flags) => {
+      const { runChat } = await import('./commands/chat-runtime.js');
+      await runChat({
+        ...flags,
+        providerFactory: opts.providerFactory,
+        tools: await opts.toolsLoader(),
+        systemPrompt: flags.system ?? opts.systemPrompt,
+      });
+    });
+
+  program
+    .command('run')
+    .description('Run a single prompt non-interactively and exit')
+    .requiredOption('-p, --prompt <text>', 'prompt to send to the agent')
+    .option('-m, --model <model>', 'initial model to use')
+    .option('--cwd <path>', 'working directory', process.cwd())
+    .option('--system <prompt>', 'override the system prompt')
+    .option('--session-id <id>', 'persist results to a specific session id')
+    .option('--persist', 'persist messages to the session store', false)
+    .option('--record', 'record all events as a JSONL replay (requires --session-id)', false)
+    .option('--plan', 'run in plan mode (agent proposes tools, never executes)')
+    .option('--mcp-config <path>', 'path to an mcp.json file (overrides project + user config)')
+    .option(
+      '--headless',
+      'stdio mode: emit AgentEvents as JSON-lines on stdout, accept user_message JSON-lines on stdin',
+      false,
+    )
+    .action(async (flags) => {
+      const { runRun } = await import('./commands/run-runtime.js');
+      await runRun({
+        ...flags,
+        providerFactory: opts.providerFactory,
+        tools: await opts.toolsLoader(),
+        systemPrompt: flags.system ?? opts.systemPrompt,
+      });
+    });
+
+  program
+    .command('resume <id>')
+    .description('Resume a previous session by id')
+    .option('-m, --model <model>', 'override the model to use')
+    .option('--cwd <path>', 'working directory', process.cwd())
+    .option('--mcp-config <path>', 'path to an mcp.json file')
+    .action(async (id, flags) => {
+      const { runResume } = await import('./commands/chat-runtime.js');
+      await runResume({
+        ...flags,
+        sessionId: id,
+        providerFactory: opts.providerFactory,
+        tools: await opts.toolsLoader(),
+        systemPrompt: opts.systemPrompt,
+      });
+    });
+
+  program
+    .command('replay <id>')
+    .description('Replay a recorded session step-by-step without API calls')
+    .option('--cwd <path>', 'working directory', process.cwd())
+    .option('--data-dir <path>', 'data directory')
+    .option(
+      '--speed <n>',
+      'playback speed multiplier (0 = as fast as possible)',
+      (v) => Number(v),
+      0,
+    )
+    .option('--pause-on <types>', 'pause before comma-separated event types (e.g. tool_call_start)')
+    .option('--json', 'emit raw replay records as JSON lines', false)
+    .action(async (id, flags) => {
+      const { runReplay } = await import('./commands/replay-runtime.js');
+      await runReplay({ ...flags, sessionId: id });
+    });
+
+  const sessions = program.command('sessions').description('Manage Helion sessions');
+
+  sessions
+    .command('list')
+    .description('List all sessions for the current project')
+    .option('--cwd <path>', 'working directory', process.cwd())
+    .option('--json', 'output as JSON', false)
+    .option('-n, --limit <n>', 'limit the number of sessions', (v) => Number(v))
+    .action(async (flags) => {
+      const { runSessionsList } = await import('./commands/sessions-runtime.js');
+      await runSessionsList(flags);
+    });
+
+  sessions
+    .command('show <id>')
+    .description('Print the transcript of a session')
+    .option('--cwd <path>', 'working directory', process.cwd())
+    .action(async (id, flags) => {
+      const { runSessionsShow } = await import('./commands/sessions-runtime.js');
+      await runSessionsShow({ ...flags, sessionId: id });
+    });
+
+  sessions
+    .command('delete <id>')
+    .description('Delete a session')
+    .option('--cwd <path>', 'working directory', process.cwd())
+    .action(async (id, flags) => {
+      const { runSessionsDelete } = await import('./commands/sessions-runtime.js');
+      await runSessionsDelete({ ...flags, sessionId: id });
+    });
+
+  sessions
+    .command('merge <id>')
+    .description('Squash-merge a session branch back into its original branch')
+    .option('--cwd <path>', 'working directory', process.cwd())
+    .action(async (id, flags) => {
+      const { runSessionsMerge } = await import('./commands/sessions-runtime.js');
+      await runSessionsMerge({ ...flags, sessionId: id });
+    });
+
+  sessions
+    .command('diff <id>')
+    .description('Show the diff of a session branch vs its original branch')
+    .option('--cwd <path>', 'working directory', process.cwd())
+    .action(async (id, flags) => {
+      const { runSessionsDiff } = await import('./commands/sessions-runtime.js');
+      await runSessionsDiff({ ...flags, sessionId: id });
+    });
+
+  sessions
+    .command('keep <id>')
+    .description('Keep a session branch (no-op: branch stays for manual review)')
+    .option('--cwd <path>', 'working directory', process.cwd())
+    .action(async (id, flags) => {
+      const { runSessionsKeep } = await import('./commands/sessions-runtime.js');
+      await runSessionsKeep({ ...flags, sessionId: id });
+    });
+
+  sessions
+    .command('branches')
+    .description('List existing helion/session-* branches')
+    .option('--cwd <path>', 'working directory', process.cwd())
+    .action(async (flags) => {
+      const { runSessionsBranches } = await import('./commands/sessions-runtime.js');
+      await runSessionsBranches(flags);
+    });
+
+  const daemon = program
+    .command('daemon')
+    .description('Manage the persistent Helion daemon (background agent sessions)');
+
+  daemon
+    .command('serve')
+    .description('Run the daemon in the foreground')
+    .option('--data-dir <path>', 'data directory')
+    .action(async (flags) => {
+      const { runDaemonServe } = await import('./commands/daemon-runtime.js');
+      await runDaemonServe(flags, {
+        providerFactory: opts.providerFactory,
+        tools: await opts.toolsLoader(),
+        systemPrompt: opts.systemPrompt,
+      });
+    });
+
+  daemon
+    .command('start')
+    .description('Start the daemon as a detached background process')
+    .option('--data-dir <path>', 'data directory')
+    .action(async (flags) => {
+      const { runDaemonStart } = await import('./commands/daemon-runtime.js');
+      await runDaemonStart(flags);
+    });
+
+  daemon
+    .command('stop')
+    .description('Stop the daemon (graceful if reachable, otherwise kill)')
+    .option('--data-dir <path>', 'data directory')
+    .action(async (flags) => {
+      const { runDaemonStop } = await import('./commands/daemon-runtime.js');
+      await runDaemonStop(flags);
+    });
+
+  daemon
+    .command('status')
+    .description('Report whether the daemon is running')
+    .option('--data-dir <path>', 'data directory')
+    .action(async (flags) => {
+      const { runDaemonStatus } = await import('./commands/daemon-runtime.js');
+      await runDaemonStatus(flags);
+    });
+
+  const bg = program
+    .command('bg')
+    .description('Run and monitor detached background agent tasks via the daemon');
+
+  bg.command('start <task>')
+    .description('Start a background task as a detached daemon session')
+    .option('--cwd <path>', 'working directory', process.cwd())
+    .option('--data-dir <path>', 'data directory')
+    .action(async (task, flags) => {
+      const { runBgStart } = await import('./commands/bg-runtime.js');
+      const sessionId = await runBgStart({
+        task,
+        cwd: flags.cwd,
+        ...(flags.dataDir ? { dataDir: flags.dataDir } : {}),
+      });
+      process.stdout.write(
+        `Background task started: helion/${sessionId}. Use 'helion bg attach ${sessionId}' to monitor.\n`,
+      );
+    });
+
+  bg.command('attach <id>')
+    .description('Attach to a background session and stream its events')
+    .option('--cwd <path>', 'working directory', process.cwd())
+    .option('--data-dir <path>', 'data directory')
+    .action(async (id, flags) => {
+      const { runBgAttach } = await import('./commands/bg-runtime.js');
+      const { formatEvent } = await import('./lib/event-format.js');
+      const res = await runBgAttach(
+        {
+          sessionId: id,
+          cwd: flags.cwd,
+          ...(flags.dataDir ? { dataDir: flags.dataDir } : {}),
+        },
+        { onEvent: (ev) => process.stdout.write(`${formatEvent(ev)}\n`) },
+      );
+      for (const m of res.messages) {
+        if (m.role === 'user' && typeof m.content === 'string') {
+          process.stdout.write(`> ${m.content}\n`);
+        } else if (m.role === 'assistant' && typeof m.content === 'string') {
+          process.stdout.write(`${m.content}\n`);
+        }
+      }
+    });
+
+  bg.command('list')
+    .description('List background daemon sessions')
+    .option('--cwd <path>', 'working directory', process.cwd())
+    .option('--data-dir <path>', 'data directory')
+    .action(async (flags) => {
+      const { runBgList } = await import('./commands/bg-runtime.js');
+      const sessions = await runBgList({
+        cwd: flags.cwd,
+        ...(flags.dataDir ? { dataDir: flags.dataDir } : {}),
+      });
+      if (sessions.length === 0) {
+        process.stdout.write('no background sessions\n');
+        return;
+      }
+      for (const s of sessions) {
+        process.stdout.write(`${s.running ? '●' : '○'} ${s.session_id}  ${s.cwd}\n`);
+      }
+    });
+
+  program
+    .command('doctor')
+    .description('Run diagnostics (provider connectivity, model probes, config)')
+    .option('--cwd <path>', 'working directory', process.cwd())
+    .option(
+      '--provider <id>',
+      'check a specific provider (repeatable)',
+      (v, prev: string[]) => {
+        prev.push(v);
+        return prev;
+      },
+      [] as string[],
+    )
+    .action(async (flags) => {
+      const { runDoctorCli } = await import('./commands/doctor-runtime.js');
+      await runDoctorCli(flags);
+    });
+
+  program
+    .command('completion <shell>')
+    .description('Print a shell completion script (bash, zsh, fish, powershell)')
+    .action((shell: string) => {
+      printCompletion(shell);
+    });
+
+  const providers = program
+    .command('providers')
+    .description('Manage Helion providers (list, add, remove, test)');
+
+  providers
+    .command('list')
+    .description('List available providers, env-var presence, and configured custom providers')
+    .action(async () => {
+      const { runProvidersCli } = await import('./commands/providers.js');
+      await runProvidersCli({ cmd: 'list' });
+    });
+
+  providers
+    .command('add <id>')
+    .description('Add a provider to models.yaml (interactive if flags not provided)')
+    .option('--api-key <key>', 'API key (writes to .env.local)')
+    .option('--base-url <url>', 'baseURL for OpenAI-compatible providers')
+    .option('--model <model>', 'default model for this provider')
+    .option('--tool-calling <mode>', 'tool calling mode: native|prompted|none')
+    .option('--protocol <proto>', 'protocol for custom providers (openai)')
+    .action(async (id: string, flags) => {
+      const { runProvidersCli } = await import('./commands/providers.js');
+      await runProvidersCli({
+        cmd: 'add',
+        id,
+        ...(flags.apiKey ? { apiKey: flags.apiKey } : {}),
+        ...(flags.baseUrl ? { baseURL: flags.baseUrl } : {}),
+        ...(flags.model ? { model: flags.model } : {}),
+        ...(flags.toolCalling ? { toolCalling: flags.toolCalling } : {}),
+        ...(flags.protocol ? { protocol: flags.protocol } : {}),
+      });
+    });
+
+  providers
+    .command('remove <id>')
+    .description('Remove a provider from models.yaml and .env.local')
+    .action(async (id: string) => {
+      const { runProvidersCli } = await import('./commands/providers.js');
+      await runProvidersCli({ cmd: 'remove', id });
+    });
+
+  providers
+    .command('test <id>')
+    .description('Test connectivity to a provider')
+    .action(async (id: string) => {
+      const { runProvidersCli } = await import('./commands/providers.js');
+      await runProvidersCli({ cmd: 'test', id });
+    });
+
+  program
+    .command('connect')
+    .description('First-run wizard: configure a provider interactively')
+    .option('--yes', 'accept all defaults without prompting', false)
+    .action(async (flags) => {
+      const { runConnectInteractive } = await import('./commands/providers.js');
+      await runConnectInteractive({ yes: flags.yes });
+    });
+
+  program
+    .command('kanban')
+    .description('Show the per-session Hermes kanban board')
+    .option('--cwd <path>', 'working directory', process.cwd())
+    .option('--session-id <id>', 'session id', 'default')
+    .action(async (flags) => {
+      const { runKanbanCli } = await import('./commands/kanban.js');
+      await runKanbanCli({
+        cwd: flags.cwd,
+        sessionId: flags.sessionId,
+        subcommand: 'show',
+      });
+    });
+
+  const task = program.command('task').description('Manage Hermes tasks');
+
+  task
+    .command('add <title>')
+    .description('Add a task to the board')
+    .option('--cwd <path>', 'working directory', process.cwd())
+    .option('--session-id <id>', 'session id', 'default')
+    .option('--description <text>', 'task description')
+    .option('--depends-on <ids>', 'comma-separated task ids')
+    .action(async (title: string, flags) => {
+      const { runKanbanCli } = await import('./commands/kanban.js');
+      await runKanbanCli({
+        cwd: flags.cwd,
+        sessionId: flags.sessionId,
+        subcommand: 'add',
+        title,
+        ...(flags.description ? { description: flags.description } : {}),
+        ...(flags.dependsOn ? { dependsOn: flags.dependsOn } : {}),
+      });
+    });
+
+  task
+    .command('move <id> <status>')
+    .description('Move a task to a new status')
+    .option('--cwd <path>', 'working directory', process.cwd())
+    .option('--session-id <id>', 'session id', 'default')
+    .action(async (id: string, status: string, flags) => {
+      const { runKanbanCli } = await import('./commands/kanban.js');
+      await runKanbanCli({
+        cwd: flags.cwd,
+        sessionId: flags.sessionId,
+        subcommand: 'move',
+        taskId: id,
+        status: status as 'todo' | 'doing' | 'review' | 'done' | 'dropped',
+      });
+    });
+
+  task
+    .command('close <id>')
+    .description('Close a task as done')
+    .option('--cwd <path>', 'working directory', process.cwd())
+    .option('--session-id <id>', 'session id', 'default')
+    .action(async (id: string, flags) => {
+      const { runKanbanCli } = await import('./commands/kanban.js');
+      await runKanbanCli({
+        cwd: flags.cwd,
+        sessionId: flags.sessionId,
+        subcommand: 'close',
+        taskId: id,
+      });
+    });
+
+  task
+    .command('list')
+    .description('List all tasks on the board')
+    .option('--cwd <path>', 'working directory', process.cwd())
+    .option('--session-id <id>', 'session id', 'default')
+    .action(async (flags) => {
+      const { runKanbanCli } = await import('./commands/kanban.js');
+      await runKanbanCli({
+        cwd: flags.cwd,
+        sessionId: flags.sessionId,
+        subcommand: 'list',
+      });
+    });
+
+  return program;
+}
