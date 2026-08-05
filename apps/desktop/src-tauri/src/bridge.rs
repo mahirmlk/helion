@@ -1,0 +1,245 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_shell::process::{CommandChild, CommandEvent};
+use tauri_plugin_shell::ShellExt;
+use tokio::sync::Mutex;
+
+use crate::sidecar::{self, SidecarConfig};
+use crate::watcher::{self, WatcherHandle};
+
+#[derive(Default)]
+pub struct BridgeState {
+    pub child: Arc<Mutex<Option<CommandChild>>>,
+    pub watcher: Arc<Mutex<Option<WatcherHandle>>>,
+}
+
+impl BridgeState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StartSessionRequest {
+    pub cwd: String,
+    #[serde(default)]
+    pub env: std::collections::HashMap<String, String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub plan: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StartSessionResponse {
+    pub session_id: String,
+    pub model: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SendStdinRequest {
+    pub session_id: String,
+    pub line: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PermissionDecisionRequest {
+    pub session_id: String,
+    pub request_id: String,
+    pub decision: String,
+}
+
+#[tauri::command]
+pub async fn start_session(
+    app: AppHandle,
+    state: State<'_, BridgeState>,
+    req: StartSessionRequest,
+) -> Result<StartSessionResponse, String> {
+    let cwd_path = PathBuf::from(&req.cwd);
+    if !cwd_path.exists() {
+        return Err(format!("cwd does not exist: {}", req.cwd));
+    }
+
+    {
+        let mut w = state.watcher.lock().await;
+        *w = None;
+        match watcher::watch(app.clone(), &cwd_path) {
+            Ok(handle) => *w = Some(handle),
+            Err(e) => tracing::warn!("watcher start failed: {e}"),
+        }
+    }
+
+    let cfg = SidecarConfig {
+        cwd: req.cwd.clone(),
+        env: req.env,
+        model: req.model,
+        plan: req.plan,
+    };
+    let child = sidecar::spawn(&app, cfg).await?;
+    let model = req.model.unwrap_or_else(|| "default".to_string());
+
+    let mut slot = state.child.lock().await;
+    if let Some(old) = slot.take() {
+        let _ = old.kill();
+    }
+    *slot = Some(child);
+
+    let session_id = format!("sess_{}", std::process::id());
+    Ok(StartSessionResponse {
+        session_id,
+        model,
+    })
+}
+
+#[tauri::command]
+pub async fn send_stdin(
+    state: State<'_, BridgeState>,
+    req: SendStdinRequest,
+) -> Result<(), String> {
+    let slot = state.child.lock().await;
+    let Some(child) = slot.as_ref() else {
+        return Err("no active session".to_string());
+    };
+    let serialized = serde_json::to_string(&req.line)
+        .map_err(|e| format!("serialize stdin: {e}"))?;
+    let mut bytes = serialized.into_bytes();
+    if !bytes.ends_with(b"\n") {
+        bytes.push(b'\n');
+    }
+    child
+        .write(&bytes)
+        .map_err(|e| format!("stdin write failed: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn stop_session(state: State<'_, BridgeState>) -> Result<(), String> {
+    let mut slot = state.child.lock().await;
+    if let Some(child) = slot.take() {
+        let _ = child.kill();
+    }
+    let mut w = state.watcher.lock().await;
+    *w = None;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn resolve_permission(
+    state: State<'_, BridgeState>,
+    req: PermissionDecisionRequest,
+) -> Result<(), String> {
+    let payload = serde_json::json!({
+        "type": "permission_decision",
+        "request_id": req.request_id,
+        "decision": req.decision,
+    });
+    let slot = state.child.lock().await;
+    let Some(child) = slot.as_ref() else {
+        return Err("no active session".to_string());
+    };
+    let mut bytes = serde_json::to_string(&payload)
+        .map_err(|e| format!("serialize permission_decision: {e}"))?
+        .into_bytes();
+    if !bytes.ends_with(b"\n") {
+        bytes.push(b'\n');
+    }
+    child
+        .write(&bytes)
+        .map_err(|e| format!("stdin write failed: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn restart_watcher(
+    app: AppHandle,
+    state: State<'_, BridgeState>,
+    cwd: String,
+) -> Result<(), String> {
+    let path = PathBuf::from(cwd);
+    if !path.exists() {
+        return Err(format!("cwd does not exist: {}", path.display()));
+    }
+    let mut w = state.watcher.lock().await;
+    *w = None;
+    let handle = watcher::watch(app, &path).map_err(|e| format!("watch failed: {e}"))?;
+    *w = Some(handle);
+    Ok(())
+}
+
+pub fn ensure_sidecar_built() -> bool {
+    if let Ok(path) = std::env::var("HELION_SIDECAR_PATH") {
+        if std::path::Path::new(&path).exists() {
+            return true;
+        }
+    }
+    let candidates = sidecar_binary_candidates();
+    candidates.iter().any(|p| p.exists())
+}
+
+fn sidecar_binary_candidates() -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    if let Ok(dir) = std::env::var("HELION_SIDECAR_DIR") {
+        out.push(PathBuf::from(dir).join(sidecar_filename()));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            out.push(parent.join(sidecar_filename()));
+            out.push(parent.join("bin").join(sidecar_filename()));
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        out.push(cwd.join("apps").join("desktop").join("src-tauri").join("bin").join(sidecar_filename()));
+        out.push(cwd.join("src-tauri").join("bin").join(sidecar_filename()));
+    }
+    out
+}
+
+fn sidecar_filename() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "helion.exe"
+    } else {
+        "helion"
+    }
+}
+
+pub fn assert_sidecar_present() -> Result<PathBuf, String> {
+    let candidates = sidecar_binary_candidates();
+    candidates
+        .into_iter()
+        .find(|p| p.exists())
+        .ok_or_else(|| {
+            format!(
+                "helion sidecar not found. Build it with `bun run build:sidecar` and place it at apps/desktop/src-tauri/bin/{} (or set HELION_SIDECAR_PATH).",
+                sidecar_filename()
+            )
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn assert_sidecar_present_returns_error_when_missing() {
+        let prev = std::env::var("HELION_SIDECAR_PATH").ok();
+        let prev_dir = std::env::var("HELION_SIDECAR_DIR").ok();
+        std::env::remove_var("HELION_SIDECAR_PATH");
+        std::env::remove_var("HELION_SIDECAR_DIR");
+        let result = assert_sidecar_present();
+        std::env::set_var("HELION_SIDECAR_DIR", "Z:\\this-path-does-not-exist-anywhere");
+        let result2 = assert_sidecar_present();
+        if let Some(v) = prev_dir {
+            std::env::set_var("HELION_SIDECAR_DIR", v);
+        } else {
+            std::env::remove_var("HELION_SIDECAR_DIR");
+        }
+        if let Some(v) = prev {
+            std::env::set_var("HELION_SIDECAR_PATH", v);
+        }
+        assert!(result.is_err());
+        assert!(result2.is_err());
+    }
+}
