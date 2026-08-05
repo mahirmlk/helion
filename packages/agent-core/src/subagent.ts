@@ -1,0 +1,166 @@
+import { Agent } from './agent.js';
+import { AutoApprovePermissionEngine } from './permissions.js';
+import type { ModelProvider } from './provider.js';
+import type { PermissionEngine, Tool } from './types.js';
+
+export const SUBAGENT_SYSTEM_PROMPT = `You are a focused subagent working in an isolated context.
+
+You have no memory of the parent conversation. Complete the single task you are given using the tools available to you, then report your findings concisely.
+
+Guidelines:
+- Stay focused on the assigned task. Do not wander into unrelated work.
+- Prefer read-only investigation unless the task requires a change.
+- If you hit an error, report it and try a reasonable alternative.
+- End with a short summary of what you did and found.`;
+
+export const REVIEW_SYSTEM_PROMPT = `You are a reviewer subagent working in a fresh, unbiased context.
+
+Review the target you are given (a file, a diff, or a plan) for correctness, security, performance, maintainability, and style. You may read files to understand context.
+
+Report your findings as:
+- ISSUE: blocking problems that must be fixed
+- SUGGESTION: non-blocking improvements worth considering
+- NOTE: observations for the author
+
+Be specific and reference file paths where possible. End with a verdict line: APPROVE or REQUEST_CHANGES.`;
+
+export type SubagentResult = {
+  text: string;
+  toolCalls: number;
+  steps: number;
+};
+
+export type RunSubagentOptions = {
+  provider: ModelProvider;
+  prompt: string;
+  systemPrompt: string;
+  tools: Tool[];
+  cwd: string;
+  env: Readonly<Record<string, string>>;
+  abortSignal?: AbortSignal;
+  maxSteps?: number;
+  maxTokens?: number;
+  permissions?: PermissionEngine;
+};
+
+export async function runSubagent(opts: RunSubagentOptions): Promise<SubagentResult> {
+  const agent = new Agent({
+    provider: opts.provider,
+    tools: opts.tools,
+    systemPrompt: opts.systemPrompt,
+    cwd: opts.cwd,
+    env: opts.env,
+    permissions: opts.permissions ?? new AutoApprovePermissionEngine(),
+    ...(opts.abortSignal !== undefined ? { abortSignal: opts.abortSignal } : {}),
+    ...(opts.maxSteps !== undefined ? { maxSteps: opts.maxSteps } : {}),
+    ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
+  });
+
+  let text = '';
+  let toolCalls = 0;
+  let steps = 0;
+  for await (const ev of agent.run([{ role: 'user', content: opts.prompt }])) {
+    if (ev.type === 'text_delta') text += ev.delta;
+    if (ev.type === 'tool_call_end') toolCalls += 1;
+    if (ev.type === 'status' && ev.status === 'thinking') steps += 1;
+  }
+  return { text, toolCalls, steps };
+}
+
+export type SubagentToolOptions = {
+  tools: Tool[];
+  systemPrompt?: string;
+  defaultMaxSteps?: number;
+  defaultMaxTokens?: number;
+};
+
+export function createSubagentTool(opts: SubagentToolOptions): Tool {
+  const systemPrompt = opts.systemPrompt ?? SUBAGENT_SYSTEM_PROMPT;
+  return {
+    name: 'subagent',
+    description:
+      'Spawn an isolated subagent with a fresh context to complete a focused task (research, review, testing, planning). Returns the subagent report.',
+    parameters: {
+      type: 'object',
+      properties: {
+        task: { type: 'string', description: 'The task to delegate to the subagent' },
+        name: {
+          type: 'string',
+          description: 'Optional short label for the subagent, e.g. "test-writer"',
+        },
+      },
+      required: ['task'],
+      additionalProperties: false,
+    },
+    tags: ['subagent'],
+    execute: async (args, ctx) => {
+      const { task, name } = args as { task?: unknown; name?: unknown };
+      if (typeof task !== 'string' || task.trim() === '') {
+        return 'Error: subagent requires a non-empty task string';
+      }
+      if (!ctx.provider) {
+        return 'Error: no provider available to spawn a subagent';
+      }
+      const result = await runSubagent({
+        provider: ctx.provider,
+        prompt: task,
+        systemPrompt,
+        tools: opts.tools,
+        cwd: ctx.cwd,
+        env: ctx.env,
+        abortSignal: ctx.abortSignal,
+        ...(opts.defaultMaxSteps !== undefined ? { maxSteps: opts.defaultMaxSteps } : {}),
+        ...(opts.defaultMaxTokens !== undefined ? { maxTokens: opts.defaultMaxTokens } : {}),
+      });
+      const label = typeof name === 'string' && name.trim() ? name.trim() : 'subagent';
+      return formatSubagentResult(label, result);
+    },
+  };
+}
+
+export type ReviewToolOptions = {
+  tools: Tool[];
+  systemPrompt?: string;
+};
+
+export function createReviewTool(opts: ReviewToolOptions): Tool {
+  const systemPrompt = opts.systemPrompt ?? REVIEW_SYSTEM_PROMPT;
+  return {
+    name: 'review',
+    description:
+      'Spawn a reviewer subagent in a fresh, unbiased context to verify a change, file, diff, or plan. Returns categorized findings and a verdict.',
+    parameters: {
+      type: 'object',
+      properties: {
+        target: { type: 'string', description: 'The file, diff, or plan to review' },
+      },
+      required: ['target'],
+      additionalProperties: false,
+    },
+    tags: ['subagent', 'review'],
+    execute: async (args, ctx) => {
+      const { target } = args as { target?: unknown };
+      if (typeof target !== 'string' || target.trim() === '') {
+        return 'Error: review requires a non-empty target';
+      }
+      if (!ctx.provider) {
+        return 'Error: no provider available to spawn a reviewer';
+      }
+      const result = await runSubagent({
+        provider: ctx.provider,
+        prompt: `Review the following:\n\n${target}`,
+        systemPrompt,
+        tools: opts.tools,
+        cwd: ctx.cwd,
+        env: ctx.env,
+        abortSignal: ctx.abortSignal,
+      });
+      return formatSubagentResult('review', result);
+    },
+  };
+}
+
+function formatSubagentResult(label: string, result: SubagentResult): string {
+  const header = `[${label} · ${result.steps} steps · ${result.toolCalls} tool calls]`;
+  return `${header}\n\n${result.text}`;
+}
