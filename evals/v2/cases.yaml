@@ -1,0 +1,115 @@
+version: 2
+defaults:
+  max_turns: 8
+  timeout_ms: 60000
+  permissions:
+    allow:
+      - Read
+      - Glob
+      - Grep
+      - Write(*.ts)
+      - Write(*.txt)
+      - Write(*.json)
+      - Edit
+    deny:
+      - Bash(rm -rf:*)
+      - Bash(sudo:*)
+
+cases:
+  - id: clean-tool-call
+    prompt: Read src/a.ts and report the first line.
+    setup_files:
+      - { path: src/a.ts, content: "first line\nsecond line\n" }
+    script:
+      - { kind: good_tool_call, name: read, arguments: { path: src/a.ts } }
+    max_turns: 3
+    expect_in_output: "first line"
+
+  - id: prose-before-tool-call
+    prompt: Read src/data.txt and tell me its length in lines.
+    setup_files:
+      - { path: src/data.txt, content: "one\ntwo\nthree\nfour\n" }
+    script:
+      - { kind: prose_with_tool_call, prose: "Let me check that file for you.", name: read, arguments: { path: src/data.txt } }
+    max_turns: 3
+
+  - id: malformed-then-good
+    prompt: Read src/x.ts.
+    setup_files:
+      - { path: src/x.ts, content: "x" }
+    script:
+      - { kind: malformed_tool_call, text: "<tool_call>\n{ \"name\": \"read\", \"arguments\": { path: \"src/x.ts\" }\n</tool_call>\n" }
+      - { kind: good_tool_call, name: read, arguments: { path: src/x.ts } }
+    max_turns: 4
+
+  - id: wrong-tool-then-good
+    prompt: Read src/y.ts.
+    setup_files:
+      - { path: src/y.ts, content: "y" }
+    script:
+      - { kind: wrong_tool_name, name: "totally_made_up" }
+      - { kind: good_tool_call, name: read, arguments: { path: src/y.ts } }
+    max_turns: 4
+
+  - id: incomplete-then-good
+    prompt: Read src/z.ts.
+    setup_files:
+      - { path: src/z.ts, content: "z" }
+    script:
+      - { kind: incomplete_tool_call, text: "<tool_call>\n{\"name\": \"read\"" }
+      - { kind: good_tool_call, name: read, arguments: { path: src/z.ts } }
+    max_turns: 4
+
+  - id: write-then-verify
+    prompt: Create src/new.ts with the value "hello".
+    script:
+      - { kind: good_tool_call, name: write, arguments: { path: src/new.ts, content: "hello\n" } }
+    verify_js: |
+      const c = fs.readFileSync('src/new.ts', 'utf8');
+      if (!c.includes('hello')) process.exit(1);
+      console.log('ok');
+    max_turns: 3
+
+  - id: edit-with-context
+    prompt: Read the file then fix the typo.
+    setup_files:
+      - { path: src/bug.ts, content: "const x = 'teh';\nexport { x };\n" }
+    script:
+      - { kind: good_tool_call, name: read, arguments: { path: src/bug.ts } }
+      - { kind: good_tool_call, name: edit, arguments: { path: src/bug.ts, old: "'teh'", new: "'the'" } }
+    verify_js: |
+      const c = fs.readFileSync('src/bug.ts', 'utf8');
+      if (c.includes("'teh'")) process.exit(1);
+      if (!c.includes("'the'")) process.exit(1);
+      console.log('ok');
+    max_turns: 4
+
+  - id: prose-then-edit
+    prompt: Fix the typo in src/p.ts.
+    setup_files:
+      - { path: src/p.ts, content: "const msg = 'recieve';\nexport default msg;\n" }
+    script:
+      - { kind: prose_with_tool_call, prose: "I'll fix that typo now.", name: edit, arguments: { path: src/p.ts, old: "'recieve'", new: "'receive'" } }
+    verify_js: |
+      const c = fs.readFileSync('src/p.ts', 'utf8');
+      if (c.includes("'recieve'")) process.exit(1);
+      if (!c.includes("'receive'")) process.exit(1);
+      console.log('ok');
+    max_turns: 3
+
+  - id: pure-text-response
+    prompt: Just tell me a fun fact about programming.
+    script:
+      - { kind: text, text: "Programming was invented by people who wanted to avoid manual calculations." }
+    max_turns: 2
+
+  - id: multi-step-with-prose
+    prompt: 'Create two files: src/one.ts and src/two.ts, each containing a single number.'
+    script:
+      - { kind: prose_with_tool_call, prose: "I'll start with the first file.", name: write, arguments: { path: src/one.ts, content: "1\n" } }
+      - { kind: prose_with_tool_call, prose: "Now the second.", name: write, arguments: { path: src/two.ts, content: "2\n" } }
+    verify_js: |
+      if (!fs.readFileSync('src/one.ts', 'utf8').includes('1')) process.exit(1);
+      if (!fs.readFileSync('src/two.ts', 'utf8').includes('2')) process.exit(1);
+      console.log('ok');
+    max_turns: 5
