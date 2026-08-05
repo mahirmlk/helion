@@ -1,0 +1,27 @@
+version: 1
+defaults:
+  max_turns: 6
+  permissions:
+    allow: ['Read', 'mcp_demo_*']
+    deny: []
+
+cases:
+  - id: mcp-tool-call-roundtrip
+    prompt: Read the MCP file and quote it back.
+    session_id: mcp-roundtrip-1
+    setup_files:
+      - { path: notes/hello.md, content: "mcp hello world\n" }
+    script:
+      - { toolCalls: [{ id: 'tc_mcp_1', name: mcp_demo_read_file, arguments: { path: notes/hello.md } }] }
+      - { text: "Got it." }
+    expect_in_session: "mcp hello world"
+    max_turns: 3
+
+  - id: mcp-tool-blocked-by-permissions
+    prompt: Try to read the secret.
+    session_id: mcp-blocked-1
+    setup_files:
+      - { path: secret.txt, content: "shh\n" }
+    script:
+      - { text: "I will respect the deny rule." }
+    max_turns: 1
