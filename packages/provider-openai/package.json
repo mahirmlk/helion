@@ -1,0 +1,23 @@
+{
+  "name": "@helion/provider-openai",
+  "version": "0.1.0",
+  "private": true,
+  "description": "OpenAI-compatible provider (OpenAI, Groq, Ollama, vLLM, LM Studio)",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@helion/agent-core": "0.1.0",
+    "@helion/provider-shared": "0.1.0",
+    "openai": "^4.77.3"
+  },
+  "devDependencies": {
+    "vitest": "^2.1.8"
+  }
+}
