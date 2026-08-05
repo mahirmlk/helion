@@ -1,0 +1,23 @@
+{
+  "name": "@helion/hermes",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Hermes per-session kanban board: tasks are first-class objects shared by the user and the agent",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@helion/agent-core": "0.1.0",
+    "@helion/sessions": "0.1.0"
+  },
+  "devDependencies": {
+    "vitest": "^2.1.8"
+  }
+}
