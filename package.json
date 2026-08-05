@@ -1,0 +1,50 @@
+{
+  "name": "helion",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Dual-interface (CLI + Desktop) AI agent harness for cloud and local models",
+  "type": "module",
+  "workspaces": ["packages/*", "apps/*", "evals"],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "overrides": {
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "bunx vitest run",
+    "test:watch": "vitest",
+    "test:live": "vitest run --live",
+    "check": "biome check .",
+    "check:fix": "biome check --write .",
+    "format": "biome format --write .",
+    "smoke": "node --import tsx packages/agent-core/scripts/smoke.ts",
+    "evals": "node --import tsx evals/runner.ts",
+    "evals:v2": "node --import tsx evals/v2/runner.ts",
+    "evals:v3": "node --import tsx evals/v3/runner.ts",
+    "evals:v4": "node --import tsx evals/v4/runner.ts",
+    "evals:quick": "node --import tsx evals/runner.ts --quick",
+    "dev:cli": "node --import tsx packages/cli/src/bin/helion.ts",
+    "connect": "node --import tsx packages/cli/src/bin/helion.ts connect",
+    "build:cli": "node scripts/build-cli.mjs",
+    "bench:cold-start": "node scripts/bench-cold-start.mjs",
+    "build:sidecar": "node scripts/build-sidecar.mjs",
+    "build:sidecar:all": "node scripts/build-sidecar.mjs --target bun-darwin-arm64 && node scripts/build-sidecar.mjs --target bun-darwin-x64 && node scripts/build-sidecar.mjs --target bun-linux-x64 && node scripts/build-sidecar.mjs --target bun-linux-arm64 && node scripts/build-sidecar.mjs --target bun-windows-x64",
+    "clean": "rm -rf dist .tsbuildinfo packages/*/dist packages/*/.tsbuildinfo"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^1.9.4",
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^22.10.5",
+    "js-yaml": "^4.2.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  },
+  "dependencies": {
+    "fdir": "^6.5.0"
+  }
+}
