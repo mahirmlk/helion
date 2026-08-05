@@ -1,0 +1,23 @@
+export { FileStore, type FileStat } from './store.js';
+export {
+  applyEdit,
+  countOccurrences,
+  type EditError,
+  type EditResult,
+  type FileEdit,
+} from './edit.js';
+export {
+  IgnoreMatcher,
+  defaultIgnoreRules,
+  readGitignoreAt,
+  type FileEntry,
+  type ListOptions,
+} from './ignore.js';
+export {
+  InvalidPathError,
+  PathEscapeError,
+  isWithin,
+  normalizeRelative,
+  resolveWithin,
+} from './path-jail.js';
+export { SpeculativeVfs, type VfsChange } from './speculative-vfs.js';
