@@ -1,0 +1,25 @@
+{
+  "name": "@helion/chat-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "description": "chat gateway: run Helion as a chat bot, with per-chat sessions and inline-keyboard permission prompts",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./adapter": "./src/adapter.js",
+    "./transport": "./src/transport.js"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@helion/agent-core": "0.1.0",
+    "@helion/sessions": "0.1.0"
+  },
+  "devDependencies": {
+    "vitest": "^2.1.8"
+  }
+}
