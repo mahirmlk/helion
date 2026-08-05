@@ -1,0 +1,220 @@
+import { promises as fsp } from 'node:fs';
+import path from 'node:path';
+
+export type McpStdioServer = {
+  type: 'stdio';
+  command: string;
+  args?: string[];
+  env?: Record<string, string>;
+};
+
+export type McpHttpServer = {
+  type: 'sse' | 'http';
+  url: string;
+  headers?: Record<string, string>;
+};
+
+export type McpServer = McpStdioServer | McpHttpServer;
+
+export type McpConfig = {
+  servers: Record<string, McpServer>;
+};
+
+export type LoadConfigOptions = {
+  explicitPath?: string;
+  cwd?: string;
+  userConfigPath?: string;
+};
+
+export async function loadMcpConfig(opts: LoadConfigOptions = {}): Promise<{
+  config: McpConfig;
+  path: string | null;
+}> {
+  const candidates: string[] = [];
+  if (opts.explicitPath) candidates.push(opts.explicitPath);
+  const cwd = opts.cwd ?? process.cwd();
+  candidates.push(path.join(cwd, 'mcp.json'));
+  candidates.push(path.join(cwd, '.helion', 'mcp.json'));
+  if (opts.userConfigPath) candidates.push(opts.userConfigPath);
+
+  for (const candidate of candidates) {
+    if (await fileExists(candidate)) {
+      const raw = await fsp.readFile(candidate, 'utf8');
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw) as unknown;
+      } catch (err) {
+        throw new McpConfigError(
+          `failed to parse ${candidate}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+      const validated = validateMcpConfig(parsed);
+      const interpolated = interpolateConfig(validated, process.env);
+      return { config: interpolated, path: candidate };
+    }
+  }
+
+  return { config: { servers: {} }, path: null };
+}
+
+export function parseMcpConfig(raw: unknown): McpConfig {
+  const validated = validateMcpConfig(raw);
+  return interpolateConfig(validated, process.env);
+}
+
+export function validateMcpConfig(raw: unknown): McpConfig {
+  if (typeof raw !== 'object' || raw === null) {
+    throw new McpConfigError('mcp config must be an object');
+  }
+  const obj = raw as { servers?: unknown };
+  if (typeof obj.servers !== 'object' || obj.servers === null) {
+    throw new McpConfigError('mcp config must have a "servers" object');
+  }
+  const serversRaw = obj.servers as Record<string, unknown>;
+  const out: Record<string, McpServer> = {};
+  for (const [name, value] of Object.entries(serversRaw)) {
+    out[name] = validateServer(name, value);
+  }
+  return { servers: out };
+}
+
+function validateServer(name: string, raw: unknown): McpServer {
+  if (typeof raw !== 'object' || raw === null) {
+    throw new McpConfigError(`mcp server "${name}" must be an object`);
+  }
+  const s = raw as {
+    type?: unknown;
+    command?: unknown;
+    args?: unknown;
+    env?: unknown;
+    url?: unknown;
+    headers?: unknown;
+  };
+  if (typeof s.type !== 'string') {
+    throw new McpConfigError(`mcp server "${name}" must have a "type" field (stdio | sse | http)`);
+  }
+  if (s.type === 'stdio') {
+    if (typeof s.command !== 'string' || s.command.length === 0) {
+      throw new McpConfigError(`stdio mcp server "${name}" must have a "command"`);
+    }
+    const args: string[] = [];
+    if (s.args !== undefined) {
+      if (!Array.isArray(s.args)) {
+        throw new McpConfigError(`stdio mcp server "${name}" args must be an array`);
+      }
+      for (const a of s.args) {
+        if (typeof a !== 'string') {
+          throw new McpConfigError(`stdio mcp server "${name}" args must all be strings`);
+        }
+        args.push(a);
+      }
+    }
+    const env: Record<string, string> = {};
+    if (s.env !== undefined) {
+      if (typeof s.env !== 'object' || s.env === null) {
+        throw new McpConfigError(`stdio mcp server "${name}" env must be an object`);
+      }
+      for (const [k, v] of Object.entries(s.env as Record<string, unknown>)) {
+        if (typeof v !== 'string') {
+          throw new McpConfigError(`stdio mcp server "${name}" env.${k} must be a string`);
+        }
+        env[k] = v;
+      }
+    }
+    const out: McpStdioServer = { type: 'stdio', command: s.command };
+    if (args.length > 0) out.args = args;
+    if (Object.keys(env).length > 0) out.env = env;
+    return out;
+  }
+  if (s.type === 'sse' || s.type === 'http') {
+    if (typeof s.url !== 'string' || s.url.length === 0) {
+      throw new McpConfigError(`${s.type} mcp server "${name}" must have a "url"`);
+    }
+    const headers: Record<string, string> = {};
+    if (s.headers !== undefined) {
+      if (typeof s.headers !== 'object' || s.headers === null) {
+        throw new McpConfigError(`${s.type} mcp server "${name}" headers must be an object`);
+      }
+      for (const [k, v] of Object.entries(s.headers as Record<string, unknown>)) {
+        if (typeof v !== 'string') {
+          throw new McpConfigError(`${s.type} mcp server "${name}" headers.${k} must be a string`);
+        }
+        headers[k] = v;
+      }
+    }
+    const out: McpHttpServer = { type: s.type, url: s.url };
+    if (Object.keys(headers).length > 0) out.headers = headers;
+    return out;
+  }
+  throw new McpConfigError(
+    `mcp server "${name}" has unknown type "${s.type}" (expected stdio | sse | http)`,
+  );
+}
+
+export function interpolateConfig(config: McpConfig, env: NodeJS.ProcessEnv): McpConfig {
+  const out: Record<string, McpServer> = {};
+  for (const [name, server] of Object.entries(config.servers)) {
+    out[name] = interpolateServer(server, env);
+  }
+  return { servers: out };
+}
+
+function interpolateServer(server: McpServer, env: NodeJS.ProcessEnv): McpServer {
+  if (server.type === 'stdio') {
+    const out: McpStdioServer = {
+      type: 'stdio',
+      command: interpolate(server.command, env),
+    };
+    if (server.args) out.args = server.args.map((a) => interpolate(a, env));
+    if (server.env) {
+      const e: Record<string, string> = {};
+      for (const [k, v] of Object.entries(server.env)) e[k] = interpolate(v, env);
+      out.env = e;
+    }
+    return out;
+  }
+  const out: McpHttpServer = {
+    type: server.type,
+    url: interpolate(server.url, env),
+  };
+  if (server.headers) {
+    const h: Record<string, string> = {};
+    for (const [k, v] of Object.entries(server.headers)) h[k] = interpolate(v, env);
+    out.headers = h;
+  }
+  return out;
+}
+
+const ENV_RE = /\$\{env:([A-Z0-9_]+)\}/g;
+
+export function interpolate(value: string, env: NodeJS.ProcessEnv): string {
+  return value.replace(ENV_RE, (_, name: string) => {
+    const v = env[name];
+    if (v === undefined) {
+      throw new McpConfigError(`environment variable "${name}" is not set`);
+    }
+    return v;
+  });
+}
+
+export class McpConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'McpConfigError';
+  }
+}
+
+async function fileExists(p: string): Promise<boolean> {
+  try {
+    await fsp.access(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function mergeConfigs(project: McpConfig, user: McpConfig): McpConfig {
+  return {
+    servers: { ...user.servers, ...project.servers },
+  };
+}
