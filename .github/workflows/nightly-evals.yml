@@ -1,0 +1,27 @@
+name: Nightly Evals
+
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+jobs:
+  live-evals:
+    name: Live API smoke + eval suite
+    runs-on: ubuntu-latest
+    if: ${{ secrets.HELION_LIVE_EVAL_KEY != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.1
+      - name: Install
+        run: bun install --frozen-lockfile
+      - name: Live smoke test
+        run: bun run test:live
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.HELION_LIVE_EVAL_KEY }}
+      - name: Run eval suite
+        run: bun run evals
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.HELION_LIVE_EVAL_KEY }}
