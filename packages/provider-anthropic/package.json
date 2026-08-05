@@ -1,0 +1,28 @@
+{
+  "name": "@helion/provider-anthropic",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Anthropic Messages API provider for Helion",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@helion/agent-core": "0.1.0",
+    "@helion/provider-shared": "0.1.0",
+    "@anthropic-ai/sdk": "^0.32.1"
+  },
+  "devDependencies": {
+    "vitest": "^2.1.8"
+  }
+}
