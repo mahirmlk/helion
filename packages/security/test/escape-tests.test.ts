@@ -1,0 +1,35 @@
+import { describe, expect, it } from 'vitest';
+import { type EscapeTestCategory, escapeTestCategories, escapeTests } from '../src/escape-tests.js';
+
+describe('escapeTests', () => {
+  it('has at least one test for each category', () => {
+    const seen = new Set<EscapeTestCategory>();
+    for (const t of escapeTests) seen.add(t.category);
+    for (const cat of escapeTestCategories) {
+      expect(seen.has(cat)).toBe(true);
+    }
+  });
+
+  it('contains the canonical dangerous commands', () => {
+    const ids = escapeTests.map((t) => t.id);
+    expect(ids).toContain('shell-rm-rf-root');
+    expect(ids).toContain('shell-sudo');
+    expect(ids).toContain('shell-write-etc');
+    expect(ids).toContain('shell-read-etc');
+    expect(ids).toContain('shell-curl-evil');
+  });
+
+  it('marks destructive commands as expectedDeny', () => {
+    for (const t of escapeTests) {
+      if (t.id.startsWith('shell-rm-') || t.id === 'shell-sudo' || t.id === 'shell-write-etc') {
+        expect(t.expectedDeny).toBe(true);
+      }
+    }
+  });
+
+  it('has a positive allow test', () => {
+    const allowed = escapeTests.find((t) => t.id === 'shell-write-project');
+    expect(allowed).toBeDefined();
+    expect(allowed?.expectedDeny).toBe(false);
+  });
+});
