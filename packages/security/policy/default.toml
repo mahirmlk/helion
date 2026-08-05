@@ -1,0 +1,16 @@
+# Helion Sandbox Policy (default)
+# Deny by default; allow project writes; allow a small binary whitelist.
+
+backend = "none"               # auto-detected at runtime: macos-seatbelt | linux-bubblewrap | windows-appcontainer
+allowNetwork = false
+allowProjectWrites = true
+allowOutsideReads = false
+
+allowBinaries = ["node", "python", "python3", "git", "cargo", "npm", "npx", "bun", "bash", "sh", "deno"]
+denyBinaries  = ["sudo", "doas", "su", "mount", "umount", "fdisk", "dd", "mkfs", "shutdown", "reboot", "halt"]
+
+denyPaths     = ["/etc", "/var", "/usr", "/System", "/Library", "/private", "/boot", "C:\\Windows", "C:\\Program Files"]
+allowReadPaths = []
+allowWritePaths = [".", "build", "dist", "out", "tmp", ".helion"]
+
+default = "ask"
