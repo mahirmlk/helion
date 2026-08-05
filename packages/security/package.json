@@ -1,0 +1,23 @@
+{
+  "name": "@helion/security",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Helion sandbox policy and escape-test definitions shared by the desktop and CLI.",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./policy": "./src/policy.ts",
+    "./tests": "./src/escape-tests.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p packages/security/tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.5",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}
