@@ -1,0 +1,59 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2023", "DOM"],
+
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "useUnknownInCatchVariables": true,
+
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "isolatedModules": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+
+    "baseUrl": ".",
+    "paths": {
+      "@helion/native": ["packages/native/src/index.ts"],
+      "@helion/native/*": ["packages/native/src/*"],
+      "@helion/agent-core": ["packages/agent-core/src/index.ts"],
+      "@helion/agent-core/*": ["packages/agent-core/src/*"],
+      "@helion/tools": ["packages/tools/src/index.ts"],
+      "@helion/tools/*": ["packages/tools/src/*"],
+      "@helion/provider-anthropic": ["packages/provider-anthropic/src/index.ts"],
+      "@helion/provider-anthropic/*": ["packages/provider-anthropic/src/*"],
+      "@helion/provider-openai": ["packages/provider-openai/src/index.ts"],
+      "@helion/provider-openai/*": ["packages/provider-openai/src/*"],
+      "@helion/provider-shared": ["packages/provider-shared/src/index.ts"],
+      "@helion/provider-shared/*": ["packages/provider-shared/src/*"],
+      "@helion/cli": ["packages/cli/src/index.ts"],
+      "@helion/cli/*": ["packages/cli/src/*"],
+      "@helion/permissions": ["packages/permissions/src/index.ts"],
+      "@helion/permissions/*": ["packages/permissions/src/*"],
+      "@helion/sessions": ["packages/sessions/src/index.ts"],
+      "@helion/sessions/*": ["packages/sessions/src/*"],
+      "@helion/rag": ["packages/rag/src/index.ts"],
+      "@helion/rag/*": ["packages/rag/src/*"],
+      "@helion/daemon": ["packages/daemon/src/index.ts"],
+      "@helion/daemon/*": ["packages/daemon/src/*"],
+      "@helion/context": ["packages/context/src/index.ts"],
+      "@helion/context/*": ["packages/context/src/*"],
+      "@helion/mcp": ["packages/mcp/src/index.ts"],
+      "@helion/mcp/*": ["packages/mcp/src/*"],
+      "@helion/ui": ["packages/ui/src/index.ts"],
+      "@helion/ui/*": ["packages/ui/src/*"],
+      "@helion/desktop": ["apps/desktop/src/index.ts"],
+      "@helion/desktop/*": ["apps/desktop/src/*"]
+    }
+  }
+}

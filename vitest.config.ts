@@ -1,0 +1,59 @@
+import { fileURLToPath } from 'node:url';
+import { defineConfig } from 'vitest/config';
+
+const here = fileURLToPath(new URL('.', import.meta.url));
+
+export default defineConfig({
+  resolve: {
+    alias: {
+      '@helion/native': fileURLToPath(new URL('packages/native/src/index.ts', import.meta.url)),
+      '@helion/agent-core': fileURLToPath(
+        new URL('packages/agent-core/src/index.ts', import.meta.url),
+      ),
+      '@helion/tools': fileURLToPath(new URL('packages/tools/src/index.ts', import.meta.url)),
+      '@helion/provider-anthropic': fileURLToPath(
+        new URL('packages/provider-anthropic/src/index.ts', import.meta.url),
+      ),
+      '@helion/provider-openai': fileURLToPath(
+        new URL('packages/provider-openai/src/index.ts', import.meta.url),
+      ),
+      '@helion/provider-shared': fileURLToPath(
+        new URL('packages/provider-shared/src/index.ts', import.meta.url),
+      ),
+      '@helion/cli': fileURLToPath(new URL('packages/cli/src/index.ts', import.meta.url)),
+      '@helion/permissions': fileURLToPath(
+        new URL('packages/permissions/src/index.ts', import.meta.url),
+      ),
+      '@helion/sessions': fileURLToPath(new URL('packages/sessions/src/index.ts', import.meta.url)),
+      '@helion/daemon': fileURLToPath(new URL('packages/daemon/src/index.ts', import.meta.url)),
+      '@helion/context': fileURLToPath(new URL('packages/context/src/index.ts', import.meta.url)),
+      '@helion/mcp': fileURLToPath(new URL('packages/mcp/src/index.ts', import.meta.url)),
+    },
+  },
+  test: {
+    globals: false,
+    environment: 'node',
+    include: [
+      'packages/*/test/**/*.test.ts',
+      'packages/*/src/**/*.test.ts',
+      'packages/*/test/**/*.test.tsx',
+      'packages/*/src/**/*.test.tsx',
+      'packages/mcp-servers/*/test/**/*.test.ts',
+      'packages/mcp-servers/*/src/**/*.test.ts',
+      'apps/*/test/**/*.test.ts',
+      'apps/*/src/**/*.test.ts',
+      'apps/*/test/**/*.test.tsx',
+      'apps/*/src/**/*.test.tsx',
+    ],
+    exclude: ['node_modules', 'dist', 'apps/*/src-tauri', 'apps/*/dist'],
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'html', 'lcov'],
+      include: ['packages/*/src/**/*.ts'],
+      exclude: ['packages/*/src/**/*.test.ts', 'packages/*/test/**', 'packages/*/scripts/**'],
+    },
+    testTimeout: 10_000,
+  },
+});
+
+void here;
