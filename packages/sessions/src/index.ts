@@ -1,0 +1,723 @@
+// SQLite + append-only log hybrid session store.
+//
+// Phase 2 of SCALING.md (item 10): replaces the JSON-per-session file store
+// with:
+//   - SQLite (WAL mode) as the durable, queryable store for sessions,
+//     messages, and compaction events
+//   - an append-only JSONL journal for the high-frequency file-snapshot path
+//     (batch-flushed into SQLite either proactively — every N buffered writes
+//     or every `journalFlushIntervalMs` — or on `flush()` / `load()` / `save()`)
+//
+// This keeps the same public API as the old file-backed store, so existing
+// callers and tests keep working. Old `<id>.json` session files are left
+// untouched on disk (migration is out of scope for this phase).
+
+import { promises as fsp } from 'node:fs';
+import path from 'node:path';
+import type { ContentBlock, Message } from '@helion/agent-core';
+import { type SqliteDatabase, type SqliteRow, type SqliteStatement, openDatabase } from './db.js';
+import {
+  appendJournalEntry,
+  isJournalFile,
+  journalSessionId,
+  readJournalEntries,
+  removeJournal,
+  truncateJournal,
+} from './journal.js';
+import type {
+  CompactionEvent,
+  CreateOptions,
+  FileJournalEntry,
+  SessionMetadata,
+  SessionRecord,
+} from './types.js';
+
+export type { CompactionEvent, CreateOptions, FileJournalEntry, SessionMetadata, SessionRecord };
+
+export type SessionStoreOptions = {
+  /** Proactively flush a session's journal once this many entries are buffered. Default 50. */
+  journalFlushThreshold?: number;
+  /**
+   * Proactively flush a session's journal when entries have been buffered for
+   * at least this many milliseconds. Set to 0 to disable interval flushes.
+   * Default 100.
+   */
+  journalFlushIntervalMs?: number;
+};
+
+const SCHEMA_VERSION = 2;
+
+const DEFAULT_FLUSH_THRESHOLD = 50;
+const DEFAULT_FLUSH_INTERVAL_MS = 100;
+
+const CREATE_SQL = `
+  CREATE TABLE IF NOT EXISTS schema_version (
+    version INTEGER PRIMARY KEY
+  );
+  INSERT INTO schema_version (version) VALUES (${SCHEMA_VERSION})
+    ON CONFLICT(version) DO NOTHING;
+
+  CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    cwd TEXT NOT NULL,
+    model TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    summary TEXT,
+    original_branch TEXT,
+    current_branch TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS messages (
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    tool_calls TEXT,
+    tool_call_id TEXT,
+    tool_name TEXT,
+    finish_reason TEXT,
+    PRIMARY KEY (session_id, seq)
+  );
+
+  CREATE TABLE IF NOT EXISTS compaction_events (
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL,
+    before_tokens INTEGER NOT NULL,
+    after_tokens INTEGER NOT NULL,
+    summary TEXT NOT NULL,
+    recorded_at INTEGER NOT NULL,
+    PRIMARY KEY (session_id, seq)
+  );
+
+  CREATE TABLE IF NOT EXISTS file_journal (
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL,
+    path TEXT NOT NULL,
+    content TEXT NOT NULL,
+    recorded_at INTEGER NOT NULL,
+    PRIMARY KEY (session_id, seq)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, seq);
+  CREATE INDEX IF NOT EXISTS idx_file_journal_session ON file_journal(session_id, seq);
+  CREATE INDEX IF NOT EXISTS idx_compaction_session ON compaction_events(session_id, seq);
+`;
+
+type Statements = {
+  upsertSession: SqliteStatement;
+  touchSession: SqliteStatement;
+  updateSummary: SqliteStatement;
+  insertMessage: SqliteStatement;
+  insertCompaction: SqliteStatement;
+  insertJournal: SqliteStatement;
+  deleteMessages: SqliteStatement;
+  deleteCompaction: SqliteStatement;
+  deleteJournal: SqliteStatement;
+  deleteSession: SqliteStatement;
+};
+
+export class SessionStore {
+  private db: SqliteDatabase | null = null;
+  private stmt: Statements | null = null;
+
+  private readonly opts: { journalFlushThreshold: number; journalFlushIntervalMs: number };
+  private readonly pendingTouch = new Map<string, number>();
+  private readonly pendingJournal = new Map<string, number>();
+  private readonly lastJournalFlush = new Map<string, number>();
+  private readonly journalSeq = new Map<string, number>();
+  private flushChain: Promise<void> = Promise.resolve();
+
+  constructor(
+    public readonly dir: string,
+    opts: SessionStoreOptions = {},
+  ) {
+    this.opts = {
+      journalFlushThreshold: opts.journalFlushThreshold ?? DEFAULT_FLUSH_THRESHOLD,
+      journalFlushIntervalMs: opts.journalFlushIntervalMs ?? DEFAULT_FLUSH_INTERVAL_MS,
+    };
+  }
+
+  static forDirectory(dir: string): SessionStore {
+    return new SessionStore(dir);
+  }
+
+  async init(): Promise<void> {
+    if (this.db) return;
+    if (!this.dir) throw new Error('SessionStore: dir is required');
+    await fsp.mkdir(this.dir, { recursive: true });
+    const db = await openDatabase(path.join(this.dir, 'helion.db'));
+    db.exec(CREATE_SQL);
+    this.db = db;
+    this.stmt = {
+      upsertSession: db.prepare(
+        `INSERT INTO sessions (id, title, cwd, model, created_at, updated_at, summary, original_branch, current_branch)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           title = excluded.title,
+           cwd = excluded.cwd,
+           model = excluded.model,
+           updated_at = excluded.updated_at,
+           summary = COALESCE(excluded.summary, sessions.summary),
+           original_branch = COALESCE(excluded.original_branch, sessions.original_branch),
+           current_branch = COALESCE(excluded.current_branch, sessions.current_branch)`,
+      ),
+      updateSummary: db.prepare('UPDATE sessions SET summary = ? WHERE id = ?'),
+      touchSession: db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?'),
+      insertMessage: db.prepare(
+        'INSERT INTO messages (session_id, seq, role, content, tool_calls, tool_call_id, tool_name, finish_reason)\n         VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      ),
+      insertCompaction: db.prepare(
+        'INSERT INTO compaction_events (session_id, seq, before_tokens, after_tokens, summary, recorded_at)\n         VALUES (?, ?, ?, ?, ?, ?)',
+      ),
+      insertJournal: db.prepare(
+        'INSERT INTO file_journal (session_id, seq, path, content, recorded_at)\n         VALUES (?, ?, ?, ?, ?)',
+      ),
+      deleteMessages: db.prepare('DELETE FROM messages WHERE session_id = ?'),
+      deleteCompaction: db.prepare('DELETE FROM compaction_events WHERE session_id = ?'),
+      deleteJournal: db.prepare('DELETE FROM file_journal WHERE session_id = ?'),
+      deleteSession: db.prepare('DELETE FROM sessions WHERE id = ?'),
+    };
+  }
+
+  private requireDb(): { db: SqliteDatabase; stmt: Statements } {
+    if (!this.db || !this.stmt) throw new Error('SessionStore: init() not called');
+    return { db: this.db, stmt: this.stmt };
+  }
+
+  private async ensureSession(id: string): Promise<void> {
+    const { db } = this.requireDb();
+    const row = db.prepare('SELECT id FROM sessions WHERE id = ?').get(id);
+    if (!row) {
+      await this.create({ id });
+    }
+  }
+
+  private async touch(id: string): Promise<void> {
+    this.pendingTouch.set(id, Date.now());
+  }
+
+  private async drainTouch(id: string): Promise<void> {
+    const at = this.pendingTouch.get(id);
+    if (at === undefined) return;
+    this.pendingTouch.delete(id);
+    const { stmt } = this.requireDb();
+    stmt.touchSession.run(at, id);
+  }
+
+  private async drainAllTouches(): Promise<void> {
+    for (const id of this.pendingTouch.keys()) {
+      await this.drainTouch(id);
+    }
+  }
+
+  async create(opts: CreateOptions = {}): Promise<SessionRecord> {
+    await this.init();
+    const { stmt } = this.requireDb();
+    const now = Date.now();
+    const id = opts.id ?? generateId();
+    const metadata: SessionMetadata = {
+      id,
+      title: opts.title ?? 'Untitled session',
+      cwd: opts.cwd ?? process.cwd(),
+      model: opts.model ?? 'unknown',
+      createdAt: now,
+      updatedAt: now,
+      ...(opts.originalBranch ? { originalBranch: opts.originalBranch } : {}),
+      ...(opts.currentBranch ? { currentBranch: opts.currentBranch } : {}),
+    };
+    stmt.upsertSession.run(
+      id,
+      metadata.title,
+      metadata.cwd,
+      metadata.model,
+      now,
+      now,
+      null,
+      metadata.originalBranch ?? null,
+      metadata.currentBranch ?? null,
+    );
+    return { metadata, messages: [], fileJournal: [], compactionEvents: [] };
+  }
+
+  async save(record: SessionRecord): Promise<void> {
+    await this.init();
+    const { db, stmt } = this.requireDb();
+    const now = Date.now();
+    const { metadata, messages, fileJournal, compactionEvents } = record;
+    const summary = metadata.summary ?? null;
+    stmt.upsertSession.run(
+      metadata.id,
+      metadata.title,
+      metadata.cwd,
+      metadata.model,
+      metadata.createdAt,
+      now,
+      summary,
+      metadata.originalBranch ?? null,
+      metadata.currentBranch ?? null,
+    );
+    db.exec('BEGIN');
+    try {
+      stmt.deleteMessages.run(metadata.id);
+      stmt.deleteCompaction.run(metadata.id);
+      stmt.deleteJournal.run(metadata.id);
+      for (let i = 0; i < messages.length; i++) {
+        const m = messages[i];
+        if (m) insertMessageRow(stmt.insertMessage, metadata.id, i, m);
+      }
+      for (const e of compactionEvents) {
+        stmt.insertCompaction.run(
+          metadata.id,
+          e.seq,
+          e.beforeTokens,
+          e.afterTokens,
+          e.summary,
+          e.recordedAt,
+        );
+      }
+      for (const e of fileJournal) {
+        stmt.insertJournal.run(metadata.id, e.seq, e.path, e.content, e.recordedAt);
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+    await truncateJournal(this.dir, metadata.id).catch(() => {});
+    this.pendingJournal.delete(metadata.id);
+    this.pendingTouch.delete(metadata.id);
+    this.lastJournalFlush.set(metadata.id, Date.now());
+  }
+
+  async load(id: string): Promise<SessionRecord | null> {
+    await this.init();
+    const { db } = this.requireDb();
+    await this.flushJournal(id).catch(() => {});
+    const row = db.prepare('SELECT * FROM sessions WHERE id = ?').get(id);
+    if (!row) return null;
+    const metadata = rowToMetadata(row);
+    const messages = readMessages(db, id);
+    const fileJournal = readFileJournal(db, id);
+    const compactionEvents = readCompactionEvents(db, id);
+    return { metadata, messages, fileJournal, compactionEvents };
+  }
+
+  async list(): Promise<SessionMetadata[]> {
+    await this.init();
+    const { db } = this.requireDb();
+    await this.flushAllJournals().catch(() => {});
+    const rows = db.prepare('SELECT * FROM sessions').all();
+    const out = rows.map(rowToMetadata);
+    return out.sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  async delete(id: string): Promise<boolean> {
+    await this.init();
+    const { stmt } = this.requireDb();
+    const result = stmt.deleteSession.run(id);
+    await removeJournal(this.dir, id).catch(() => {});
+    await this.deleteReplay(id).catch(() => {});
+    this.pendingTouch.delete(id);
+    this.pendingJournal.delete(id);
+    this.lastJournalFlush.delete(id);
+    this.journalSeq.delete(id);
+    const changed = countChanges(result);
+    return changed > 0;
+  }
+
+  // Deterministic replay (Phase 9-F): per-session JSONL of recorded events.
+  // The replay file lives alongside the per-session journal: `<id>.replay`.
+
+  private replayPath(id: string): string {
+    if (!this.dir) throw new Error('SessionStore: dir is required');
+    return path.join(this.dir, `${id}.replay`);
+  }
+
+  /** Append one pre-serialized JSONL line (a recorded event) to a session. */
+  async appendReplayLine(id: string, line: string): Promise<void> {
+    await fsp.appendFile(this.replayPath(id), `${line}\n`, 'utf8').catch(() => {});
+  }
+
+  /** Append a batch of JSONL lines and flush. */
+  async appendReplayLines(id: string, lines: string[]): Promise<void> {
+    if (lines.length === 0) return;
+    await fsp.appendFile(this.replayPath(id), `${lines.join('\n')}\n`, 'utf8').catch(() => {});
+  }
+
+  /** Read the recorded replay lines for a session (`null` if none recorded). */
+  async loadReplayLines(id: string): Promise<string[] | null> {
+    try {
+      const raw = await fsp.readFile(this.replayPath(id), 'utf8');
+      return raw
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean);
+    } catch {
+      return null;
+    }
+  }
+
+  /** Whether a session has recorded replay data. */
+  async hasReplay(id: string): Promise<boolean> {
+    const lines = await this.loadReplayLines(id);
+    return lines !== null && lines.length > 0;
+  }
+
+  /** Delete a session's replay file. */
+  async deleteReplay(id: string): Promise<void> {
+    await fsp.rm(this.replayPath(id), { force: true }).catch(() => {});
+  }
+
+  async appendMessage(id: string, message: Message): Promise<SessionRecord> {
+    await this.init();
+    await this.ensureSession(id);
+    const { db, stmt } = this.requireDb();
+    const seq = nextSeq(db, id, 'messages');
+    insertMessageRow(stmt.insertMessage, id, seq, message);
+    await this.touch(id);
+    const rec = await this.load(id);
+    return rec ?? (await this.create({ id }));
+  }
+
+  async appendMany(id: string, messages: Message[]): Promise<SessionRecord> {
+    await this.init();
+    if (messages.length === 0) {
+      return (await this.load(id)) ?? (await this.create({ id }));
+    }
+    await this.ensureSession(id);
+    const { db, stmt } = this.requireDb();
+    let seq = nextSeq(db, id, 'messages');
+    db.exec('BEGIN');
+    try {
+      for (const m of messages) {
+        insertMessageRow(stmt.insertMessage, id, seq, m);
+        seq += 1;
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+    await this.touch(id);
+    const rec = await this.load(id);
+    return rec ?? (await this.create({ id }));
+  }
+
+  async appendFileSnapshot(
+    id: string,
+    entry: Omit<FileJournalEntry, 'seq' | 'recordedAt'>,
+  ): Promise<FileJournalEntry> {
+    await this.init();
+    await this.ensureSession(id);
+    const next = await this.resolveJournalSeq(id);
+    const full = await appendJournalEntry(this.dir, id, entry, () => next);
+    this.journalSeq.set(id, next + 1);
+    await this.touch(id);
+    this.pendingJournal.set(id, (this.pendingJournal.get(id) ?? 0) + 1);
+    await this.maybeFlushJournal(id);
+    return full;
+  }
+
+  /**
+   * Next seq for a session's file journal, resolved once per session and then
+   * tracked in memory so the hot append path stays O(1) (no journal re-read,
+   * no `MAX(seq)` query on every snapshot).
+   */
+  private async resolveJournalSeq(id: string): Promise<number> {
+    const cached = this.journalSeq.get(id);
+    if (cached !== undefined) return cached;
+    const { db } = this.requireDb();
+    const dbNext = nextSeq(db, id, 'file_journal');
+    const buffered = await readJournalEntries(this.dir, id);
+    let bufferedMax = 0;
+    for (const e of buffered) bufferedMax = Math.max(bufferedMax, e.seq);
+    const next = Math.max(dbNext, bufferedMax + 1);
+    this.journalSeq.set(id, next);
+    return next;
+  }
+
+  /**
+   * Flushes a session's journal once the buffered count crosses the threshold
+   * or the entries have been buffered for at least the configured interval.
+   */
+  private async maybeFlushJournal(id: string): Promise<void> {
+    if ((this.pendingJournal.get(id) ?? 0) >= this.opts.journalFlushThreshold) {
+      await this.flushJournal(id);
+      return;
+    }
+    if (this.opts.journalFlushIntervalMs <= 0) return;
+    let last = this.lastJournalFlush.get(id);
+    const now = Date.now();
+    if (last === undefined) {
+      last = now;
+      this.lastJournalFlush.set(id, now);
+    }
+    if (now - last >= this.opts.journalFlushIntervalMs) {
+      await this.flushJournal(id);
+    }
+  }
+
+  async appendCompaction(
+    id: string,
+    event: Omit<CompactionEvent, 'seq' | 'recordedAt'>,
+  ): Promise<CompactionEvent> {
+    await this.init();
+    await this.ensureSession(id);
+    const { db, stmt } = this.requireDb();
+    const seq = nextSeq(db, id, 'compaction_events');
+    const full: CompactionEvent = { ...event, seq, recordedAt: Date.now() };
+    db.exec('BEGIN');
+    try {
+      stmt.insertCompaction.run(
+        id,
+        full.seq,
+        full.beforeTokens,
+        full.afterTokens,
+        full.summary,
+        full.recordedAt,
+      );
+      stmt.updateSummary.run(full.summary, id);
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+    await this.touch(id);
+    return full;
+  }
+
+  async replaceMessages(id: string, messages: Message[]): Promise<SessionRecord> {
+    await this.init();
+    await this.ensureSession(id);
+    const { db, stmt } = this.requireDb();
+    db.exec('BEGIN');
+    try {
+      stmt.deleteMessages.run(id);
+      for (let i = 0; i < messages.length; i++) {
+        const m = messages[i];
+        if (m) insertMessageRow(stmt.insertMessage, id, i, m);
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+    await this.touch(id);
+    const rec = await this.load(id);
+    return rec ?? (await this.create({ id }));
+  }
+
+  /** Flushes a session's buffered journal log into SQLite (batch insert). */
+  async flushJournal(id: string): Promise<number> {
+    await this.init();
+    return this.runExclusive(() => this.flushJournalInner(id));
+  }
+
+  private async flushJournalInner(id: string): Promise<number> {
+    await this.drainTouch(id);
+    const { db, stmt } = this.requireDb();
+    const entries = await readJournalEntries(this.dir, id);
+    if (entries.length > 0) {
+      db.exec('BEGIN');
+      try {
+        for (const e of entries) {
+          stmt.insertJournal.run(id, e.seq, e.path, e.content, e.recordedAt);
+        }
+        db.exec('COMMIT');
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+      }
+      await truncateJournal(this.dir, id).catch(() => {});
+    }
+    this.pendingJournal.delete(id);
+    this.lastJournalFlush.set(id, Date.now());
+    return entries.length;
+  }
+
+  /** Serializes flush operations so two batches can never interleave. */
+  private runExclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.flushChain.then(fn);
+    this.flushChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  /** Flushes every session's buffered journal (used by `list`). */
+  async flushAllJournals(): Promise<number> {
+    await this.init();
+    await this.drainAllTouches();
+    let names: string[];
+    try {
+      names = await fsp.readdir(this.dir);
+    } catch {
+      return 0;
+    }
+    let flushed = 0;
+    for (const name of names) {
+      if (isJournalFile(name)) {
+        flushed += await this.flushJournal(journalSessionId(name));
+      }
+    }
+    return flushed;
+  }
+
+  async close(): Promise<void> {
+    await this.drainAllTouches().catch(() => {});
+    this.pendingTouch.clear();
+    if (this.db) {
+      this.db.close();
+      this.db = null;
+      this.stmt = null;
+    }
+    this.pendingJournal.clear();
+    this.lastJournalFlush.clear();
+    this.journalSeq.clear();
+  }
+}
+
+function insertMessageRow(stmt: SqliteStatement, sessionId: string, seq: number, m: Message): void {
+  const role = m.role;
+  let content: string;
+  let toolCalls: string | null = null;
+  let toolCallId: string | null = null;
+  let toolName: string | null = null;
+  let finishReason: string | null = null;
+
+  if (typeof m.content === 'string') {
+    content = m.content;
+  } else {
+    content = JSON.stringify(m.content satisfies ContentBlock[]);
+  }
+  if (m.role === 'assistant') {
+    if (m.tool_calls) toolCalls = JSON.stringify(m.tool_calls);
+    finishReason = m.finish_reason ?? null;
+  } else if (m.role === 'tool') {
+    toolCallId = m.tool_call_id;
+    toolName = m.name;
+  }
+  stmt.run(sessionId, seq, role, content, toolCalls, toolCallId, toolName, finishReason);
+}
+
+function rowToMessage(row: SqliteRow): Message {
+  const role = row.role as Message['role'];
+  const rawContent = row.content;
+  const content =
+    role === 'system' || role === 'tool' ? String(rawContent) : parseContent(rawContent);
+
+  if (role === 'assistant') {
+    const msg: {
+      role: 'assistant';
+      content: string;
+      tool_calls?: unknown;
+      finish_reason?: string;
+    } = {
+      role,
+      content: content as string,
+    };
+    if (row.tool_calls) msg.tool_calls = parseJson(String(row.tool_calls));
+    if (row.finish_reason) msg.finish_reason = String(row.finish_reason);
+    return msg as Message;
+  }
+  if (role === 'tool') {
+    return {
+      role,
+      tool_call_id: String(row.tool_call_id),
+      name: String(row.tool_name),
+      content: content as string,
+    };
+  }
+  if (role === 'system') {
+    return { role, content: content as string };
+  }
+  return { role, content } as Message;
+}
+
+function parseContent(raw: unknown): string | ContentBlock[] {
+  if (typeof raw === 'string') {
+    if (raw.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(raw) as unknown;
+        if (Array.isArray(parsed)) return parsed as ContentBlock[];
+      } catch {
+        // fall through to string
+      }
+    }
+    return raw;
+  }
+  return String(raw);
+}
+
+function parseJson(value: string): unknown {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
+}
+
+function readMessages(db: SqliteDatabase, id: string): Message[] {
+  const rows = db.prepare('SELECT * FROM messages WHERE session_id = ? ORDER BY seq').all(id);
+  return rows.map(rowToMessage);
+}
+
+function readFileJournal(db: SqliteDatabase, id: string): FileJournalEntry[] {
+  const rows = db.prepare('SELECT * FROM file_journal WHERE session_id = ? ORDER BY seq').all(id);
+  return rows.map((row) => ({
+    seq: Number(row.seq),
+    path: String(row.path),
+    content: String(row.content),
+    recordedAt: Number(row.recorded_at),
+  }));
+}
+
+function readCompactionEvents(db: SqliteDatabase, id: string): CompactionEvent[] {
+  const rows = db
+    .prepare('SELECT * FROM compaction_events WHERE session_id = ? ORDER BY seq')
+    .all(id);
+  return rows.map((row) => ({
+    seq: Number(row.seq),
+    beforeTokens: Number(row.before_tokens),
+    afterTokens: Number(row.after_tokens),
+    summary: String(row.summary),
+    recordedAt: Number(row.recorded_at),
+  }));
+}
+
+function nextSeq(
+  db: SqliteDatabase,
+  id: string,
+  table: 'messages' | 'file_journal' | 'compaction_events',
+): number {
+  const row = db
+    .prepare(`SELECT COALESCE(MAX(seq), 0) AS m FROM ${table} WHERE session_id = ?`)
+    .get(id);
+  return (typeof row?.m === 'number' ? row.m : 0) + 1;
+}
+
+function rowToMetadata(row: SqliteRow): SessionMetadata {
+  const metadata: SessionMetadata = {
+    id: String(row.id),
+    title: String(row.title),
+    cwd: String(row.cwd),
+    model: String(row.model),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+  if (row.summary != null) metadata.summary = String(row.summary);
+  if (row.original_branch != null) metadata.originalBranch = String(row.original_branch);
+  if (row.current_branch != null) metadata.currentBranch = String(row.current_branch);
+  return metadata;
+}
+
+function countChanges(result: number): number {
+  return result;
+}
+
+function generateId(): string {
+  return `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
