@@ -1,0 +1,179 @@
+import {
+  Agent,
+  type AgentEvent,
+  AskAllPermissionEngine,
+  type Message,
+  type ModelProvider,
+  type Tool,
+} from '@helion/agent-core';
+import { SessionStore } from '@helion/sessions';
+import type { DaemonStdinLine } from './protocol.js';
+
+export type RunnerDeps = {
+  provider: ModelProvider;
+  tools: Tool[];
+  systemPrompt: string;
+  cwd: string;
+  env: Readonly<Record<string, string>>;
+  sessionId: string;
+  sessionDir: string;
+  onEvent: (event: AgentEvent) => void;
+};
+
+export type SessionSnapshot = {
+  messages: Message[];
+  running: boolean;
+};
+
+/**
+ * Owns the agent loop for one session. The run loop lives here, not in the
+ * client, so a disconnected client never kills an in-flight run: the daemon
+ * keeps the session alive and new clients can subscribe to its events.
+ */
+export class SessionRunner {
+  private readonly store: SessionStore;
+  private readonly queue: DaemonStdinLine[] = [];
+  private readonly wakeup = new Wakeup();
+  private readonly pendingPermissions = new Map<string, (decision: 'allow' | 'deny') => void>();
+  private abort: AbortController | null = null;
+  private stopped = false;
+  private running = false;
+  private loopPromise: Promise<void> | null = null;
+
+  constructor(private readonly deps: RunnerDeps) {
+    this.store = new SessionStore(deps.sessionDir);
+  }
+
+  get cwd(): string {
+    return this.deps.cwd;
+  }
+
+  isRunning(): boolean {
+    return this.running;
+  }
+
+  enqueue(line: DaemonStdinLine): void {
+    if (line.type === 'permission_decision') {
+      const resolve = this.pendingPermissions.get(line.request_id);
+      if (resolve) {
+        this.pendingPermissions.delete(line.request_id);
+        resolve(line.decision);
+      }
+      return;
+    }
+    this.queue.push(line);
+    this.wakeup.notify();
+  }
+
+  abortRun(): void {
+    if (this.abort) this.abort.abort();
+  }
+
+  start(): void {
+    if (this.running) return;
+    this.running = true;
+    this.loopPromise = (async () => {
+      try {
+        await this.loop();
+      } catch (err) {
+        this.deps.onEvent({ type: 'error', error: { message: messageOf(err) } });
+      } finally {
+        this.running = false;
+      }
+    })();
+  }
+
+  async stop(): Promise<void> {
+    this.stopped = true;
+    if (this.abort) this.abort.abort();
+    this.wakeup.notify();
+    await this.loopPromise;
+    await this.store.close();
+  }
+
+  async snapshot(): Promise<SessionSnapshot> {
+    const rec = await this.store.load(this.deps.sessionId);
+    return { messages: rec?.messages ?? [], running: this.running };
+  }
+
+  private async loop(): Promise<void> {
+    while (!this.stopped) {
+      const batch: Message[] = [];
+      while (this.queue.length > 0) {
+        const next = this.queue.shift();
+        if (!next) break;
+        if (next.type === 'user_message') {
+          batch.push({ role: 'user', content: next.content });
+        }
+      }
+      if (batch.length === 0) {
+        if (this.stopped) break;
+        await this.wakeup.wait(100);
+        continue;
+      }
+
+      this.abort = new AbortController();
+      const agent = new Agent({
+        provider: this.deps.provider,
+        tools: this.deps.tools,
+        systemPrompt: this.deps.systemPrompt,
+        cwd: this.deps.cwd,
+        env: this.deps.env,
+        sessionStore: this.store,
+        sessionId: this.deps.sessionId,
+        abortSignal: this.abort.signal,
+        permissions: new AskAllPermissionEngine(),
+        onPermissionRequest: (request, requestId) => {
+          void request;
+          return new Promise<'allow' | 'deny'>((resolve) => {
+            this.pendingPermissions.set(requestId, resolve);
+          });
+        },
+      });
+
+      for await (const ev of agent.run(batch)) {
+        this.deps.onEvent(ev);
+      }
+
+      for (const resolve of [...this.pendingPermissions.values()]) resolve('deny');
+      this.pendingPermissions.clear();
+      this.abort = null;
+    }
+  }
+}
+
+function messageOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+class Wakeup {
+  private resolver: (() => void) | null = null;
+  private fired = false;
+
+  notify(): void {
+    this.fired = true;
+    if (this.resolver) {
+      const r = this.resolver;
+      this.resolver = null;
+      r();
+    }
+  }
+
+  wait(ms: number): Promise<void> {
+    if (this.fired) {
+      this.fired = false;
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        this.resolver = null;
+        resolve();
+      }, ms);
+      timer.unref();
+      this.resolver = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+    });
+  }
+}
