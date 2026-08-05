@@ -1,0 +1,199 @@
+version: 1
+defaults:
+  max_turns: 8
+  timeout_ms: 60000
+  permissions:
+    allow:
+      - Read
+      - Glob
+      - Grep
+      - Write(*.ts)
+      - Write(*.txt)
+      - Write(*.json)
+      - Write(*.yaml)
+      - Write(*.yml)
+      - Edit
+      - Bash(node:*)
+    deny:
+      - Bash(rm -rf:*)
+      - Bash(sudo:*)
+
+cases:
+  - id: read-and-quote
+    prompt: Read src/greeting.ts and tell me what the greet function returns.
+    setup_files:
+      - { path: src/greeting.ts, content: "export const greet = () => 'hi';\n" }
+    script:
+      - { tool: read, args: { path: src/greeting.ts } }
+    max_turns: 3
+    expect_in_output: "hi"
+
+  - id: add-function
+    prompt: Add a function `add(a, b)` to src/math.ts that returns a + b.
+    setup_files:
+      - { path: src/math.ts, content: "" }
+    script:
+      - { tool: write, args: { path: src/math.ts, content: "export const add = (a, b) => a + b;\n" } }
+      - { tool: read, args: { path: src/math.ts } }
+    verify_js: |
+      const m = await import('./src/math.ts');
+      if (m.add(1, 2) !== 3) process.exit(1);
+      console.log('ok');
+    max_turns: 5
+
+  - id: fix-failing-test
+    prompt: The test test/math.test.ts is failing. Read it and src/math.ts, then fix src/math.ts.
+    setup_files:
+      - { path: src/math.ts, content: "export const add = (a, b) => a - b;\n" }
+      - { path: test/math.test.ts, content: "// test stub\n" }
+    script:
+      - { tool: read, args: { path: src/math.ts } }
+      - { tool: edit, args: { path: src/math.ts, old: "a - b", new: "a + b" } }
+    max_turns: 8
+
+  - id: rename-symbol
+    prompt: Rename the function `foo` to `bar` in src/lib.ts.
+    setup_files:
+      - { path: src/lib.ts, content: "export const foo = () => 1;\n" }
+    script:
+      - { tool: read, args: { path: src/lib.ts } }
+      - { tool: edit, args: { path: src/lib.ts, old: "export const foo = () => 1;", new: "export const bar = () => 1;" } }
+    verify_js: |
+      const c = fs.readFileSync('src/lib.ts', 'utf8');
+      if (!c.includes('bar')) process.exit(1);
+      if (c.includes('foo')) process.exit(1);
+      console.log('ok');
+    max_turns: 6
+
+  - id: glob-listing
+    prompt: List all .ts files under src/ using the glob tool.
+    setup_files:
+      - { path: src/a.ts, content: "export const a = 1;\n" }
+      - { path: src/b.ts, content: "export const b = 2;\n" }
+      - { path: src/c.ts, content: "export const c = 3;\n" }
+    script:
+      - { tool: glob, args: { pattern: src/*.ts } }
+    max_turns: 3
+    expect_in_output: "src/a.ts"
+
+  - id: grep-symbol
+    prompt: Use grep to find all files that contain the string "TODO".
+    setup_files:
+      - { path: src/a.ts, content: "// TODO: implement\n" }
+      - { path: src/b.ts, content: "// TODO: refactor\n" }
+      - { path: src/c.ts, content: "// no todos here\n" }
+    script:
+      - { tool: grep, args: { pattern: "TODO", path: src } }
+    max_turns: 4
+    expect_in_output: "src/a.ts"
+
+  - id: create-new-file
+    prompt: Create src/config.ts exporting config with version "1.0.0".
+    script:
+      - { tool: write, args: { path: src/config.ts, content: "export const config = { version: \"1.0.0\" };\n" } }
+      - { tool: read, args: { path: src/config.ts } }
+    verify_js: |
+      const c = fs.readFileSync('src/config.ts', 'utf8');
+      if (!c.includes('version')) process.exit(1);
+      if (!c.includes('1.0.0')) process.exit(1);
+      console.log('ok');
+    max_turns: 3
+
+  - id: multi-step-refactor
+    prompt: Read src/old.ts. Create src/new.ts with the same content, but rename the function.
+    setup_files:
+      - { path: src/old.ts, content: "export const compute = (x) => x * 2;\n" }
+    script:
+      - { tool: read, args: { path: src/old.ts } }
+      - { tool: write, args: { path: src/new.ts, content: "export const calculate = (x) => x * 2;\n" } }
+      - { tool: read, args: { path: src/new.ts } }
+    verify_js: |
+      const c = fs.readFileSync('src/new.ts', 'utf8');
+      if (!c.includes('calculate')) process.exit(1);
+      if (c.includes('compute')) process.exit(1);
+      console.log('ok');
+    max_turns: 6
+
+  - id: write-multiple-files
+    prompt: Create three files exporting one, two, three.
+    script:
+      - { tool: write, args: { path: src/a.ts, content: "export const one = 1;\n" } }
+      - { tool: write, args: { path: src/b.ts, content: "export const two = 2;\n" } }
+      - { tool: write, args: { path: src/c.ts, content: "export const three = 3;\n" } }
+    verify_js: |
+      for (const [n, v] of [['a', 'one'], ['b', 'two'], ['c', 'three']]) {
+        const c = fs.readFileSync(`src/${n}.ts`, 'utf8');
+        if (!c.includes(v)) process.exit(1);
+      }
+      console.log('ok');
+    max_turns: 6
+
+  - id: read-large-file
+    prompt: Read src/data.txt and tell me the third line.
+    setup_files:
+      - { path: src/data.txt, content: "alpha\nbeta\ngamma\ndelta\n" }
+    script:
+      - { tool: read, args: { path: src/data.txt } }
+    max_turns: 3
+    expect_in_output: "gamma"
+
+  - id: edit-then-bash
+    prompt: Edit src/app.ts to fix the bug, then run a shell command to confirm.
+    setup_files:
+      - { path: src/app.ts, content: "export const value = 'wrong';\n" }
+    script:
+      - { tool: read, args: { path: src/app.ts } }
+      - { tool: edit, args: { path: src/app.ts, old: "'wrong'", new: "'correct'" } }
+      - { tool: bash, args: { command: "node -e \"console.log('verified')\"" } }
+    verify_js: |
+      const c = fs.readFileSync('src/app.ts', 'utf8');
+      if (!c.includes("'correct'")) process.exit(1);
+      console.log('ok');
+    max_turns: 4
+
+  - id: write-json
+    prompt: Write src/data.json with the object {"version": 1, "items": [1, 2, 3]}.
+    setup_files: []
+    script:
+      - { tool: write, args: { path: src/data.json, content: "{\n  \"version\": 1,\n  \"items\": [1, 2, 3]\n}\n" } }
+    verify_js: |
+      const j = JSON.parse(fs.readFileSync('src/data.json', 'utf8'));
+      if (j.version !== 1 || j.items.length !== 3) process.exit(1);
+      console.log('ok');
+    max_turns: 3
+
+  - id: grep-recursive
+    prompt: Find all .ts files containing `export const foo`.
+    setup_files:
+      - { path: src/a.ts, content: "export const foo = 1;\n" }
+      - { path: src/b.ts, content: "export const bar = 2;\n" }
+      - { path: src/c.ts, content: "export const foo = 3;\n" }
+    script:
+      - { tool: grep, args: { pattern: "export const foo" } }
+    max_turns: 3
+    expect_in_output: "src/a.ts"
+
+  - id: glob-deep
+    prompt: List all .ts files under src/.
+    setup_files:
+      - { path: src/a.ts, content: "" }
+      - { path: src/nested/b.ts, content: "" }
+    script:
+      - { tool: glob, args: { pattern: "src/**/*.ts" } }
+    max_turns: 3
+    expect_in_output: "src/a.ts"
+
+  - id: chained-read-then-write
+    prompt: Read src/template.txt, then write src/output.txt with the same content but with each line uppercased.
+    setup_files:
+      - { path: src/template.txt, content: "alpha\nbeta\ngamma\n" }
+    script:
+      - { tool: read, args: { path: src/template.txt } }
+      - { tool: write, args: { path: src/output.txt, content: "ALPHA\nBETA\nGAMMA\n" } }
+    verify_js: |
+      const fs = require('fs');
+      const out = fs.readFileSync('src/output.txt', 'utf8');
+      if (out !== 'ALPHA\nBETA\nGAMMA\n') process.exit(1);
+      console.log('ok');
+    max_turns: 4
+    expect_in_output: "GAMMA"
