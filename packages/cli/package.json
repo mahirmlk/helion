@@ -1,0 +1,53 @@
+{
+  "name": "@helion/cli",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Helion command-line interface: Ink-based TUI, slash commands, session manager, and binary entrypoint",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "bin": {
+    "helion": "./src/bin/helion.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./bin": "./src/bin/helion.ts",
+    "./components": "./src/components/index.ts",
+    "./hooks": "./src/hooks/index.ts",
+    "./commands": "./src/commands/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p packages/cli/tsconfig.json"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.32.0",
+    "@helion/agent-core": "0.1.0",
+    "@helion/context": "0.1.0",
+    "@helion/daemon": "0.1.0",
+    "@helion/fs": "0.1.0",
+    "@helion/hermes": "0.1.0",
+    "@helion/lsp": "0.1.0",
+    "@helion/mcp": "0.1.0",
+    "@helion/permissions": "0.1.0",
+    "@helion/provider-anthropic": "0.1.0",
+    "@helion/provider-openai": "0.1.0",
+    "@helion/provider-prompted": "0.1.0",
+    "@helion/sessions": "0.1.0",
+    "@helion/shell": "0.1.0",
+    "@helion/tools": "0.1.0",
+    "@helion/ui": "0.1.0",
+    "commander": "^12.1.0",
+    "ink": "^5.0.1",
+    "marked": "^14.1.4",
+    "openai": "^4.77.0",
+    "picocolors": "^1.1.1",
+    "react": "^18.3.1",
+    "zustand": "^5.0.2"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.18",
+    "ink-testing-library": "^4.0.0",
+    "vitest": "^2.1.8"
+  }
+}
