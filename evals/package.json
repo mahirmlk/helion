@@ -1,0 +1,16 @@
+{
+  "name": "@helion/evals",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./shared/shell.ts",
+  "exports": {
+    "./shell": "./shared/shell.ts"
+  },
+  "dependencies": {
+    "@helion/agent-core": "0.1.0",
+    "@helion/context": "0.1.0",
+    "@helion/mcp": "0.1.0",
+    "@helion/sessions": "0.1.0"
+  }
+}
