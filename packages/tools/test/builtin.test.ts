@@ -1,0 +1,159 @@
+import { promises as fsp } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { AutoApprovePermissionEngine, type ToolContext } from '@helion/agent-core';
+import { FileStore } from '@helion/fs';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createBuiltinTools } from '../src/index.js';
+
+let tmpDir: string;
+let fs: FileStore;
+let ctx: ToolContext;
+let tools: ReturnType<typeof createBuiltinTools>;
+
+const byName = (): Map<string, ReturnType<typeof createBuiltinTools>[number]> =>
+  new Map(tools.map((t) => [t.name, t]));
+
+beforeEach(async () => {
+  tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-tools-'));
+  fs = await FileStore.create(tmpDir);
+  ctx = {
+    cwd: tmpDir,
+    env: process.env as Record<string, string>,
+    abortSignal: new AbortController().signal,
+    permissions: new AutoApprovePermissionEngine(),
+  };
+  tools = createBuiltinTools({ fs });
+});
+
+afterEach(async () => {
+  await fsp.rm(tmpDir, { recursive: true, force: true });
+});
+
+describe('read tool', () => {
+  it('reads a full file with line numbers', async () => {
+    await fs.write('a.txt', 'one\ntwo\nthree\n');
+    const out = await byName().get('read')?.execute({ path: 'a.txt' }, ctx);
+    expect(out).toContain('1  one');
+    expect(out).toContain('2  two');
+    expect(out).toContain('3  three');
+  });
+
+  it('reads a line range', async () => {
+    await fs.write('a.txt', 'a\nb\nc\nd\ne\n');
+    const out = await byName()
+      .get('read')
+      ?.execute({ path: 'a.txt', start_line: 2, end_line: 3 }, ctx);
+    expect(out).toContain('2  b');
+    expect(out).toContain('3  c');
+    expect(out).not.toContain('1  a');
+    expect(out).not.toContain('4  d');
+  });
+});
+
+describe('write tool', () => {
+  it('creates a new file', async () => {
+    const out = await byName().get('write')?.execute({ path: 'n.txt', content: 'hi' }, ctx);
+    expect(out).toContain('wrote n.txt');
+    expect(await fs.read('n.txt')).toBe('hi');
+  });
+
+  it('overwrites an existing file', async () => {
+    await fs.write('o.txt', 'old');
+    await byName().get('write')?.execute({ path: 'o.txt', content: 'new' }, ctx);
+    expect(await fs.read('o.txt')).toBe('new');
+  });
+});
+
+describe('edit tool', () => {
+  it('replaces a unique match', async () => {
+    await fs.write('e.ts', 'const x = 1;\nconst y = 2;');
+    const out = await byName()
+      .get('edit')
+      ?.execute({ path: 'e.ts', old: 'const y = 2;', new: 'const y = 99;' }, ctx);
+    expect(out).toContain('edited');
+    expect(await fs.read('e.ts')).toBe('const x = 1;\nconst y = 99;');
+  });
+
+  it('returns an error string for ambiguous match (not replace_all)', async () => {
+    await fs.write('e.txt', 'foo foo foo');
+    const out = await byName().get('edit')?.execute({ path: 'e.txt', old: 'foo', new: 'bar' }, ctx);
+    expect(out).toContain('error');
+    expect(out).toContain('ambiguous');
+  });
+
+  it('replaces all with replace_all=true', async () => {
+    await fs.write('e.txt', 'foo foo foo');
+    await byName()
+      .get('edit')
+      ?.execute({ path: 'e.txt', old: 'foo', new: 'bar', replace_all: true }, ctx);
+    expect(await fs.read('e.txt')).toBe('bar bar bar');
+  });
+});
+
+describe('glob tool', () => {
+  it('lists files matching a pattern', async () => {
+    await fs.write('src/a.ts', 'a');
+    await fs.write('src/b.ts', 'b');
+    await fs.write('src/c.txt', 'c');
+    const out = await byName().get('glob')?.execute({ pattern: 'src/*.ts' }, ctx);
+    const lines = out.split('\n');
+    expect(lines).toContain('src/a.ts');
+    expect(lines).toContain('src/b.ts');
+    expect(lines).not.toContain('src/c.txt');
+  });
+
+  it('handles ** (deep wildcard)', async () => {
+    await fs.write('a/b/c/deep.ts', 'd');
+    const out = await byName().get('glob')?.execute({ pattern: 'a/**/*.ts' }, ctx);
+    expect(out).toContain('a/b/c/deep.ts');
+  });
+});
+
+describe('grep tool', () => {
+  it('finds matches with line numbers', async () => {
+    await fs.write('a.ts', 'const a = 1;\nconst b = 2;\nconst c = a + b;');
+    const out = await byName().get('grep')?.execute({ pattern: 'const' }, ctx);
+    expect(out).toContain('a.ts:1:');
+    expect(out).toContain('a.ts:2:');
+    expect(out).toContain('a.ts:3:');
+  });
+
+  it('honors include glob', async () => {
+    await fs.write('a.ts', 'foo');
+    await fs.write('b.js', 'foo');
+    const out = await byName().get('grep')?.execute({ pattern: 'foo', include: '*.ts' }, ctx);
+    expect(out).toContain('a.ts');
+    expect(out).not.toContain('b.js');
+  });
+
+  it('returns context lines', async () => {
+    await fs.write('a.ts', 'line1\nTARGET\nline3\nline4');
+    const out = await byName().get('grep')?.execute({ pattern: 'TARGET', context: 1 }, ctx);
+    expect(out).toContain('line1');
+    expect(out).toContain('TARGET');
+    expect(out).toContain('line3');
+    expect(out).not.toContain('line4');
+  });
+
+  it('returns (no matches) for no hits', async () => {
+    await fs.write('a.ts', 'x');
+    const out = await byName().get('grep')?.execute({ pattern: 'NOTHERE' }, ctx);
+    expect(out).toBe('(no matches)');
+  });
+});
+
+describe('bash tool', () => {
+  it('runs a simple command and returns exit code', async () => {
+    const cmd = process.platform === 'win32' ? 'echo hi' : 'echo hi';
+    const out = await byName().get('bash')?.execute({ command: cmd }, ctx);
+    expect(out).toContain('hi');
+    expect(out).toContain('exit_code] 0');
+  });
+
+  it('captures non-zero exit codes', async () => {
+    const cmd = process.platform === 'win32' ? 'exit 7' : 'exit 7';
+    const out = await byName().get('bash')?.execute({ command: cmd }, ctx);
+    expect(out).toContain('exit_code] 7');
+  });
+});
