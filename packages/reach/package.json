@@ -1,0 +1,22 @@
+{
+  "name": "@helion/reach",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Internet access tools for Helion agents: web reading, social media, YouTube, RSS, search",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@helion/agent-core": "0.1.0",
+    "@helion/shell": "0.1.0"
+  },
+  "devDependencies": {
+    "vitest": "^2.1.8"
+  }
+}
