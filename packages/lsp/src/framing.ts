@@ -1,5 +1,9 @@
 // LSP JSON-RPC framing over stdio using Content-Length headers.
 // Self-contained: no vscode-languageserver-protocol dependency.
+//
+// Content-Length counts BYTES. To be correct for multi-byte UTF-8 bodies we
+// parse from a Buffer and slice by byte offsets, decoding only once a full
+// frame is available.
 
 import type { LspMessage } from './protocol.js';
 
@@ -8,41 +12,61 @@ export type FramedMessage = {
   headers: Record<string, string>;
 };
 
-const CRLF = '\r\n';
+const HEADER_TERMINATOR = Buffer.from('\r\n\r\n');
+const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 
 export function encodeMessage(message: LspMessage): string {
   const content = JSON.stringify(message);
   const body = Buffer.from(content, 'utf8');
-  const header =
-    `Content-Length: ${body.length}${CRLF}` +
-    `Content-Type: application/vscode-jsonrpc; charset=utf-8${CRLF}${CRLF}`;
+  const header = `Content-Length: ${body.length}\r\nContent-Type: application/vscode-jsonrpc; charset=utf-8\r\n\r\n`;
   return header + body.toString('utf8');
 }
 
-export function decodeMessages(input: string): { frames: FramedMessage[]; rest: string } {
+/**
+ * Parse as many complete LSP frames as possible from `input`.
+ *
+ * `Content-Length` must be a non-negative integer (fractional/missing lengths
+ * abort scanning). Oversized frames are rejected. `rest` holds the bytes that
+ * do not yet form a complete frame and must be retained for the next call —
+ * it is caller-owned (a reference to `input` or a subarray of it), so the
+ * caller must copy it if it intends to mutate the source.
+ */
+export function decodeMessages(input: string | Buffer): {
+  frames: FramedMessage[];
+  rest: Buffer;
+} {
+  const buf = typeof input === 'string' ? Buffer.from(input, 'utf8') : input;
   const frames: FramedMessage[] = [];
-  let rest = input;
+  let rest = buf;
   for (;;) {
-    const headerEnd = rest.indexOf(`${CRLF}${CRLF}`);
+    const headerEnd = rest.indexOf(HEADER_TERMINATOR);
     if (headerEnd === -1) break;
-    const headerText = rest.slice(0, headerEnd);
-    const headers: Record<string, string> = {};
-    for (const line of headerText.split(CRLF)) {
-      const colon = line.indexOf(':');
-      if (colon === -1) continue;
-      const key = line.slice(0, colon).trim().toLowerCase();
-      const value = line.slice(colon + 1).trim();
-      headers[key] = value;
-    }
-    const contentLength = Number(headers['content-length']);
-    if (!Number.isFinite(contentLength) || contentLength < 0) break;
-    const bodyStart = headerEnd + CRLF.length * 2;
+    const headers = parseHeaders(rest.subarray(0, headerEnd));
+    const rawLength = headers['content-length'];
+    if (rawLength === undefined) break;
+    const contentLength = Number(rawLength);
+    if (!Number.isInteger(contentLength) || contentLength < 0) break;
+    if (contentLength > MAX_FRAME_BYTES) break;
+    const bodyStart = headerEnd + HEADER_TERMINATOR.length;
     if (rest.length < bodyStart + contentLength) break;
-    const content = rest.slice(bodyStart, bodyStart + contentLength);
+    const content = rest.subarray(bodyStart, bodyStart + contentLength).toString('utf8');
     frames.push({ content, headers });
-    rest = rest.slice(bodyStart + contentLength);
+    rest = rest.subarray(bodyStart + contentLength);
   }
   return { frames, rest };
+}
+
+function parseHeaders(headerBuf: Buffer): Record<string, string> {
+  const headers: Record<string, string> = {};
+  const headerText = headerBuf.toString('utf8');
+  for (const line of headerText.split('\r\n')) {
+    const colon = line.indexOf(':');
+    if (colon === -1) continue;
+    const key = line.slice(0, colon).trim().toLowerCase();
+    const value = line.slice(colon + 1).trim();
+    headers[key] = value;
+  }
+  return headers;
 }
 
 export function parseLspMessage(frame: FramedMessage): LspMessage {
