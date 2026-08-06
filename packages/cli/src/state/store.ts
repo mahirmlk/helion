@@ -150,7 +150,7 @@ export const useCliStore = create<CliState>((set, get) => ({
   error: null,
   pendingToolCalls: new Map(),
   permissionQueue: [],
-  themeId: 'opencode-dark',
+  themeId: 'helion-dark',
   showSessions: false,
   showExplorer: false,
   showContext: false,

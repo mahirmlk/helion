@@ -1,7 +1,7 @@
 export {
   createThemeRegistry,
   toCliTheme,
-  opencodeDark,
+  helionDark,
   blackboxDark,
   dracula,
   nord,

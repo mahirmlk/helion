@@ -6,7 +6,7 @@ import {
   createThemeRegistry,
   dracula,
   nord,
-  opencodeDark,
+  helionDark,
   toCliTheme,
   tokyoNight,
 } from '@helion/ui';
@@ -15,8 +15,8 @@ import { defaultConfigDir } from './lib/paths.js';
 export type { CliTheme };
 
 export const themeRegistry = createThemeRegistry({
-  themes: [opencodeDark, blackboxDark, dracula, nord, tokyoNight],
-  defaultThemeId: 'opencode-dark',
+  themes: [helionDark, blackboxDark, dracula, nord, tokyoNight],
+  defaultThemeId: 'helion-dark',
   storage: {
     async load() {
       try {

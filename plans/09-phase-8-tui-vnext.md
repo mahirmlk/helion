@@ -55,11 +55,11 @@ The existing `packages/cli/src/theme.ts` is a single hard-coded object. The `pac
   }
 
   export const themeRegistry = createThemeRegistry({
-    default: 'opencode-dark',
+    default: 'helion-dark',
     persistTo: ThemePersistType.File,
   });
   ```
-- [ ] `packages/ui/src/theme/opencode-dark.ts` — "OpenCode Dark" theme (default). Matches the existing `theme` object in `packages/cli/src/theme.ts` but expressed as `HelionTheme` color tokens. Gray→metadata, White→content, Blue→active, Green→success, Yellow→warning, Red→error. Monospace everywhere.
+- [ ] `packages/ui/src/theme/helion-dark.ts` — "Helion Dark" theme (default). Matches the existing `theme` object in `packages/cli/src/theme.ts` but expressed as `HelionTheme` color tokens. Gray→metadata, White→content, Blue→active, Green→success, Yellow→warning, Red→error. Monospace everywhere.
 - [ ] `packages/ui/src/theme/blackbox-dark.ts` — "Blackbox Dark" theme. Deep charcoal background, bright cyan accents, muted grays for metadata.
 - [ ] `packages/ui/src/theme/dracula.ts` — "Dracula" theme. Purple-pink accents, dark background, high-contrast.
 - [ ] `packages/ui/src/theme/nord.ts` — "Nord" theme. Cool blue-gray palette, understated, low-contrast borders.
@@ -124,7 +124,7 @@ The existing `packages/cli/src/theme.ts` is a single hard-coded object. The `pac
 - [ ] Add `hexToRgb` helper for converting theme hex colors to picocolors `rgb()` calls (Ink supports truecolor).
 - [ ] Add `/theme` slash command:
   ```ts
-  { name: 'theme', args: '[name]', description: 'Switch theme (opencode-dark, blackbox-dark, dracula, nord, tokyo-night)', category: 'system' }
+  { name: 'theme', args: '[name]', description: 'Switch theme (helion-dark, blackbox-dark, dracula, nord, tokyo-night)', category: 'system' }
   ```
 - [ ] Add `/theme` handler in `chat.tsx` `runSlashCommand`: calls `themeRegistry.setTheme(args)`, pushes info message confirming the switch.
 - [ ] Persist theme selection: `themeRegistry` writes chosen theme ID to `~/.config/helion/theme.json` on `setTheme()`, reads it on init.
@@ -136,7 +136,7 @@ The existing `packages/cli/src/theme.ts` is a single hard-coded object. The `pac
 - [ ] Test: `setTheme('nonexistent')` throws or falls back to default.
 - [ ] Test: `setTheme()` persists to file (mocked), `getTheme()` reads from file on next init.
 
-**Acceptance:** `bun test` clean. `/theme dracula` in a chat session switches the color scheme visibly. Switching back via `/theme opencode-dark` works. Theme persists across restarts. All 5 themes render without errors.
+**Acceptance:** `bun test` clean. `/theme dracula` in a chat session switches the color scheme visibly. Switching back via `/theme helion-dark` works. Theme persists across restarts. All 5 themes render without errors.
 
 ---
 
@@ -997,7 +997,7 @@ Final phase: verify render budget, add integration tests, smoke test all interac
   4. `Ctrl+K` opens global search, type to filter, `Escape` closes.
   5. `Ctrl+B` toggles sessions panel. `/pin`, `/rename`, `/new` work in the panel.
   6. `Ctrl+]` toggles context panel. Sections expand/collapse.
-  7. `/theme dracula` changes colors. `/theme opencode-dark` changes back.
+   7. `/theme dracula` changes colors. `/theme helion-dark` changes back.
   8. `/workspace-save test` persists layout. `/workspace-load test` restores it.
   9. `/workflow run review-pr` sends the expected sequence.
   10. `/context-add src/index.ts` adds file to context list.
@@ -1037,7 +1037,7 @@ Final phase: verify render budget, add integration tests, smoke test all interac
 packages/ui/src/theme/
 ├── index.ts                          # Re-exports theme registry and types
 ├── registry.ts                       # Theme registry (createThemeRegistry, getTheme, setTheme, listThemes)
-├── opencode-dark.ts                  # OpenCode Dark theme (current default, formalized)
+├── helion-dark.ts                  # Helion Dark theme (current default, formalized)
 ├── blackbox-dark.ts                  # Blackbox Dark theme
 ├── dracula.ts                        # Dracula theme
 ├── nord.ts                           # Nord theme
@@ -1154,7 +1154,7 @@ packages/cli/test/
 - [ ] Footer always displays `model | tokens | status | Ctrl+P Commands | Ctrl+K Search`
 - [ ] Sessions panel supports search, pin, rename, archive, keyboard navigation (`j`/`k`, `Enter`, `p`, `d`)
 - [ ] Context panel shows model, tokens, tool status, attached files — collapsed sections expand on `Enter`
-- [ ] All 5 themes (`opencode-dark`, `blackbox-dark`, `dracula`, `nord`, `tokyo-night`) render correctly
+- [ ] All 5 themes (`helion-dark`, `blackbox-dark`, `dracula`, `nord`, `tokyo-night`) render correctly
 - [ ] `/theme` command switches themes and persists the choice
 - [ ] `/workspace-save`, `/workspace-load`, `/workspace-list`, `/workspace-delete` work
 - [ ] `/context-add`, `/context-remove`, `/context-clear`, `/context-inspect` work

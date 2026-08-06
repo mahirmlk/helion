@@ -6,7 +6,7 @@ export function createThemeRegistry(opts: ThemeRegistryOptions = {}): ThemeRegis
     byId.set(t.id, t);
   }
 
-  const defaultThemeId = opts.defaultThemeId ?? opts.themes?.[0]?.id ?? 'opencode-dark';
+  const defaultThemeId = opts.defaultThemeId ?? opts.themes?.[0]?.id ?? 'helion-dark';
   let currentId = defaultThemeId;
 
   const registry: ThemeRegistry = {

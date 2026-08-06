@@ -1,6 +1,6 @@
 export { createThemeRegistry } from './registry.js';
 export { toCliTheme } from './cli-adapter.js';
-export { opencodeDark } from './opencode-dark.js';
+export { helionDark } from './helion-dark.js';
 export { blackboxDark } from './blackbox-dark.js';
 export { dracula } from './dracula.js';
 export { nord } from './nord.js';

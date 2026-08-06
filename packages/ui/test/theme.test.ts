@@ -4,7 +4,7 @@ import {
   createThemeRegistry,
   dracula,
   nord,
-  opencodeDark,
+  helionDark,
   toCliTheme,
   tokyoNight,
 } from '../src/theme.js';
@@ -12,11 +12,11 @@ import {
 describe('theme registry', () => {
   it('lists all built-in themes', () => {
     const registry = createThemeRegistry({
-      themes: [opencodeDark, blackboxDark, dracula, nord, tokyoNight],
-      defaultThemeId: 'opencode-dark',
+      themes: [helionDark, blackboxDark, dracula, nord, tokyoNight],
+      defaultThemeId: 'helion-dark',
     });
     expect(registry.list().map((t) => t.id)).toEqual([
-      'opencode-dark',
+      'helion-dark',
       'blackbox-dark',
       'dracula',
       'nord',
@@ -26,7 +26,7 @@ describe('theme registry', () => {
 
   it('defaults to the requested default theme', () => {
     const registry = createThemeRegistry({
-      themes: [opencodeDark, blackboxDark],
+      themes: [helionDark, blackboxDark],
       defaultThemeId: 'blackbox-dark',
     });
     expect(registry.currentId()).toBe('blackbox-dark');
@@ -35,8 +35,8 @@ describe('theme registry', () => {
 
   it('switches themes', () => {
     const registry = createThemeRegistry({
-      themes: [opencodeDark, blackboxDark],
-      defaultThemeId: 'opencode-dark',
+      themes: [helionDark, blackboxDark],
+      defaultThemeId: 'helion-dark',
     });
     registry.set('blackbox-dark');
     expect(registry.currentId()).toBe('blackbox-dark');
@@ -44,16 +44,16 @@ describe('theme registry', () => {
 
   it('throws when switching to an unknown theme', () => {
     const registry = createThemeRegistry({
-      themes: [opencodeDark],
-      defaultThemeId: 'opencode-dark',
+      themes: [helionDark],
+      defaultThemeId: 'helion-dark',
     });
     expect(() => registry.set('missing')).toThrow('unknown theme: missing');
   });
 
   it('loads a saved theme id from storage', async () => {
     const registry = createThemeRegistry({
-      themes: [opencodeDark, blackboxDark],
-      defaultThemeId: 'opencode-dark',
+      themes: [helionDark, blackboxDark],
+      defaultThemeId: 'helion-dark',
       storage: {
         async load() {
           return { currentThemeId: 'blackbox-dark' };
@@ -67,8 +67,8 @@ describe('theme registry', () => {
 
   it('falls back to default when saved theme is unknown', async () => {
     const registry = createThemeRegistry({
-      themes: [opencodeDark, blackboxDark],
-      defaultThemeId: 'opencode-dark',
+      themes: [helionDark, blackboxDark],
+      defaultThemeId: 'helion-dark',
       storage: {
         async load() {
           return { currentThemeId: 'missing' };
@@ -77,20 +77,20 @@ describe('theme registry', () => {
       },
     });
     await registry.load();
-    expect(registry.currentId()).toBe('opencode-dark');
+    expect(registry.currentId()).toBe('helion-dark');
   });
 });
 
 describe('toCliTheme', () => {
   it('produces callable color functions', () => {
-    const cli = toCliTheme(opencodeDark);
+    const cli = toCliTheme(helionDark);
     expect(cli.brand('x')).toContain('x');
     expect(cli.user('x')).toContain('x');
     expect(cli.error('x')).toContain('x');
   });
 
   it('preserves tags and spinners', () => {
-    const cli = toCliTheme(opencodeDark);
+    const cli = toCliTheme(helionDark);
     expect(cli.userTag).toBeTruthy();
     expect(cli.assistantTag).toBeTruthy();
     expect(cli.toolTag).toBeTruthy();

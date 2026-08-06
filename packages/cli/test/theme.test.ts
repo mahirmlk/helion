@@ -19,7 +19,7 @@ describe('theme', () => {
     tmpDir = mkdtempSync(path.join(os.tmpdir(), 'helion-theme-'));
     originalConfigDir = process.env.HELION_CONFIG_DIR;
     process.env.HELION_CONFIG_DIR = tmpDir;
-    applyTheme('opencode-dark');
+    applyTheme('helion-dark');
   });
 
   afterEach(() => {
@@ -41,7 +41,7 @@ describe('theme', () => {
     applyTheme('nord');
     await saveTheme();
 
-    applyTheme('opencode-dark');
+    applyTheme('helion-dark');
     await loadTheme();
 
     expect(themeRegistry.currentId()).toBe('nord');
