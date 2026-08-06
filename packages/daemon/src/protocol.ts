@@ -12,6 +12,8 @@ export type DaemonStdinLine =
   | { type: 'permission_decision'; request_id: string; decision: 'allow' | 'deny' };
 
 export type DaemonRequest = {
+  /** Auth token that gates access to the daemon. */
+  token?: string;
   id: string;
   method: string;
   params?: Record<string, unknown>;
@@ -28,9 +30,17 @@ export function encodeLine(obj: unknown): string {
 
 export class LineDecoder {
   private buffer = '';
+  private readonly maxLineLength: number;
+
+  constructor(maxLineLength = 1_048_576) {
+    this.maxLineLength = maxLineLength;
+  }
 
   push(chunk: string): string[] {
     this.buffer += chunk;
+    if (this.buffer.length > this.maxLineLength && !this.buffer.includes('\n')) {
+      throw new Error('daemon line exceeds maximum allowed size');
+    }
     const lines: string[] = [];
     let idx = this.buffer.indexOf('\n');
     while (idx >= 0) {
