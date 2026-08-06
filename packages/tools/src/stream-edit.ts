@@ -160,13 +160,57 @@ function readString(text: string, start: number): { value: string; next: number 
   while (j < text.length) {
     const c = text[j];
     if (c === '\\') {
-      if (j + 1 < text.length) {
-        const e = text[j + 1];
-        value += e === 'n' ? '\n' : e === 't' ? '\t' : e;
-        j += 2;
-        continue;
+      if (j + 1 >= text.length) return { value, next: -1 };
+      const e = text[j + 1];
+      switch (e) {
+        case 'n':
+          value += '\n';
+          j += 2;
+          continue;
+        case 't':
+          value += '\t';
+          j += 2;
+          continue;
+        case 'r':
+          value += '\r';
+          j += 2;
+          continue;
+        case 'f':
+          value += '\f';
+          j += 2;
+          continue;
+        case 'b':
+          value += '\b';
+          j += 2;
+          continue;
+        case '/':
+          value += '/';
+          j += 2;
+          continue;
+        case '"':
+          value += '"';
+          j += 2;
+          continue;
+        case '\\':
+          value += '\\';
+          j += 2;
+          continue;
+        case 'u': {
+          const hex = text.slice(j + 2, j + 6);
+          if (hex.length === 4 && /^[0-9a-fA-F]{4}$/.test(hex)) {
+            value += String.fromCharCode(Number.parseInt(hex, 16));
+            j += 6;
+          } else {
+            // Unterminated `\uXXXX` — keep streaming.
+            return { value, next: -1 };
+          }
+          continue;
+        }
+        default:
+          value += e;
+          j += 2;
+          continue;
       }
-      return { value, next: -1 };
     }
     if (c === '"') return { value, next: j + 1 };
     value += c;
