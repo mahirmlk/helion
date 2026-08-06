@@ -76,7 +76,7 @@ async function defaultEnsureClient(dataDir: string): Promise<BgClient> {
       timeoutMs: 15_000,
     });
   }
-  const client = new DaemonClient({ host: target.host, port: target.port });
+  const client = new DaemonClient({ host: target.host, port: target.port, token: target.token });
   await client.connect();
   return client;
 }
