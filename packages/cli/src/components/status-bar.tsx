@@ -15,13 +15,7 @@ export function StatusBar({ initialStart }: StatusBarProps) {
   const _start = stats.startTime || initialStart || Date.now();
 
   return (
-    <Box
-      borderStyle="single"
-      borderColor="gray"
-      paddingX={1}
-      flexDirection="row"
-      justifyContent="space-between"
-    >
+    <Box paddingX={1} flexDirection="row" justifyContent="space-between">
       <Box>
         <Text color="cyan" bold>
           {stats.steps > 0 ? `${stats.steps} steps` : 'idle'}
