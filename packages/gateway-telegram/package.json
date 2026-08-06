@@ -16,8 +16,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@helion/agent-core": "0.1.0",
-    "@helion/sessions": "0.1.0"
+    "@helion/agent-core": "0.1.0"
   },
   "devDependencies": {
     "vitest": "^2.1.8"
