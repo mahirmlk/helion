@@ -247,7 +247,7 @@ function extractMessageStartUsage(
   return base;
 }
 
-function toCompletionChunk(
+export function toCompletionChunk(
   event: AnthropicStreamEvent,
   receivedMessages: ReadonlyArray<{
     content: ReadonlyArray<{ type: string }>;
@@ -275,28 +275,27 @@ function toCompletionChunk(
         return { type: 'text_delta', text: event.delta.text };
       }
       if (event.delta.type === 'input_json_delta') {
+        // Deltas must carry the real `toolu_...` id so the agent's
+        // `pendingCalls` accumulator can append partial JSON to the right call.
+        const block = toolUseAt(receivedMessages, event.index);
         return {
           type: 'tool_call_delta',
-          id: event.index.toString(),
+          id: block?.id ?? String(event.index),
           arguments_delta: event.delta.partial_json,
         };
       }
       return null;
     }
     case 'content_block_stop': {
-      const lastToolUse = receivedMessages
-        .flatMap((m) => m.content)
-        .filter(
-          (b): b is { type: 'tool_use'; id: string; name: string; input: unknown } =>
-            b.type === 'tool_use',
-        )
-        .at(-1);
-      if (lastToolUse) {
+      // Pair each stop to its own content block by index — with multiple
+      // tool_use blocks, `.at(-1)` mis-attributes every end event to the last.
+      const block = toolUseAt(receivedMessages, event.index);
+      if (block) {
         return {
           type: 'tool_call_end',
-          id: lastToolUse.id,
-          name: lastToolUse.name,
-          arguments: fromAnthropicToolUseBlock(lastToolUse).arguments,
+          id: block.id,
+          name: block.name,
+          arguments: fromAnthropicToolUseBlock(block).arguments,
         };
       }
       return null;
@@ -330,6 +329,20 @@ function toCompletionChunk(
     default:
       return null;
   }
+}
+
+type ToolUseBlock = { type: 'tool_use'; id: string; name: string; input: unknown };
+
+// The streaming `receivedMessages` already contains the in-flight assistant
+// message; `index` addresses its content blocks 1:1 with the stream events.
+function toolUseAt(
+  receivedMessages: ReadonlyArray<{
+    content: ReadonlyArray<{ type: string }>;
+  }>,
+  index: number,
+): ToolUseBlock | undefined {
+  const block = receivedMessages.at(-1)?.content[index];
+  return block && block.type === 'tool_use' ? (block as ToolUseBlock) : undefined;
 }
 
 export {
