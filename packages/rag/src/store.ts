@@ -14,6 +14,7 @@
 import { promises as fsp } from 'node:fs';
 import { bm25Scores } from './bm25.js';
 import { type Chunk, type ChunkOptions, chunkText } from './chunk.js';
+import { hybridSearch } from './hybrid.js';
 import { tokenizeCode } from './tokenize.js';
 import { type WalkOptions, walkFiles } from './walk.js';
 
@@ -44,6 +45,11 @@ export class RagIndex {
 
   get size(): number {
     return this.chunks.length;
+  }
+
+  /** All chunks, in insertion order. Their index is the dense-vector id. */
+  get allChunks(): readonly Chunk[] {
+    return this.chunks;
   }
 
   get embedderName(): string {
@@ -80,6 +86,32 @@ export class RagIndex {
       if (out.length >= topK) break;
     }
     return out;
+  }
+
+  /**
+   * Hybrid retrieval: BM25 fused with per-chunk dense cosine scores (see
+   * `hybridSearch`). `denseScore` maps a chunk index to its cosine similarity,
+   * or `undefined` when no vector exists. BM25 still answers when the callback
+   * is omitted entirely.
+   */
+  retrieveHybrid(
+    query: string,
+    denseScore?: (chunkIndex: number) => number | undefined,
+    options: {
+      topK?: number;
+      bm25Weight?: number;
+      denseWeight?: number;
+    } = {},
+  ): RetrievedChunk[] {
+    const queryTokens = this.embedder.tokenize(query);
+    if (this.chunks.length === 0 || queryTokens.length === 0) return [];
+    return hybridSearch({
+      queryTokens,
+      docTokens: this.docTokens,
+      chunks: this.chunks,
+      denseScore,
+      options,
+    });
   }
 
   serialize(): string {
