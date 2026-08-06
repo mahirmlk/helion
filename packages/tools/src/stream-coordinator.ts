@@ -29,6 +29,7 @@ export type GhostPreview = {
 type ActiveStream = {
   parser: StreamingEditParser;
   applied: boolean;
+  lastAppliedEdit: FileEdit | null;
   lastPreview: GhostPreview;
 };
 
@@ -60,32 +61,44 @@ export class StreamingEditCoordinator {
       stream = {
         parser: new StreamingEditParser(),
         applied: false,
+        lastAppliedEdit: null,
         lastPreview: { id, ready: false },
       };
       this.active.set(id, stream);
     }
     stream.parser.feed(argumentsBuffer);
     const args = stream.parser.snapshotArgs();
-    if (args && !stream.applied) {
+    if (args) {
       const edit = toFileEdit(args);
-      if (edit) {
+      if (edit && !sameEdit(edit, stream.lastAppliedEdit)) {
+        // Block changed (a revision, or a late arg like `replace_all`): revert
+        // the stale speculative result before re-applying so edits never stack.
+        if (stream.applied && stream.lastAppliedEdit) {
+          this.vfs.revert(stream.lastAppliedEdit.path);
+        }
         const result = await this.vfs.apply(edit);
         if (result.ok) {
           stream.applied = true;
+          stream.lastAppliedEdit = edit;
           const preview: GhostPreview = {
             id,
-            path: args.path,
+            path: edit.path,
             ready: true,
             preview: result.newContent,
           };
           stream.lastPreview = preview;
           this.emit(preview);
+        } else {
+          stream.applied = false;
+          stream.lastAppliedEdit = null;
         }
       }
-    } else if (!args && stream.applied) {
-      // The block changed mid-stream (revision) — roll back and re-apply on the
-      // next complete snapshot. The VFS diff keeps the ghost honest.
+    } else if (stream.applied && stream.lastAppliedEdit) {
+      // Block became incomplete mid-stream (revision in progress): roll back the
+      // overlay so the eventual re-apply starts from base, not from a stale diff.
+      this.vfs.revert(stream.lastAppliedEdit.path);
       stream.applied = false;
+      stream.lastAppliedEdit = null;
     }
   }
 
@@ -103,25 +116,24 @@ export class StreamingEditCoordinator {
     const stream = this.active.get(info.id);
     if (!stream) return null;
     this.active.delete(info.id);
-    // The final parsed arguments are authoritative; if the host hasn't applied
-    // the final block yet, apply it now so the committed diff is exact.
-    if (!stream.applied) {
-      const parser = new StreamingEditParser();
-      parser.feed(JSON.stringify(info.arguments));
-      const args = parser.snapshotArgs();
-      if (args) {
-        const edit = toFileEdit(args);
-        if (edit) {
-          const result = await this.vfs.apply(edit);
-          if (result.ok) {
-            stream.lastPreview = {
-              id: info.id,
-              path: args.path,
-              ready: true,
-              preview: result.newContent,
-            };
-          }
-        }
+    // The final parsed arguments are authoritative. Build the edit directly from
+    // them (no parser round-trip) and re-apply if it differs from the last
+    // speculative block — a late `replace_all` or a mid-stream revision must not
+    // commit a stale edit.
+    const edit = toFileEdit(info.arguments as EditArgs);
+    if (edit && !sameEdit(edit, stream.lastAppliedEdit)) {
+      if (stream.applied && stream.lastAppliedEdit) {
+        this.vfs.revert(stream.lastAppliedEdit.path);
+      }
+      const result = await this.vfs.apply(edit);
+      if (result.ok) {
+        stream.lastAppliedEdit = edit;
+        stream.lastPreview = {
+          id: info.id,
+          path: edit.path,
+          ready: true,
+          preview: result.newContent,
+        };
       }
     }
     return stream.lastPreview;
@@ -137,18 +149,27 @@ function isEditableTool(name: string): boolean {
   return name === 'edit' || name === 'write';
 }
 
-function toFileEdit(args: {
-  kind: 'replace' | 'create';
+type EditArgs = {
+  kind?: 'replace' | 'create';
   path: string;
   old?: string;
   new?: string;
   content?: string;
   replace_all?: boolean;
-}): FileEdit | null {
-  if (args.kind === 'create' && typeof args.content === 'string') {
+};
+
+function toFileEdit(args: EditArgs): FileEdit | null {
+  const kind =
+    args.kind ??
+    (typeof args.content === 'string'
+      ? 'create'
+      : typeof args.old === 'string' && typeof args.new === 'string'
+        ? 'replace'
+        : undefined);
+  if (kind === 'create' && typeof args.content === 'string') {
     return { kind: 'create', path: args.path, content: args.content };
   }
-  if (args.kind === 'replace' && typeof args.old === 'string' && typeof args.new === 'string') {
+  if (kind === 'replace' && typeof args.old === 'string' && typeof args.new === 'string') {
     return {
       kind: 'replace',
       path: args.path,
@@ -158,6 +179,25 @@ function toFileEdit(args: {
     };
   }
   return null;
+}
+
+function sameEdit(a: FileEdit | null, b: FileEdit | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.kind !== b.kind || a.path !== b.path) return false;
+  switch (a.kind) {
+    case 'create':
+      return b.kind === 'create' && a.content === b.content;
+    case 'overwrite':
+      return b.kind === 'overwrite' && a.content === b.content;
+    case 'replace':
+      return (
+        b.kind === 'replace' &&
+        a.old === b.old &&
+        a.new === b.new &&
+        Boolean(a.replace_all) === Boolean(b.replace_all)
+      );
+  }
 }
 
 export { SpeculativeVfs };
