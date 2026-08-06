@@ -58,8 +58,7 @@ export function WelcomePanel({
   return (
     <Box flexDirection="column" flexGrow={1} paddingX={3} paddingY={1}>
       <Box flexDirection="column" flexGrow={1} justifyContent="center" alignItems="center">
-        <Text color="#ffffff">{HELION_LOGO_TOP}</Text>
-        <Text color="#808080">{HELION_LOGO_BOTTOM}</Text>
+        <HelionLogo />
         <Box width={84} marginTop={2}>
           <InputBox disabled={disabled} welcome placeholder={placeholder ?? rotatingPlaceholder} />
         </Box>
@@ -123,12 +122,92 @@ function ContextRow({
   );
 }
 
-const HELION_LOGO_TOP = `██  ██  ██████  ██      ██   ██████  ███  ██
-██  ██  ██      ██      ██  ██    ██ ████ ██
-██████  ██████  ██      ██  ██    ██ ██ ████`;
+// Half-block geometric wordmark — "hel" (muted) + "ion" (bold), with
+// logo.
+//
+// Drawn as two halves — "hel" (muted) + "ion" (bright, bold) against
+// background, with the same mark encoding as the logo.tsx
+// uses: `_` = recessed interior (space on a tinted background), `^` = raised
+// lid (`▀` on the tinted background), `~` = shadow-only `▀` for depth. Each
+// letter is one of the exact glyphs where it exists
+// (e, o, n are verbatim; h, l, i are drawn to match). The single `▄` above
+// the last letter is the logo accent.
+const HELION_LOGO = {
+  left: ['              ', '█▄▄█ █▀▀█ _█__', '█__█ █^^^ _█__', '▀__▀ ▀▀▀▀ _▀▀_'],
+  right: ['             ▄', '_▀__ █▀▀█ █▀▀█', '_█__ █__█ █__█', '_▀▀_ ▀▀▀▀ ▀__▀'],
+} as const;
 
-const HELION_LOGO_BOTTOM = `██  ██  ██      ██      ██  ██    ██ ██  ███
-██  ██  ██████  ██████  ██   ██████  ██   ██`;
+const LOGO_BG = '#0a0a0a';
+const LOGO_MUTED = '#808080';
+const LOGO_TEXT = '#eeeeee';
+
+function mixChannel(bg: string, fg: string, ratio: number): string {
+  const a = Number.parseInt(bg.slice(1, 3), 16);
+  const b = Number.parseInt(fg.slice(1, 3), 16);
+  return Math.round(b * ratio + a * (1 - ratio))
+    .toString(16)
+    .padStart(2, '0');
+}
+
+function tint(bg: string, fg: string, ratio: number): string {
+  return `#${mixChannel(bg, fg, ratio)}${mixChannel(bg, fg, ratio)}${mixChannel(bg, fg, ratio)}`;
+}
+
+function renderLogoLine(line: string, fg: string, shadow: string): React.ReactElement[] {
+  const cells: React.ReactElement[] = [];
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i]!;
+    let content: React.ReactNode;
+    let color: string | undefined;
+    let backgroundColor: string | undefined;
+    if (char === '_') {
+      content = ' ';
+      backgroundColor = shadow;
+    } else if (char === '^') {
+      content = '▀';
+      color = fg;
+      backgroundColor = shadow;
+    } else if (char === '~') {
+      content = '▀';
+      color = shadow;
+    } else if (char === ',') {
+      content = '▄';
+      color = shadow;
+    } else {
+      content = char;
+    }
+    const cellProps: { color?: string; backgroundColor?: string } = {};
+    if (color !== undefined) cellProps.color = color;
+    if (backgroundColor !== undefined) cellProps.backgroundColor = backgroundColor;
+    cells.push(
+      <Text key={i} {...cellProps}>
+        {content}
+      </Text>,
+    );
+  }
+  return cells;
+}
+
+function HelionLogo(): React.ReactElement {
+  const mutedShadow = tint(LOGO_BG, LOGO_MUTED, 0.25);
+  const textShadow = tint(LOGO_BG, LOGO_TEXT, 0.25);
+  return (
+    <Box flexDirection="column">
+      {HELION_LOGO.left.map((leftLine, index) => (
+        <Box key={leftLine} flexDirection="row">
+          <Box flexDirection="row">
+            <Text color={LOGO_MUTED}>{renderLogoLine(leftLine, LOGO_MUTED, mutedShadow)}</Text>
+          </Box>
+          <Box flexDirection="row" marginLeft={1}>
+            <Text bold color={LOGO_TEXT}>
+              {renderLogoLine(HELION_LOGO.right[index] ?? '', LOGO_TEXT, textShadow)}
+            </Text>
+          </Box>
+        </Box>
+      ))}
+    </Box>
+  );
+}
 
 function truncate(value: string, max: number): string {
   return value.length > max ? `${value.slice(0, max - 1)}…` : value;

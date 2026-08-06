@@ -151,12 +151,17 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     name: 'theme',
     args: '[name]',
-    description: 'Switch theme (legacy-dark, blackbox-dark, dracula, nord, tokyo-night)',
+    description: 'Switch theme (helion-dark, blackbox-dark, dracula, nord, tokyo-night)',
     category: 'theme',
   },
 
   // System
   { name: 'doctor', description: 'Run diagnostics', category: 'system' },
+  {
+    name: 'perf',
+    description: 'Show render engine metrics (fps, frames, backend)',
+    category: 'system',
+  },
   { name: 'exit', aliases: ['quit', 'q'], description: 'Quit (saves session)', category: 'system' },
 ];
 

@@ -1,26 +1,23 @@
 import type { HelionTheme } from './types.js';
 
-// Helion's default identity: 95% grayscale, 5% electric cyan accent.
-// Everything reads as monochrome hierarchy (whitespace + weight + gray levels);
-// color is reserved for the focused prompt, the running agent, and links.
 export const helionDark: HelionTheme = {
   id: 'helion-dark',
   name: 'Helion Dark',
   colors: {
     brand: 'cyan',
-    user: 'white',
-    assistant: 'white',
-    tool: 'gray',
-    read: 'white',
-    write: 'white',
-    shell: 'gray',
+    user: 'blue',
+    assistant: 'green',
+    tool: 'magenta',
+    read: 'blue',
+    write: 'yellow',
+    shell: 'magenta',
     network: 'cyan',
     error: 'red',
     success: 'green',
     warn: 'yellow',
     dim: 'gray',
     accent: 'cyan',
-    accentSecondary: 'white',
+    accentSecondary: 'magenta',
     border: 'gray',
     panelBg: 'black',
     panelBorder: 'gray',
