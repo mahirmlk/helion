@@ -56,7 +56,14 @@ export class McpRegistry {
       ...(this.options.clientFactory ? { clientFactory: this.options.clientFactory } : {}),
     });
     this.supervisors.set(serverId, supervisor);
-    await supervisor.start();
+    try {
+      await supervisor.start();
+    } catch (err) {
+      // Don't leave a stuck error-state supervisor registered — a later
+      // startAll would throw "already registered" forever.
+      this.supervisors.delete(serverId);
+      throw err;
+    }
     this.indexTools(serverId, supervisor.getClient());
   }
 
