@@ -93,6 +93,23 @@ describe('SessionStore — journal buffering', () => {
     expect(e2.seq).toBe(2);
   });
 
+  it('assigns unique seqs under concurrent appends to the same session', async () => {
+    const rec = await store.create({});
+    const entries = await Promise.all(
+      Array.from({ length: 50 }, (_, i) =>
+        store.appendFileSnapshot(rec.metadata.id, { path: `a-${i}.ts`, content: `v${i}` }),
+      ),
+    );
+    const seqs = entries.map((e) => e.seq).sort((a, b) => a - b);
+    expect(seqs).toHaveLength(50);
+    expect(new Set(seqs).size).toBe(50);
+    expect(seqs[0]).toBe(1);
+    expect(seqs[49]).toBe(50);
+    const loaded = await store.load(rec.metadata.id);
+    expect(loaded?.fileJournal).toHaveLength(50);
+    expect(loaded?.fileJournal[49]?.path).toBe('a-49.ts');
+  });
+
   it('load() flushes the buffered journal first', async () => {
     const rec = await store.create({});
     await store.appendFileSnapshot(rec.metadata.id, { path: 'a.ts', content: 'v1' });
