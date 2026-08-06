@@ -17,22 +17,14 @@ export type TelemetryConfig = {
   enabled: boolean;
   endpoint?: string;
   appVersion: string;
+  /** Timeout for a single `flush()` POST. Defaults to 10s. */
+  flushTimeoutMs?: number;
+  /** Maximum events buffered before the oldest are dropped. Defaults to 10_000. */
+  maxBufferedEvents?: number;
 };
 
-const _SAFE_FIELDS: ReadonlySet<keyof TelemetryEvent> = new Set([
-  'type',
-  'sessionId',
-  'timestamp',
-  'model',
-  'toolName',
-  'errorType',
-  'durationMs',
-  'inputTokens',
-  'outputTokens',
-  'costUsd',
-  'toolCallCount',
-  'stepCount',
-]);
+const DEFAULT_FLUSH_TIMEOUT_MS = 10_000;
+const DEFAULT_MAX_BUFFERED_EVENTS = 10_000;
 
 export class TelemetryClient {
   private readonly config: TelemetryConfig;
@@ -62,6 +54,10 @@ export class TelemetryClient {
     if (event.costUsd !== undefined) safe.costUsd = event.costUsd;
     if (event.toolCallCount !== undefined) safe.toolCallCount = event.toolCallCount;
     if (event.stepCount !== undefined) safe.stepCount = event.stepCount;
+    const max = this.config.maxBufferedEvents ?? DEFAULT_MAX_BUFFERED_EVENTS;
+    if (this.buffer.length >= max) {
+      this.buffer.shift();
+    }
     this.buffer.push(safe);
   }
 
@@ -74,15 +70,16 @@ export class TelemetryClient {
       return { sent: 0, ok: true };
     }
     const payload = JSON.stringify({ appVersion: this.config.appVersion, events: this.buffer });
+    const sent = this.buffer.length;
     try {
       const res = await fetch(this.config.endpoint, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: payload,
+        signal: AbortSignal.timeout(this.config.flushTimeoutMs ?? DEFAULT_FLUSH_TIMEOUT_MS),
       });
-      const ok = res.ok;
       this.buffer = [];
-      return { sent: this.buffer.length, ok };
+      return { sent: res.ok ? sent : 0, ok: res.ok };
     } catch {
       return { sent: 0, ok: false };
     }
