@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseDuckDuckGo } from '../src/index.js';
+import { duckDuckGoProvider, parseDuckDuckGo } from '../src/index.js';
 
 const FIXTURE_HTML = `
 <html>
@@ -36,5 +36,47 @@ describe('parseDuckDuckGo', () => {
     const out = parseDuckDuckGo(html, 10);
     expect(out).toHaveLength(1);
     expect(out[0]?.url).toBe('https://ok.com/');
+  });
+
+  it('matches result classes that carry extra tokens', () => {
+    const html = `
+      <a class="result__a result__a--title js-result-title" href="https://example.com/x">
+        Extra Classed Title
+      </a>
+      <a class="snippet-fw result__snippet">Extra classed snippet</a>
+    `;
+    const out = parseDuckDuckGo(html, 10);
+    expect(out).toHaveLength(1);
+    expect(out[0]?.url).toBe('https://example.com/x');
+    expect(out[0]?.title.trim()).toBe('Extra Classed Title');
+    expect(out[0]?.snippet.trim()).toBe('Extra classed snippet');
+  });
+});
+
+describe('duckDuckGoProvider', () => {
+  it('aborts the fetch when the endpoint never responds', async () => {
+    const provider = duckDuckGoProvider(
+      (async (_url: unknown, init?: RequestInit) => {
+        await new Promise((_, reject) => {
+          init?.signal?.addEventListener('abort', () =>
+            reject(Object.assign(new Error('aborted'), { name: 'AbortError' })),
+          );
+        });
+      }) as typeof fetch,
+      50,
+    );
+    await expect(provider('hello', 5)).rejects.toThrow('aborted');
+  });
+
+  it('passes the query to duckduckgo', async () => {
+    let receivedBody: string | null = null;
+    const provider = duckDuckGoProvider((async (_url: unknown, init?: RequestInit) => {
+      receivedBody = String(init?.body ?? '');
+      return new Response('<a class="result__a" href="https://example.com/1">T</a>', {
+        status: 200,
+      });
+    }) as typeof fetch);
+    await provider('hello world', 5);
+    expect(receivedBody).toContain('q=hello%20world');
   });
 });
