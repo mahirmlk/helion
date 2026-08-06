@@ -87,7 +87,7 @@ export function CommandPalette({ items, onSelect, onDismiss }: Props): React.Rea
   }, [filtered]);
 
   return (
-    <Box flexDirection="column" borderStyle="round" borderColor="cyan" paddingX={1} marginY={1}>
+    <Box flexDirection="column" paddingX={1} marginY={1}>
       <Box marginBottom={1}>
         <Text color="cyan" bold>
           {'\u256D'} Command Palette {'\u256F'}
