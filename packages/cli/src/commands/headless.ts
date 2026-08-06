@@ -6,6 +6,7 @@ import {
   type ModelProvider,
   type Tool,
 } from '@helion/agent-core';
+import { StaticPermissionEngine } from '@helion/permissions';
 
 export type HeadlessOptions = {
   provider: ModelProvider;
@@ -113,6 +114,7 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
     cwd: opts.cwd,
     env: opts.env,
     abortSignal: acSignal,
+    permissions: new StaticPermissionEngine({}),
     onPermissionRequest: (request, requestId) => {
       void request;
       return new Promise<'allow' | 'deny'>((resolve) => {
