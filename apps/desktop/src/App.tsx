@@ -5,6 +5,7 @@ import { EditorPane } from './components/EditorPane.js';
 import { PermissionModal } from './components/PermissionModal.js';
 import { Sidebar } from './components/Sidebar.js';
 import { StatusBar } from './components/StatusBar.js';
+import { TitleBar } from './components/TitleBar.js';
 import { type AppInfo, getAppInfo, ping } from './state/ipc.js';
 
 type SidecarStatus = 'checking' | 'ready' | 'missing' | 'unknown';
@@ -46,11 +47,11 @@ export function App(): React.ReactElement {
         flexDirection: 'column',
         height: '100vh',
         width: '100vw',
-        background: '#0b0d12',
-        color: '#e5e7eb',
-        fontFamily: 'system-ui, sans-serif',
+        background: 'var(--bg-primary)',
+        color: 'var(--text-primary)',
       }}
     >
+      <TitleBar />
       {sidecar === 'missing' ? <SidecarMissingBanner info={appInfo} /> : null}
       <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
         <PanelGroup direction="horizontal" autoSaveId="helion-main">
@@ -60,7 +61,7 @@ export function App(): React.ReactElement {
           <PanelResizeHandle
             style={{
               width: 4,
-              background: '#1f2937',
+              background: 'var(--border-subtle)',
               cursor: 'col-resize',
             }}
           />
@@ -70,7 +71,7 @@ export function App(): React.ReactElement {
           <PanelResizeHandle
             style={{
               width: 4,
-              background: '#1f2937',
+              background: 'var(--border-subtle)',
               cursor: 'col-resize',
             }}
           />
