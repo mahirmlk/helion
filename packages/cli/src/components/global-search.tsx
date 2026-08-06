@@ -101,7 +101,7 @@ export function GlobalSearch({
   };
 
   return (
-    <Box flexDirection="column" borderStyle="round" borderColor="magenta" paddingX={1} marginY={1}>
+    <Box flexDirection="column" paddingX={1} marginY={1}>
       <Box marginBottom={1}>
         <Text color="magenta" bold>
           {'\u256D'} Global Search {'\u256F'}
