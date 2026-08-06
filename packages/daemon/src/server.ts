@@ -1,4 +1,6 @@
+import { randomBytes } from 'node:crypto';
 import { type Server, type Socket, createServer } from 'node:net';
+import path from 'node:path';
 import type { Message, ModelProvider, Tool } from '@helion/agent-core';
 import {
   type DaemonRequest,
@@ -21,6 +23,8 @@ export type DaemonOptions = {
   tools: Tool[];
   systemPrompt: string;
   env?: Readonly<Record<string, string>>;
+  /** Optional fixed auth token. When omitted, a random one is generated per instance. */
+  authToken?: string;
 };
 
 export type SessionSnapshot = {
@@ -39,11 +43,18 @@ export class HelionDaemon {
   private readonly subscriptions = new Map<string, Set<Socket>>();
   private readonly sockets = new Set<Socket>();
   private boundPort = 0;
+  private authToken: string;
 
-  constructor(private readonly opts: DaemonOptions) {}
+  constructor(private readonly opts: DaemonOptions) {
+    this.authToken = opts.authToken ?? randomBytes(32).toString('hex');
+  }
 
   get port(): number {
     return this.boundPort;
+  }
+
+  get token(): string {
+    return this.authToken;
   }
 
   async listen(): Promise<number> {
@@ -105,6 +116,14 @@ export class HelionDaemon {
       });
       return;
     }
+    if (req.token !== this.authToken) {
+      this.reply(socket, {
+        type: 'error',
+        id: req.id ?? '0',
+        error: { message: 'unauthorized', code: 'unauthorized' },
+      });
+      return;
+    }
     void this.handleRequest(socket, req).then(
       (data) => {
         this.reply(socket, {
@@ -127,6 +146,10 @@ export class HelionDaemon {
     socket: Socket,
     req: DaemonRequest,
   ): Promise<Record<string, unknown> | undefined> {
+    if (req.method !== 'ping' && req.method !== 'shutdown' && req.method !== 'list') {
+      const { session_id } = asStringParams(req.params, ['session_id']);
+      assertValidSessionId(session_id);
+    }
     switch (req.method) {
       case 'ping':
         return { pong: true, port: this.boundPort };
@@ -151,6 +174,7 @@ export class HelionDaemon {
       }
       case 'start': {
         const { session_id, cwd } = asStringParams(req.params, ['session_id', 'cwd']);
+        assertValidCwd(cwd);
         const messages = asMessages(req.params?.messages);
         const runner = this.runnerFor(session_id, cwd);
         this.addSubscription(socket, session_id);
@@ -233,5 +257,21 @@ export class HelionDaemon {
 
   private reply(socket: Socket, response: DaemonResponse): void {
     if (!socket.destroyed) socket.write(encodeLine(response));
+  }
+}
+
+const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** Rejects session ids that could escape the session directory (path traversal). */
+function assertValidSessionId(sessionId: string): void {
+  if (!SESSION_ID_PATTERN.test(sessionId)) {
+    throw new Error(`invalid session_id: "${sessionId}"`);
+  }
+}
+
+/** Rejects cwd values that are not absolute paths. */
+function assertValidCwd(cwd: string): void {
+  if (!path.isAbsolute(cwd)) {
+    throw new Error(`invalid cwd: "${cwd}"`);
   }
 }
