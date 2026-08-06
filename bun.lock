@@ -76,6 +76,7 @@
       "dependencies": {
         "@anthropic-ai/sdk": "^0.32.0",
         "@helion/agent-core": "0.1.0",
+        "@helion/context": "0.1.0",
         "@helion/daemon": "0.1.0",
         "@helion/fs": "0.1.0",
         "@helion/board": "0.1.0",
