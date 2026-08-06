@@ -132,4 +132,53 @@ describe('McpSupervisor', () => {
     await vi.advanceTimersByTimeAsync(200);
     expect(events.filter((e) => e.type === 'crash')).toHaveLength(0);
   });
+
+  it('a start failure that also emits status error schedules only one reconnect', async () => {
+    // When start() both emits 'error' AND throws, the old code set a second
+    // timer from attemptStart's catch, clobbering the one scheduled by
+    // handleStatusChange → retries ran out ~2x faster.
+    const statusHandlers: Array<(s: McpServerStatus) => void> = [];
+    let status: McpServerStatus = 'idle';
+    const startFn = vi.fn(async () => {
+      status = 'error';
+      for (const h of statusHandlers) h('error');
+      throw new Error('boom');
+    });
+    const stopFn = vi.fn(async () => {
+      status = 'idle';
+      for (const h of statusHandlers) h('idle');
+    });
+    const client = {
+      start: startFn,
+      stop: stopFn,
+      getStatus: () => status,
+      getServerInfo: () => null,
+      getTools: () => [] as McpToolDescriptor[],
+      callTool: async () => ({ content: [], isError: false }),
+      refreshTools: async () => [],
+    } as unknown as McpClient;
+    Object.defineProperty(client, 'onStatusChange', {
+      get: () => undefined,
+      set: (fn: (s: McpServerStatus) => void) => statusHandlers.push(fn),
+      configurable: true,
+    });
+
+    const sup = new McpSupervisor({
+      serverId: 'a',
+      server: { type: 'stdio', command: 'noop' },
+      maxRetries: 10,
+      initialBackoffMs: 5,
+      maxBackoffMs: 50,
+      clientFactory: () => client,
+    });
+    await sup.start();
+    expect(startFn).toHaveBeenCalledTimes(1);
+
+    // First reconnect fires at 5ms. A leaked second timer would fire too and
+    // trigger an extra start attempt in the same window.
+    await vi.advanceTimersByTimeAsync(4);
+    expect(startFn).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(6);
+    expect(startFn).toHaveBeenCalledTimes(2);
+  });
 });
