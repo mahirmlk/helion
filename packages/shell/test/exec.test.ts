@@ -93,6 +93,17 @@ describe('exec — abort', () => {
   });
 });
 
+describe('exec — lingering grandchild', () => {
+  it('resolves even when a detached grandchild keeps stdout open', async () => {
+    if (isWindows()) return;
+    const start = Date.now();
+    const r = await exec('sleep 30 & echo started', { cwd: tmpDir });
+    const elapsed = Date.now() - start;
+    expect(r.stdout.trim()).toBe('started');
+    expect(elapsed).toBeLessThan(10_000);
+  }, 15_000);
+});
+
 describe('truncate', () => {
   it('returns text unchanged when under limit', () => {
     expect(truncate('hello', 100)).toBe('hello');
@@ -110,5 +121,13 @@ describe('truncate', () => {
     const out = truncatePair('a'.repeat(200), 'b'.repeat(200), 100);
     expect(out.stdout).toContain('truncated');
     expect(out.stderr).toContain('truncated');
+  });
+
+  it('clamps a non-positive cap up to the default instead of disabling truncation', () => {
+    const long = 'x'.repeat(1_200_000);
+    const out = truncate(long, 0);
+    expect(out.length).toBeLessThan(long.length);
+    expect(out).toContain('truncated');
+    expect(out).toContain('omitted');
   });
 });
