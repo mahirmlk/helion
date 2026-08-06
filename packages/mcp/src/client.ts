@@ -18,7 +18,11 @@ export type McpClientOptions = {
   clientName?: string;
   clientVersion?: string;
   onStatusChange?: (status: McpServerStatus) => void;
+  defaultTimeoutMs?: number;
 };
+
+// MCP JSON-RPC ErrorCode.RequestTimeout.
+const REQUEST_TIMEOUT_CODE = -32001;
 
 export class McpClient {
   readonly serverId: string;
@@ -26,6 +30,7 @@ export class McpClient {
   private readonly clientName: string;
   private readonly clientVersion: string;
   private readonly onStatusChange: (s: McpServerStatus) => void;
+  private readonly defaultTimeoutMs: number;
   private sdk: McpSdkClient | null = null;
   private transport: Transport | null = null;
   private status: McpServerStatus = 'idle';
@@ -38,6 +43,7 @@ export class McpClient {
     this.clientName = options.clientName ?? 'helion';
     this.clientVersion = options.clientVersion ?? '0.1.0';
     this.onStatusChange = options.onStatusChange ?? (() => undefined);
+    this.defaultTimeoutMs = options.defaultTimeoutMs ?? 30_000;
   }
 
   getStatus(): McpServerStatus {
@@ -63,7 +69,7 @@ export class McpClient {
     this.transport.onclose = () => this.handleClose();
     this.transport.onerror = (err) => this.handleError(err);
     try {
-      await this.sdk.connect(this.transport);
+      await this.sdk.connect(this.transport, { timeout: this.defaultTimeoutMs });
       this.serverInfo = (this.sdk.getServerVersion() as McpServerInfo | undefined) ?? null;
       this.tools = await this.fetchTools();
       this.setStatus('connected');
@@ -93,15 +99,30 @@ export class McpClient {
     return this.tools.slice();
   }
 
-  async callTool(name: string, args: unknown): Promise<McpToolResult> {
+  async callTool(name: string, args: unknown, timeoutMs?: number): Promise<McpToolResult> {
     if (!this.sdk) throw new Error(`mcp client "${this.serverId}" not started`);
-    const response = await this.sdk.callTool({ name, arguments: args as Record<string, unknown> });
-    return normalizeToolResult(response);
+    const timeout = timeoutMs ?? this.defaultTimeoutMs;
+    const options = timeout > 0 ? { timeout } : {};
+    try {
+      const response = await this.sdk.callTool(
+        { name, arguments: args as Record<string, unknown> },
+        undefined,
+        options,
+      );
+      return normalizeToolResult(response);
+    } catch (err) {
+      if (isRequestTimeout(err)) {
+        throw new Error(`mcp tool "${name}" timed out after ${timeout}ms`);
+      }
+      throw err;
+    }
   }
 
   private async fetchTools(): Promise<McpToolDescriptor[]> {
     if (!this.sdk) return [];
-    const res = await this.sdk.listTools();
+    const res = await this.sdk.listTools(undefined, {
+      timeout: this.defaultTimeoutMs,
+    });
     return res.tools.map((t) => ({
       name: t.name,
       description: t.description ?? '',
@@ -148,6 +169,11 @@ export class McpClient {
     if (this.status === 'closing' || this.status === 'idle') return;
     this.setStatus('error');
   }
+}
+
+function isRequestTimeout(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null) return false;
+  return (err as { code?: unknown }).code === REQUEST_TIMEOUT_CODE;
 }
 
 function normalizeToolResult(raw: unknown): McpToolResult {
