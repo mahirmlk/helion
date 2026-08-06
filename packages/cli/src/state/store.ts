@@ -86,6 +86,7 @@ export type CliState = {
   permissionQueue: PendingPermission[];
   themeId: string;
   showSessions: boolean;
+  showExplorer: boolean;
   showContext: boolean;
   searchQuery: string;
   searchMode: boolean;
@@ -101,10 +102,12 @@ export type CliState = {
   setModel: (model: string, providerId: string) => void;
   setRunning: (running: boolean) => void;
   setExitReason: (reason: CliState['exitReason']) => void;
+  returnHome: () => void;
   setError: (err: string | null) => void;
   setSessionId: (id: string) => void;
   setThemeId: (id: string) => void;
   toggleSessions: () => void;
+  toggleExplorer: () => void;
   toggleContext: () => void;
   setSearchMode: (on: boolean) => void;
   setSearchQuery: (q: string) => void;
@@ -149,6 +152,7 @@ export const useCliStore = create<CliState>((set, get) => ({
   permissionQueue: [],
   themeId: 'legacy-dark',
   showSessions: false,
+  showExplorer: false,
   showContext: false,
   searchQuery: '',
   searchMode: false,
@@ -164,10 +168,25 @@ export const useCliStore = create<CliState>((set, get) => ({
   setModel: (model, providerId) => set({ model, providerId }),
   setRunning: (running) => set({ running }),
   setExitReason: (reason) => set({ exitReason: reason }),
+  returnHome: () =>
+    set({
+      running: false,
+      input: '',
+      messages: [],
+      pendingPermission: null,
+      permissionQueue: [],
+      pendingToolCalls: new Map(),
+      exitReason: null,
+      error: null,
+      phase: 'idle',
+      diffEntries: [],
+    }),
   setError: (err) => set({ error: err }),
   setSessionId: (id) => set({ sessionId: id }),
   setThemeId: (id) => set({ themeId: id }),
-  toggleSessions: () => set((s) => ({ showSessions: !s.showSessions })),
+  toggleSessions: () =>
+    set((s) => ({ showSessions: !s.showSessions, showExplorer: s.showSessions })),
+  toggleExplorer: () => set((s) => ({ showExplorer: !s.showExplorer, showSessions: false })),
   toggleContext: () => set((s) => ({ showContext: !s.showContext })),
   setSearchMode: (on) => set({ searchMode: on, searchQuery: on ? '' : '' }),
   setSearchQuery: (q) => set({ searchQuery: q }),
@@ -460,6 +479,7 @@ export const useCliStore = create<CliState>((set, get) => ({
       pendingToolCalls: new Map(),
       permissionQueue: [],
       showSessions: false,
+      showExplorer: false,
       showContext: false,
       searchQuery: '',
       searchMode: false,
