@@ -22,11 +22,41 @@ export type HookResult = {
   stderr: string;
 };
 
+export type HookRunnerOptions = {
+  timeoutMs?: number;
+  maxOutputBytes?: number;
+};
+
+const DEFAULT_TIMEOUT_MS = 30_000;
+const DEFAULT_MAX_OUTPUT_BYTES = 100_000;
+
+// Values are passed to the child as environment variables and expanded by the
+// shell as data — never interpolated into the command string. A JSON-encoded
+// args value containing `$(rm -rf ~)` is therefore inert.
+function hookEnv(event: HookEvent): Record<string, string> {
+  const args = JSON.stringify(event.args);
+  const output = JSON.stringify(event.output ?? '');
+  return {
+    TOOL: event.tool,
+    ARGS: args,
+    CWD: event.cwd,
+    OUTPUT: output,
+    HELION_TOOL: event.tool,
+    HELION_ARGS: args,
+    HELION_CWD: event.cwd,
+    HELION_OUTPUT: output,
+  };
+}
+
 export class HookRunner {
   private readonly hooks: HookConfig;
+  private readonly timeoutMs: number;
+  private readonly maxOutputBytes: number;
 
-  constructor(hooks: HookConfig = {}) {
+  constructor(hooks: HookConfig = {}, options: HookRunnerOptions = {}) {
     this.hooks = hooks;
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
   }
 
   has(event: HookEvent['type']): boolean {
@@ -36,39 +66,104 @@ export class HookRunner {
   async run(event: HookEvent): Promise<HookResult> {
     const cmd = this.hooks[event.type];
     if (!cmd) return { exitCode: 0, stdout: '', stderr: '' };
-    const interpolated = this.interpolate(cmd, event);
-    return runShell(interpolated, event.cwd);
-  }
-
-  private interpolate(cmd: string, event: HookEvent): string {
-    const args = JSON.stringify(event.args);
-    return cmd
-      .replace(/\$TOOL\b/g, event.tool)
-      .replace(/\$ARGS\b/g, args)
-      .replace(/\$CWD\b/g, event.cwd)
-      .replace(/\$OUTPUT\b/g, JSON.stringify(event.output ?? ''));
+    return runShell(cmd, event.cwd, hookEnv(event), this.timeoutMs, this.maxOutputBytes);
   }
 }
 
-function runShell(cmd: string, cwd: string): Promise<HookResult> {
+function runShell(
+  cmd: string,
+  cwd: string,
+  env: Record<string, string>,
+  timeoutMs: number,
+  maxOutputBytes: number,
+): Promise<HookResult> {
   return new Promise((resolve) => {
     const isWin = process.platform === 'win32';
+    const shellCmd = isWin ? translateToCmdTokens(cmd) : cmd;
     const child = isWin
-      ? spawn('cmd.exe', ['/d', '/s', '/c', cmd], { cwd, windowsHide: true })
-      : spawn('/bin/sh', ['-c', cmd], { cwd });
+      ? spawn('cmd.exe', ['/d', '/s', '/c', shellCmd], {
+          cwd,
+          env: { ...process.env, ...env } as Record<string, string>,
+          windowsHide: true,
+        })
+      : spawn('/bin/sh', ['-c', shellCmd], {
+          cwd,
+          env: { ...process.env, ...env } as Record<string, string>,
+          detached: true,
+        });
+
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (d: Buffer) => {
-      stdout += d.toString('utf8');
-    });
-    child.stderr.on('data', (d: Buffer) => {
-      stderr += d.toString('utf8');
-    });
-    child.on('close', (code) => {
-      resolve({ exitCode: code ?? -1, stdout, stderr });
-    });
-    child.on('error', (err) => {
-      resolve({ exitCode: -1, stdout: '', stderr: err.message });
-    });
+    const capBytes = { stdout: 0, stderr: 0 };
+    const onData = (which: 'stdout' | 'stderr') => {
+      return (d: Buffer): void => {
+        const used = capBytes[which];
+        if (used >= maxOutputBytes) return;
+        const slice = d.length <= maxOutputBytes - used ? d : d.subarray(0, maxOutputBytes - used);
+        capBytes[which] += slice.length;
+        if (which === 'stdout') stdout += slice.toString('utf8');
+        else stderr += slice.toString('utf8');
+      };
+    };
+    child.stdout.on('data', onData('stdout'));
+    child.stderr.on('data', onData('stderr'));
+
+    let settled = false;
+    const settle = (result: HookResult): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(killer);
+      resolve(result);
+    };
+    const killer = setTimeout(() => {
+      // On timeout we cannot wait for 'close': a grandchild holding our stdout
+      // (e.g. ping) would keep the stream open. Kill the tree and resolve now.
+      killProcessTree(child, isWin);
+      settle({
+        exitCode: -1,
+        stdout,
+        stderr: `${stderr}[hook timed out after ${timeoutMs}ms]\n`,
+      });
+    }, timeoutMs);
+    killer.unref?.();
+
+    child.on('close', (code) => settle({ exitCode: code ?? -1, stdout, stderr }));
+    child.on('error', (err) =>
+      settle({ exitCode: -1, stdout, stderr: `${stderr}\n${err.message}` }),
+    );
   });
+}
+
+function killProcessTree(child: ReturnType<typeof spawn>, isWin: boolean): void {
+  if (child.pid === undefined) return;
+  try {
+    if (isWin) {
+      // taskkill /T /F must run while the tree is alive; killing cmd.exe first
+      // would orphan grandchildren (which keep our stdout open and delay
+      // 'close'). It is a no-op if the pid is already gone.
+      spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+        windowsHide: true,
+        stdio: 'ignore',
+      });
+      child.kill('SIGKILL');
+    } else {
+      // POSIX: kill the whole process group (spawned detached above).
+      try {
+        process.kill(-child.pid, 'SIGKILL');
+      } catch {
+        child.kill('SIGKILL');
+      }
+    }
+  } catch {}
+}
+
+// cmd.exe expands `%VAR%`, not `$VAR`. Translate the token *names* (never the
+// values) so `$ARGS` works the same as on POSIX. cmd expansion of the env
+// value is literal data — no injection.
+function translateToCmdTokens(cmd: string): string {
+  return cmd
+    .replace(/\$TOOL\b/g, '%TOOL%')
+    .replace(/\$ARGS\b/g, '%ARGS%')
+    .replace(/\$CWD\b/g, '%CWD%')
+    .replace(/\$OUTPUT\b/g, '%OUTPUT%');
 }
