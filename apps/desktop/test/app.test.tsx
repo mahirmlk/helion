@@ -78,6 +78,8 @@ describe('App', () => {
       expect(screen.getByText('Chat')).toBeDefined();
     });
     expect(screen.getByText('Helion')).toBeDefined();
+    expect(screen.getByLabelText('Open settings')).toBeDefined();
+    expect(screen.getByLabelText('Message Helion')).toBeDefined();
     expect(screen.getByText(/helion v0\.1\.0/)).toBeDefined();
     expect(screen.getByText(/None/)).toBeDefined();
   });
