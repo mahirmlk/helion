@@ -1,4 +1,4 @@
-import { exec } from '@helion/shell';
+import { spawn } from 'node:child_process';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
@@ -18,6 +18,17 @@ export type GitLogEntry = {
   subject: string;
 };
 
+// Defense-in-depth for model-supplied paths. `..`, whitespace, and shell
+// metacharacters are rejected even though argv-spawn already makes injection
+// impossible — it keeps pathspecs sensible and surfaces abuses early.
+const SAFE_REPO_PATH = /^[A-Za-z0-9_][A-Za-z0-9_./+\-]*$/;
+
+export function validateRepoPath(p: string): void {
+  if (!SAFE_REPO_PATH.test(p) || p.includes('..')) {
+    throw new Error(`invalid path: ${JSON.stringify(p)}`);
+  }
+}
+
 export function createRepoContextServer(options: RepoContextServerOptions): McpServer {
   const repo = options.repoPath;
   const server = new McpServer(
@@ -28,12 +39,35 @@ export function createRepoContextServer(options: RepoContextServerOptions): McpS
     { capabilities: { tools: {} } },
   );
 
-  async function git(line: string, cwd: string = repo): Promise<string> {
-    const res = await exec(`git ${line}`, { cwd, timeoutMs: 15_000 });
-    if (res.exitCode !== 0) {
-      throw new Error(`git ${line} failed: ${res.stderr || `exit ${res.exitCode}`}`);
-    }
-    return res.stdout;
+  // Run git with an argv array and `shell: false` — NO model input is ever
+  // interpolated into a shell command string (prevents command injection).
+  function runGit(args: string[], cwd: string = repo): Promise<string> {
+    return new Promise<string>((resolve, reject) => {
+      const child = spawn('git', args, { cwd, shell: false, windowsHide: true });
+      const out: Buffer[] = [];
+      const err: Buffer[] = [];
+      child.stdout.on('data', (d: Buffer) => out.push(d));
+      child.stderr.on('data', (d: Buffer) => err.push(d));
+      const timer = setTimeout(() => {
+        try {
+          child.kill('SIGTERM');
+        } catch {}
+      }, 15_000);
+      child.on('error', (e) => {
+        clearTimeout(timer);
+        reject(new Error(`git spawn error: ${e.message}`));
+      });
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        const stdout = Buffer.concat(out).toString('utf8');
+        const stderr = Buffer.concat(err).toString('utf8');
+        if (code !== 0) {
+          reject(new Error(`git ${args.join(' ')} failed: ${stderr || `exit ${code}`}`));
+        } else {
+          resolve(stdout);
+        }
+      });
+    });
   }
 
   server.tool(
@@ -44,7 +78,7 @@ export function createRepoContextServer(options: RepoContextServerOptions): McpS
     },
     async ({ count }) => {
       const fmt = '%H%x1f%h%x1f%an%x1f%ae%x1f%aI%x1f%s';
-      const out = await git(`log -n ${count} --pretty=format:${fmt}`);
+      const out = await runGit(['log', '-n', String(count), `--pretty=format:${fmt}`]);
       const entries: GitLogEntry[] = [];
       for (const line of out.split('\n').filter((l) => l.length > 0)) {
         const [hash, shortHash, author, email, date, subject] = line.split('\x1f');
@@ -73,10 +107,14 @@ export function createRepoContextServer(options: RepoContextServerOptions): McpS
       staged: z.boolean().default(false).describe('If true, show staged (--cached) changes'),
     },
     async ({ path: relPath, staged }) => {
+      if (relPath) validateRepoPath(relPath);
       const args: string[] = ['diff'];
       if (staged) args.push('--cached');
-      if (relPath) args.push(`-- ${relPath}`);
-      const out = await git(args.join(' '));
+      if (relPath) {
+        args.push('--');
+        args.push(relPath);
+      }
+      const out = await runGit(args);
       return { content: [{ type: 'text' as const, text: out || '(no changes)' }] };
     },
   );
@@ -88,7 +126,8 @@ export function createRepoContextServer(options: RepoContextServerOptions): McpS
       path: z.string().describe('File path relative to the repo root'),
     },
     async ({ path: relPath }) => {
-      const out = await git(`blame --line-porcelain ${relPath}`);
+      validateRepoPath(relPath);
+      const out = await runGit(['blame', '--line-porcelain', relPath]);
       const lines = out.split('\n');
       const annotations: string[] = [];
       let lastCommit = '';
@@ -110,9 +149,11 @@ export function createRepoContextServer(options: RepoContextServerOptions): McpS
     'List local branches with their upstream tracking branch (if any).',
     {},
     async () => {
-      const out = await git(
-        `for-each-ref --format='%(refname:short) %(upstream:short)' refs/heads/`,
-      );
+      const out = await runGit([
+        'for-each-ref',
+        '--format=%(refname:short) %(upstream:short)',
+        'refs/heads/',
+      ]);
       const lines = out
         .split('\n')
         .filter((l) => l.length > 0)
@@ -131,9 +172,13 @@ export function createRepoContextServer(options: RepoContextServerOptions): McpS
       count: z.number().int().min(1).max(200).default(20).describe('How many tags to show'),
     },
     async ({ count }) => {
-      const out = await git(
-        `tag --sort=-creatordate --format='%(refname:short) %(creatordate:iso) %(subject)' -n ${count}`,
-      );
+      const out = await runGit([
+        'tag',
+        '--sort=-creatordate',
+        '--format=%(refname:short) %(creatordate:iso) %(subject)',
+        '-n',
+        String(count),
+      ]);
       return { content: [{ type: 'text' as const, text: out || '(no tags)' }] };
     },
   );
