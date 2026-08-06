@@ -27,7 +27,7 @@ These decisions shaped every item below:
 | **Ship a standalone binary** | `bun build --compile` produces a self-contained `dist/helion.exe` (item 2), avoiding the "require Bun installed" distribution problem. |
 | **One logical change per commit** | Conventional commits; every deliverable updates `CHANGELOG.md`, `ARCHITECTURE.md`, and the tracker. |
 | **Type-safety is a feature** | Strict TS (`noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`), no `any`, no `as unknown as X` in `agent-core`. |
-| **A feature without a test is not complete** | Full suite currently at **859 passing tests**; typecheck + Biome must stay clean. |
+| **A feature without a test is not complete** | Full suite currently at **1027 passing tests** (107 test files); typecheck + Biome must stay clean. |
 
 ---
 
@@ -255,7 +255,7 @@ SCALING.md's three "fundamental issues" and their disposition:
 3. **Intelligence** — LSP + subagents: ✅ `packages/lsp/` + subagent/review primitives.
 
 Of the 15 items: **13 delivered ✅, 1 cancelled (blocked) ⛔, 1 addressed-as-scoped ✅.**
-Full suite: **859 tests passing**, `tsc --noEmit` clean, Biome clean.
+Full suite: **1027 tests passing**, `tsc --noEmit` clean, Biome clean.
 
 ---
 
