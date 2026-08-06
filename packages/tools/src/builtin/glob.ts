@@ -1,5 +1,6 @@
 import type { JSONSchema, Tool } from '@helion/agent-core';
 import type { FileStore } from '@helion/fs';
+import { globToRegex } from './glob-utils.js';
 
 export const GlobToolParameters: JSONSchema = {
   type: 'object',
@@ -29,14 +30,4 @@ export function createGlobTool(fs: FileStore): Tool {
       return matched.join('\n');
     },
   };
-}
-
-function globToRegex(pattern: string): RegExp {
-  const escaped = pattern
-    .replace(/[.+^$|[\]\\{}()]/g, '\\$&')
-    .replace(/\*\*/g, '::DOUBLESTAR::')
-    .replace(/\*/g, '[^/]*')
-    .replace(/::DOUBLESTAR::/g, '.*')
-    .replace(/\?/g, '[^/]');
-  return new RegExp(`^${escaped}$`);
 }
