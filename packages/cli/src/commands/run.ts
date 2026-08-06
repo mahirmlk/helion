@@ -6,6 +6,7 @@ import {
   type Tool,
   recordReplay,
 } from '@helion/agent-core';
+import { StaticPermissionEngine } from '@helion/permissions';
 import { SessionStore } from '@helion/sessions';
 import { projectSessionsDir } from '../lib/paths.js';
 
@@ -39,6 +40,7 @@ export async function runOnce(opts: RunOptions): Promise<RunResult> {
     systemPrompt: opts.systemPrompt,
     cwd: opts.cwd,
     env: opts.env,
+    permissions: new StaticPermissionEngine({}),
     onPermissionRequest: () => Promise.resolve('deny' as const),
   });
   const collected: Message[] = [{ role: 'user', content: opts.prompt }];
