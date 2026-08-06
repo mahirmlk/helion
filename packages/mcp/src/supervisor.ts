@@ -78,15 +78,12 @@ export class McpSupervisor {
       await this.client.start();
       this.attempt = 0;
     } catch (err) {
-      this.attempt += 1;
       const message = err instanceof Error ? err.message : String(err);
       this.onEvent({ type: 'crash', serverId: this.serverId, error: message });
-      if (this.stopped || this.attempt > this.maxRetries) return;
-      const delay = Math.min(this.maxBackoffMs, this.initialBackoffMs * 2 ** (this.attempt - 1));
-      this.reconnectTimer = setTimeout(() => {
-        this.reconnectTimer = null;
-        void this.attemptStart();
-      }, delay);
+      if (this.stopped) return;
+      // scheduleReconnect is the single scheduling authority — it counts the
+      // attempt, checks the budget, and sets the timer exactly once.
+      this.scheduleReconnect();
     }
   }
 
@@ -98,7 +95,7 @@ export class McpSupervisor {
   }
 
   private scheduleReconnect(): void {
-    if (this.reconnectTimer) return;
+    if (this.stopped || this.reconnectTimer) return;
     this.attempt += 1;
     if (this.attempt > this.maxRetries) return;
     const delay = Math.min(this.maxBackoffMs, this.initialBackoffMs * 2 ** (this.attempt - 1));
