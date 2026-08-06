@@ -129,6 +129,19 @@ export function formatRetrievedSnippets(
   const selected = chunks.slice(0, maxSnippets);
   if (selected.length === 0) return '';
   return selected
-    .map((c) => `<file path="${c.path}" lines="${c.startLine}-${c.endLine}">\n${c.text}\n</file>`)
+    .map(
+      (c) =>
+        `<file path="${xmlEscape(c.path)}" lines="${c.startLine}-${c.endLine}">\n${xmlEscape(c.text)}\n</file>`,
+    )
     .join('\n');
+}
+
+// Escape untrusted snippet content so `<file>`, `</file>`, etc. inside the code
+// can't break out of the prompt structure (prompt-injection guard).
+function xmlEscape(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
