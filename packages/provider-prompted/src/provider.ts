@@ -46,7 +46,6 @@ export class PromptedProvider implements ModelProvider {
 
     let workingMessages = prompt.messages;
     let rePromptCount = 0;
-    let yieldedAnyToolCall = false;
 
     while (true) {
       const innerReq: CompletionRequest = {
@@ -59,8 +58,6 @@ export class PromptedProvider implements ModelProvider {
       let rawText = '';
       yield { type: 'message_start' };
 
-      let _innerError: { type: 'error'; error: { message: string; code?: string } } | null = null;
-      let innerUsage: { input_tokens: number; output_tokens: number } | undefined;
       let innerFinishReason: string | undefined;
 
       for await (const chunk of this.inner.complete(innerReq)) {
@@ -73,17 +70,11 @@ export class PromptedProvider implements ModelProvider {
         }
         if (chunk.type === 'message_end') {
           innerFinishReason = chunk.finish_reason;
-          if (chunk.usage) innerUsage = chunk.usage;
         }
         if (chunk.type === 'error') {
-          _innerError = chunk;
           yield chunk;
           return;
         }
-      }
-
-      if (innerUsage) {
-        void innerUsage;
       }
 
       const reparsed = parseToolCalls(rawText);
@@ -115,7 +106,6 @@ export class PromptedProvider implements ModelProvider {
               arguments: call.arguments,
             };
           }
-          yieldedAnyToolCall = true;
           yield { type: 'message_end', finish_reason: 'tool_use' };
           return;
         }
@@ -156,8 +146,6 @@ export class PromptedProvider implements ModelProvider {
       yield { type: 'message_end', finish_reason: 'stop' };
       return;
     }
-
-    void yieldedAnyToolCall;
   }
 
   async countTokens(text: string): Promise<number> {
