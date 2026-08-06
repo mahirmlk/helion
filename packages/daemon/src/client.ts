@@ -11,6 +11,8 @@ import {
 export type DaemonClientOptions = {
   host?: string;
   port: number;
+  /** Auth token issued by the daemon (read from the daemon address file). */
+  token?: string;
 };
 
 type PendingRequest = {
@@ -102,6 +104,7 @@ export class DaemonClient {
     if (!socket || socket.destroyed) throw new Error('daemon client is not connected');
     const id = `r${++this.counter}`;
     const req: DaemonRequest = {
+      ...(this.opts.token !== undefined ? { token: this.opts.token } : {}),
       id,
       method,
       ...(params ? { params } : {}),
@@ -112,7 +115,15 @@ export class DaemonClient {
         reject,
         tolerateClose: opts?.tolerateClose ?? false,
       });
-      socket.write(encodeLine(req));
+      socket.write(encodeLine(req), (err) => {
+        if (err) {
+          const pending = this.pending.get(id);
+          if (pending) {
+            this.pending.delete(id);
+            pending.reject(err);
+          }
+        }
+      });
     });
   }
 
@@ -151,9 +162,11 @@ export class DaemonClient {
 
   private onSocketClose(): void {
     for (const [id, pending] of this.pending) {
+      this.pending.delete(id);
       if (pending.tolerateClose) {
-        this.pending.delete(id);
         pending.resolve({ closed: true });
+      } else {
+        pending.reject(new Error('daemon connection closed'));
       }
     }
   }
