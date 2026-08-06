@@ -108,6 +108,16 @@ describe('glob tool', () => {
     const out = await byName().get('glob')?.execute({ pattern: 'a/**/*.ts' }, ctx);
     expect(out).toContain('a/b/c/deep.ts');
   });
+
+  it('matches *.ts at any depth, not just the root', async () => {
+    await fs.write('root.ts', 'r');
+    await fs.write('src/one.ts', 'o');
+    await fs.write('src/deep/two.ts', 't');
+    const out = await byName().get('glob')?.execute({ pattern: '*.ts' }, ctx);
+    expect(out).toContain('root.ts');
+    expect(out).toContain('src/one.ts');
+    expect(out).toContain('src/deep/two.ts');
+  });
 });
 
 describe('grep tool', () => {
@@ -127,6 +137,14 @@ describe('grep tool', () => {
     expect(out).not.toContain('b.js');
   });
 
+  it('applies include glob at any depth', async () => {
+    await fs.write('src/nested/deep.ts', 'foo');
+    await fs.write('src/nested/deep.js', 'foo');
+    const out = await byName().get('grep')?.execute({ pattern: 'foo', include: '*.ts' }, ctx);
+    expect(out).toContain('src/nested/deep.ts');
+    expect(out).not.toContain('deep.js');
+  });
+
   it('returns context lines', async () => {
     await fs.write('a.ts', 'line1\nTARGET\nline3\nline4');
     const out = await byName().get('grep')?.execute({ pattern: 'TARGET', context: 1 }, ctx);
@@ -140,6 +158,29 @@ describe('grep tool', () => {
     await fs.write('a.ts', 'x');
     const out = await byName().get('grep')?.execute({ pattern: 'NOTHERE' }, ctx);
     expect(out).toBe('(no matches)');
+  });
+
+  it('rejects nested-quantifier patterns (ReDoS guard)', async () => {
+    await fs.write('a.ts', 'aaa');
+    const tool = byName().get('grep');
+    await expect(tool?.execute({ pattern: '(a+)+$' }, ctx)).rejects.toThrow(/nested quantifiers/);
+    await expect(tool?.execute({ pattern: '(\\w+\\s*)+' }, ctx)).rejects.toThrow(
+      /nested quantifiers/,
+    );
+  });
+
+  it('accepts linear-time patterns including quantified groups and classes', async () => {
+    await fs.write('a.ts', 'foofoo bar');
+    const out = await byName().get('grep')?.execute({ pattern: '(foo)+' }, ctx);
+    expect(out).toContain('a.ts:1:');
+    const out2 = await byName().get('grep')?.execute({ pattern: '[a*]+' }, ctx);
+    expect(out2).toContain('a.ts:1:');
+  });
+
+  it('rejects patterns over the length cap', async () => {
+    const long = 'a'.repeat(600);
+    await fs.write('a.ts', 'x');
+    await expect(byName().get('grep')?.execute({ pattern: long }, ctx)).rejects.toThrow(/exceeds/);
   });
 });
 
@@ -155,5 +196,20 @@ describe('bash tool', () => {
     const cmd = process.platform === 'win32' ? 'exit 7' : 'exit 7';
     const out = await byName().get('bash')?.execute({ command: cmd }, ctx);
     expect(out).toContain('exit_code] 7');
+  });
+
+  it('clamps timeout_ms 0 up to the minimum instead of disabling the timeout', async () => {
+    const cmd = process.platform === 'win32' ? 'ping -n 30 127.0.0.1 > NUL' : 'sleep 30';
+    const out = await byName().get('bash')?.execute({ command: cmd, timeout_ms: 0 }, ctx);
+    expect(out).toContain('timed out');
+  });
+
+  it('clamps max_output_bytes 0 up to the minimum instead of disabling the cap', async () => {
+    const cmd =
+      process.platform === 'win32'
+        ? 'for /L %i in (1,1,2000) do @echo line'
+        : 'for i in $(seq 1 2000); do echo line; done';
+    const out = await byName().get('bash')?.execute({ command: cmd, max_output_bytes: 0 }, ctx);
+    expect(out).toContain('truncated');
   });
 });
