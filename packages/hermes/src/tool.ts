@@ -2,11 +2,20 @@ import type { JSONSchema, Tool, ToolContext } from '@helion/agent-core';
 import { HermesBoard, type HermesOwner, type HermesStatus, type HermesTask } from '@helion/hermes';
 
 const boardCache = new Map<string, HermesBoard>();
+const MAX_BOARDS = 64;
 
 export function getOrCreateBoard(sessionId: string, _seed?: HermesTask[]): HermesBoard {
   let b = boardCache.get(sessionId);
   if (!b) {
     b = new HermesBoard(sessionId);
+    boardCache.set(sessionId, b);
+    if (boardCache.size > MAX_BOARDS) {
+      const oldest = boardCache.keys().next().value;
+      if (oldest !== undefined && oldest !== sessionId) boardCache.delete(oldest);
+    }
+  } else {
+    // Refresh LRU order so hot sessions are not the first evicted.
+    boardCache.delete(sessionId);
     boardCache.set(sessionId, b);
   }
   return b;
