@@ -106,6 +106,45 @@ describe('createSubagentTool', () => {
     expect(out).toContain('non-empty task');
   });
 
+  it('inherits the parent permission engine for subagent tool calls', async () => {
+    const provider = new NullProvider({
+      scripts: [
+        {
+          toolCalls: [{ id: 'tc_1', name: 'echo', arguments: { message: 'ping' } }],
+          finishReason: 'tool_use',
+        },
+        { textDeltas: ['done'], finishReason: 'stop' },
+      ],
+    });
+    const checked: Array<{ kind: string }> = [];
+    const tool = createSubagentTool({
+      tools: [
+        {
+          name: 'echo',
+          description: 'echo',
+          parameters: { type: 'object' },
+          execute: async () => 'ping',
+        },
+      ],
+    });
+
+    const out = await tool.execute(
+      { task: 'Echo ping', name: 'helper' },
+      {
+        ...makeCtx(provider),
+        permissions: {
+          check: (action) => {
+            checked.push({ kind: action.kind });
+            return 'allow';
+          },
+        },
+      },
+    );
+
+    expect(out).toContain('helper');
+    expect(checked.some((c) => c.kind === 'shell')).toBe(true);
+  });
+
   it('errors when no provider is available in the tool context', async () => {
     const tool = createSubagentTool({ tools: [] });
     const out = await tool.execute({ task: 'Do a task' }, makeCtx());
