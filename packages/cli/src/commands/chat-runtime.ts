@@ -1,11 +1,6 @@
-import {
-  AutoApprovePermissionEngine,
-  type Message,
-  type ModelProvider,
-  type Tool,
-} from '@helion/agent-core';
+import type { Message, ModelProvider, Tool } from '@helion/agent-core';
 import { type McpEvent, McpRegistry, loadMcpConfig } from '@helion/mcp';
-import { SessionStore } from '@helion/sessions';
+import { type SessionMetadata, SessionStore } from '@helion/sessions';
 import { render } from 'ink';
 import React from 'react';
 import {
@@ -114,6 +109,16 @@ export async function runChat(flags: ChatFlags): Promise<void> {
     }
   }
 
+  let recentSessions: SessionMetadata[] = [];
+  const recentStore = new SessionStore(projectSessionsDir(flags.cwd));
+  try {
+    recentSessions = (await recentStore.list()).slice(0, 5);
+  } catch {
+    recentSessions = [];
+  } finally {
+    await recentStore.close();
+  }
+
   useCliStore.getState().reset({
     sessionId,
     model: provider.model,
@@ -147,6 +152,8 @@ export async function runChat(flags: ChatFlags): Promise<void> {
         systemPrompt: flags.systemPrompt,
         cwd: flags.cwd,
         env,
+        ...(currentBranch ? { branch: currentBranch } : {}),
+        recentSessions,
         ...(flags.plan !== undefined ? { plan: flags.plan } : {}),
         mcpSummariesProvider: () => summarizeRegistry(registry),
         onExit: async (reason) => {
@@ -157,10 +164,6 @@ export async function runChat(flags: ChatFlags): Promise<void> {
         },
       }),
     );
-
-    void flags.yolo;
-    void flags.plan;
-    void new AutoApprovePermissionEngine();
 
     await waitUntilExit();
   } finally {
