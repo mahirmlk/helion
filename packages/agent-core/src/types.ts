@@ -31,12 +31,18 @@ export type JSONSchema = {
   description?: string;
 } & Record<string, unknown>;
 
+export type PermissionRequestHandler = (
+  request: PermissionAction,
+  requestId: string,
+) => Promise<'allow' | 'deny' | 'allow_session' | 'allow_always' | 'deny_always'>;
+
 export type ToolContext = {
   cwd: string;
   env: Readonly<Record<string, string>>;
   abortSignal: AbortSignal;
   permissions: PermissionEngine;
   provider?: ModelProvider;
+  onPermissionRequest?: PermissionRequestHandler;
 };
 
 export type ToolResult = string;
