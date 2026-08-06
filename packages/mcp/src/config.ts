@@ -130,6 +130,18 @@ function validateServer(name: string, raw: unknown): McpServer {
     if (typeof s.url !== 'string' || s.url.length === 0) {
       throw new McpConfigError(`${s.type} mcp server "${name}" must have a "url"`);
     }
+    let parsed: URL;
+    try {
+      parsed = new URL(s.url);
+    } catch {
+      throw new McpConfigError(`${s.type} mcp server "${name}" has an invalid URL "${s.url}"`);
+    }
+    // The MCP transports are fetch-based and only support http(s).
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new McpConfigError(
+        `${s.type} mcp server "${name}" URL must be http(s), got "${parsed.protocol}"`,
+      );
+    }
     const headers: Record<string, string> = {};
     if (s.headers !== undefined) {
       if (typeof s.headers !== 'object' || s.headers === null) {
