@@ -58,6 +58,28 @@ describe('validateMcpConfig', () => {
     expect(() => validateMcpConfig({ servers: { x: { type: 'sse' } } })).toThrow(/url/);
   });
 
+  it('rejects http/sse urls that are not http(s)', () => {
+    expect(() =>
+      validateMcpConfig({ servers: { x: { type: 'http', url: 'file:///etc/passwd' } } }),
+    ).toThrow(/must be http\(s\)/);
+    expect(() =>
+      validateMcpConfig({ servers: { x: { type: 'sse', url: 'ws://localhost:9999/sse' } } }),
+    ).toThrow(/must be http\(s\)/);
+  });
+
+  it('rejects invalid urls', () => {
+    expect(() => validateMcpConfig({ servers: { x: { type: 'sse', url: 'not a url' } } })).toThrow(
+      /invalid URL/,
+    );
+  });
+
+  it('accepts localhost http(s) mcp servers', () => {
+    const cfg = validateMcpConfig({
+      servers: { a: { type: 'http', url: 'http://localhost:3000/mcp' } },
+    });
+    expect(cfg.servers.a?.type).toBe('http');
+  });
+
   it('rejects unknown server types', () => {
     expect(() => validateMcpConfig({ servers: { x: { type: 'weird' } } })).toThrow(/unknown type/);
   });
