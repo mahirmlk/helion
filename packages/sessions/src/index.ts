@@ -127,6 +127,7 @@ export class SessionStore {
   private readonly pendingJournal = new Map<string, number>();
   private readonly lastJournalFlush = new Map<string, number>();
   private readonly journalSeq = new Map<string, number>();
+  private readonly journalAppendChains = new Map<string, Promise<unknown>>();
   private flushChain: Promise<void> = Promise.resolve();
 
   constructor(
@@ -411,6 +412,13 @@ export class SessionStore {
   ): Promise<FileJournalEntry> {
     await this.init();
     await this.ensureSession(id);
+    return this.runPerSession(id, () => this.appendFileSnapshotInner(id, entry));
+  }
+
+  private async appendFileSnapshotInner(
+    id: string,
+    entry: Omit<FileJournalEntry, 'seq' | 'recordedAt'>,
+  ): Promise<FileJournalEntry> {
     const next = await this.resolveJournalSeq(id);
     const full = await appendJournalEntry(this.dir, id, entry, () => next);
     this.journalSeq.set(id, next + 1);
@@ -418,6 +426,23 @@ export class SessionStore {
     this.pendingJournal.set(id, (this.pendingJournal.get(id) ?? 0) + 1);
     await this.maybeFlushJournal(id);
     return full;
+  }
+
+  /**
+   * Serializes appends per session so concurrent callers can never compute the
+   * same `seq` from a stale cache and write duplicate journal PKs.
+   */
+  private runPerSession<T>(id: string, fn: () => Promise<T>): Promise<T> {
+    const previous = this.journalAppendChains.get(id) ?? Promise.resolve();
+    const run = previous.then(fn);
+    this.journalAppendChains.set(
+      id,
+      run.then(
+        () => undefined,
+        () => undefined,
+      ),
+    );
+    return run;
   }
 
   /**
@@ -577,6 +602,7 @@ export class SessionStore {
     this.pendingJournal.clear();
     this.lastJournalFlush.clear();
     this.journalSeq.clear();
+    this.journalAppendChains.clear();
   }
 }
 
