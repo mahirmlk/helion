@@ -34,6 +34,26 @@ describe('CliState.applyEvent', () => {
     expect(useCliStore.getState().model).toBe('gpt-4o');
   });
 
+  it('returnHome clears mission output while preserving session context', () => {
+    useCliStore.getState().pushMessage({
+      kind: 'user',
+      id: 'msg-1',
+      text: 'build a feature',
+      at: Date.now(),
+    });
+    useCliStore.setState({
+      running: true,
+      stats: { inputTokens: 12, outputTokens: 8, costUsd: 0.01, steps: 1, startTime: 1 },
+    });
+
+    useCliStore.getState().returnHome();
+
+    expect(useCliStore.getState().messages).toHaveLength(0);
+    expect(useCliStore.getState().running).toBe(false);
+    expect(useCliStore.getState().stats.steps).toBe(1);
+    expect(useCliStore.getState().exitReason).toBeNull();
+  });
+
   it('message_start of assistant appends a streaming placeholder', () => {
     useCliStore.getState().applyEvent({ type: 'message_start', role: 'assistant' });
     const m = useCliStore.getState().messages[0];
