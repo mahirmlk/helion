@@ -98,4 +98,14 @@ export class SpeculativeVfs {
     this.overlay.clear();
     this.readCache.clear();
   }
+
+  /**
+   * Restores `path` to its pre-apply (base) state, discarding the speculative
+   * overlay for it. Used when a streamed block is revised mid-flight so the
+   * next `apply` starts from base instead of stacking on a stale diff.
+   */
+  revert(path: string): void {
+    const abs = this.fs.resolve(path);
+    this.overlay.delete(abs);
+  }
 }
