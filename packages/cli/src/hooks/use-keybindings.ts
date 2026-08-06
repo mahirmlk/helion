@@ -51,12 +51,12 @@ export function useKeyBindings(onAction: ActionHandler) {
 }
 
 export function useFooterHints(): string[] {
-  const showSessions = useCliStore((s) => s.showSessions);
   const showContext = useCliStore((s) => s.showContext);
+  const showExplorer = useCliStore((s) => s.showExplorer);
   const searchMode = useCliStore((s) => s.searchMode);
 
   const hints: string[] = ['Ctrl+P Commands', 'Ctrl+K Search'];
-  if (!showSessions) hints.push('Ctrl+B Sessions');
+  if (!showExplorer) hints.push('Ctrl+E Explorer');
   if (!showContext) hints.push('Ctrl+] Context');
   if (searchMode) hints.push('Esc Close');
   return hints;
