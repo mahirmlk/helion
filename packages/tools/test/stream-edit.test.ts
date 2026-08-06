@@ -16,6 +16,13 @@ describe('scanObject', () => {
     expect(args.new).toBe('he said "hi"');
   });
 
+  it('decodes the full JSON escape set (CR, FF, BS, unicode, slashes)', () => {
+    const args = scanObject(
+      '{"path": "a.ts", "new": "cr\\r ff\\f bs\\b uni\\u0041\\\\ slash\\/ done"}',
+    );
+    expect(args.new).toBe('cr\r ff\f bs\b uniA\\ slash/ done');
+  });
+
   it('extracts replace_all boolean', () => {
     expect(
       scanObject('{"path": "a.ts", "old": "x", "new": "y", "replace_all": true}').replace_all,
