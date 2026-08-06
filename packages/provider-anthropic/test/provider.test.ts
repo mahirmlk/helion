@@ -1,6 +1,6 @@
 import { DEFAULT_AGENT } from '@helion/provider-shared';
 import { describe, expect, it } from 'vitest';
-import { AnthropicProvider } from '../src/index.js';
+import { AnthropicProvider, toCompletionChunk } from '../src/index.js';
 
 type ClientWithAgent = { httpAgent?: unknown };
 
@@ -57,5 +57,69 @@ describe('AnthropicProvider — exact token counting', () => {
   it('uses the configured tokenizer encoding for countTokens', async () => {
     const provider = new AnthropicProvider({ apiKey: 'x', tokenizerEncoding: 'o200k' });
     await expect(provider.countTokens('Hello, world!')).resolves.toBeGreaterThan(0);
+  });
+});
+
+type Block = { type: string; id?: string; name?: string; input?: unknown; text?: string };
+
+describe('toCompletionChunk — tool-call attribution', () => {
+  const received: Array<{ role: string; content: Block[] }> = [
+    {
+      role: 'assistant',
+      content: [
+        { type: 'text', text: 'thinking' },
+        { type: 'tool_use', id: 'toolu_01', name: 'foo', input: { q: 'one' } },
+        { type: 'tool_use', id: 'toolu_02', name: 'bar', input: { q: 'two' } },
+      ],
+    },
+  ];
+
+  it('attributes input_json deltas to the correct tool_use id by index', () => {
+    const d1 = toCompletionChunk(
+      {
+        type: 'content_block_delta',
+        index: 1,
+        delta: { type: 'input_json_delta', partial_json: '{"q":' },
+      },
+      received,
+    );
+    expect(d1).toMatchObject({
+      type: 'tool_call_delta',
+      id: 'toolu_01',
+      arguments_delta: '{"q":',
+    });
+
+    const d2 = toCompletionChunk(
+      {
+        type: 'content_block_delta',
+        index: 2,
+        delta: { type: 'input_json_delta', partial_json: '"two"}' },
+      },
+      received,
+    );
+    expect(d2).toMatchObject({
+      type: 'tool_call_delta',
+      id: 'toolu_02',
+      arguments_delta: '"two"}',
+    });
+  });
+
+  it('pairs each content_block_stop to its own tool_use (not always the last)', () => {
+    const e1 = toCompletionChunk({ type: 'content_block_stop', index: 1 }, received);
+    expect(e1).toMatchObject({ type: 'tool_call_end', id: 'toolu_01', name: 'foo' });
+    expect(e1 && 'arguments' in e1 ? (e1 as { arguments?: unknown }).arguments : null).toEqual({
+      q: 'one',
+    });
+
+    const e2 = toCompletionChunk({ type: 'content_block_stop', index: 2 }, received);
+    expect(e2).toMatchObject({ type: 'tool_call_end', id: 'toolu_02', name: 'bar' });
+    expect(e2 && 'arguments' in e2 ? (e2 as { arguments?: unknown }).arguments : null).toEqual({
+      q: 'two',
+    });
+  });
+
+  it('returns null for stops on non-tool blocks', () => {
+    expect(toCompletionChunk({ type: 'content_block_stop', index: 0 }, received)).toBeNull();
+    expect(toCompletionChunk({ type: 'content_block_stop', index: 99 }, received)).toBeNull();
   });
 });
