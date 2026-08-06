@@ -4,6 +4,11 @@
 // back to the TypeScript implementation when the `.node` file is absent or
 // cannot be loaded. Both backends satisfy the same `NativeCore` interface.
 
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { arch, platform } from 'node:process';
+import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import type { NativeCore } from './core.js';
 import { TsNativeCore } from './ts-core.js';
 
@@ -24,35 +29,11 @@ export function resetNativeCore(): void {
 }
 
 async function tryLoadRust(): Promise<NativeCore | null> {
-  // The addon is emitted next to this package at build time. Try the most
-  // likely names across platforms.
-  let resolved: string[];
-  try {
-    const candidates = [
-      '../index.node',
-      '../native.node',
-      '../helion-native.node',
-      './index.node',
-      './native.node',
-      './helion-native.node',
-    ];
-    resolved = [];
-    for (const candidate of candidates) {
-      try {
-        const url = import.meta.resolve?.(candidate);
-        const str = url == null ? '' : url;
-        if (str) resolved.push(str);
-      } catch {
-        // keep going
-      }
-    }
-  } catch {
-    resolved = [];
-  }
-
-  for (const candidate of resolved) {
+  for (const candidate of addonCandidates()) {
     try {
-      const mod = (await import(/* @vite-ignore */ candidate)) as { default?: NativeCore };
+      const mod = (await import(/* @vite-ignore */ pathToFileURL(candidate).href)) as {
+        default?: NativeCore;
+      };
       if (mod.default && typeof mod.default.countTokens === 'function') {
         return mod.default;
       }
@@ -61,4 +42,21 @@ async function tryLoadRust(): Promise<NativeCore | null> {
     }
   }
   return null;
+}
+
+// Resolve the addon's candidate paths. Only ever returns files inside this
+// package's own root — never walks `..`/`.` from an application-relative cwd,
+// so a planted `helion-native.node` higher up the chain cannot be imported.
+export function addonCandidates(): string[] {
+  const srcDir = dirname(fileURLToPath(import.meta.url));
+  const pkgRoot = join(srcDir, '..');
+  const archSpecific = join(pkgRoot, `helion-native.${platform}-${arch}.node`);
+  const candidates: string[] = [];
+  // Prefer the current platform/arch build; only fall back to the aliases that
+  // live in the same pinned directory.
+  if (existsSync(archSpecific)) candidates.push(archSpecific);
+  for (const name of ['index.node', 'native.node', 'helion-native.node']) {
+    if (existsSync(join(pkgRoot, name))) candidates.push(join(pkgRoot, name));
+  }
+  return candidates;
 }
