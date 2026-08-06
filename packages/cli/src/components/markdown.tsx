@@ -1,5 +1,8 @@
+import { render } from '@helion/native';
 import { renderMarkdown } from '@helion/ui';
 import { Box, Text } from 'ink';
+
+const { RenderCache, fnv1a } = render;
 
 export type MarkdownProps = {
   text: string;
@@ -9,8 +12,12 @@ export type MarkdownProps = {
 
 export { renderMarkdown, summarizeForDisplay } from '@helion/ui';
 
+// Streaming re-renders the same growing text many times per second; the LRU
+// cache reuses parsed token trees so unchanged blocks cost nothing.
+const mdCache = new RenderCache<InlineToken[][]>(512);
+
 export function Markdown({ text, streaming, maxLines }: MarkdownProps) {
-  const lines = renderMarkdown(text);
+  const lines = mdCache.getOrCompute(String(fnv1a(text)), () => renderMarkdown(text));
   const truncated = typeof maxLines === 'number' && lines.length > maxLines;
   const visible = truncated ? lines.slice(0, maxLines) : lines;
 

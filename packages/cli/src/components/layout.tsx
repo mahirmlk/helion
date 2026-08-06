@@ -1,4 +1,5 @@
 import { Box } from 'ink';
+import { useAnimatedWidth } from '../render/hooks.js';
 
 export type PanelState = 'expanded' | 'collapsed';
 
@@ -26,19 +27,33 @@ export function ThreePanelLayout(props: Props): React.ReactElement {
     contextWidth,
     overlay,
   } = props;
+
+  const animatedSessions = useAnimatedWidth(sessionsState === 'expanded', sessionsWidth);
+  const animatedContext = useAnimatedWidth(contextState === 'expanded', contextWidth);
+  const sessionsOpen = animatedSessions > 0.5;
+  const contextOpen = animatedContext > 0.5;
+
   return (
     <Box flexDirection="column" minHeight={20}>
       <Box flexDirection="row" flexGrow={1}>
-        {sessionsState === 'expanded' ? (
-          <Box width={sessionsWidth} flexShrink={0} flexDirection="column">
+        {sessionsOpen ? (
+          <Box
+            width={Math.max(1, Math.round(animatedSessions))}
+            flexShrink={0}
+            flexDirection="column"
+          >
             {sessions}
           </Box>
         ) : null}
         <Box flexDirection="column" flexGrow={1}>
           {chat}
         </Box>
-        {contextState === 'expanded' ? (
-          <Box width={contextWidth} flexShrink={0} flexDirection="column">
+        {contextOpen ? (
+          <Box
+            width={Math.max(1, Math.round(animatedContext))}
+            flexShrink={0}
+            flexDirection="column"
+          >
             {context}
           </Box>
         ) : null}

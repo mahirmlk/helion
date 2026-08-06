@@ -9,6 +9,7 @@ import {
 } from '../lib/message-window.js';
 import { type DisplayMessage, useCliStore } from '../state/store.js';
 import { Markdown } from './markdown.jsx';
+import { Spinner } from './spinner.jsx';
 import { ToolCallView } from './tool-call.jsx';
 
 export type MessageStreamProps = {
@@ -118,7 +119,7 @@ const MessageRow = memo(function MessageRow({ message }: { message: DisplayMessa
           </Box>
           <Box marginLeft={2} flexDirection="column">
             {message.text.length === 0 ? (
-              <Text color="gray">{theme.spinners[0]} thinking…</Text>
+              <Spinner frames={theme.spinners} fps={12} label="thinking" />
             ) : (
               <Markdown text={message.text} streaming />
             )}

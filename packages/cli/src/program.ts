@@ -54,6 +54,11 @@ export function buildProgram(opts: ProgramOptions): Command {
       'stdio mode: emit AgentEvents as JSON-lines on stdout, accept user_message JSON-lines on stdin',
       false,
     )
+    .option(
+      '--stream',
+      'stream output directly to the terminal buffer (bypasses React/Ink) at up to 60fps',
+      false,
+    )
     .action(async (flags) => {
       const { runRun } = await import('./commands/run-runtime.js');
       await runRun({
