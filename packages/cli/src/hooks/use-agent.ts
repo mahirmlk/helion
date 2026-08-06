@@ -1,4 +1,5 @@
 import { Agent, type Message, type PermissionAction, type Tool } from '@helion/agent-core';
+import { StaticPermissionEngine } from '@helion/permissions';
 import { useEffect, useRef, useState } from 'react';
 import { resolvePermissionViaUI } from '../components/permission-bridge.js';
 import { useCliStore } from '../state/store.js';
@@ -50,6 +51,7 @@ export function useAgent(options: RunAgentOptions): AgentController {
       cwd: options.cwd,
       env: options.env,
       abortSignal: signal,
+      permissions: new StaticPermissionEngine({}),
       onPermissionRequest: (request: PermissionAction) => resolvePermissionViaUI(request),
     });
 
