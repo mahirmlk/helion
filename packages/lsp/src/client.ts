@@ -54,9 +54,19 @@ export function stdioTransport(
     child.on('exit', handlers.onClose);
     child.stdout?.on('data', handlers.onData);
     if (handlers.onStderr) child.stderr?.on('data', handlers.onStderr);
+    // An EPIPE on stdin means the server died — swallow it instead of
+    // crashing the host with an uncaught 'error' event.
+    child.stdin.on('error', () => {});
     return {
-      send: (m: string) => child.stdin.write(m),
-      close: () => child.stdin.end(),
+      send: (m: string) => {
+        if (child.stdin.destroyed || child.stdin.writableEnded) return;
+        child.stdin.write(m, (err) => {
+          if (err && !child.stdin.destroyed) child.stdin.destroy();
+        });
+      },
+      close: () => {
+        if (!child.stdin.destroyed && !child.stdin.writableEnded) child.stdin.end();
+      },
     };
   };
 }
@@ -64,7 +74,7 @@ export function stdioTransport(
 export class LspClient {
   private readonly opts: LspClientOptions;
   private readonly transport: LspTransport;
-  private buffer = '';
+  private buffer: Buffer<ArrayBufferLike> = Buffer.alloc(0);
   private nextId = 1;
   private readonly pending = new Map<
     number | string,
@@ -99,6 +109,10 @@ export class LspClient {
       this.listeners.set(method, set);
     }
     set.add(handler);
+  }
+
+  off(method: string, handler: (params: unknown) => void): void {
+    this.listeners.get(method)?.delete(handler);
   }
 
   onDiagnostics(handler: (params: PublishDiagnosticsParams) => void): void {
@@ -198,9 +212,8 @@ export class LspClient {
   }
 
   private handleData(chunk: Buffer): void {
-    this.buffer += chunk.toString('utf8');
+    this.buffer = this.buffer.length === 0 ? chunk : Buffer.concat([this.buffer, chunk]);
     const { frames, rest } = decodeMessages(this.buffer);
-    if (frames.length === 0) return;
     this.buffer = rest;
     for (const frame of frames) {
       const message = parseLspMessage(frame);
@@ -209,7 +222,20 @@ export class LspClient {
   }
 
   private handleMessage(message: LspMessage): void {
-    if ('id' in message && message.id !== null && 'method' in message === false) {
+    const isServerRequest =
+      'method' in message &&
+      typeof message.method === 'string' &&
+      'id' in message &&
+      message.id !== null &&
+      message.id !== undefined;
+    // Server → client requests must be answered or the server will stall on a
+    // request it thinks is pending (e.g. workspace/configuration after we
+    // advertised `configuration: true` during initialize).
+    if (isServerRequest) {
+      this.respondToServerRequest(message.method as string, message.id as number | string);
+      return;
+    }
+    if ('id' in message && message.id !== null) {
       const pending = this.pending.get(message.id);
       if (pending) {
         clearTimeout(pending.timer);
@@ -225,6 +251,12 @@ export class LspClient {
     if ('method' in message && typeof message.method === 'string') {
       this.dispatchNotification(message.method, message.params);
     }
+  }
+
+  private respondToServerRequest(method: string, id: number | string): void {
+    if (this.closed) return;
+    const result = method === 'workspace/configuration' ? [] : null;
+    this.transport.send(encodeMessage({ jsonrpc: '2.0', id, result }));
   }
 
   private dispatchNotification(method: string, params: unknown): void {
