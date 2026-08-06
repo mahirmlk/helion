@@ -1,5 +1,5 @@
 import type { JSONSchema, Tool } from '@helion/agent-core';
-import { exec } from '@helion/shell';
+import { clampLimit, runArray, validateUrl } from './run.js';
 
 export const RssReadParameters: JSONSchema = {
   type: 'object',
@@ -20,7 +20,9 @@ export function createRssReadTool(): Tool {
     tags: ['network', 'read-only'],
     execute: async (args) => {
       const { url, limit = 10 } = args as { url: string; limit?: number };
-      const result = await exec(`curl -sL "${url}" | head -c 500000`, {
+      validateUrl(url);
+      const count = clampLimit(limit, 10, 100);
+      const result = await runArray('curl', ['-sL', '--max-time', '15', url], {
         cwd: process.cwd(),
         timeoutMs: 15_000,
         maxOutputBytes: 500_000,
@@ -28,7 +30,7 @@ export function createRssReadTool(): Tool {
       if (result.exitCode !== 0 || !result.stdout.trim()) {
         return `[error] Failed to fetch RSS feed: ${result.stderr}`;
       }
-      return parseRssXml(result.stdout, limit);
+      return parseRssXml(result.stdout, count);
     },
   };
 }
