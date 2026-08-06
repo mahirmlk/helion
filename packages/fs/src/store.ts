@@ -2,7 +2,7 @@ import { type Stats, promises as fsp } from 'node:fs';
 import path from 'node:path';
 import { type EditResult, type FileEdit, applyEdit } from './edit.js';
 import { type FileEntry, IgnoreMatcher, defaultIgnoreRules } from './ignore.js';
-import { PathEscapeError, isWithin, resolveWithin } from './path-jail.js';
+import { resolveReal, resolveWithin } from './path-jail.js';
 
 export type FileStat = {
   path: string;
@@ -38,21 +38,25 @@ export class FileStore {
     return resolveWithin(requested, this.root);
   }
 
+  private async resolveInside(requested: string): Promise<string> {
+    return resolveReal(requested, this.root, {
+      followSymlinks: this.options.followSymlinks,
+    });
+  }
+
   async read(requested: string): Promise<string> {
-    const abs = this.resolve(requested);
-    await this.assertInsideAndReadable(abs);
+    const abs = await this.resolveInside(requested);
     return fsp.readFile(abs, 'utf8');
   }
 
   async readBytes(requested: string): Promise<Uint8Array> {
-    const abs = this.resolve(requested);
-    await this.assertInsideAndReadable(abs);
+    const abs = await this.resolveInside(requested);
     return new Uint8Array(await fsp.readFile(abs));
   }
 
   async exists(requested: string): Promise<boolean> {
     try {
-      const abs = this.resolve(requested);
+      const abs = await this.resolveInside(requested);
       await fsp.access(abs);
       return true;
     } catch {
@@ -61,32 +65,25 @@ export class FileStore {
   }
 
   async stat(requested: string): Promise<FileStat> {
-    const abs = this.resolve(requested);
+    const abs = await this.resolveInside(requested);
     const stats = await fsp.lstat(abs);
     return toFileStat(abs, stats);
   }
 
   async write(requested: string, content: string): Promise<void> {
-    const abs = this.resolve(requested);
-    await this.assertInsideWritable(abs);
+    const abs = await this.resolveInside(requested);
     await fsp.mkdir(path.dirname(abs), { recursive: true });
     await atomicWrite(abs, content);
   }
 
   async applyEdit(edit: FileEdit): Promise<EditResult> {
-    const abs = this.resolve(edit.path);
-    await this.assertInsideWritable(abs);
+    const abs = await this.resolveInside(edit.path);
     const fileExists = await this.pathExists(abs);
     const original = fileExists ? await fsp.readFile(abs, 'utf8') : '';
     const result = applyEdit(original, edit, fileExists);
     if (!result.ok) return result;
-    if (edit.kind !== 'create') {
-      await fsp.mkdir(path.dirname(abs), { recursive: true });
-      await atomicWrite(abs, result.newContent);
-    } else {
-      await fsp.mkdir(path.dirname(abs), { recursive: true });
-      await atomicWrite(abs, result.newContent);
-    }
+    await fsp.mkdir(path.dirname(abs), { recursive: true });
+    await atomicWrite(abs, result.newContent);
     return result;
   }
 
@@ -94,7 +91,7 @@ export class FileStore {
     dir: string,
     opts: { ignore?: string[]; includeHidden?: boolean } = {},
   ): Promise<FileEntry[]> {
-    const abs = this.resolve(dir);
+    const abs = await this.resolveInside(dir);
     const entries: FileEntry[] = [];
     const rootRel = path.relative(this.root, abs).split(path.sep).join('/');
     const startRel = rootRel === '' ? '' : rootRel;
@@ -136,14 +133,6 @@ export class FileStore {
       out.push({ path: rel, isDirectory: isDir, isFile, isSymlink });
       if (isDir) await this.walk(abs, rel, out, depth + 1, maxDepth, opts);
     }
-  }
-
-  private async assertInsideAndReadable(abs: string): Promise<void> {
-    if (!isWithin(abs, this.root)) throw new PathEscapeError(abs, this.root);
-  }
-
-  private async assertInsideWritable(abs: string): Promise<void> {
-    if (!isWithin(abs, this.root)) throw new PathEscapeError(abs, this.root);
   }
 
   private async pathExists(abs: string): Promise<boolean> {
