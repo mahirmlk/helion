@@ -22,8 +22,45 @@ function fakeClient(): LspClient {
     shutdown: async () => {},
     close: () => {},
     on: () => {},
+    off: () => {},
     onDiagnostics: () => {},
   } as unknown as LspClient;
+}
+
+function fakeClientWithRecords() {
+  const opened: string[] = [];
+  const changed: string[] = [];
+  const onEvents: Array<[string, (p: unknown) => void]> = [];
+  let diagnosticsResult: unknown[] = [];
+  const client = {
+    initialize: async () => ({ capabilities: {} }),
+    openDocument: (uri: string) => {
+      opened.push(uri);
+    },
+    changeDocument: (uri: string) => {
+      changed.push(uri);
+    },
+    diagnostics: () => diagnosticsResult,
+    definition: async () => [],
+    references: async () => [],
+    shutdown: async () => {},
+    close: () => {},
+    on: (method: string, h: (p: unknown) => void) => {
+      onEvents.push([method, h]);
+    },
+    off: () => {},
+    onDiagnostics: () => {},
+    setDiagnostics: (d: unknown[]) => {
+      diagnosticsResult = d;
+    },
+    fireDiagnostics: (uri: string, d: unknown[]) => {
+      for (const [, h] of onEvents) h({ uri, diagnostics: d });
+    },
+  } as unknown as LspClient & {
+    setDiagnostics: (d: unknown[]) => void;
+    fireDiagnostics: (uri: string, d: unknown[]) => void;
+  };
+  return { client, opened, changed };
 }
 
 describe('LspManager', () => {
@@ -104,5 +141,67 @@ describe('LspManager', () => {
     await manager.openDocument('a.ts', 'text');
     await manager.close();
     expect(closed).toBe(1);
+  });
+
+  test('concurrent open of same language spawns a single client', async () => {
+    let spawned = 0;
+    const manager = new LspManager({
+      cwd: process.cwd(),
+      registry: fakeRegistry(),
+      spawnClient: () => {
+        spawned += 1;
+        return fakeClient();
+      },
+    });
+    await Promise.all([manager.openDocument('a.ts', 'text'), manager.openDocument('b.ts', 'text')]);
+    expect(spawned).toBe(1);
+  });
+
+  test('diagnostics are cached until the document is updated', async () => {
+    let diagnosticsCalls = 0;
+    const { client } = fakeClientWithRecords();
+    (client as unknown as { setDiagnostics: (d: unknown[]) => void }).setDiagnostics([
+      { message: 'old' },
+    ]);
+    const originalDiagnostics = client.diagnostics.bind(client);
+    client.diagnostics = () => {
+      diagnosticsCalls += 1;
+      return originalDiagnostics();
+    };
+    const manager = new LspManager({
+      cwd: process.cwd(),
+      registry: fakeRegistry(),
+      spawnClient: () => client,
+    });
+    await manager.openDocument('a.ts', 'text');
+    await manager.diagnostics('a.ts');
+    await manager.diagnostics('a.ts');
+    // First uncached query reads twice (length probe + result); the second is served from cache.
+    expect(diagnosticsCalls).toBe(2);
+
+    // After an update the stale cache is dropped and the next query re-runs.
+    await manager.updateDocument('a.ts', 'changed');
+    (client as unknown as { setDiagnostics: (d: unknown[]) => void }).setDiagnostics([
+      { message: 'new' },
+    ]);
+    const result = await manager.diagnostics('a.ts');
+    expect(diagnosticsCalls).toBe(4);
+    expect(result).toEqual([{ message: 'new' }]);
+  });
+
+  test('updateDocument without a prior open ensures didOpen is sent', async () => {
+    const { client, opened, changed } = fakeClientWithRecords();
+    (client as unknown as { setDiagnostics: (d: unknown[]) => void }).setDiagnostics([]);
+    const manager = new LspManager({
+      cwd: process.cwd(),
+      registry: fakeRegistry(),
+      spawnClient: () => client,
+    });
+    await manager.updateDocument('a.ts', 'text');
+    expect(opened).toHaveLength(1);
+    expect(changed).toHaveLength(1);
+    // A later diagnostics query does not re-open.
+    await manager.diagnostics('a.ts');
+    expect(opened).toHaveLength(1);
   });
 });
