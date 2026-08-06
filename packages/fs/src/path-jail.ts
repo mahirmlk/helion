@@ -1,3 +1,4 @@
+import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 
 export type ResolveOptions = {
@@ -47,12 +48,73 @@ export function resolveWithin(requested: string, root: string, opts: ResolveOpti
     return normalized;
   }
 
-  const segments = rel.split(path.sep);
-  if (segments[0] === '..' || path.isAbsolute(rel)) {
-    throw new PathEscapeError(requested, rootReal);
+  throw new PathEscapeError(requested, rootReal);
+}
+
+/**
+ * Lexically resolves `requested` and then verifies the real (symlink-resolved)
+ * path stays inside the real root. When `followSymlinks` is not explicitly
+ * enabled, any existing symlink in the resolved chain is rejected outright —
+ * the lexical jail alone is not a containment boundary once a link points
+ * outside the project root.
+ */
+export async function resolveReal(
+  requested: string,
+  root: string,
+  opts: ResolveOptions = {},
+): Promise<string> {
+  const abs = resolveWithin(requested, root, opts);
+  const rootAbs = path.resolve(root);
+  const rootReal = await realpathOrLexical(rootAbs);
+
+  if (opts.followSymlinks !== true) {
+    const rel = path.relative(rootAbs, abs);
+    let probe = rootAbs;
+    for (const seg of rel.split(path.sep)) {
+      if (seg === '' || seg === '.') continue;
+      probe = path.join(probe, seg);
+      let stats: import('node:fs').Stats;
+      try {
+        stats = await fsp.lstat(probe);
+      } catch {
+        break; // first non-existent component; deeper components can't exist yet
+      }
+      if (stats.isSymbolicLink()) {
+        throw new PathEscapeError(requested, rootAbs);
+      }
+    }
   }
 
-  return normalized;
+  const ancestor = await deepestExistingAncestor(abs, rootAbs);
+  const ancestorReal = await realpathOrLexical(ancestor);
+  if (!isWithin(ancestorReal, rootReal)) {
+    throw new PathEscapeError(requested, rootAbs);
+  }
+  return abs;
+}
+
+async function realpathOrLexical(p: string): Promise<string> {
+  try {
+    return await fsp.realpath(p);
+  } catch {
+    return path.resolve(p);
+  }
+}
+
+/** Deepest existing ancestor of `abs`, never walking above `root`. */
+async function deepestExistingAncestor(abs: string, root: string): Promise<string> {
+  let current = abs;
+  while (true) {
+    try {
+      await fsp.access(current);
+      return current;
+    } catch {
+      if (current === root) return current;
+      const parent = path.dirname(current);
+      if (parent === current) return current;
+      current = parent;
+    }
+  }
 }
 
 export function isWithin(child: string, parent: string): boolean {
