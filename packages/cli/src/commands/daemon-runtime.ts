@@ -40,7 +40,12 @@ export async function runDaemonServe(flags: DaemonFlags, deps: DaemonRuntimeDeps
     env: process.env as Record<string, string>,
   });
   const port = await daemon.listen();
-  await writeDaemonAddress(dataDir, { host: '127.0.0.1', port, pid: process.pid });
+  await writeDaemonAddress(dataDir, {
+    host: '127.0.0.1',
+    port,
+    pid: process.pid,
+    token: daemon.token,
+  });
   process.stdout.write(`helion daemon listening on 127.0.0.1:${port} (pid ${process.pid})\n`);
 
   let closing = false;
@@ -84,7 +89,7 @@ export async function runDaemonStop(flags: DaemonFlags): Promise<void> {
   const addr = await readDaemonAddress(dataDir);
   if (addr && isPidAlive(addr.pid)) {
     try {
-      const client = new DaemonClient({ host: addr.host, port: addr.port });
+      const client = new DaemonClient({ host: addr.host, port: addr.port, token: addr.token });
       await client.connect();
       await client.shutdown();
       client.close();
