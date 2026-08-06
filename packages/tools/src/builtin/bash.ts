@@ -5,11 +5,17 @@ export const BashToolParameters: JSONSchema = {
   type: 'object',
   properties: {
     command: { type: 'string', description: 'The shell command to execute' },
-    timeout_ms: { type: 'integer', minimum: 0, description: 'Override the default 30s timeout' },
+    timeout_ms: {
+      type: 'integer',
+      minimum: 1_000,
+      maximum: 600_000,
+      description: 'Override the default 30s timeout (clamped to 1s–10min)',
+    },
     max_output_bytes: {
       type: 'integer',
-      minimum: 0,
-      description: 'Override the default 1MB output cap',
+      minimum: 1_024,
+      maximum: 10_000_000,
+      description: 'Override the default 1MB output cap (clamped to 1KB–10MB)',
     },
   },
   required: ['command'],
@@ -21,9 +27,12 @@ export type BashToolOptions = {
   defaultMaxOutputBytes?: number;
 };
 
+const clampInt = (value: number, min: number, max: number): number =>
+  Math.min(max, Math.max(min, Math.round(value)));
+
 export function createBashTool(options: BashToolOptions = {}): Tool {
-  const defaultTimeout = options.defaultTimeoutMs ?? 30_000;
-  const defaultMaxOutput = options.defaultMaxOutputBytes ?? 1_000_000;
+  const defaultTimeout = clampInt(options.defaultTimeoutMs ?? 30_000, 1_000, 600_000);
+  const defaultMaxOutput = clampInt(options.defaultMaxOutputBytes ?? 1_000_000, 1_024, 10_000_000);
   return {
     name: 'bash',
     description:
@@ -39,8 +48,10 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
       const result: ShellResult = await exec(command, {
         cwd: ctx.cwd,
         env: ctx.env,
-        timeoutMs: timeout_ms ?? defaultTimeout,
-        maxOutputBytes: max_output_bytes ?? defaultMaxOutput,
+        // Clamp defensively in case the schema is bypassed; `0`/negative values
+        // are clamped up to the minimum instead of disabling the guard.
+        timeoutMs: clampInt(timeout_ms ?? defaultTimeout, 1_000, 600_000),
+        maxOutputBytes: clampInt(max_output_bytes ?? defaultMaxOutput, 1_024, 10_000_000),
         signal: ctx.abortSignal,
       });
       const parts: string[] = [];
