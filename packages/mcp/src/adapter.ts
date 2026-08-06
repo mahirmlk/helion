@@ -17,11 +17,11 @@ export function mcpToolToHelion(opts: McpToolAdapterOptions): Tool {
     description: `[${serverId}] ${descriptor.description || descriptor.name}`,
     parameters: descriptor.inputSchema as JSONSchema,
     tags: ['mcp', `mcp:${serverId}`],
-    execute: async (args, _ctx) => {
-      const callPromise = client.callTool(descriptor.name, args);
-      const result = toolTimeoutMs
-        ? await withTimeout(callPromise, toolTimeoutMs, name)
-        : await callPromise;
+    execute: async (args) => {
+      // The timeout is routed through the SDK's request options so the
+      // underlying request is actually canceled — a bare Promise.race would
+      // return control while the server-side side effect kept running.
+      const result = await client.callTool(descriptor.name, args, toolTimeoutMs);
       return stringifyToolResult(result);
     },
   };
@@ -50,21 +50,4 @@ export function stringifyToolResult(result: McpToolResult): string {
   if (audios > 0) parts.push(`[${audios} audio${audios === 1 ? '' : 's'} attached]`);
   if (parts.length === 0) return '';
   return parts.join('\n\n');
-}
-
-async function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    return await Promise.race([
-      p,
-      new Promise<T>((_resolve, reject) => {
-        timer = setTimeout(
-          () => reject(new Error(`mcp tool "${label}" timed out after ${ms}ms`)),
-          ms,
-        );
-      }),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
 }
