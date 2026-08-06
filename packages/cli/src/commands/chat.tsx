@@ -33,6 +33,7 @@ import { formatTokens } from '../lib/format.js';
 import { gitCommit, gitDiff, gitLog, gitStatus } from '../lib/git.js';
 import { loadLayout, saveLayout } from '../lib/layout.js';
 import { createRelatedFilesProvider } from '../lib/related-files.js';
+import { animationLoop, renderCore } from '../render/runtime.js';
 import { useCliStore } from '../state/store.js';
 import { applyTheme, saveTheme, themeRegistry } from '../theme.js';
 
@@ -367,6 +368,21 @@ export function ChatApp(opts: ChatAppOptions) {
       case 'mcp': {
         const summaries = opts.mcpSummariesProvider ? opts.mcpSummariesProvider() : [];
         setDoctorOutput(formatMcpList(summaries));
+        break;
+      }
+      case 'perf': {
+        const frames = animationLoop.perfMetrics();
+        pushMessage({
+          kind: 'info',
+          id: useCliStore.getState().newId(),
+          text:
+            `render backend: ${renderCore.backend}\n` +
+            `fps: ${frames.fps} (frame ${frames.renderTimeMs}ms, latency ${frames.frameLatencyMs}ms)\n` +
+            `dirty rows: ${frames.dirtyRows}, cache hit: ${Math.round(frames.cacheHitRate * 100)}%\n` +
+            `subscribers: ${animationLoop.subscriberCount}, mode: ${animationLoop.scheduler.modeNow()}\n` +
+            `clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCount()} ticks`,
+          at: Date.now(),
+        });
         break;
       }
       case 'theme': {

@@ -29,6 +29,7 @@
     "@helion/hermes": "0.1.0",
     "@helion/lsp": "0.1.0",
     "@helion/mcp": "0.1.0",
+    "@helion/native": "0.1.0",
     "@helion/permissions": "0.1.0",
     "@helion/provider-anthropic": "0.1.0",
     "@helion/provider-openai": "0.1.0",

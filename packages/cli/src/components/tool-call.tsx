@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useTheme } from '../hooks/use-theme.js';
 import { formatDuration, indent } from '../lib/format.js';
 import { type DisplayMessage, useCliStore } from '../state/store.js';
+import { Spinner } from './spinner.jsx';
 
 export type ToolCallViewProps = {
   call: Extract<DisplayMessage, { kind: 'tool-call' }>;
@@ -13,12 +14,6 @@ const STATUS_ICON: Record<'running' | 'done' | 'error', string> = {
   done: '\u2713',
   error: '\u2717',
 };
-
-type ToolStatus = 'running' | 'done' | 'error';
-
-function statusName(s: ToolStatus): ToolStatus {
-  return s;
-}
 
 type ToolColorKey = 'read' | 'write' | 'shell' | 'network' | 'tool';
 
@@ -62,7 +57,6 @@ export function ToolCallView({ call }: ToolCallViewProps) {
       : call.status === 'error'
         ? theme.error('')
         : theme.success('');
-  const statusIcon = STATUS_ICON[statusName(call.status)];
 
   const argsText = stringifyArgs(call.parsedArgs ?? call.args);
   const resultText = call.output ?? '';
@@ -71,7 +65,11 @@ export function ToolCallView({ call }: ToolCallViewProps) {
   return (
     <Box flexDirection="column" marginLeft={2} marginTop={1}>
       <Box>
-        <Text color={statusColor}>{statusIcon} </Text>
+        {call.status === 'running' ? (
+          <Spinner frames={theme.spinners} fps={12} color={statusColor} />
+        ) : (
+          <Text color={statusColor}>{STATUS_ICON[call.status]} </Text>
+        )}
         <Text color={colorFn(theme.toolTag)}>{theme.toolTag} </Text>
         <Text bold color={colorFn('')}>
           {call.name}

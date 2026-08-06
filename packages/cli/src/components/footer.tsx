@@ -2,6 +2,7 @@ import { formatTokens } from '@helion/ui';
 import { Box, Text } from 'ink';
 import { useFooterHints } from '../hooks/use-keybindings.js';
 import { useTheme } from '../hooks/use-theme.js';
+import { usePulse } from '../render/hooks.js';
 import { useCliStore } from '../state/store.js';
 
 export function Footer(): React.ReactElement {
@@ -11,8 +12,13 @@ export function Footer(): React.ReactElement {
   const planMode = useCliStore((s) => s.planMode);
   const model = useCliStore((s) => s.model);
   const hints = useFooterHints();
+  const pulse = usePulse(1400);
 
   const totalTokens = stats.inputTokens + stats.outputTokens;
+  const active = running || planMode;
+  const statusText = running ? 'running' : planMode ? 'planner active' : 'idle';
+  const pulseDot = active ? (PULSE_FRAMES[Math.floor(pulse * PULSE_FRAMES.length)] ?? '●') : ' ';
+  const statusColor = active ? theme.accent('') : theme.dim('');
 
   return (
     <Box paddingX={1} flexDirection="row" justifyContent="space-between">
@@ -21,8 +27,8 @@ export function Footer(): React.ReactElement {
         <Text color={theme.dim('')}> · </Text>
         <Text color={theme.dim('')}>{formatTokens(totalTokens)} Tokens</Text>
         <Text color={theme.dim('')}> · </Text>
-        <Text color={running || planMode ? theme.accent('') : theme.dim('')}>
-          {running ? 'running' : planMode ? 'planner active' : 'idle'}
+        <Text color={statusColor}>
+          {pulseDot} {statusText}
         </Text>
       </Box>
       <Box flexDirection="row">
@@ -37,3 +43,5 @@ export function Footer(): React.ReactElement {
     </Box>
   );
 }
+
+const PULSE_FRAMES = ['⠁', '⠃', '⠇', '⠏', '⠟', '⠿'];

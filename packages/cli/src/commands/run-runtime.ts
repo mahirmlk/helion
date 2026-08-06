@@ -1,6 +1,7 @@
 import type { ModelProvider, Tool } from '@helion/agent-core';
 import { runHeadless } from './headless.js';
 import { runOnce } from './run.js';
+import { StreamPainter } from '../render/stream-painter.js';
 
 export type RunFlags = {
   prompt: string;
@@ -12,6 +13,8 @@ export type RunFlags = {
   plan?: boolean;
   headless?: boolean;
   record?: boolean;
+  /** Stream output directly to the terminal buffer, bypassing React/Ink. */
+  stream?: boolean;
   providerFactory: (modelHint?: string) => Promise<ModelProvider>;
   tools: Tool[];
   systemPrompt: string;
@@ -32,6 +35,37 @@ export async function runRun(flags: RunFlags): Promise<void> {
       ...(flags.sessionId ? { sessionId: flags.sessionId } : {}),
     });
     process.exitCode = code;
+    return;
+  }
+
+  if (flags.stream) {
+    const painter = new StreamPainter();
+    painter.start();
+    const result = await runOnce({
+      prompt: flags.prompt,
+      provider,
+      tools: flags.tools,
+      systemPrompt: flags.systemPrompt,
+      cwd: flags.cwd,
+      env,
+      ...(flags.sessionId ? { sessionId: flags.sessionId } : {}),
+      persist: !!flags.persist,
+      ...(flags.plan !== undefined ? { plan: flags.plan } : {}),
+      ...(flags.record ? { record: true } : {}),
+      onEvent: (ev) => painter.onEvent(ev),
+    });
+    painter.stop();
+    if (result.planSteps.length > 0) {
+      process.stdout.write('\nPlan:\n');
+      for (const step of result.planSteps) {
+        process.stdout.write(
+          `  - ${step.tool}(${JSON.stringify(step.args)})${step.rationale ? ` — ${step.rationale}` : ''}\n`,
+        );
+      }
+    }
+    if (result.reason === 'error') {
+      process.exitCode = 1;
+    }
     return;
   }
 

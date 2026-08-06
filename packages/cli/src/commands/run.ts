@@ -5,6 +5,7 @@ import {
   PlanAgent,
   type Tool,
   recordReplay,
+  type AgentEvent,
 } from '@helion/agent-core';
 import { StaticPermissionEngine } from '@helion/permissions';
 import { SessionStore } from '@helion/sessions';
@@ -23,6 +24,8 @@ export type RunOptions = {
   plan?: boolean;
   /** Record every AgentEvent as a JSONL replay for deterministic replay. */
   record?: boolean;
+  /** Called for every AgentEvent, e.g. to feed a direct-to-buffer painter. */
+  onEvent?: (ev: AgentEvent) => void;
 };
 
 export type RunResult = {
@@ -63,6 +66,7 @@ export async function runOnce(opts: RunOptions): Promise<RunResult> {
     : agent.run(collected);
 
   for await (const ev of source) {
+    opts.onEvent?.(ev);
     if (ev.type === 'text_delta') finalText += ev.delta;
     if (ev.type === 'error') {
       reason = 'error';
