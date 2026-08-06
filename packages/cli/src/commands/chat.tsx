@@ -1,3 +1,4 @@
+import path from 'node:path';
 import {
   Agent,
   type Message,
@@ -6,6 +7,7 @@ import {
   PlanAgent,
   type Tool,
 } from '@helion/agent-core';
+import { StaticPermissionEngine } from '@helion/permissions';
 import { Box, Text, useApp, useInput } from 'ink';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { type DoctorReport, formatReport, runDoctor } from '../commands/doctor.js';
@@ -15,6 +17,7 @@ import { AgentBadge, type AgentStatus } from '../components/agent-badge.jsx';
 import { CommandPalette, type PaletteItem } from '../components/command-palette.jsx';
 import { ContextPanel } from '../components/context-panel.jsx';
 import { DiffOverlay } from '../components/diff-view.jsx';
+import { ExplorerPanel } from '../components/explorer-panel.jsx';
 import { Footer } from '../components/footer.jsx';
 import { GlobalSearch } from '../components/global-search.jsx';
 import { InputBox } from '../components/input-box.jsx';
@@ -22,9 +25,11 @@ import { ThreePanelLayout } from '../components/layout.jsx';
 import { MessageStream } from '../components/message-stream.jsx';
 import { PermissionPrompt } from '../components/permission-prompt.jsx';
 import { SessionsPanel } from '../components/sessions-panel.jsx';
+import { WelcomePanel, type WelcomePanelProps } from '../components/welcome-panel.jsx';
 import { useAgent } from '../hooks/use-agent.js';
 import { initKeyBindings, useKeyBindings } from '../hooks/use-keybindings.js';
 import { useTheme } from '../hooks/use-theme.js';
+import { formatTokens } from '../lib/format.js';
 import { gitCommit, gitDiff, gitLog, gitStatus } from '../lib/git.js';
 import { loadLayout, saveLayout } from '../lib/layout.js';
 import { createRelatedFilesProvider } from '../lib/related-files.js';
@@ -38,6 +43,8 @@ export type ChatAppOptions = {
   systemPrompt: string;
   cwd: string;
   env: Readonly<Record<string, string>>;
+  branch?: string;
+  recentSessions?: WelcomePanelProps['recentSessions'];
   plan?: boolean;
   onExit?: (
     reason: 'completed' | 'aborted' | 'error' | 'max_steps' | 'budget_exceeded' | 'plan',
@@ -55,8 +62,11 @@ export function ChatApp(opts: ChatAppOptions) {
   const pendingPermission = useCliStore((s) => s.pendingPermission);
   const sessionId = useCliStore((s) => s.sessionId);
   const exitReason = useCliStore((s) => s.exitReason);
+  const returnHome = useCliStore((s) => s.returnHome);
   const stats = useCliStore((s) => s.stats);
+  const messages = useCliStore((s) => s.messages);
   const showSessions = useCliStore((s) => s.showSessions);
+  const showExplorer = useCliStore((s) => s.showExplorer);
   const showContext = useCliStore((s) => s.showContext);
   const overlay = useCliStore((s) => s.overlay);
   const setOverlay = useCliStore((s) => s.setOverlay);
@@ -65,6 +75,7 @@ export function ChatApp(opts: ChatAppOptions) {
   const setError = useCliStore((s) => s.setError);
   const setRunning = useCliStore((s) => s.setRunning);
   const toggleSessions = useCliStore((s) => s.toggleSessions);
+  const toggleExplorer = useCliStore((s) => s.toggleExplorer);
   const toggleContext = useCliStore((s) => s.toggleContext);
   const resizeSessions = useCliStore((s) => s.resizeSessions);
   const resizeContext = useCliStore((s) => s.resizeContext);
@@ -75,6 +86,14 @@ export function ChatApp(opts: ChatAppOptions) {
   const [showHelp, setShowHelp] = useState(false);
   const [doctorOutput, setDoctorOutput] = useState<string | null>(null);
   const _startTime = useMemo(() => Date.now(), []);
+
+  useEffect(() => {
+    if (!process.stdout.isTTY) return;
+    process.stdout.write('\u001b]11;#161616\u0007');
+    return () => {
+      process.stdout.write('\u001b]111\u0007');
+    };
+  }, []);
 
   const controller = useAgent({
     provider: opts.provider,
@@ -102,12 +121,16 @@ export function ChatApp(opts: ChatAppOptions) {
 
   useEffect(() => {
     if (!exitReason) return;
+    if (exitReason === 'completed') {
+      const t = setTimeout(() => returnHome(), 120);
+      return () => clearTimeout(t);
+    }
     const t = setTimeout(() => {
       if (opts.onExit) opts.onExit(exitReason);
       exit();
     }, 50);
     return () => clearTimeout(t);
-  }, [exitReason, opts.onExit, exit]);
+  }, [exitReason, opts.onExit, exit, returnHome]);
 
   const handleKeyBinding = (action: string) => {
     if (pendingPermission) return;
@@ -136,6 +159,9 @@ export function ChatApp(opts: ChatAppOptions) {
         break;
       case 'toggleSessions':
         toggleSessions();
+        break;
+      case 'toggleExplorer':
+        toggleExplorer();
         break;
       case 'toggleContext':
         toggleContext();
@@ -247,6 +273,7 @@ export function ChatApp(opts: ChatAppOptions) {
       systemPrompt: opts.systemPrompt,
       cwd: opts.cwd,
       env: opts.env,
+      permissions: new StaticPermissionEngine({}),
       relatedFilesProvider: createRelatedFilesProvider(() => ({
         history: [...history],
         cwd: opts.cwd,
@@ -583,6 +610,7 @@ export function ChatApp(opts: ChatAppOptions) {
         : exitReason === 'error'
           ? 'failed'
           : 'idle';
+  const showWelcome = messages.length === 0 && !running && !pendingPermission;
 
   const paletteItems: PaletteItem[] = useMemo(() => {
     const items: PaletteItem[] = [];
@@ -636,11 +664,34 @@ export function ChatApp(opts: ChatAppOptions) {
 
   const chatPane = (
     <Box flexDirection="column" flexGrow={1}>
-      <AgentBadge status={agentStatus} />
-      <Header sessionId={sessionId} model={opts.provider.model} plan={opts.plan ?? false} />
-      <MessageStream />
+      {showWelcome ? (
+        <WelcomePanel
+          cwd={opts.cwd}
+          model={opts.provider.model}
+          sessionId={sessionId}
+          {...(opts.branch ? { branch: opts.branch } : {})}
+          {...(opts.recentSessions ? { recentSessions: opts.recentSessions } : {})}
+          toolsCount={opts.tools.length}
+          disabled={running}
+          {...(showWelcome ? { placeholder: 'Describe your mission...' } : {})}
+        />
+      ) : (
+        <>
+          <AgentBadge status={agentStatus} />
+          <Header
+            cwd={opts.cwd}
+            sessionId={sessionId}
+            model={opts.provider.model}
+            {...(opts.branch ? { branch: opts.branch } : {})}
+            contextTokens={stats.inputTokens + stats.outputTokens}
+            agentCount={running ? 1 : 0}
+            plan={opts.plan ?? false}
+          />
+          <MessageStream />
+        </>
+      )}
       {showHelp && (
-        <Box flexDirection="column" borderStyle="round" borderColor="cyan" paddingX={1} marginY={1}>
+        <Box flexDirection="column" paddingX={1} marginY={1}>
           <Text color="cyan" bold>
             /help \u2014 available commands
           </Text>
@@ -648,13 +699,7 @@ export function ChatApp(opts: ChatAppOptions) {
         </Box>
       )}
       {doctorOutput && (
-        <Box
-          flexDirection="column"
-          borderStyle="round"
-          borderColor="green"
-          paddingX={1}
-          marginY={1}
-        >
+        <Box flexDirection="column" paddingX={1} marginY={1}>
           <Text color="green" bold>
             doctor
           </Text>
@@ -662,62 +707,92 @@ export function ChatApp(opts: ChatAppOptions) {
         </Box>
       )}
       <PermissionPrompt onResolved={() => undefined} />
-      <InputBox disabled={running} placeholder="type a message or /help" />
+      {!showWelcome && <InputBox disabled={running} placeholder="Describe the next step…" />}
     </Box>
   );
 
   if (overlay === 'command-palette') {
     return (
-      <Box flexDirection="column" minHeight={20}>
-        <CommandPalette
-          items={paletteItems}
-          onSelect={(item) => item.action()}
-          onDismiss={() => setOverlay('none')}
-        />
-      </Box>
+      <ThreePanelLayout
+        sessions={showSessions ? <SessionsPanel /> : <ExplorerPanel cwd={opts.cwd} />}
+        chat={chatPane}
+        context={<ContextPanel />}
+        footer={<Footer />}
+        sessionsState={showSessions || showExplorer ? 'expanded' : 'collapsed'}
+        contextState={showContext ? 'expanded' : 'collapsed'}
+        sessionsWidth={sessionsWidth}
+        contextWidth={contextWidth}
+        overlay={
+          <CommandPalette
+            items={paletteItems}
+            onSelect={(item) => item.action()}
+            onDismiss={() => setOverlay('none')}
+          />
+        }
+      />
     );
   }
 
   if (overlay === 'search') {
     return (
-      <Box flexDirection="column" minHeight={20}>
-        <GlobalSearch
-          sessions={[]}
-          commands={COMMANDS.map((c) => ({ name: c.name, description: c.description }))}
-          onSelectSession={(id) => {
-            setOverlay('none');
-            void runSlashCommand('resume', id);
-          }}
-          onSelectCommand={(name) => {
-            setOverlay('none');
-            void runSlashCommand(name, '');
-          }}
-          onDismiss={() => setOverlay('none')}
-        />
-      </Box>
+      <ThreePanelLayout
+        sessions={showSessions ? <SessionsPanel /> : <ExplorerPanel cwd={opts.cwd} />}
+        chat={chatPane}
+        context={<ContextPanel />}
+        footer={<Footer />}
+        sessionsState={showSessions || showExplorer ? 'expanded' : 'collapsed'}
+        contextState={showContext ? 'expanded' : 'collapsed'}
+        sessionsWidth={sessionsWidth}
+        contextWidth={contextWidth}
+        overlay={
+          <GlobalSearch
+            sessions={[]}
+            commands={COMMANDS.map((c) => ({ name: c.name, description: c.description }))}
+            onSelectSession={(id) => {
+              setOverlay('none');
+              void runSlashCommand('resume', id);
+            }}
+            onSelectCommand={(name) => {
+              setOverlay('none');
+              void runSlashCommand(name, '');
+            }}
+            onDismiss={() => setOverlay('none')}
+          />
+        }
+      />
     );
   }
 
   if (overlay === 'diff') {
     return (
-      <Box flexDirection="column" minHeight={20}>
-        <DiffOverlay
-          onDismiss={() => {
-            setOverlay('none');
-            clearDiffs();
-          }}
-        />
-      </Box>
+      <ThreePanelLayout
+        sessions={showSessions ? <SessionsPanel /> : <ExplorerPanel cwd={opts.cwd} />}
+        chat={chatPane}
+        context={<ContextPanel />}
+        footer={<Footer />}
+        sessionsState={showSessions || showExplorer ? 'expanded' : 'collapsed'}
+        contextState={showContext ? 'expanded' : 'collapsed'}
+        sessionsWidth={sessionsWidth}
+        contextWidth={contextWidth}
+        overlay={
+          <DiffOverlay
+            onDismiss={() => {
+              setOverlay('none');
+              clearDiffs();
+            }}
+          />
+        }
+      />
     );
   }
 
   return (
     <ThreePanelLayout
-      sessions={<SessionsPanel />}
+      sessions={showSessions ? <SessionsPanel /> : <ExplorerPanel cwd={opts.cwd} />}
       chat={chatPane}
       context={<ContextPanel />}
       footer={<Footer />}
-      sessionsState={showSessions ? 'expanded' : 'collapsed'}
+      sessionsState={showSessions || showExplorer ? 'expanded' : 'collapsed'}
       contextState={showContext ? 'expanded' : 'collapsed'}
       sessionsWidth={sessionsWidth}
       contextWidth={contextWidth}
@@ -726,37 +801,41 @@ export function ChatApp(opts: ChatAppOptions) {
 }
 
 function Header({
+  cwd,
   sessionId,
   model,
+  branch,
+  contextTokens,
+  agentCount,
   plan,
 }: {
+  cwd: string;
   sessionId: string;
   model: string;
+  branch?: string;
+  contextTokens: number;
+  agentCount: number;
   plan: boolean;
 }) {
   const theme = useTheme();
+  const project = path.basename(cwd) || cwd;
   return (
-    <Box
-      borderStyle="single"
-      borderColor={theme.border('')}
-      paddingX={1}
-      flexDirection="row"
-      justifyContent="space-between"
-    >
+    <Box paddingX={1} flexDirection="row" justifyContent="space-between">
       <Text>
-        <Text color="cyan" bold>
-          helion
+        <Text color={theme.brand('')} bold>
+          {project}
         </Text>
-        <Text color="gray"> \u2014 dual-interface AI agent harness</Text>
+        <Text color={theme.dim('')}> · {model}</Text>
         {plan && (
-          <Text color="yellow" bold>
+          <Text color={theme.accent('')} bold>
             {' '}
             \u00B7 plan
           </Text>
         )}
       </Text>
-      <Text color="gray">
-        {model} \u00B7 {sessionId.slice(0, 12)}
+      <Text color={theme.dim('')}>
+        {branch ?? '\u2014'} \u00B7 {sessionId.slice(0, 10)} \u00B7 ctx{' '}
+        {formatTokens(contextTokens)} \u00B7 {agentCount} agent{agentCount === 1 ? '' : 's'}
       </Text>
     </Box>
   );
