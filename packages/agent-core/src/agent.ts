@@ -15,6 +15,7 @@ import { SpeculativeExecutor, isSpeculatable } from './speculative.js';
 import type {
   Message,
   PermissionEngine,
+  PermissionRequestHandler,
   Tool,
   ToolCall,
   ToolContext,
@@ -34,10 +35,7 @@ export type AgentOptions = {
   env?: Readonly<Record<string, string>>;
   abortSignal?: AbortSignal;
   sessionId?: string;
-  onPermissionRequest?: (
-    request: import('./types.js').PermissionAction,
-    requestId: string,
-  ) => Promise<'allow' | 'deny' | 'allow_session' | 'allow_always' | 'deny_always'>;
+  onPermissionRequest?: PermissionRequestHandler;
 
   repoMap?: string;
   contextManager?: ContextManager;
@@ -49,6 +47,13 @@ export type AgentOptions = {
   scheduler?: SchedulerOptions;
   /** Enables speculative execution of predicted read-only tools. */
   speculative?: boolean;
+  /**
+   * Per-tool-call timeout in milliseconds. When set, a tool call that exceeds
+   * the timeout is aborted and reported as an error, so an unresponsive tool
+   * (a parked permission prompt, a hung shell) cannot block the run forever.
+   * Default: no timeout.
+   */
+  toolTimeoutMs?: number;
   /** Invoked as tool-call arguments stream, before the call completes. */
   onToolCallDelta?: (info: { id: string; name: string; argumentsBuffer: string }) => void;
   /**
@@ -83,12 +88,7 @@ export class Agent {
   protected readonly env: Readonly<Record<string, string>>;
   protected readonly abortSignal: AbortSignal;
   protected readonly sessionId: string;
-  protected readonly onPermissionRequest:
-    | ((
-        request: import('./types.js').PermissionAction,
-        requestId: string,
-      ) => Promise<'allow' | 'deny' | 'allow_session' | 'allow_always' | 'deny_always'>)
-    | undefined;
+  protected readonly onPermissionRequest: PermissionRequestHandler | undefined;
   protected readonly repoMap: string | undefined;
   protected readonly contextManager: ContextManager | undefined;
   protected readonly summarizer: Compactor | undefined;
@@ -98,6 +98,7 @@ export class Agent {
   protected readonly cacheStrategy: CacheStrategy | undefined;
   protected readonly scheduler: SchedulerOptions | undefined;
   protected readonly speculative: SpeculativeExecutor | undefined;
+  protected readonly toolTimeoutMs: number | undefined;
   protected readonly onToolCallDelta:
     | ((info: { id: string; name: string; argumentsBuffer: string }) => void)
     | undefined;
@@ -129,6 +130,7 @@ export class Agent {
     this.speculative = options.speculative
       ? new SpeculativeExecutor({ enabled: true, speculate: (call) => this.speculateRead(call) })
       : undefined;
+    this.toolTimeoutMs = options.toolTimeoutMs;
     this.onToolCallDelta = options.onToolCallDelta;
     this.relatedFilesProvider = options.relatedFilesProvider;
   }
@@ -163,15 +165,6 @@ export class Agent {
   protected async *executeToolCall(
     call: ToolCall,
   ): AsyncIterable<{ event: AgentEvent; message: Message | null }> {
-    // Serve a pre-computed speculative result instantly if one matches.
-    if (this.speculative && isSpeculatable(call.name)) {
-      const hit = await this.speculative.peek(call);
-      if (hit?.ok) {
-        yield this.toolResult(call, hit.output, false, 0);
-        return;
-      }
-    }
-
     const tool = this.tools.find((t) => t.name === call.name);
     const start = Date.now();
 
@@ -200,28 +193,63 @@ export class Agent {
       const request = { ...action, reason: `tool call: ${call.name}` };
       const requestId = randomId('perm');
       yield { event: { type: 'permission_required', request, requestId }, message: null };
-      const answer = await this.onPermissionRequest(request, requestId);
+      const answer = await this.resolvePermissionRequest(
+        this.onPermissionRequest(request, requestId),
+      );
+      const granted = answer !== 'deny' && answer !== 'deny_always';
+      const scope =
+        answer === 'allow_session'
+          ? 'session'
+          : answer === 'allow_always' || answer === 'deny_always'
+            ? 'always'
+            : undefined;
       yield {
         event: {
           type: 'permission_resolved',
           request,
           requestId,
-          decision: answer === 'deny' || answer === 'deny_always' ? 'deny' : 'allow',
+          decision: granted ? 'allow' : 'deny',
         },
         message: null,
       };
-      if (answer === 'deny' || answer === 'deny_always') {
+      if (scope !== undefined) {
+        this.permissions.remember?.(action, granted ? 'allow' : 'deny', scope);
+      }
+      if (!granted) {
         yield this.toolResult(call, `Denied by user: ${call.name}`, true, Date.now() - start);
         return;
       }
     }
 
+    // Serve a pre-computed speculative result only after the call is allowed,
+    // so a permission decision (e.g. a mid-run `deny_always`) always wins over
+    // a cache produced under an earlier policy.
+    if (this.speculative && isSpeculatable(call.name)) {
+      const hit = await this.speculative.peek(call);
+      if (hit?.ok) {
+        yield this.toolResult(call, hit.output, false, 0);
+        return;
+      }
+    }
+
+    const toolAbort = new AbortController();
+    const onRunAbort = (): void => toolAbort.abort();
+    if (this.abortSignal.aborted) toolAbort.abort();
+    else this.abortSignal.addEventListener('abort', onRunAbort, { once: true });
+    const timeoutId =
+      this.toolTimeoutMs !== undefined
+        ? setTimeout(() => toolAbort.abort(), this.toolTimeoutMs)
+        : undefined;
+
     const ctx: ToolContext = {
       cwd: this.cwd,
       env: this.env,
-      abortSignal: this.abortSignal,
+      abortSignal: toolAbort.signal,
       permissions: this.permissions,
       provider: this.provider,
+      ...(this.onPermissionRequest !== undefined
+        ? { onPermissionRequest: this.onPermissionRequest }
+        : {}),
     };
 
     let output: ToolResult;
@@ -231,14 +259,72 @@ export class Agent {
         event: { type: 'status', status: 'tool_executing', tool: call.name },
         message: null,
       };
-      output = await tool.execute(call.arguments, ctx);
+      output = await this.runToolWithTimeout(tool.execute(call.arguments, ctx), toolAbort.signal);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       output = `Error executing ${call.name}: ${message}`;
       isError = true;
+    } finally {
+      if (timeoutId !== undefined) clearTimeout(timeoutId);
+      if (!this.abortSignal.aborted) this.abortSignal.removeEventListener('abort', onRunAbort);
+    }
+
+    if (!isError && WRITE_TOOLS.has(call.name)) {
+      this.speculative?.clear();
     }
 
     yield this.toolResult(call, output, isError, Date.now() - start);
+  }
+
+  /**
+   * Races a permission-request handler against the run's abort signal so an
+   * aborted run (e.g. a daemon `stop()` with no client to answer the prompt)
+   * resolves pending prompts to `deny` instead of blocking forever.
+   */
+  private async resolvePermissionRequest(
+    request: ReturnType<NonNullable<AgentOptions['onPermissionRequest']>>,
+  ): Promise<'allow' | 'deny' | 'allow_session' | 'allow_always' | 'deny_always'> {
+    if (this.abortSignal.aborted) return 'deny';
+    return new Promise<'allow' | 'deny' | 'allow_session' | 'allow_always' | 'deny_always'>(
+      (resolve, reject) => {
+        const onAbort = (): void => resolve('deny');
+        this.abortSignal.addEventListener('abort', onAbort, { once: true });
+        request.then(
+          (answer) => {
+            this.abortSignal.removeEventListener('abort', onAbort);
+            resolve(answer);
+          },
+          (err) => {
+            this.abortSignal.removeEventListener('abort', onAbort);
+            reject(err);
+          },
+        );
+      },
+    );
+  }
+
+  /**
+   * Runs a tool call, forcing rejection once the given signal fires so an
+   * abort or per-tool timeout surfaces as a tool error instead of a hang.
+   */
+  private async runToolWithTimeout<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+    if (signal.aborted) {
+      throw new Error('tool call aborted');
+    }
+    return new Promise<T>((resolve, reject) => {
+      const onAbort = (): void => reject(new Error('tool call aborted or timed out'));
+      signal.addEventListener('abort', onAbort, { once: true });
+      promise.then(
+        (value) => {
+          signal.removeEventListener('abort', onAbort);
+          resolve(value);
+        },
+        (err) => {
+          signal.removeEventListener('abort', onAbort);
+          reject(err);
+        },
+      );
+    });
   }
 
   /**
@@ -258,9 +344,12 @@ export class Agent {
       const ctx: ToolContext = {
         cwd: this.cwd,
         env: this.env,
-        abortSignal: new AbortController().signal,
+        abortSignal: this.abortSignal,
         permissions: this.permissions,
         provider: this.provider,
+        ...(this.onPermissionRequest !== undefined
+          ? { onPermissionRequest: this.onPermissionRequest }
+          : {}),
       };
       const output = await tool.execute(call.arguments, ctx);
       return { ok: true, output };
@@ -584,10 +673,7 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
         iter: opts.executeToolCall(call)[Symbol.asyncIterator](),
       }));
 
-      for await (const { event, message, callId } of mergeToolExecutions(
-        entries,
-        opts.abortSignal,
-      )) {
+      for await (const { event, message, callId } of mergeToolExecutions(entries)) {
         yield event;
         if (message !== null) {
           history.push(message);
@@ -783,10 +869,7 @@ type MergedToolEvent = {
  * iterator and feeding a shared queue, so permission prompts (which block on
  * user input) surface immediately instead of waiting for sibling calls.
  */
-async function* mergeToolExecutions(
-  entries: ToolExecutionEntry[],
-  signal: AbortSignal,
-): AsyncIterable<MergedToolEvent> {
+async function* mergeToolExecutions(entries: ToolExecutionEntry[]): AsyncIterable<MergedToolEvent> {
   if (entries.length === 0) return;
 
   const queue: Array<MergedToolEvent> = [];
@@ -812,8 +895,11 @@ async function* mergeToolExecutions(
   for (const entry of entries) {
     const drain = async (): Promise<void> => {
       try {
+        // No abort break here: every tool generator now terminates promptly on
+        // abort (permission prompts race the signal; tool calls reject through
+        // runToolWithTimeout), so draining to completion lets the final denied
+        // tool_result surface before the run-loop observes the abort.
         while (true) {
-          if (signal.aborted) break;
           const next = await entry.iter.next();
           if (next.done) break;
           push({ event: next.value.event, message: next.value.message, callId: entry.call.id });
