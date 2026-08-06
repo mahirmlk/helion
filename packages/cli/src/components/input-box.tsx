@@ -1,22 +1,36 @@
 import { Box, Text } from 'ink';
+import { useTheme } from '../hooks/use-theme.js';
 import { useCliStore } from '../state/store.js';
 
 export type InputBoxProps = {
   disabled?: boolean;
   placeholder?: string;
   showCursor?: boolean;
+  welcome?: boolean;
 };
 
-export function InputBox({ disabled, placeholder, showCursor = true }: InputBoxProps) {
+export function InputBox({
+  disabled,
+  placeholder,
+  showCursor = true,
+  welcome = false,
+}: InputBoxProps) {
   const input = useCliStore((s) => s.input);
+  const theme = useTheme();
   return (
-    <Box borderStyle="round" borderColor={disabled ? 'gray' : 'cyan'} paddingX={1} marginY={1}>
-      <Text color="cyan" bold>
-        {'\u276F'}{' '}
+    <Box
+      paddingX={welcome ? 1 : 0}
+      paddingY={welcome ? 1 : 0}
+      marginTop={1}
+      marginBottom={1}
+      width="100%"
+    >
+      <Text color={theme.accent('')} bold>
+        {'❯'}{' '}
       </Text>
       {input.length === 0 ? (
         placeholder ? (
-          <Text color="gray" dimColor>
+          <Text color={theme.dim('')} dimColor>
             {placeholder}
           </Text>
         ) : (
@@ -25,8 +39,8 @@ export function InputBox({ disabled, placeholder, showCursor = true }: InputBoxP
       ) : (
         <Text>{input}</Text>
       )}
-      {!disabled && showCursor && <Text color="cyan">▍</Text>}
-      {disabled && <Text color="gray"> [busy]</Text>}
+      {!disabled && showCursor && <Text color={theme.accent('')}>▍</Text>}
+      {disabled && <Text color={theme.dim('')}> [working]</Text>}
     </Box>
   );
 }
