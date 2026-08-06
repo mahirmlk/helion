@@ -63,7 +63,7 @@ export async function isAlreadyAllowed(
 
 export function matchRuleString(ruleStr: string, action: PermissionAction): boolean {
   const rule = parseRule(ruleStr);
-  if (rule.tool !== actionToolName(action)) return false;
+  if (rule.tool.toLowerCase() !== actionToolName(action).toLowerCase()) return false;
   if (rule.regex === null) return true;
   const arg = actionArgument(action);
   return arg !== null && rule.regex.test(arg);
