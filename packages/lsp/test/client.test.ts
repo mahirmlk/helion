@@ -42,7 +42,7 @@ function makeFakePeer() {
     },
   });
 
-  return { client, sent, respond, notify, fail, close, stderr };
+  return { client, sent, send, respond, notify, fail, close, stderr };
 }
 
 describe('LspClient', () => {
@@ -158,5 +158,21 @@ describe('LspClient', () => {
     peer.respond(req.id, null);
     await sdP;
     peer.client.close();
+  });
+
+  test('answers workspace/configuration server requests with an empty config', () => {
+    const peer = makeFakePeer();
+    peer.send({ jsonrpc: '2.0', id: 99, method: 'workspace/configuration', params: {} });
+    const reply = peer.sent.at(-1) as { id: number; result: unknown };
+    expect(reply.id).toBe(99);
+    expect(reply.result).toEqual([]);
+  });
+
+  test('answers unknown server requests with a null result', () => {
+    const peer = makeFakePeer();
+    peer.send({ jsonrpc: '2.0', id: 7, method: 'custom/method', params: {} });
+    const reply = peer.sent.at(-1) as { id: number; result: unknown };
+    expect(reply.id).toBe(7);
+    expect(reply.result).toBeNull();
   });
 });
