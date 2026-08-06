@@ -101,7 +101,7 @@ export function DiffOverlay({ onDismiss }: { onDismiss: () => void }) {
   const entry = diffEntries[index];
 
   return (
-    <Box borderStyle="round" borderColor="cyan" flexDirection="column" paddingX={1} marginY={1}>
+    <Box flexDirection="column" paddingX={1} marginY={1}>
       <Text color="cyan" bold>
         Diffs
       </Text>
