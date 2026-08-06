@@ -8,6 +8,8 @@ export type WebSearchServerOptions = {
   fetcher?: typeof fetch;
   userAgent?: string;
   maxResults?: number;
+  /** Timeout for the fetch call. Defaults to 10s. */
+  fetchTimeoutMs?: number;
 };
 
 export type SearchResult = {
@@ -18,7 +20,12 @@ export type SearchResult = {
 
 export type WebSearchProvider = (query: string, max: number) => Promise<SearchResult[]>;
 
-export function duckDuckGoProvider(fetcher: typeof fetch = globalThis.fetch): WebSearchProvider {
+const DEFAULT_FETCH_TIMEOUT_MS = 10_000;
+
+export function duckDuckGoProvider(
+  fetcher: typeof fetch = globalThis.fetch,
+  fetchTimeoutMs: number = DEFAULT_FETCH_TIMEOUT_MS,
+): WebSearchProvider {
   return async (query, max) => {
     const url = new URL('https://html.duckduckgo.com/html/');
     url.searchParams.set('q', query);
@@ -29,6 +36,7 @@ export function duckDuckGoProvider(fetcher: typeof fetch = globalThis.fetch): We
         'User-Agent': 'helion-mcp-web-search/0.1.0',
       },
       body: `q=${encodeURIComponent(query)}`,
+      signal: AbortSignal.timeout(fetchTimeoutMs),
     });
     if (!res.ok) {
       throw new Error(
@@ -42,8 +50,10 @@ export function duckDuckGoProvider(fetcher: typeof fetch = globalThis.fetch): We
 
 export function parseDuckDuckGo(html: string, max: number): SearchResult[] {
   const results: SearchResult[] = [];
+  // DDG classes can carry extra tokens (e.g. `class="result__a result__a--title"`),
+  // so match the token inside the class attribute rather than the exact string.
   const re =
-    /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?<a[^>]*class="result__snippet"[^>]*>([\s\S]*?)<\/a>/g;
+    /<a[^>]*class="[^"]*\bresult__a\b[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?<a[^>]*class="[^"]*\bresult__snippet\b[^"]*"[^>]*>([\s\S]*?)<\/a>/g;
   for (;;) {
     const m = re.exec(html);
     if (m === null) break;
@@ -77,7 +87,7 @@ function stripTags(s: string): string {
 }
 
 export function createWebSearchServer(options: WebSearchServerOptions = {}): McpServer {
-  const provider: WebSearchProvider = duckDuckGoProvider(options.fetcher);
+  const provider: WebSearchProvider = duckDuckGoProvider(options.fetcher, options.fetchTimeoutMs);
   const maxResults = options.maxResults ?? 10;
   const server = new McpServer(
     {
