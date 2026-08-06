@@ -8,6 +8,7 @@ import {
   type PermissionLocalStore,
   type PersistedDecision,
   actionToRuleString,
+  matchRuleString,
 } from './persist.js';
 import { StaticPermissionEngine, type StaticRuleConfig } from './static.js';
 
@@ -38,7 +39,9 @@ export class InteractivePermissionEngine implements PermissionEngine {
     const baseDecision = this.base.check(action);
     if (baseDecision === 'deny') return 'deny';
     if (baseDecision === 'allow') return 'allow';
+    if (this.matchesSession(action, 'deny')) return 'deny';
     if (await this.isAllowedByLocal(action)) return 'allow';
+    if (this.matchesSession(action, 'allow')) return 'allow';
 
     const answer = await this.prompt(action);
     switch (answer) {
@@ -95,6 +98,11 @@ export class InteractivePermissionEngine implements PermissionEngine {
     const decisions = await this.localStore.load();
     const rule = actionToRuleString(action);
     return decisions.some((d) => d.decision === 'allow' && matchExact(d.rule, rule));
+  }
+
+  private matchesSession(action: PermissionAction, decision: PermissionDecision): boolean {
+    const list = decision === 'allow' ? this.sessionRules.allow : this.sessionRules.deny;
+    return (list ?? []).some((rule) => matchRuleString(rule, action));
   }
 }
 
