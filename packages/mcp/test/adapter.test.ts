@@ -137,4 +137,34 @@ describe('mcpToolToHelion', () => {
       ),
     ).rejects.toThrow(/bad/);
   });
+
+  it('forwards toolTimeoutMs to the client so the request is actually canceled', async () => {
+    const descriptor: McpToolDescriptor = {
+      name: 'echo',
+      description: 'echo',
+      inputSchema: { type: 'object' },
+    };
+    const seen: Array<{ name: string; timeout?: number }> = [];
+    const tool = mcpToolToHelion({
+      client: {
+        callTool: async (name: string, _args: unknown, timeoutMs?: number) => {
+          seen.push({ name, timeout: timeoutMs });
+          return { content: [{ type: 'text', text: 'ok' }], isError: false };
+        },
+      } as unknown as McpClient,
+      descriptor,
+      serverId: 'demo',
+      toolTimeoutMs: 1234,
+    });
+    await tool.execute(
+      {},
+      {
+        cwd: process.cwd(),
+        env: {},
+        abortSignal: new AbortController().signal,
+        permissions: { check: () => 'allow' },
+      },
+    );
+    expect(seen[0]).toEqual({ name: 'echo', timeout: 1234 });
+  });
 });
