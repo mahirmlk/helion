@@ -97,7 +97,7 @@ helion/
 │   ├── repo-map/                ← ranked symbol overview (TS, in @helion/native)
 │   ├── rag/                     ← retrieval layer: chunking + BM25 ranking
 │   ├── sessions/                ← SQLite + append-only journal hybrid store
-│   ├── native/                  ← tokenizer, streaming tool-call parser, repo map
+│   ├── native/                  ← tokenizer, streaming tool-call parser, repo map, render engine
 │   ├── mcp/                     ← MCP client + adapter
 │   ├── security/                ← sandbox policy + escape-test definitions
 │   ├── hermes/                  ← per-session kanban board
@@ -558,19 +558,21 @@ A thin wrapper around `@modelcontextprotocol/sdk` that:
 
 ### 6.8 Retrieval Layer (RAG)
 
-`packages/rag` provides the vector-search layer for large codebases (SCALING.md item 12): instead of dumping the whole repo into context, only the chunks most relevant to the user's query are retrieved.
+`packages/rag` provides the retrieval layer for large codebases (SCALING.md item 12): instead of dumping the whole repo into context, only the chunks most relevant to the user's query are retrieved.
 
-Dependency-free and offline by design — the default `Embedder` is **lexical** (sparse token vectors + BM25), so the whole layer is deterministic and testable with no model server. The `Embedder` interface is the seam where a dense model (Ollama, OpenAI embeddings) can be swapped in later.
+Dependency-free and offline by default — the lexical path (sparse token vectors + BM25) needs no model server and stays deterministic and testable. A hybrid path (`hybridSearch`) fuses BM25 with dense-embedding cosine scores so paraphrase/synonym matches ("auth" ↔ `validateSession`) rank correctly when an embedding model is available, while BM25 alone still answers when one isn't.
 
 **Pipeline:**
 1. **Chunk** — `chunkText()` splits files into fixed-line chunks with a sliding overlap; each chunk carries `path`, `startLine`, `endLine`.
 2. **Tokenize** — `tokenizeCode()` splits camelCase/snake_case identifiers into word terms, drops stopwords and pure numbers.
-3. **Index** — `RagIndex.addFile()` stores chunks + their token vectors; `buildIndexFromDir()` walks a repo (skipping `.git`, `node_modules`, `dist`, …) and probes for binary files.
-4. **Rank** — `retrieve(query, topK)` scores chunks with Okapi BM25 (inverse-document-frequency down-weights ubiquitous tokens like `function`).
-5. **Render** — `formatRetrievedSnippets()` turns hits into `<file path lines="1-60">…</file>` blocks for the context manager (§6.2).
-6. **Persist** — `serialize()` / `deserialize()` round-trip the index as JSON (chunks are re-tokenized on load).
+3. **Index** — `RagIndex.addFile()` stores chunks + their token vectors; `buildIndexFromDir()` walks a repo (skipping `.git`, `node_modules`, `dist`, …), probes for binary files, and carries a `maxFiles` cap.
+4. **Rank (lexical)** — `retrieve(query, topK)` scores chunks with Okapi BM25 (inverse-document-frequency down-weights ubiquitous tokens like `function`).
+5. **Rank (hybrid)** — `retrieveHybrid(query, denseScore, opts)` fuses normalized BM25 with a per-chunk dense cosine score via `hybridSearch` (weighted sum, both components in 0..1). The dense side is optional: omit the callback and it degrades to pure BM25.
+6. **Dense vectors** — `OllamaEmbedder` (`src/ollama.ts`) calls a local Ollama server's `/api/embeddings` to embed chunks and queries (fully injectable `fetchImpl` for tests). `embedIndex()` embeds every chunk into a pure-TypeScript in-memory `VectorIndex` (`src/vector.ts`) — a flat exact-kNN cosine index with the same surface as a native HNSW addon, so one can be swapped in later without changing callers. `hybridRetrieve()` composes all three: embed the query, nearest-neighbour lookup, then BM25 fusion.
+7. **Render** — `formatRetrievedSnippets()` turns hits into `<file path lines="1-60">…</file>` blocks for the context manager (§6.2).
+8. **Persist** — `serialize()` / `deserialize()` round-trip both `RagIndex` and `VectorIndex` as JSON (chunks are re-tokenized on load).
 
-**Key files:** `packages/rag/src/{tokenize,chunk,bm25,store,walk}.ts`
+**Key files:** `packages/rag/src/{tokenize,chunk,bm25,store,walk,hybrid,ollama,vector}.ts`
 
 ---
 
@@ -585,6 +587,30 @@ Built on **Ink** (React for CLI). Components live in `packages/ui/src/` and are 
 - `MessageStream` consumes the store and renders incremental markdown
 - Frame-bounded rendering via `useEffect` + React's batching (target: 16ms redraw cap)
 - Completed code blocks are frozen in `useRef` to avoid re-render
+
+**Direct-buffer streaming (`--stream`, hot path):** a second, React-free output path
+for when rendering throughput matters more than interactivity. `StreamPainter`
+(`packages/cli/src/render/stream-painter.ts`) consumes `AgentEvent`s straight into a
+`StreamBuffer` (an engine `render.StreamBuffer`: a canonical 2D cell grid + a "painted"
+snapshot). A ~60fps tick diffs the grid (`render.renderPatches`) and blits only the
+changed runs as raw ANSI to `process.stdout` — no React tree, no reconciliation, no
+DOM. Tool calls, errors, and finished messages are decorated in-band. Piped/non-TTY
+output degrades to plain text deltas. `helion run --stream` selects the path; the Ink
+TUI stays the default.
+
+**Rendering engine (`@helion/native` → `render/`):** all low-level terminal rendering
+belongs to the engine, never the TUI. `@helion/native/src/render/` provides the
+double-buffered `Screen` with incremental `CellPatch` diffs, unicode width/measure,
+ANSI/SGR styling, the LRU `RenderCache`, the `FrameScheduler` (idle/streaming/animation/
+none), motion primitives (`Tween`/`Spring`/easing), and time-driven animations
+(`Spinner`/`Blink`/`Pulse`/`Typewriter` on a shared `AnimationClock`). The engine ships
+twice with one contract (`RenderCore`): a **Rust napi-rs addon**
+(`@helion/native/native/`, built by `bun run build:native`) and an identical
+**TypeScript fallback** (`TsRenderCore`); `loadRenderCore()`/`getRenderCore()` select
+the addon when present. The CLI consumes the engine through a single `AnimationLoop`
+singleton (`packages/cli/src/render/runtime.ts`) plus React hooks
+(`packages/cli/src/render/hooks.ts`), and `/perf` reports backend, fps, frame latency,
+dirty rows and cache hit-rate.
 
 **Key components:**
 - `App` — root, dispatches subcommand

@@ -97,10 +97,26 @@ applied when it resolves.
 
 **Flagged:** React reconciliation in a terminal may drop frames during heavy streaming.
 
-**Decision:** Moved all pure rendering (markdown, diffs, token/cost formatting) into
+**Decision (initial):** Moved all pure rendering (markdown, diffs, token/cost formatting) into
 `@helion/ui` as plain-DOM components (`Markdown`, `DiffView`) usable by both the Ink
-CLI and the React Desktop app. The heavy Ink-bound components stay in the CLI for now;
-a full Ink-decoupling is deferred as a follow-up. Benchmarked via `bench:` scripts.
+CLI and the React Desktop app. Benchmarked via `bench:` scripts.
+
+**Decision (Phase 8 / rendering engine):** Built a dedicated rendering engine in
+`@helion/native/src/render/` that owns every terminal-reproduction concern — unicode
+width, ANSI/SGR styling, a double-buffered `Screen` with incremental `CellPatch` diffs,
+an LRU `RenderCache`, a `FrameScheduler` (idle/streaming/animation/none), motion
+design (`Tween`/`Spring`/easing), and time-driven animations (`Spinner`/`Blink`/`Pulse`/
+`Typewriter` driven by a shared `AnimationClock`). The same engine ships as a **Rust
+napi-rs addon** in `@helion/native/native/` (`helion-native.<platform>-<arch>.node`,
+built by `bun run build:native`) and as a functionally identical **TypeScript
+fallback** (`TsRenderCore`), selected transparently by `loadRenderCore()`. The TUI
+(`@helion/cli`) consumes the engine through one `AnimationLoop`/`renderCore` seam: a
+-‑loop drives spinners, caret blink, panel slides (`useAnimatedWidth`) and status
+pulse, markdown parsing is cached per content hash, and `/perf` reports backend, fps,
+frame latency, dirty rows, and cache hit-rate. Core business logic stays TypeScript; the
+engine owns low-level terminal rendering. (Verified via 47 engine unit tests + a new
+7-test `AnimationLoop` suite; the Rust crate passes `rustfmt`/`rustc` parse on the
+msvc target but the addon cannot link here without MSVC `link.exe`.)
 
 ---
 
@@ -232,6 +248,33 @@ overflows or wasted tokens.
 
 ---
 
+## Architectural fixes (2026) — four risks, four dispositions
+
+A follow-up review of the SCALING.md items' *execution* flagged four structural risks.
+Unlike the original item list, these are cross-cutting architecture decisions, so they
+are logged here as a group. Two shipped as code now; two are decided but **deliberately
+deferred** (structural changes to the repo and the runtime boundary, per `AGENTS.md`).
+
+| # | Risk | Decision | Status |
+|---|---|---|---|
+| 1 | Custom terminal render engine runs on a React/Ink hot path — the very path we built the engine to replace | New **direct-buffer path** bypasses React: `render.StreamBuffer` (2D cell grid + painted snapshot) + `render.renderPatches` (ANSI blitter), consumed by a CLI `StreamPainter` on a ~60fps diff tick. Ink keeps only static chrome. | **DONE** (code + tests) |
+| 2 | `agent-core` "in Rust" (napi-rs in Tauri) is a false seam — it runs in-process on the UI thread, not as the agent | Defer; document the **sidecar** design: the Node/TS agent stays in `agent-core`, ships as a standalone binary (`bun build --compile`) and runs as a separate process speaking the existing headless JSON-lines protocol over UDS/Named Pipes (MessagePack later). No in-process FFI. | **DECIDED — docs only** |
+| 3 | 25+ packages inflate build/lint/CI time and package-manager overhead | Defer consolidation to a focused follow-up: collapse to ~8 modules (agent, cli/daemon, native, rag, sessions, context, providers, ui/desktop) around existing boundaries; each module keeps a thin package.json so imports stay `@helion/<name>`. | **DECIDED — docs only** |
+| 4 | BM25-only RAG is blind to paraphrase and out-of-vocabulary synonyms | **Hybrid retrieval**: BM25 fused with dense embeddings. `OllamaEmbedder` (local `/api/embeddings`), pure-TS in-memory cosine `VectorIndex` (exact kNN; HNSW-swappable surface), `hybridSearch` weight-fuses normalized scores. BM25 is the instant offline fallback. | **DONE** (code + tests) |
+
+**Why the pure-TS vector index (fix 4):** `hnswlib-node` is a C++ addon that cannot be
+built here (no MSVC `link.exe`, same blocker as the Rust rewrite, item 1). The flat
+index gives exact results at repo-scale (≤ a few hundred K chunks) and exposes the
+`add`/`query`/`serialize` surface a native HNSW build will implement, so swapping the
+backend later changes nothing at the call sites.
+
+**Why the sidecar over FFI (fix 2):** a native addon runs on the caller's thread and
+blocks the UI; a sidecar process gets a real memory/time budget, survives UI crashes,
+and already fits the daemon architecture (item 3). The TS agent → binary boundary is
+exactly the existing `helion` executable, so the IPC contract is unchanged.
+
+---
+
 ## Performance budget reality check (as decided)
 
 | Metric | Competitive reality | Helion decision / result |
@@ -242,6 +285,8 @@ overflows or wasted tokens.
 | Token counting | tiktoken-accurate | Real BPE cl100k/o200k + Anthropic exact API + 5% margin (item 15) |
 | TLS handshake per turn | pooling | Shared keep-alive agent across providers (item 13) |
 | TUI render: 16ms | ratatui ~1-2ms | Rendering moved to `@helion/ui` plain-DOM; Ink decoupling deferred |
+| Streaming token output | Claude Code (Ink) | Direct-buffer `--stream` path (`render.StreamBuffer` + `StreamPainter`) bypasses React on the hot path; only changed ANSI runs are blitted (fix 1) |
+| RAG retrieval recall | BM25 blind to synonyms | Hybrid: BM25 fused with Ollama/`VectorIndex` cosine scores; BM25 is the offline fallback (fix 4) |
 
 ---
 
