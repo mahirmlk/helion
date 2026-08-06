@@ -147,10 +147,41 @@ describe('HelionDaemon — protocol', () => {
   });
 
   async function connectClient(): Promise<DaemonClient> {
-    const client = new DaemonClient({ port });
+    const client = new DaemonClient({ port, token: daemon.token });
     await client.connect();
     return client;
   }
+
+  it('rejects requests without the auth token', async () => {
+    const raw = await new Promise<string>((resolve, reject) => {
+      const { connect } = require('node:net') as typeof import('node:net');
+      const sock = connect({ port });
+      sock.setEncoding('utf8');
+      let out = '';
+      sock.once('connect', () => sock.write(`${JSON.stringify({ id: 'x', method: 'ping' })}\n`));
+      sock.on('data', (d: string) => {
+        out += d;
+        sock.destroy();
+      });
+      sock.on('close', () => resolve(out));
+      sock.on('error', reject);
+    });
+    expect(raw).toContain('unauthorized');
+  });
+
+  it('rejects invalid session ids', async () => {
+    const client = await connectClient();
+    await expect(client.start('../../etc/passwd', '/tmp', [])).rejects.toThrow(
+      'invalid session_id',
+    );
+    client.close();
+  });
+
+  it('rejects relative cwd values', async () => {
+    const client = await connectClient();
+    await expect(client.start('sess_ok', 'relative/path', [])).rejects.toThrow('invalid cwd');
+    client.close();
+  });
 
   it('answers ping and lists active sessions', async () => {
     const client = await connectClient();
