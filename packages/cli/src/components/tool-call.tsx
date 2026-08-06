@@ -1,9 +1,8 @@
-import { Box, Text } from 'ink';
-import { useInput } from 'ink';
+import { Box, Text, useInput } from 'ink';
 import { useState } from 'react';
 import { useTheme } from '../hooks/use-theme.js';
-import { formatDuration, indent, truncate } from '../lib/format.js';
-import type { DisplayMessage } from '../state/store.js';
+import { formatDuration, indent } from '../lib/format.js';
+import { type DisplayMessage, useCliStore } from '../state/store.js';
 
 export type ToolCallViewProps = {
   call: Extract<DisplayMessage, { kind: 'tool-call' }>;
@@ -40,17 +39,29 @@ const RESULT_PREVIEW_LINES = 10;
 export function ToolCallView({ call }: ToolCallViewProps) {
   const theme = useTheme();
   const [expanded, setExpanded] = useState(false);
-
-  useInput((_input, key) => {
-    if (!key.return) return;
-    const focusable = (call as unknown as { focused?: boolean }).focused;
-    if (focusable) setExpanded((v) => !v);
+  const isLatestTool = useCliStore((s) => {
+    for (let i = s.messages.length - 1; i >= 0; i--) {
+      const message = s.messages[i];
+      if (message?.kind === 'tool-call') return message.id === call.id;
+    }
+    return false;
   });
+
+  useInput(
+    (_input, key) => {
+      if (key.return) setExpanded((v) => !v);
+    },
+    { isActive: isLatestTool },
+  );
 
   const colorKey = TOOL_NAMES[call.name] ?? 'tool';
   const colorFn = theme[colorKey];
   const statusColor =
-    call.status === 'running' ? 'yellow' : call.status === 'error' ? 'red' : 'green';
+    call.status === 'running'
+      ? theme.warn('')
+      : call.status === 'error'
+        ? theme.error('')
+        : theme.success('');
   const statusIcon = STATUS_ICON[statusName(call.status)];
 
   const argsText = stringifyArgs(call.parsedArgs ?? call.args);
@@ -70,22 +81,30 @@ export function ToolCallView({ call }: ToolCallViewProps) {
         </Text>
       </Box>
       <Box marginLeft={3} flexDirection="column">
-        <Text color="gray" dimColor>
-          {previewLines(argsText, ARGS_PREVIEW_LINES, expanded)}
-        </Text>
-        {call.output !== undefined &&
-          (call.status === 'error' ? (
-            <Text color="red">{previewLines(resultText, RESULT_PREVIEW_LINES, expanded)}</Text>
-          ) : (
-            <Text>{previewLines(resultText, RESULT_PREVIEW_LINES, expanded)}</Text>
-          ))}
-        {!expanded &&
-          (countLines(argsText) > ARGS_PREVIEW_LINES ||
-            countLines(resultText) > RESULT_PREVIEW_LINES) && (
-            <Text color="cyan" dimColor>
-              press <Text bold>enter</Text> to expand
+        {expanded ? (
+          <>
+            <Text color={theme.dim('')} dimColor>
+              {previewLines(argsText, ARGS_PREVIEW_LINES, true)}
             </Text>
-          )}
+            {call.output !== undefined &&
+              (call.status === 'error' ? (
+                <Text color={theme.error('')}>
+                  {previewLines(resultText, RESULT_PREVIEW_LINES, true)}
+                </Text>
+              ) : (
+                <Text>{previewLines(resultText, RESULT_PREVIEW_LINES, true)}</Text>
+              ))}
+          </>
+        ) : (
+          <Text color={call.status === 'error' ? theme.error('') : theme.dim('')} dimColor>
+            {call.status === 'running' ? 'working…' : resultText.split('\n')[0] || 'completed'}
+          </Text>
+        )}
+        {!expanded && isLatestTool && (argsText.length > 0 || resultText.length > 0) && (
+          <Text color={theme.accent('')} dimColor>
+            press <Text bold>enter</Text> to inspect
+          </Text>
+        )}
       </Box>
     </Box>
   );
@@ -100,11 +119,6 @@ function stringifyArgs(args: unknown): string {
   }
 }
 
-function countLines(s: string): number {
-  if (s.length === 0) return 0;
-  return s.split('\n').length;
-}
-
 function previewLines(text: string, max: number, expanded: boolean): string {
   if (expanded) return indent(text, '');
   if (text.length === 0) return '';
@@ -113,5 +127,3 @@ function previewLines(text: string, max: number, expanded: boolean): string {
   const visible = lines.slice(0, max);
   return visible.join('\n');
 }
-
-void truncate;
