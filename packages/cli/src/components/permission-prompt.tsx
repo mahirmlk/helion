@@ -37,7 +37,7 @@ export function PermissionPrompt({ onResolved }: PermissionPromptProps) {
   ];
 
   return (
-    <Box flexDirection="column" borderStyle="double" borderColor="yellow" paddingX={1} marginY={1}>
+    <Box flexDirection="column" paddingX={1} marginY={1}>
       <Text color="yellow" bold>
         {'\u26A0'} Permission required
       </Text>
