@@ -272,8 +272,8 @@ export class ContextManager {
       for (const f of window.related) {
         blocks.push(
           f.content
-            ? `<related_file path="${f.path}">\n${f.content}\n</related_file>`
-            : `<related_file path="${f.path}" source="${f.source}"/>`,
+            ? `<related_file path="${xmlAttr(f.path)}">\n${xmlText(f.content)}\n</related_file>`
+            : `<related_file path="${xmlAttr(f.path)}" source="${xmlAttr(f.source)}"/>`,
         );
       }
       parts.push(`<related_files>\n${blocks.join('\n')}\n</related_files>`);
@@ -281,12 +281,24 @@ export class ContextManager {
     if (window.workingFiles.size > 0) {
       const files: string[] = [];
       for (const [path, content] of window.workingFiles) {
-        files.push(`<file path="${path}">\n${content}\n</file>`);
+        files.push(`<file path="${xmlAttr(path)}">\n${xmlText(content)}\n</file>`);
       }
       parts.push(`<working_files>\n${files.join('\n')}\n</working_files>`);
     }
     return parts.join('\n\n');
   }
+}
+
+// Escape XML/angle-bracket delimiters in untrusted file content so a file whose
+// bytes contain `</file>`, `<working_files>` etc. cannot break out of the
+// prompt structure and inject instructions. `&`, `<`, `>` cover the whole
+// breakout surface.
+function xmlText(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function xmlAttr(value: string): string {
+  return xmlText(value).replace(/"/g, '&quot;');
 }
 
 export function mergeSummary(prev: string | null, next: string): string {
