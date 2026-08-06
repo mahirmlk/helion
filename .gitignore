@@ -91,3 +91,6 @@ Desktop.ini
 .pnp.*
 .tsbuildinfo
 .history/
+
+# Tool scratch
+.kilo/
