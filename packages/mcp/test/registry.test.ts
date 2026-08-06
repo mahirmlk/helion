@@ -114,4 +114,23 @@ describe('McpRegistry', () => {
     expect(reg.list()).toHaveLength(0);
     expect(reg.tools()).toHaveLength(0);
   });
+
+  it('a failed start does not leave a stuck registration behind', async () => {
+    const reg = new McpRegistry({
+      maxRetries: 0,
+      clientFactory: () => {
+        throw new Error('boom');
+      },
+    });
+    await expect(reg.startServer('a', makeServer())).rejects.toThrow('boom');
+    expect(reg.list()).toHaveLength(0);
+    // A later start with a working factory succeeds for the same id.
+    const reg2 = new McpRegistry({
+      maxRetries: 0,
+      clientFactory: (id) => fakeClient(id, []),
+    });
+    await reg2.startServer('a', makeServer());
+    expect(reg2.list()).toHaveLength(1);
+    await reg2.stopAll();
+  });
 });
