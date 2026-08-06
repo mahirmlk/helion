@@ -63,6 +63,25 @@ describe('FileStore — path jail', () => {
       process.platform === 'win32' ? 'C:\\Windows\\System32\\drivers\\etc\\hosts' : '/etc/hosts';
     await expect(store.read(abs)).rejects.toBeInstanceOf(PathEscapeError);
   });
+
+  it('rejects reads through a symlink that points outside root', async () => {
+    const outside = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-fs-outside-'));
+    await fsp.writeFile(path.join(outside, 'secret.txt'), 'secret');
+    try {
+      await fsp.symlink(outside, path.join(tmpRoot, 'link'), 'dir');
+    } catch {
+      // symlink creation needs privileges/developer-mode on some platforms
+      await fsp.rm(outside, { recursive: true, force: true });
+      return;
+    }
+    try {
+      await expect(store.read('link/secret.txt')).rejects.toBeInstanceOf(PathEscapeError);
+      await expect(store.write('link/evil.txt', 'x')).rejects.toBeInstanceOf(PathEscapeError);
+      await expect(store.stat('link')).rejects.toBeInstanceOf(PathEscapeError);
+    } finally {
+      await fsp.rm(outside, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('FileStore — applyEdit', () => {
