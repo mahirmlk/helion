@@ -22,28 +22,64 @@ export type ShellResult = {
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_OUTPUT = 1_000_000;
+// After the main process exits, wait this long for remaining stdio to flush
+// before force-resolving. Prevents a grandchild that inherited the pipe from
+// keeping `exec()` pending forever.
+const DRAIN_TIMEOUT_MS = 2_000;
 
 export function exec(command: string, options: ShellOptions): Promise<ShellResult> {
   if (!Number.isFinite(options.timeoutMs ?? DEFAULT_TIMEOUT_MS)) {
     throw new Error('timeoutMs must be a finite number');
   }
+  // `<= 0` (e.g. an LLM-supplied `0`) must not disable the timeout — fall back
+  // to the default. The same applies to the output cap below.
+  const timeoutMs =
+    options.timeoutMs !== undefined && options.timeoutMs > 0
+      ? options.timeoutMs
+      : DEFAULT_TIMEOUT_MS;
+  const maxOutput =
+    options.maxOutputBytes !== undefined && options.maxOutputBytes > 0
+      ? options.maxOutputBytes
+      : DEFAULT_MAX_OUTPUT;
   const invocation = buildShellInvocation(command);
   const start = Date.now();
-  const maxOutput = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT;
 
   return new Promise<ShellResult>((resolve) => {
+    // On Unix, spawn in its own process group so we can signal the whole tree
+    // (grandchildren) on abort/timeout. Windows handles trees via taskkill /T.
     const child = spawn(invocation.command, invocation.args, {
       cwd: options.cwd,
       env: { ...process.env, ...(options.env ?? {}) },
       shell: false,
       windowsHide: true,
+      detached: !isWindows(),
     });
 
+    // Cap each stream incrementally so a chatty child can't exhaust memory
+    // before the final truncate pass runs.
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
+    child.stdout.on('data', (d: Buffer) => {
+      if (stdoutBytes >= maxOutput) return;
+      const slice =
+        d.length <= maxOutput - stdoutBytes ? d : d.subarray(0, maxOutput - stdoutBytes);
+      stdoutBytes += slice.length;
+      stdoutChunks.push(slice);
+    });
+    child.stderr.on('data', (d: Buffer) => {
+      if (stderrBytes >= maxOutput) return;
+      const slice =
+        d.length <= maxOutput - stderrBytes ? d : d.subarray(0, maxOutput - stderrBytes);
+      stderrBytes += slice.length;
+      stderrChunks.push(slice);
+    });
+
     let timedOut = false;
     let killer: NodeJS.Timeout | null = null;
     let forceKiller: NodeJS.Timeout | null = null;
+    let drainTimer: NodeJS.Timeout | null = null;
     let resolved = false;
 
     const safeResolve = (result: ShellResult): void => {
@@ -52,8 +88,33 @@ export function exec(command: string, options: ShellOptions): Promise<ShellResul
       resolve(result);
     };
 
-    child.stdout.on('data', (d: Buffer) => stdoutChunks.push(d));
-    child.stderr.on('data', (d: Buffer) => stderrChunks.push(d));
+    const cleanup = (): void => {
+      if (killer) clearTimeout(killer);
+      if (forceKiller) clearTimeout(forceKiller);
+      if (drainTimer) clearTimeout(drainTimer);
+      if (options.signal) options.signal.removeEventListener('abort', onAbort);
+    };
+
+    const finalize = (code: number | null, signal: string | null): void => {
+      cleanup();
+      // Release stdio handles so an abandoned grandchild that inherited the
+      // pipe can't hold the event loop (and the app) open forever.
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      const { stdout, stderr } = truncatePair(
+        Buffer.concat(stdoutChunks).toString('utf8'),
+        Buffer.concat(stderrChunks).toString('utf8'),
+        maxOutput,
+      );
+      safeResolve({
+        stdout,
+        stderr,
+        exitCode: code,
+        timedOut,
+        durationMs: Date.now() - start,
+        signal,
+      });
+    };
 
     const onAbort = (): void => killProcessTree(child, 'SIGTERM');
     if (options.signal) {
@@ -61,18 +122,15 @@ export function exec(command: string, options: ShellOptions): Promise<ShellResul
       else options.signal.addEventListener('abort', onAbort, { once: true });
     }
 
-    if (options.timeoutMs && options.timeoutMs > 0) {
-      killer = setTimeout(() => {
-        timedOut = true;
-        killProcessTree(child, 'SIGTERM');
-        forceKiller = setTimeout(() => killProcessTree(child, 'SIGKILL'), 1_000);
-        if (forceKiller) forceKiller.unref();
-      }, options.timeoutMs);
-    }
+    killer = setTimeout(() => {
+      timedOut = true;
+      killProcessTree(child, 'SIGTERM');
+      forceKiller = setTimeout(() => killProcessTree(child, 'SIGKILL'), 1_000);
+      if (forceKiller) forceKiller.unref();
+    }, timeoutMs);
 
     child.on('error', (err) => {
-      if (killer) clearTimeout(killer);
-      if (forceKiller) clearTimeout(forceKiller);
+      cleanup();
       const stderr = `${Buffer.concat(stderrChunks).toString('utf8')}\nspawn error: ${err.message}`;
       const { stdout, stderr: stderrTrunc } = truncatePair(
         Buffer.concat(stdoutChunks).toString('utf8'),
@@ -89,32 +147,29 @@ export function exec(command: string, options: ShellOptions): Promise<ShellResul
       });
     });
 
-    child.on('close', (code, sig) => {
-      if (killer) clearTimeout(killer);
-      if (forceKiller) clearTimeout(forceKiller);
-      if (options.signal) options.signal.removeEventListener('abort', onAbort);
-      const { stdout, stderr } = truncatePair(
-        Buffer.concat(stdoutChunks).toString('utf8'),
-        Buffer.concat(stderrChunks).toString('utf8'),
-        maxOutput,
+    child.on('exit', (code, sig) => {
+      // Main process done. Give stdio a short drain window, then force-resolve
+      // even if a grandchild keeps the pipe from reaching 'close'.
+      child.unref();
+      drainTimer = setTimeout(
+        () => finalize(code, sig === null ? null : String(sig)),
+        DRAIN_TIMEOUT_MS,
       );
-      safeResolve({
-        stdout,
-        stderr,
-        exitCode: code,
-        timedOut,
-        durationMs: Date.now() - start,
-        signal: sig,
-      });
+      if (drainTimer) drainTimer.unref();
+    });
+
+    child.on('close', (code, sig) => {
+      finalize(code, sig === null ? null : String(sig));
     });
   });
 }
 
 function killProcessTree(child: ChildProcess, signal: NodeJS.Signals | 'SIGKILL'): void {
-  if (child.killed || child.exitCode !== null) return;
+  const pid = child.pid;
+  if (pid == null || pid <= 0 || child.killed || child.exitCode !== null) return;
   if (isWindows()) {
     try {
-      spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
+      spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true });
     } catch {
       try {
         child.kill('SIGTERM');
@@ -122,7 +177,13 @@ function killProcessTree(child: ChildProcess, signal: NodeJS.Signals | 'SIGKILL'
     }
     return;
   }
+  // Child was spawned detached (own process group) — signal the whole group so
+  // grandchildren are killed too, not just the direct child.
   try {
-    child.kill(signal);
-  } catch {}
+    process.kill(-pid, signal);
+  } catch {
+    try {
+      child.kill(signal);
+    } catch {}
+  }
 }
