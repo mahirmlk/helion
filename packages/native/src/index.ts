@@ -33,3 +33,5 @@ export {
 } from './repomap.js';
 export { loadNativeCore, isNativeBackend, resetNativeCore } from './loader.js';
 export { TsNativeCore } from './ts-core.js';
+
+export * as render from './render/index.js';
