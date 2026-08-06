@@ -2,11 +2,20 @@ import type { JSONSchema, Tool, ToolContext } from '@helion/agent-core';
 import { Board, type BoardOwner, type BoardStatus, type BoardTask } from '@helion/board';
 
 const boardCache = new Map<string, Board>();
+const MAX_BOARDS = 64;
 
 export function getOrCreateBoard(sessionId: string, _seed?: BoardTask[]): Board {
   let b = boardCache.get(sessionId);
   if (!b) {
     b = new Board(sessionId);
+    boardCache.set(sessionId, b);
+    if (boardCache.size > MAX_BOARDS) {
+      const oldest = boardCache.keys().next().value;
+      if (oldest !== undefined && oldest !== sessionId) boardCache.delete(oldest);
+    }
+  } else {
+    // Refresh LRU order so hot sessions are not the first evicted.
+    boardCache.delete(sessionId);
     boardCache.set(sessionId, b);
   }
   return b;
