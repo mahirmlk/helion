@@ -1,5 +1,5 @@
 import type { JSONSchema, Tool } from '@helion/agent-core';
-import { exec } from '@helion/shell';
+import { clampLimit, runArray, validateRepo, validateUrl } from './run.js';
 
 export const GithubRepoParameters: JSONSchema = {
   type: 'object',
@@ -83,24 +83,49 @@ export function createGithubRepoTool(): Tool {
         section?: string;
         limit?: number;
       };
-      let cmd: string;
+      validateRepo(repo);
+      const count = clampLimit(limit, 5, 100);
+      let argv: string[];
       switch (section) {
         case 'issues':
-          cmd = `gh issue list --repo "${repo}" --limit ${limit} --json number,title,state,createdAt`;
+          argv = [
+            'issue',
+            'list',
+            '--repo',
+            repo,
+            '--limit',
+            String(count),
+            '--json',
+            'number,title,state,createdAt',
+          ];
           break;
         case 'prs':
-          cmd = `gh pr list --repo "${repo}" --limit ${limit} --json number,title,state,createdAt`;
+          argv = [
+            'pr',
+            'list',
+            '--repo',
+            repo,
+            '--limit',
+            String(count),
+            '--json',
+            'number,title,state,createdAt',
+          ];
           break;
         case 'releases':
-          cmd = `gh release list --repo "${repo}" --limit ${limit}`;
+          argv = ['release', 'list', '--repo', repo, '--limit', String(count)];
           break;
         case 'readme':
-          cmd = `gh api repos/${repo}/readme --jq .content | base64 -d 2>/dev/null || gh repo view "${repo}" --json description`;
-          break;
+          return readReadme(repo);
         default:
-          cmd = `gh repo view "${repo}" --json name,description,stargazerCount,forkCount,language,licenseInfo,homepageUrl,updatedAt`;
+          argv = [
+            'repo',
+            'view',
+            repo,
+            '--json',
+            'name,description,stargazerCount,forkCount,language,licenseInfo,homepageUrl,updatedAt',
+          ];
       }
-      const result = await exec(cmd, {
+      const result = await runArray('gh', argv, {
         cwd: process.cwd(),
         timeoutMs: 15_000,
         maxOutputBytes: 100_000,
@@ -111,6 +136,29 @@ export function createGithubRepoTool(): Tool {
       return result.stdout || '[empty response]';
     },
   };
+}
+
+// README body via `gh api` (base64), falling back to `gh repo view`.
+async function readReadme(repo: string): Promise<string> {
+  const api = await runArray('gh', ['api', `repos/${repo}/readme`, '--jq', '.content'], {
+    cwd: process.cwd(),
+    timeoutMs: 15_000,
+    maxOutputBytes: 500_000,
+  });
+  if (api.exitCode === 0 && api.stdout.trim()) {
+    try {
+      return Buffer.from(api.stdout.trim(), 'base64').toString('utf8');
+    } catch {
+      // fall through to repo view
+    }
+  }
+  const view = await runArray('gh', ['repo', 'view', repo, '--json', 'description'], {
+    cwd: process.cwd(),
+    timeoutMs: 15_000,
+    maxOutputBytes: 50_000,
+  });
+  if (view.exitCode !== 0) return `[error] GitHub API failed: ${view.stderr}`;
+  return view.stdout || '[empty response]';
 }
 
 export function createGithubSearchTool(): Tool {
@@ -129,11 +177,12 @@ export function createGithubSearchTool(): Tool {
         type?: string;
         limit?: number;
       };
-      const result = await exec(`gh search ${type} "${query}" --limit ${limit}`, {
-        cwd: process.cwd(),
-        timeoutMs: 15_000,
-        maxOutputBytes: 50_000,
-      });
+      const count = clampLimit(limit, 5, 100);
+      const result = await runArray(
+        'gh',
+        ['search', String(type), query, '--limit', String(count)],
+        { cwd: process.cwd(), timeoutMs: 15_000, maxOutputBytes: 50_000 },
+      );
       if (result.exitCode !== 0) {
         return `[error] GitHub search failed: ${result.stderr}`;
       }
@@ -151,7 +200,8 @@ export function createTwitterReadTool(): Tool {
     tags: ['network', 'read-only'],
     execute: async (args) => {
       const { url } = args as { url: string };
-      const result = await exec(`twitter tweet "${url}"`, {
+      validateUrl(url, ['twitter.com', 'x.com', 'www.twitter.com', 'www.x.com']);
+      const result = await runArray('twitter', ['tweet', url], {
         cwd: process.cwd(),
         timeoutMs: 15_000,
         maxOutputBytes: 50_000,
@@ -173,7 +223,8 @@ export function createTwitterSearchTool(): Tool {
     tags: ['network', 'read-only'],
     execute: async (args) => {
       const { query, limit = 5 } = args as { query: string; limit?: number };
-      const result = await exec(`twitter search "${query}" --limit ${limit}`, {
+      const count = clampLimit(limit, 5, 100);
+      const result = await runArray('twitter', ['search', query, '--limit', String(count)], {
         cwd: process.cwd(),
         timeoutMs: 20_000,
         maxOutputBytes: 50_000,
@@ -203,11 +254,22 @@ export function createRedditSearchTool(): Tool {
         subreddit?: string;
         limit?: number;
       };
-      const sub = subreddit ? `--subreddit ${subreddit}` : '';
-      const result = await exec(
-        `rdt search "${query}" ${sub} --limit ${limit} 2>/dev/null || opencli reddit search "${query}" --limit ${limit} 2>/dev/null`,
-        { cwd: process.cwd(), timeoutMs: 20_000, maxOutputBytes: 50_000 },
-      );
+      const count = clampLimit(limit, 5, 100);
+      const rdtArgs = ['search', query];
+      if (subreddit) rdtArgs.push('--subreddit', subreddit);
+      rdtArgs.push('--limit', String(count));
+      let result = await runArray('rdt', rdtArgs, {
+        cwd: process.cwd(),
+        timeoutMs: 20_000,
+        maxOutputBytes: 50_000,
+      });
+      if (result.exitCode !== 0) {
+        result = await runArray('opencli', ['reddit', 'search', query, '--limit', String(count)], {
+          cwd: process.cwd(),
+          timeoutMs: 20_000,
+          maxOutputBytes: 50_000,
+        });
+      }
       if (result.exitCode !== 0) {
         return `[error] Reddit search failed. Install OpenCLI (browser login) or rdt-cli.\nError: ${result.stderr}`;
       }
