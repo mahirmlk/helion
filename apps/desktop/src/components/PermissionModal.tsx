@@ -1,12 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAppStore } from '../state/store.js';
 
 export function PermissionModal(): React.ReactElement | null {
   const pending = useAppStore((s) => s.pendingPermission);
   const resolve = useAppStore((s) => s.resolveCurrentPermission);
   const [busy, setBusy] = useState(false);
-
-  if (!pending) return null;
+  const denyRef = useRef<HTMLButtonElement>(null);
 
   const handle = async (decision: 'allow' | 'deny'): Promise<void> => {
     if (busy) return;
@@ -18,15 +17,30 @@ export function PermissionModal(): React.ReactElement | null {
     }
   };
 
+  useEffect(() => {
+    if (!pending) return;
+    denyRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape' && !busy) {
+        event.preventDefault();
+        setBusy(true);
+        void resolve('deny').finally(() => setBusy(false));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pending, busy, resolve]);
+
+  if (!pending) return null;
+
   return (
-    <div
-      // biome-ignore lint/a11y/useSemanticElements: webview <dialog> portals vary across engines
-      role="dialog"
-      aria-modal="true"
+    <dialog
+      open
+      aria-labelledby="permission-title"
       style={{
         position: 'fixed',
         inset: 0,
-        background: 'rgba(0, 0, 0, 0.5)',
+        background: 'rgb(0 0 0 / 55%)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -35,16 +49,19 @@ export function PermissionModal(): React.ReactElement | null {
     >
       <div
         style={{
-          background: '#0b0d12',
-          border: '1px solid #eab308',
+          background: 'var(--bg-secondary)',
+          border: '1px solid var(--accent-amber)',
           borderRadius: 6,
           padding: 16,
           maxWidth: 520,
           minWidth: 360,
-          color: '#e5e7eb',
+          color: 'var(--text-primary)',
         }}
       >
-        <div style={{ color: '#eab308', fontWeight: 600, marginBottom: 8 }}>
+        <div
+          id="permission-title"
+          style={{ color: 'var(--accent-amber)', fontWeight: 600, marginBottom: 8 }}
+        >
           Permission required
         </div>
         <div style={{ fontSize: 13, marginBottom: 6 }}>Tool: {pending.tool}</div>
@@ -52,31 +69,34 @@ export function PermissionModal(): React.ReactElement | null {
           style={{
             fontSize: 12,
             marginBottom: 6,
-            color: '#9ca3af',
-            fontFamily: 'ui-monospace, monospace',
+            color: 'var(--text-secondary)',
+            fontFamily: 'var(--font-mono)',
             maxHeight: 160,
             overflow: 'auto',
             whiteSpace: 'pre-wrap',
-            background: '#11131a',
-            border: '1px solid #1f2937',
+            background: 'var(--bg-tertiary)',
+            border: '1px solid var(--border-subtle)',
             borderRadius: 4,
             padding: 6,
           }}
         >
           {pending.detail}
         </div>
-        <div style={{ fontSize: 11, color: '#6b7280', marginBottom: 16 }}>{pending.reason}</div>
+        <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 16 }}>
+          {pending.reason}
+        </div>
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
           <button
+            ref={denyRef}
             type="button"
             disabled={busy}
             onClick={() => void handle('deny')}
             style={{
               padding: '6px 12px',
               background: 'transparent',
-              border: '1px solid #6b7280',
+              border: '1px solid var(--border-active)',
               borderRadius: 4,
-              color: '#e5e7eb',
+              color: 'var(--text-primary)',
               cursor: busy ? 'wait' : 'pointer',
             }}
           >
@@ -88,10 +108,10 @@ export function PermissionModal(): React.ReactElement | null {
             onClick={() => void handle('allow')}
             style={{
               padding: '6px 12px',
-              background: '#22c55e',
-              border: '1px solid #22c55e',
+              background: 'var(--accent-emerald)',
+              border: '1px solid var(--accent-emerald)',
               borderRadius: 4,
-              color: '#0b0d12',
+              color: 'var(--bg-primary)',
               fontWeight: 600,
               cursor: busy ? 'wait' : 'pointer',
             }}
@@ -100,6 +120,6 @@ export function PermissionModal(): React.ReactElement | null {
           </button>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }
