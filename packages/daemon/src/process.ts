@@ -6,6 +6,7 @@ export type DaemonAddress = {
   host: string;
   port: number;
   pid: number;
+  token: string;
 };
 
 export function daemonAddressPath(dataDir: string): string {
@@ -19,9 +20,10 @@ export async function readDaemonAddress(dataDir: string): Promise<DaemonAddress 
     if (
       typeof parsed.host === 'string' &&
       typeof parsed.port === 'number' &&
-      typeof parsed.pid === 'number'
+      typeof parsed.pid === 'number' &&
+      typeof parsed.token === 'string'
     ) {
-      return { host: parsed.host, port: parsed.port, pid: parsed.pid };
+      return { host: parsed.host, port: parsed.port, pid: parsed.pid, token: parsed.token };
     }
     return null;
   } catch {
@@ -33,8 +35,14 @@ export async function writeDaemonAddress(dataDir: string, addr: DaemonAddress): 
   await fsp.mkdir(dataDir, { recursive: true });
   const target = daemonAddressPath(dataDir);
   const tmp = `${target}.tmp`;
-  await fsp.writeFile(tmp, JSON.stringify(addr));
+  await fsp.writeFile(tmp, JSON.stringify(addr), { mode: 0o600 });
   await fsp.rename(tmp, target);
+  // Best-effort lock down so only the owner can read the auth token.
+  try {
+    await fsp.chmod(target, 0o600);
+  } catch {
+    // unavailable platforms (e.g. Windows) are allowed to skip chmod
+  }
 }
 
 export function isPidAlive(pid: number): boolean {
