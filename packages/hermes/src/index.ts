@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 export type HermesStatus = 'todo' | 'doing' | 'review' | 'done' | 'dropped';
 export type HermesOwner = 'user' | 'agent' | 'system';
 
@@ -31,7 +33,7 @@ export const HERMES_COLUMNS: readonly HermesStatus[] = [
 ] as const;
 
 export function generateId(): string {
-  return `task_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  return `task_${randomUUID()}`;
 }
 
 export class HermesBoard {
