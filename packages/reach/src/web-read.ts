@@ -1,5 +1,5 @@
 import type { JSONSchema, Tool } from '@helion/agent-core';
-import { exec } from '@helion/shell';
+import { runArray, validateUrl } from './run.js';
 
 export const WebReadParameters: JSONSchema = {
   type: 'object',
@@ -28,8 +28,9 @@ export function createWebReadTool(): Tool {
         url: string;
         format?: string;
       };
+      validateUrl(url);
       const jinaUrl = format === 'text' ? `https://r.jina.ai/${url}` : `https://r.jina.ai/${url}`;
-      const result = await exec(`curl -sL "${jinaUrl}"`, {
+      const result = await runArray('curl', ['-sL', '--max-time', '25', jinaUrl], {
         cwd: process.cwd(),
         timeoutMs: 30_000,
         maxOutputBytes: 500_000,
