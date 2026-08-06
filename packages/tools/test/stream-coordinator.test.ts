@@ -95,4 +95,47 @@ describe('StreamingEditCoordinator', () => {
     });
     expect(ghost).toBeNull();
   });
+
+  it('commits the authoritative final arguments, not the streamed block', async () => {
+    await fs.write('a.txt', 'x y z');
+    // A complete block streams in and applies, but with stale text.
+    await coordinator.onDelta({
+      id: 'tc_1',
+      name: 'edit',
+      argumentsBuffer: '{"path": "a.txt", "old": "x", "new": "1"}',
+    });
+    expect(await vfs.read('a.txt')).toBe('1 y z');
+    // The host's final parsed arguments are authoritative and differ.
+    await coordinator.onEnd({
+      id: 'tc_1',
+      name: 'edit',
+      arguments: { path: 'a.txt', old: 'x', new: '2' },
+    });
+    await vfs.commit();
+    expect(await fs.read('a.txt')).toBe('2 y z');
+  });
+
+  it('reverts a stale ghost after a mid-stream revision, then commits the final edit', async () => {
+    await fs.write('a.txt', 'foo foo');
+    await coordinator.onDelta({
+      id: 'tc_1',
+      name: 'edit',
+      argumentsBuffer: '{"path": "a.txt", "old": "foo", "new": "bar", "replace_all": true}',
+    });
+    expect(await vfs.read('a.txt')).toBe('bar bar');
+    // Buffer goes incomplete (revision in progress) — the ghost must revert to base.
+    await coordinator.onDelta({
+      id: 'tc_1',
+      name: 'edit',
+      argumentsBuffer: '{"path": "a.txt", "old": "f',
+    });
+    // Final arguments target the ORIGINAL content, not the stale ghost.
+    await coordinator.onEnd({
+      id: 'tc_1',
+      name: 'edit',
+      arguments: { path: 'a.txt', old: 'foo', new: 'baz', replace_all: true },
+    });
+    await vfs.commit();
+    expect(await fs.read('a.txt')).toBe('baz baz');
+  });
 });
