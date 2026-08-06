@@ -12,3 +12,23 @@ export {
   type RetrievedChunk,
   type TokenizerFn,
 } from './store.js';
+export {
+  dotProduct,
+  cosineSimilarity,
+  normalizeVector,
+  VectorIndex,
+  type VectorHit,
+} from './vector.js';
+export { OllamaEmbedder, type OllamaEmbedderOptions } from './ollama.js';
+export {
+  hybridSearch,
+  type HybridSearchOptions,
+  type HybridSearchInput,
+  type RetrievedChunk as HybridRetrievedChunk,
+} from './hybrid.js';
+export {
+  embedIndex,
+  hybridRetrieve,
+  type EmbedIndexOptions,
+  type HybridRetrieveOptions,
+} from './embed.js';
