@@ -86,7 +86,7 @@ export function Sidebar(): React.ReactElement {
           fontSize: 11,
         }}
       >
-        Helion
+        Workspace
       </div>
       <div style={{ padding: 8, borderBottom: '1px solid #374151' }}>
         <button
