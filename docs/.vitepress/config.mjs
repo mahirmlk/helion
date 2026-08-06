@@ -77,9 +77,7 @@ export default defineConfig({
       },
       {
         text: 'Performance',
-        items: [
-          { text: 'Decision Log', link: '/performance' },
-        ],
+        items: [{ text: 'Decision Log', link: '/performance' }],
       },
     ],
   },
