@@ -179,6 +179,109 @@ describe('Agent — permission_required event', () => {
   });
 });
 
+describe('Agent — scoped decisions are remembered', () => {
+  it('records allow_always into the permission engine via remember', async () => {
+    const provider = new NullProvider({
+      scripts: [
+        {
+          toolCalls: [{ id: 'tc_1', name: 'write', arguments: { path: 'a.txt', content: 'x' } }],
+          finishReason: 'tool_use',
+        },
+        { textDeltas: ['done'] },
+      ],
+    });
+    let prompted = 0;
+    const engine = new AskAllPermissionEngine();
+    const remembered: Array<{ action: unknown; decision: unknown; scope: unknown }> = [];
+    engine.remember = (action, decision, scope) => {
+      remembered.push({ action, decision, scope });
+    };
+    const agent = new Agent({
+      provider,
+      tools: [makeScriptedWrite()],
+      systemPrompt: 'x',
+      permissions: engine,
+      onPermissionRequest: async () => {
+        prompted += 1;
+        return 'allow_always' as const;
+      },
+    });
+    await collect(agent, 'write');
+    expect(prompted).toBe(1);
+    expect(remembered).toHaveLength(1);
+    expect(remembered[0]?.decision).toBe('allow');
+    expect(remembered[0]?.scope).toBe('always');
+  });
+
+  it('records deny_always as a deny remember', async () => {
+    const provider = new NullProvider({
+      scripts: [
+        {
+          toolCalls: [{ id: 'tc_1', name: 'bash', arguments: { command: 'ls' } }],
+          finishReason: 'tool_use',
+        },
+        { textDeltas: ['done'] },
+      ],
+    });
+    let prompted = 0;
+    const engine = new AskAllPermissionEngine();
+    const remembered: Array<{ decision: unknown; scope: unknown }> = [];
+    engine.remember = (action, decision, scope) => {
+      void action;
+      remembered.push({ decision, scope });
+    };
+    const agent = new Agent({
+      provider,
+      tools: [makeScriptedBash()],
+      systemPrompt: 'x',
+      permissions: engine,
+      onPermissionRequest: async () => {
+        prompted += 1;
+        return 'deny_always' as const;
+      },
+    });
+    const events = await collect(agent, 'bash');
+    expect(prompted).toBe(1);
+    expect(remembered).toHaveLength(1);
+    expect(remembered[0]?.decision).toBe('deny');
+    expect(remembered[0]?.scope).toBe('always');
+    const result = events.find((e) => (e as { type: string }).type === 'tool_result') as
+      | { is_error: boolean }
+      | undefined;
+    expect(result?.is_error).toBe(true);
+  });
+});
+
+describe('Agent — abort interrupts pending permission requests', () => {
+  it('resolves a parked permission prompt to deny when the run aborts', async () => {
+    const provider = new NullProvider({
+      scripts: [
+        {
+          toolCalls: [{ id: 'tc_1', name: 'bash', arguments: { command: 'ls' } }],
+          finishReason: 'tool_use',
+        },
+        { textDeltas: ['ok'] },
+      ],
+    });
+    const controller = new AbortController();
+    const agent = new Agent({
+      provider,
+      tools: [makeScriptedBash()],
+      systemPrompt: 'x',
+      permissions: new AskAllPermissionEngine(),
+      abortSignal: controller.signal,
+      onPermissionRequest: () => new Promise(() => {}),
+    });
+    setTimeout(() => controller.abort(), 30);
+    const events = await collect(agent, 'sudo');
+    const result = events.find((e) => (e as { type: string }).type === 'tool_result') as
+      | { is_error: boolean; output: string }
+      | undefined;
+    expect(result?.is_error).toBe(true);
+    expect(events.some((e) => (e as { type: string }).type === 'session_end')).toBe(true);
+  });
+});
+
 describe('Agent — deny wins over auto-approve', () => {
   it('a static deny rule blocks the call regardless of onPermissionRequest', async () => {
     const provider = new NullProvider({
