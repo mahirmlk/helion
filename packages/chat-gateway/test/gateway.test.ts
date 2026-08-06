@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { InMemoryChatTransport, ChatGateway, type ChatUser } from '../src/index.js';
-
 function user(id: number): ChatUser {
   return { id, username: `u${id}`, firstName: `U${id}`, isBot: false };
 }
@@ -86,5 +85,138 @@ describe('ChatGateway', () => {
     expect(gw2.getStates()[0]?.chatId).toBe(300);
     await gw2.stop();
     await import('node:fs/promises').then((m) => m.rm(dataDir, { recursive: true, force: true }));
+  });
+
+  it('ignores updates without text instead of throwing', async () => {
+    const t = new InMemoryChatTransport();
+    let calls = 0;
+    const gw = new ChatGateway({
+      transport: t,
+      allowedUserIds: [1],
+      cwd: '/tmp',
+      onUserMessage: async function* () {
+        calls++;
+        yield { type: 'text_delta', delta: 'x' };
+      },
+    });
+    await gw.start();
+    t.injectMessage({
+      from: user(1),
+      chat: { id: 400, type: 'private' },
+      text: undefined as unknown as string,
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(calls).toBe(0);
+    expect(t.lastSent).toHaveLength(0);
+    await gw.stop();
+  });
+
+  it('rate limits a per-user flood', async () => {
+    const t = new InMemoryChatTransport();
+    let calls = 0;
+    const gw = new ChatGateway({
+      transport: t,
+      allowedUserIds: [1],
+      cwd: '/tmp',
+      rateLimit: { maxMessages: 3, windowMs: 60_000 },
+      onUserMessage: async function* () {
+        calls++;
+        yield { type: 'text_delta', delta: 'ok' };
+      },
+    });
+    await gw.start();
+    for (let i = 0; i < 5; i++) {
+      t.injectMessage({ from: user(1), chat: { id: 500, type: 'private' }, text: `m${i}` });
+    }
+    await new Promise((r) => setTimeout(r, 20));
+    expect(calls).toBe(3);
+    const throttled = t.lastSent.filter((m) => m.text.includes('Too many'));
+    expect(throttled).toHaveLength(2);
+    await gw.stop();
+  });
+
+  it('serializes messages per chat so sessions do not overlap', async () => {
+    const t = new InMemoryChatTransport();
+    let concurrent = 0;
+    let peak = 0;
+    const gw = new ChatGateway({
+      transport: t,
+      allowedUserIds: [1],
+      cwd: '/tmp',
+      onUserMessage: async function* () {
+        concurrent++;
+        peak = Math.max(peak, concurrent);
+        await new Promise((r) => setTimeout(r, 20));
+        yield { type: 'text_delta', delta: 'done' };
+        concurrent--;
+      },
+    });
+    await gw.start();
+    for (let i = 0; i < 4; i++) {
+      t.injectMessage({ from: user(1), chat: { id: 550, type: 'private' }, text: `m${i}` });
+    }
+    await new Promise((r) => setTimeout(r, 150));
+    expect(peak).toBe(1);
+    expect(t.lastSent.filter((m) => m.text === 'done')).toHaveLength(4);
+    await gw.stop();
+  });
+
+  it('denies an interactive permission prompt after the timeout', async () => {
+    const t = new InMemoryChatTransport();
+    const gw = new ChatGateway({
+      transport: t,
+      allowedUserIds: [1],
+      cwd: '/tmp',
+      permissionMode: 'interactive',
+      permissionTimeoutMs: 50,
+      onUserMessage: async function* () {
+        yield {
+          type: 'permission_required',
+          requestId: 'p1',
+          request: { kind: 'file_write', path: '/x', reason: 'test' },
+        };
+        yield { type: 'text_delta', delta: 'done' };
+      },
+    });
+    await gw.start();
+    t.injectMessage({ from: user(1), chat: { id: 600, type: 'private' }, text: 'go' });
+    await new Promise((r) => setTimeout(r, 120));
+    const texts = t.lastSent.map((m) => m.text).join('|');
+    expect(texts).toContain('Denied "file_write"');
+    expect(texts).toContain('done');
+    await gw.stop();
+  });
+
+  it('applies a tapped callback before the prompt timeout', async () => {
+    const t = new InMemoryChatTransport();
+    const gw = new ChatGateway({
+      transport: t,
+      allowedUserIds: [1],
+      cwd: '/tmp',
+      permissionMode: 'interactive',
+      permissionTimeoutMs: 10_000,
+      onUserMessage: async function* () {
+        yield {
+          type: 'permission_required',
+          requestId: 'p2',
+          request: { kind: 'network', url: 'https://x', reason: 'test' },
+        };
+        yield { type: 'text_delta', delta: 'done' };
+      },
+    });
+    await gw.start();
+    t.injectMessage({ from: user(1), chat: { id: 700, type: 'private' }, text: 'go' });
+    await new Promise((r) => setTimeout(r, 10));
+    const cbId = t.injectCallback({
+      from: user(1),
+      chat: { id: 700, type: 'private' },
+      data: 'allow:p2',
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(t.answeredCallbacks).toContain(cbId);
+    const texts = t.lastSent.map((m) => m.text).join('|');
+    expect(texts).toContain('done');
+    expect(texts).not.toContain('Denied');
+    await gw.stop();
   });
 });
