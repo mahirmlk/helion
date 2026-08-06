@@ -12,7 +12,3 @@ export {
   fromOpenAIToolCalls,
   fromOpenAIFinishReason,
 } from './translate.js';
-export {
-  OpenAIProviderNotImplemented,
-  createOpenAIProvider,
-} from './legacy.js';
