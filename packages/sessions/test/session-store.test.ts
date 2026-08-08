@@ -103,6 +103,33 @@ describe('SessionStore — appendMessage / appendMany', () => {
     expect(loaded).not.toBeNull();
     expect(loaded?.messages).toHaveLength(1);
   });
+
+  it('does not flush the buffered file journal when appending messages', async () => {
+    const thick = new SessionStore(tmpDir, {
+      journalFlushThreshold: 50,
+      journalFlushIntervalMs: 0,
+    });
+    try {
+      const rec = await thick.create({});
+      await thick.appendFileSnapshot(rec.metadata.id, { path: 'a.ts', content: 'v1' });
+      await thick.appendMessage(rec.metadata.id, { role: 'user', content: 'hi' });
+      await thick.appendMany(rec.metadata.id, [{ role: 'user', content: 'x' }]);
+
+      const journalRaw = await fsp.readFile(
+        path.join(tmpDir, `${rec.metadata.id}.journal`),
+        'utf8',
+      );
+      expect(journalRaw).toContain('a.ts');
+      expect(journalRaw).toContain('v1');
+
+      const loaded = await thick.load(rec.metadata.id);
+      expect(loaded?.messages).toHaveLength(2);
+      expect(loaded?.fileJournal).toHaveLength(1);
+      expect(loaded?.fileJournal[0]?.path).toBe('a.ts');
+    } finally {
+      await thick.close();
+    }
+  });
 });
 
 describe('SessionStore — file journal', () => {
