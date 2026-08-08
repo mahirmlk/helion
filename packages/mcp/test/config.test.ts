@@ -242,6 +242,30 @@ describe('loadMcpConfig', () => {
     await fsp.writeFile(file, JSON.stringify({ servers: { x: { type: 'weird' } } }));
     await expect(loadMcpConfig({ cwd: tmp })).rejects.toThrow(McpConfigError);
   });
+
+  it('marks an explicitPath load as explicit', async () => {
+    const file = path.join(tmp, 'custom.json');
+    await fsp.writeFile(
+      file,
+      JSON.stringify({
+        servers: { x: { type: 'stdio', command: 'custom' } },
+      }),
+    );
+    const { explicit } = await loadMcpConfig({ cwd: tmp, explicitPath: file });
+    expect(explicit).toBe(true);
+  });
+
+  it('marks a cwd-discovered load as non-explicit', async () => {
+    const file = path.join(tmp, 'mcp.json');
+    await fsp.writeFile(
+      file,
+      JSON.stringify({
+        servers: { x: { type: 'stdio', command: 'custom' } },
+      }),
+    );
+    const { explicit } = await loadMcpConfig({ cwd: tmp });
+    expect(explicit).toBe(false);
+  });
 });
 
 describe('parseMcpConfig', () => {
