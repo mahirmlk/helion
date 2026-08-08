@@ -429,6 +429,9 @@ type PendingCompaction = {
   result: string | null | undefined;
 };
 
+const isEarlierSummary = (m: Message): boolean =>
+  m.role === 'system' && typeof m.content === 'string' && m.content.startsWith('<earlier_summary>');
+
 export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
   let summary: string | null = null;
   let history: Message[] = [
@@ -446,10 +449,15 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
         ...opts.initialMessages,
       ];
       if (summary) {
-        history.splice(1, 0, {
+        const summaryBlock: Message = {
           role: 'system',
           content: `<earlier_summary>\n${summary}\n</earlier_summary>`,
-        });
+        };
+        history = [
+          history[0]!,
+          summaryBlock,
+          ...history.slice(1).filter((m) => !isEarlierSummary(m)),
+        ];
       }
     }
     for (const m of opts.initialMessages) {
@@ -512,7 +520,7 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
     history = [
       history[0]!,
       { role: 'system', content: `<earlier_summary>\n${summary}\n</earlier_summary>` },
-      ...history.slice(1),
+      ...history.slice(1).filter((m) => !isEarlierSummary(m)),
     ];
     const win = await buildWindow();
     const afterTokens = win ? opts.contextManager!.estimate(win) : 0;
