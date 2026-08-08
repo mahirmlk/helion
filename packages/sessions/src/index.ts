@@ -195,6 +195,27 @@ export class SessionStore {
     }
   }
 
+  /**
+   * Lightweight metadata-only read. Used by the append paths to avoid the
+   * O(N) full-session reload (and its journal flush) that `load()` performs.
+   * The caller must have ensured the session exists.
+   */
+  private async readMetadata(id: string): Promise<SessionMetadata> {
+    const { db } = this.requireDb();
+    const row = db.prepare('SELECT * FROM sessions WHERE id = ?').get(id);
+    if (!row) throw new Error(`SessionStore: session not found: ${id}`);
+    return rowToMetadata(row);
+  }
+
+  private async lightRecord(id: string): Promise<SessionRecord> {
+    return {
+      metadata: await this.readMetadata(id),
+      messages: [],
+      fileJournal: [],
+      compactionEvents: [],
+    };
+  }
+
   private async touch(id: string): Promise<void> {
     this.pendingTouch.set(id, Date.now());
   }
@@ -378,14 +399,14 @@ export class SessionStore {
     const seq = nextSeq(db, id, 'messages');
     insertMessageRow(stmt.insertMessage, id, seq, message);
     await this.touch(id);
-    const rec = await this.load(id);
-    return rec ?? (await this.create({ id }));
+    return this.lightRecord(id);
   }
 
   async appendMany(id: string, messages: Message[]): Promise<SessionRecord> {
     await this.init();
     if (messages.length === 0) {
-      return (await this.load(id)) ?? (await this.create({ id }));
+      await this.ensureSession(id);
+      return this.lightRecord(id);
     }
     await this.ensureSession(id);
     const { db, stmt } = this.requireDb();
@@ -402,8 +423,7 @@ export class SessionStore {
       throw err;
     }
     await this.touch(id);
-    const rec = await this.load(id);
-    return rec ?? (await this.create({ id }));
+    return this.lightRecord(id);
   }
 
   async appendFileSnapshot(
@@ -530,8 +550,7 @@ export class SessionStore {
       throw err;
     }
     await this.touch(id);
-    const rec = await this.load(id);
-    return rec ?? (await this.create({ id }));
+    return this.lightRecord(id);
   }
 
   /** Flushes a session's buffered journal log into SQLite (batch insert). */
