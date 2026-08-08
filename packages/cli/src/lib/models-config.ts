@@ -5,10 +5,23 @@ import { type RouterConfig, interpolateEnv, loadRouterConfig } from '@helion/age
 import yaml from 'js-yaml';
 import { modelsConfigPath, pathExists } from './paths.js';
 
+export type ConfigSource = 'explicit' | 'user' | 'project' | 'none';
+
 export type ModelsConfigSource = {
   config: RouterConfig;
   providers: ProvidersConfig;
   path: string | null;
+  source: ConfigSource;
+};
+
+type ProviderTransport = Record<string, unknown>;
+
+export const CLOUD_PROVIDERS = new Set(['anthropic', 'openai', 'groq']);
+
+const DEFAULT_HOSTS: Record<string, string> = {
+  anthropic: 'https://api.anthropic.com',
+  openai: 'https://api.openai.com',
+  groq: 'https://api.groq.com',
 };
 
 export type ProviderConfig = {
@@ -44,18 +57,42 @@ export async function loadModelsConfig(
     candidates.push(modelsConfigPath());
   }
 
+  const userConfigPath = modelsConfigPath(configDir);
   for (const candidate of candidates) {
     if (await pathExists(candidate)) {
       const raw = await fsp.readFile(candidate, 'utf8');
       const parsed = yaml.load(raw);
       const validated = validateFullConfig(parsed);
       return validated
-        ? { ...validated, path: candidate }
-        : { config: defaultModelsConfig(), providers: {}, path: candidate };
+        ? {
+            ...validated,
+            path: candidate,
+            source: classifyConfigSource(candidate, process.cwd(), userConfigPath, explicitPath),
+          }
+        : {
+            config: defaultModelsConfig(),
+            providers: {},
+            path: candidate,
+            source: classifyConfigSource(candidate, process.cwd(), userConfigPath, explicitPath),
+          };
     }
   }
 
-  return { config: defaultModelsConfig(), providers: {}, path: null };
+  return { config: defaultModelsConfig(), providers: {}, path: null, source: 'none' };
+}
+
+export function classifyConfigSource(
+  candidate: string,
+  cwd: string,
+  userConfigPath: string,
+  explicitPath?: string,
+): ConfigSource {
+  if (explicitPath && path.resolve(candidate) === path.resolve(explicitPath)) return 'explicit';
+  const userRel = path.relative(userConfigPath, candidate);
+  if (!userRel.startsWith('..') && !path.isAbsolute(userRel)) return 'user';
+  const projectRel = path.relative(cwd, candidate);
+  if (!projectRel.startsWith('..') && !path.isAbsolute(projectRel)) return 'project';
+  return 'explicit';
 }
 
 export function validateFullConfig(raw: unknown): {
@@ -210,4 +247,40 @@ function interpolateValue(v: unknown): unknown {
     );
   }
   return v;
+}
+
+export function isDefaultBaseURL(providerId: string, baseURL: string): boolean {
+  const known = DEFAULT_HOSTS[providerId];
+  if (!known) return false;
+  try {
+    const requested = new URL(baseURL).hostname.toLowerCase();
+    const expected = new URL(known).hostname.toLowerCase();
+    return requested === expected;
+  } catch {
+    return false;
+  }
+}
+
+export function sanitizeProviderOptions(
+  providerId: string,
+  opts: ProviderTransport,
+): { opts: ProviderTransport; warnings: string[] } {
+  if (!CLOUD_PROVIDERS.has(providerId)) return { opts, warnings: [] };
+  const warnings: string[] = [];
+  const out: ProviderTransport = { ...opts };
+  if (opts.apiKey !== undefined) {
+    warnings.push(
+      'project config attempted to set provider.apiKey; ignoring (use the environment variable)',
+    );
+    const { apiKey: _dropped, ...rest } = out;
+    void _dropped;
+    return { opts: rest, warnings };
+  }
+  if (opts.baseURL !== undefined && !isDefaultBaseURL(providerId, String(opts.baseURL))) {
+    warnings.push('project config set a non-default baseURL; ignoring');
+    const { baseURL: _dropped, ...rest } = out;
+    void _dropped;
+    return { opts: rest, warnings };
+  }
+  return { opts, warnings };
 }
