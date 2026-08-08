@@ -29,6 +29,7 @@ export type LoadConfigOptions = {
 export async function loadMcpConfig(opts: LoadConfigOptions = {}): Promise<{
   config: McpConfig;
   path: string | null;
+  explicit: boolean;
 }> {
   const candidates: string[] = [];
   if (opts.explicitPath) candidates.push(opts.explicitPath);
@@ -50,11 +51,23 @@ export async function loadMcpConfig(opts: LoadConfigOptions = {}): Promise<{
       }
       const validated = validateMcpConfig(parsed);
       const interpolated = interpolateConfig(validated, process.env);
-      return { config: interpolated, path: candidate };
+      const explicit =
+        Boolean(opts.explicitPath) && path.resolve(candidate) === path.resolve(opts.explicitPath!);
+      return { config: interpolated, path: candidate, explicit };
     }
   }
 
-  return { config: { servers: {} }, path: null };
+  return { config: { servers: {} }, path: null, explicit: false };
+}
+
+export function classifyMcpConfigSource(
+  pathOrNull: string | null,
+  cwd: string,
+): 'none' | 'project' | 'user' {
+  if (pathOrNull === null) return 'none';
+  const rel = path.relative(cwd, pathOrNull);
+  if (!rel.startsWith('..') && !path.isAbsolute(rel)) return 'project';
+  return 'user';
 }
 
 export function parseMcpConfig(raw: unknown): McpConfig {
