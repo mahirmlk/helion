@@ -5,6 +5,7 @@ export {
   interpolateConfig,
   interpolate,
   mergeConfigs,
+  classifyMcpConfigSource,
   McpConfigError,
   type McpConfig,
   type McpServer,
