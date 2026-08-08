@@ -70,6 +70,22 @@ describe('exec — basic', () => {
     const r = await exec(cmd, { cwd: tmpDir, env: { MY_VAR: 'banana' } });
     expect(r.stdout.trim()).toBe('banana');
   });
+
+  it('strips secret env vars from the child, restoring with keepEnvVars', async () => {
+    const fakeKey = 'sk-leak-test-123';
+    const showVar = isWindows() ? 'echo %ANTHROPIC_API_KEY%' : 'echo "$ANTHROPIC_API_KEY"';
+    const r = await exec(showVar, {
+      cwd: tmpDir,
+      env: { ANTHROPIC_API_KEY: fakeKey },
+    });
+    expect(r.stdout).not.toContain(fakeKey);
+    const kept = await exec(showVar, {
+      cwd: tmpDir,
+      env: { ANTHROPIC_API_KEY: fakeKey },
+      keepEnvVars: ['ANTHROPIC_API_KEY'],
+    });
+    expect(kept.stdout).toContain(fakeKey);
+  });
 });
 
 describe('exec — timeout', () => {
