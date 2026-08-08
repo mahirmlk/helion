@@ -223,6 +223,31 @@ describe('ContextManager — planCompaction', () => {
     expect(plan.toSummarize).toEqual([]);
     expect(plan.keep).toHaveLength(1);
   });
+
+  it('drops prior <earlier_summary> blocks from keep instead of stacking them', () => {
+    const mgr = new ContextManager(tokenizer);
+    const history: Message[] = [
+      { role: 'system', content: 'sys' },
+      { role: 'system', content: '<earlier_summary>\nOLD\n</earlier_summary>' },
+      { role: 'user', content: 'u0' },
+      { role: 'assistant', content: 'a0' },
+      { role: 'user', content: 'u1' },
+      { role: 'assistant', content: 'a1' },
+      { role: 'user', content: 'u2' },
+      { role: 'assistant', content: 'a2' },
+      { role: 'user', content: 'u3' },
+      { role: 'assistant', content: 'a3' },
+    ];
+    const win = mgr.build({ system: 'sys', tools: [], history });
+    const plan = mgr.planCompaction(win);
+    const systemMessages = plan.keep.filter(
+      (m) => m.role === 'system' && typeof m.content === 'string',
+    );
+    expect(systemMessages.length).toBeLessThanOrEqual(1);
+    expect(systemMessages.some((m) => (m.content as string).startsWith('<earlier_summary>'))).toBe(
+      false,
+    );
+  });
 });
 
 describe('ContextManager — summarizeHierarchy', () => {
