@@ -9,6 +9,7 @@ import {
   isGitRepo,
   sessionBranchName,
 } from '../lib/git.js';
+import { shouldStartMcp } from '../lib/mcp-guard.js';
 import { projectSessionsDir } from '../lib/paths.js';
 import { useCliStore } from '../state/store.js';
 import { loadTheme, themeRegistry } from '../theme.js';
@@ -133,12 +134,27 @@ export async function runChat(flags: ChatFlags): Promise<void> {
     },
   });
   try {
-    const { config } = await loadMcpConfig({
+    const {
+      config,
+      path: cfgPath,
+      explicit,
+    } = await loadMcpConfig({
       ...(flags.mcpConfigPath ? { explicitPath: flags.mcpConfigPath } : {}),
       cwd: flags.cwd,
     });
     if (Object.keys(config.servers).length > 0) {
-      await registry.startAll(config);
+      const ALLOW = process.env.HELION_ALLOW_PROJECT_MCP === '1';
+      const decision = shouldStartMcp({
+        configPath: cfgPath,
+        explicit,
+        cwd: flags.cwd,
+        allowProjectMcp: ALLOW,
+      });
+      if (decision.action === 'start') {
+        await registry.startAll(config);
+      } else {
+        process.stderr.write(`helion: ${decision.reason}\n`);
+      }
     }
     const mcpTools = registry.tools();
     const allTools = mergeTools(flags.tools, mcpTools);
