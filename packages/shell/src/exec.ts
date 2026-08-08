@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
+import { sanitizeChildEnv } from './env.js';
 import { isWindows } from './platform.js';
 import { buildShellInvocation } from './platform.js';
 import { truncatePair } from './truncate.js';
@@ -6,6 +7,7 @@ import { truncatePair } from './truncate.js';
 export type ShellOptions = {
   cwd: string;
   env?: Readonly<Record<string, string>>;
+  keepEnvVars?: string[];
   timeoutMs?: number;
   maxOutputBytes?: number;
   signal?: AbortSignal;
@@ -47,9 +49,11 @@ export function exec(command: string, options: ShellOptions): Promise<ShellResul
   return new Promise<ShellResult>((resolve) => {
     // On Unix, spawn in its own process group so we can signal the whole tree
     // (grandchildren) on abort/timeout. Windows handles trees via taskkill /T.
+    const merged = { ...process.env, ...(options.env ?? {}) };
+    const env = sanitizeChildEnv(merged, options.keepEnvVars);
     const child = spawn(invocation.command, invocation.args, {
       cwd: options.cwd,
-      env: { ...process.env, ...(options.env ?? {}) },
+      env,
       shell: false,
       windowsHide: true,
       detached: !isWindows(),
