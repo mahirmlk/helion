@@ -314,6 +314,82 @@ describe('Agent — context compaction', () => {
     }
     expect(events.some((e) => e.type === 'compaction')).toBe(false);
   });
+
+  it('sends exactly one <earlier_summary> block after compaction of a resumed session', async () => {
+    await sessionStore.save({
+      metadata: {
+        id: 'compact-1',
+        title: 'old',
+        cwd: '/tmp',
+        model: 'm',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        summary: 'earlier dense summary',
+      },
+      messages: [
+        { role: 'user', content: 'x'.repeat(300) },
+        { role: 'assistant', content: 'y'.repeat(300) },
+      ],
+      fileJournal: [],
+      compactionEvents: [],
+    });
+
+    const requests: CompletionRequest[] = [];
+
+    // Emit a tool call first so the compaction applies between turns; the final
+    // request (the one carrying the summary) only exists after applyCompaction.
+    const provider = new ScriptedProvider([
+      { toolCalls: [{ id: 'tc_1', name: 'read', arguments: { path: 'a.txt' } }] },
+      { text: 'done' },
+    ]);
+    const wrapped: ModelProvider = new Proxy(provider, {
+      get(target, prop, receiver) {
+        if (prop === 'complete') {
+          return (req: CompletionRequest) => {
+            requests.push(req);
+            return target.complete(req);
+          };
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+
+    // budget.total 300 → trigger at >270 tokens. The two 300-char resumed
+    // messages (152 tokens each at 2 chars/token) plus the summary block push
+    // it over the edge, but after the compaction keeps only one of them plus
+    // the summary, the window drops back under 270 so the summary block
+    // survives into the next request instead of being re-compacted away.
+    const mgr = new ContextManager(new ApproxTokenizer(2), { ...DEFAULT_BUDGET, total: 300 });
+    const agent = new Agent({
+      provider: wrapped,
+      tools: [
+        {
+          name: 'read',
+          description: 'r',
+          parameters: { type: 'object', properties: { path: { type: 'string' } } },
+          execute: async () => {
+            await new Promise((r) => setTimeout(r, 5));
+            return 'file content';
+          },
+        },
+      ],
+      systemPrompt: 'sys',
+      sessionStore,
+      sessionId: 'compact-1',
+      contextManager: mgr,
+      summarizer: async (msgs) => `summary of ${msgs.length}`,
+    });
+    for await (const _ of agent.run([{ role: 'user', content: 'go' }])) {
+      void _;
+    }
+
+    expect(requests.length).toBeGreaterThanOrEqual(2);
+    const last = requests[requests.length - 1]!;
+    const summaryCount = last.messages.filter(
+      (m) => typeof m.content === 'string' && m.content.startsWith('<earlier_summary>'),
+    ).length;
+    expect(summaryCount).toBe(1);
+  });
 });
 
 describe('Agent — end-to-end long session', () => {
