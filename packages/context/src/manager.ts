@@ -2,6 +2,9 @@ import type { Message, Tool } from '@helion/agent-core';
 import type { RelatedFile } from './related.js';
 import type { Tokenizer } from './tokenizer.js';
 
+const isSummaryBlock = (m: Message): boolean =>
+  m.role === 'system' && typeof m.content === 'string' && m.content.startsWith('<earlier_summary>');
+
 export type ContextBudget = {
   system: number;
   repoMap: number;
@@ -186,7 +189,10 @@ export class ContextManager {
     const cutPoint = Math.max(1, Math.floor(conversation.length / 2));
     return {
       toSummarize: conversation.slice(0, cutPoint),
-      keep: [...window.history.filter((m) => m.role === 'system'), ...conversation.slice(cutPoint)],
+      keep: [
+        ...window.history.filter((m) => m.role === 'system' && !isSummaryBlock(m)),
+        ...conversation.slice(cutPoint),
+      ],
       maxSummaryTokens,
     };
   }
