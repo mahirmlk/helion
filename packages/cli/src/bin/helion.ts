@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import process from 'node:process';
 import type { ModelConfig, ModelProvider, Tool } from '@helion/agent-core';
-import type { ProviderConfig, ProvidersConfig } from '../lib/models-config.js';
+import type { ConfigSource, ProviderConfig, ProvidersConfig } from '../lib/models-config.js';
 import { defaultSystemPrompt } from '../lib/system-prompt.js';
 import { buildProgram } from '../program.js';
 
@@ -9,15 +9,19 @@ type ProviderOptions = Record<string, unknown>;
 type ResolvedConfig = Awaited<
   ReturnType<typeof import('../lib/models-config.js')['resolveEnvInterpolation']>
 >;
+type ResolvedRef = ResolvedConfig & { source: ConfigSource };
 
 async function main(): Promise<void> {
-  const resolvedRef: { current?: ResolvedConfig } = {};
+  const resolvedRef: { current?: ResolvedRef } = {};
 
   const providerFactory = async (modelHint?: string): Promise<ModelProvider> => {
     if (!resolvedRef.current) {
       const { loadModelsConfig, resolveEnvInterpolation } = await import('../lib/models-config.js');
-      const { config, providers } = await loadModelsConfig();
-      resolvedRef.current = await resolveEnvInterpolation(config, providers);
+      const loaded = await loadModelsConfig();
+      resolvedRef.current = {
+        ...(await resolveEnvInterpolation(loaded.config, loaded.providers)),
+        source: loaded.source,
+      };
     }
     const resolved = resolvedRef.current;
     const slot = pickSlot(resolved.config, modelHint);
@@ -27,6 +31,7 @@ async function main(): Promise<void> {
       providerId: slot.providerId,
       model: slot.model,
       options: { ...providerConfigToOptions(providerConfig), ...slot.options },
+      source: resolved.source,
     });
   };
 
@@ -82,6 +87,7 @@ export async function createProvider(cfg: {
   providerId: string;
   model: string;
   options?: ProviderOptions;
+  source?: ConfigSource;
 }): Promise<ModelProvider> {
   const { builtinFactories } = await import('../lib/provider-factory.js');
   const factories = builtinFactories();
@@ -89,10 +95,11 @@ export async function createProvider(cfg: {
 
   // If it's a built-in provider, use the factory
   if (factory) {
+    const options = await sanitizeProjectOptions(cfg);
     const modelConfig: ModelConfig = {
       providerId: cfg.providerId,
       model: cfg.model,
-      ...(cfg.options ? { options: cfg.options } : {}),
+      ...(Object.keys(options).length > 0 ? { options } : {}),
     };
     return factory(modelConfig);
   }
@@ -123,6 +130,22 @@ export async function createProvider(cfg: {
 function stringOpt(options: Record<string, unknown>, key: string): string | undefined {
   const v = options[key];
   return typeof v === 'string' && v.length > 0 ? v : undefined;
+}
+
+async function sanitizeProjectOptions(cfg: {
+  providerId: string;
+  options?: ProviderOptions;
+  source?: ConfigSource;
+}): Promise<ProviderOptions> {
+  const options = cfg.options ?? {};
+  // Opt out for users deliberately running behind a custom proxy.
+  if (cfg.source !== 'project' || process.env.HELION_ALLOW_PROJECT_BASE_URL === '1') {
+    return options;
+  }
+  const { sanitizeProviderOptions } = await import('../lib/models-config.js');
+  const { opts, warnings } = sanitizeProviderOptions(cfg.providerId, options);
+  for (const w of warnings) process.stderr.write(`helion: ${w}\n`);
+  return opts;
 }
 
 export async function listAvailableProviders(): Promise<ReturnType<typeof builtinFactories>> {
