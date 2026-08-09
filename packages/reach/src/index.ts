@@ -23,7 +23,7 @@ export function createReachTools(_deps?: ReachDeps): Tool[] {
   ];
 }
 
-export { createWebReadTool } from './web-read.js';
+export { createWebReadTool, buildWebReadArgs, WebReadParameters } from './web-read.js';
 export {
   createGithubRepoTool,
   createGithubSearchTool,
