@@ -1,5 +1,6 @@
 import type { JSONSchema, Tool } from '@helion/agent-core';
-import type { FileStore } from '@helion/fs';
+import type { EditResult, FileStore } from '@helion/fs';
+import { type GroundingTracker, recordWrite, requiresRead } from '../grounding.js';
 
 export const EditToolParameters: JSONSchema = {
   type: 'object',
@@ -16,11 +17,50 @@ export const EditToolParameters: JSONSchema = {
   additionalProperties: false,
 };
 
-export function createEditTool(fs: FileStore): Tool {
+/**
+ * Returns post-edit diagnostics for `path`, given the freshly written content.
+ * Return '' (or null) when there is nothing to surface. Invoked by the edit
+ * tool after a successful write so the model immediately sees new errors.
+ */
+export type EditDiagnosticsProvider = (path: string, newContent: string) => Promise<string>;
+
+export type EditToolOptions = {
+  /** When set, edits require a prior read with the same mtime (read-before-write). */
+  grounding?: GroundingTracker;
+  /** When set, a successful edit is followed by a diagnostics check; the
+   * returned text ('' when clean) is appended to the tool result. */
+  diagnostics?: EditDiagnosticsProvider;
+};
+
+export function formatEditResult(result: EditResult): string {
+  if (result.ok) {
+    let out = `edited ${result.path} (${result.occurrences} match${result.occurrences === 1 ? '' : 'es'})`;
+    if (result.reconciledBy) {
+      out += `\n${
+        result.reconciledBy === 'whitespace'
+          ? 'Warning: Whitespace/indentation mismatch detected and auto-corrected.'
+          : 'Warning: Indentation mismatch detected and auto-corrected.'
+      }`;
+    }
+    return out;
+  }
+  let out = `error: ${result.error} — ${result.details}`;
+  if (result.context && result.context.lines.length > 0) {
+    out += `\nHere are lines ${result.context.startLine}-${result.context.endLine} of the file:\n`;
+    out += result.context.lines.join('\n');
+  }
+  return out;
+}
+
+export function createEditTool(fs: FileStore, options: EditToolOptions = {}): Tool {
+  const { grounding, diagnostics } = options;
   return {
     name: 'edit',
     description:
-      'Apply a search-and-replace edit to a file. The "old" text must appear exactly once unless replace_all is true.',
+      'Apply a search-and-replace edit to a file. The "old" text must appear exactly once unless ' +
+      'replace_all is true. Matching is validated in tiers: exact, whitespace-normalized, then ' +
+      'indentation-normalized; on failure the surrounding lines are returned. ' +
+      'The file must be read (or written) in this session before it can be edited.',
     parameters: EditToolParameters,
     tags: ['write'],
     execute: async (args) => {
@@ -35,6 +75,8 @@ export function createEditTool(fs: FileStore): Tool {
         new: string;
         replace_all?: boolean;
       };
+      const diff = await requiresRead(grounding, fs, path);
+      if (diff && grounding) return grounding.reason(diff);
       const result = await fs.applyEdit({
         kind: 'replace',
         path,
@@ -42,10 +84,15 @@ export function createEditTool(fs: FileStore): Tool {
         new: replacement,
         ...(replace_all ? { replace_all: true } : {}),
       });
-      if (!result.ok) {
-        return `error: ${result.error} — ${result.details}`;
+      await recordWrite(grounding, fs, path);
+      const out = formatEditResult(result);
+      if (!result.ok || !diagnostics) return out;
+      try {
+        const extra = await diagnostics(path, result.newContent);
+        return extra ? `${out}\n[diagnostics]\n${extra}` : out;
+      } catch (err) {
+        return `${out}\n[diagnostics] error: ${err instanceof Error ? err.message : String(err)}`;
       }
-      return `edited ${result.path} (${result.occurrences} match${result.occurrences === 1 ? '' : 'es'})`;
     },
   };
 }
