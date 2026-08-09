@@ -41,7 +41,38 @@ export {
   Agent,
   type AgentOptions,
   runLoop,
+  LOOP_WARNING_MESSAGE,
+  LOOP_STOP_MESSAGE,
 } from './agent.js';
+
+export {
+  LoopDetector,
+  type LoopDecision,
+  type LoopDetectorOptions,
+} from './loop-detector.js';
+
+export {
+  limitToolOutput,
+  type LimitedToolResult,
+  type ToolOutputLimitOptions,
+} from './tool-output.js';
+
+export {
+  pruneStaleReads,
+  staleReadNotice,
+  type StaleReadOptions,
+} from './stale-context.js';
+
+export {
+  activeFile,
+  isPlanningPhase,
+  referencedToolNames,
+  selectToolsForTurn,
+  DEFAULT_HIDDEN_IN_PLANNING,
+  type DynamicToolSelectionOptions,
+  type ToolPhase,
+  type ToolSelectionContext,
+} from './tool-select.js';
 
 export {
   executionBatches,
@@ -65,7 +96,7 @@ export {
   type SpeculativeExecutorOptions,
 } from './speculative.js';
 
-export { PlanAgent, type PlanStep } from './plan-agent.js';
+export { PlanAgent, PlanExecutor, type PlanStep } from './plan-agent.js';
 
 export {
   runSubagent,
