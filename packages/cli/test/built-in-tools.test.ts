@@ -109,6 +109,8 @@ describe('built-in tool execute (smoke)', () => {
     const target = path.join(tmp, 'src.ts');
     await fsp.writeFile(target, 'const a = 1;\nconst b = 2;\n', 'utf8');
     const tools = await listBuiltInTools({ cwd: tmp, env });
+    const read = findTool(tools, 'read');
+    await read.execute({ path: 'src.ts' }, makeCtx());
     const t = findTool(tools, 'edit');
     const out = await t.execute(
       { path: 'src.ts', old: 'const a = 1;', new: 'const a = 42;' },
