@@ -4,7 +4,7 @@ import path from 'node:path';
 import { AutoApprovePermissionEngine, type ToolContext } from '@helion/agent-core';
 import { FileStore } from '@helion/fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createBuiltinTools } from '../src/index.js';
+import { createBuiltinTools, createEditTool } from '../src/index.js';
 
 let tmpDir: string;
 let fs: FileStore;
@@ -88,6 +88,57 @@ describe('edit tool', () => {
       .get('edit')
       ?.execute({ path: 'e.txt', old: 'foo', new: 'bar', replace_all: true }, ctx);
     expect(await fs.read('e.txt')).toBe('bar bar bar');
+  });
+});
+
+describe('edit diagnostics hook', () => {
+  it('appends provider diagnostics after a successful edit', async () => {
+    await fs.write('d.ts', 'const x: number = 1;');
+    const calls: Array<{ path: string; newContent: string }> = [];
+    await byName()
+      .get('edit')
+      ?.execute({ path: 'd.ts', old: 'const x: number = 1;', new: 'const x: number = 2;' }, ctx);
+    const edit = createEditTool(fs, {
+      diagnostics: async (path, newContent) => {
+        calls.push({ path, newContent });
+        return 'd.ts:1:7: error — type mismatch';
+      },
+    });
+    const out = await edit.execute?.(
+      { path: 'd.ts', old: 'const x: number = 2;', new: 'const x = "oops";' },
+      ctx,
+    );
+    expect(out).toContain('edited');
+    expect(out).toContain('[diagnostics]');
+    expect(out).toContain('type mismatch');
+    expect(calls[0]).toMatchObject({ path: 'd.ts' });
+    expect(calls[0]?.newContent).toContain('const x = "oops";');
+  });
+
+  it('leaves output unchanged when provider returns empty', async () => {
+    await fs.write('x.ts', 'const x = 1;');
+    const edit = createEditTool(fs, { diagnostics: async () => '' });
+    const out = await edit.execute?.(
+      { path: 'x.ts', old: 'const x = 1;', new: 'const x = 2;' },
+      ctx,
+    );
+    expect(out).toContain('edited');
+    expect(out).not.toContain('[diagnostics]');
+  });
+
+  it('surfaces provider errors without failing the edit', async () => {
+    await fs.write('y.ts', 'const y = 1;');
+    const edit = createEditTool(fs, {
+      diagnostics: async () => {
+        throw new Error('ls failed');
+      },
+    });
+    const out = await edit.execute?.(
+      { path: 'y.ts', old: 'const y = 1;', new: 'const y = 2;' },
+      ctx,
+    );
+    expect(out).toContain('edited');
+    expect(out).toContain('ls failed');
   });
 });
 
