@@ -1,5 +1,6 @@
 import type { JSONSchema, Tool } from '@helion/agent-core';
 import { type ShellResult, exec } from '@helion/shell';
+import { extractDiagnostics, formatDiagnosticsBlock } from './bash-diagnostics.js';
 
 export const BashToolParameters: JSONSchema = {
   type: 'object',
@@ -59,7 +60,10 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
       if (result.stderr) parts.push(`[stderr]\n${result.stderr}`);
       parts.push(`[exit_code] ${result.exitCode}${result.timedOut ? ' (timed out)' : ''}`);
       parts.push(`[duration_ms] ${result.durationMs}`);
-      return parts.join('\n');
+      const base = parts.join('\n');
+      const diags = extractDiagnostics(base);
+      const block = formatDiagnosticsBlock(diags);
+      return block ? `${base}${block}` : base;
     },
   };
 }
