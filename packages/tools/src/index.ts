@@ -26,6 +26,7 @@ export {
   createGrepTool,
   createReadTool,
   createWriteTool,
+  formatEditResult,
   BashToolParameters,
   EditToolParameters,
   GlobToolParameters,
@@ -34,4 +35,18 @@ export {
   WriteToolParameters,
   type BashToolOptions,
   type BuiltinToolDeps,
+  type EditDiagnosticsProvider,
+  type EditToolOptions,
+  extractDiagnostics,
+  formatDiagnosticsBlock,
+  stripAnsi,
 } from './builtin/index.js';
+export type { ParsedDiagnostic } from './builtin/index.js';
+
+export {
+  GroundingTracker,
+  requiresRead,
+  recordRead,
+  recordWrite,
+} from './grounding.js';
+export type { TrackedFile, GroundingDiff } from './grounding.js';
