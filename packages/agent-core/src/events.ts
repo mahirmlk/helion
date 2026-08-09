@@ -55,6 +55,13 @@ export type AgentEvent =
       text: string;
     }
   | {
+      type: 'plan_step_status';
+      planId: string;
+      stepId: string;
+      stepIndex: number;
+      status: 'pending' | 'running' | 'done' | 'error';
+    }
+  | {
       type: 'message_end';
       finish_reason: 'stop' | 'tool_use' | 'max_tokens' | 'error' | 'plan';
     }
@@ -62,6 +69,8 @@ export type AgentEvent =
   | {
       type: 'session_end';
       reason: 'completed' | 'aborted' | 'error' | 'budget_exceeded' | 'max_steps' | 'plan';
+      /** Optional human-readable context for the termination (e.g. a loop stop). */
+      message?: string;
     };
 
 export type PermissionRequest = PermissionAction & {
