@@ -177,7 +177,7 @@ const MessageRow = memo(function MessageRow({ message }: { message: DisplayMessa
           </Text>
           {message.steps.map((step) => (
             <Text key={step.id} color="gray" dimColor>
-              · {step.tool} — {step.rationale}
+              {stepStatusMark(step.status)} {step.tool} — {step.rationale}
             </Text>
           ))}
           {message.text && <Text>{message.text}</Text>}
@@ -194,3 +194,16 @@ const MessageRow = memo(function MessageRow({ message }: { message: DisplayMessa
       );
   }
 });
+
+function stepStatusMark(status: 'pending' | 'running' | 'done' | 'error' | undefined): string {
+  switch (status) {
+    case 'running':
+      return '◐';
+    case 'done':
+      return '✓';
+    case 'error':
+      return '\u2717';
+    default:
+      return '·';
+  }
+}
