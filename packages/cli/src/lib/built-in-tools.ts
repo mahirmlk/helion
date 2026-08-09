@@ -2,9 +2,15 @@ import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import type { Tool, ToolContext } from '@helion/agent-core';
 import { createReviewTool, createSubagentTool } from '@helion/agent-core';
-import { FileStore, IgnoreMatcher, defaultIgnoreRules } from '@helion/fs';
-import { DefaultServerRegistry, LspManager, createLspTools } from '@helion/lsp';
-import { createBuiltinTools } from '@helion/tools';
+import { FileStore, GroundingTracker, IgnoreMatcher, defaultIgnoreRules } from '@helion/fs';
+import {
+  DefaultServerRegistry,
+  type Diagnostic,
+  LspManager,
+  createLspTools,
+  formatDiagnostic,
+} from '@helion/lsp';
+import { type EditDiagnosticsProvider, createBuiltinTools } from '@helion/tools';
 
 export type ToolSource =
   | 'file_read'
@@ -76,15 +82,9 @@ export type ListBuiltInToolsOptions = {
 const LSP_DISABLED_ENV = 'HELION_LSP_DISABLED';
 
 export async function listBuiltInTools(opts: ListBuiltInToolsOptions): Promise<Tool[]> {
-  const fs = await buildFileStore(opts.cwd);
-  const tools = createBuiltinTools({ fs });
-  const byName = new Map(tools.map((t) => [t.name, t] as const));
-  const subagentTools = ['read', 'glob', 'grep', 'bash']
-    .map((n) => byName.get(n))
-    .filter((t): t is Tool => t !== undefined);
-  const reviewTools = ['read', 'glob', 'grep']
-    .map((n) => byName.get(n))
-    .filter((t): t is Tool => t !== undefined);
+  const cwdRoot = path.resolve(opts.cwd);
+  const fs = await buildFileStore(cwdRoot);
+  const grounding = new GroundingTracker(cwdRoot);
   const lspEnabled = opts.env[LSP_DISABLED_ENV] === undefined;
   const lspManager = new LspManager({
     cwd: path.resolve(opts.cwd),
@@ -92,6 +92,26 @@ export async function listBuiltInTools(opts: ListBuiltInToolsOptions): Promise<T
     registry: new DefaultServerRegistry(),
     enabled: lspEnabled,
   });
+  const editDiagnostics: EditDiagnosticsProvider = async (file, newContent): Promise<string> => {
+    if (!lspEnabled) return '';
+    const abs = path.resolve(cwdRoot, file);
+    try {
+      await lspManager.updateDocument(abs, newContent);
+      const diags: Diagnostic[] = await lspManager.diagnostics(abs);
+      if (diags.length === 0) return '';
+      return diags.map((d) => `${file}: ${formatDiagnostic(d)}`).join('\n');
+    } catch (err) {
+      return `error running language server: ${err instanceof Error ? err.message : String(err)}`;
+    }
+  };
+  const tools = createBuiltinTools({ fs, grounding, editDiagnostics });
+  const byName = new Map(tools.map((t) => [t.name, t] as const));
+  const subagentTools = ['read', 'glob', 'grep', 'bash']
+    .map((n) => byName.get(n))
+    .filter((t): t is Tool => t !== undefined);
+  const reviewTools = ['read', 'glob', 'grep']
+    .map((n) => byName.get(n))
+    .filter((t): t is Tool => t !== undefined);
   return [
     ...tools,
     createSubagentTool({ tools: subagentTools }),
