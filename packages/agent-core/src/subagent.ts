@@ -93,6 +93,12 @@ export type SubagentToolOptions = {
   systemPrompt?: string;
   defaultMaxSteps?: number;
   defaultMaxTokens?: number;
+  /**
+   * When set, the sub-agent runs on this provider instead of the parent's
+   * context provider. Use this to route delegated work to a cheap small model
+   * while the main loop keeps the big model.
+   */
+  provider?: ModelProvider;
 };
 
 export function createSubagentTool(opts: SubagentToolOptions): Tool {
@@ -119,11 +125,12 @@ export function createSubagentTool(opts: SubagentToolOptions): Tool {
       if (typeof task !== 'string' || task.trim() === '') {
         return 'Error: subagent requires a non-empty task string';
       }
-      if (!ctx.provider) {
+      const provider = opts.provider ?? ctx.provider;
+      if (!provider) {
         return 'Error: no provider available to spawn a subagent';
       }
       const result = await runSubagent({
-        provider: ctx.provider,
+        provider,
         prompt: task,
         systemPrompt,
         tools: opts.tools,
@@ -146,6 +153,11 @@ export function createSubagentTool(opts: SubagentToolOptions): Tool {
 export type ReviewToolOptions = {
   tools: Tool[];
   systemPrompt?: string;
+  /**
+   * When set, the reviewer sub-agent runs on this provider instead of the
+   * parent's context provider.
+   */
+  provider?: ModelProvider;
 };
 
 export function createReviewTool(opts: ReviewToolOptions): Tool {
@@ -168,11 +180,12 @@ export function createReviewTool(opts: ReviewToolOptions): Tool {
       if (typeof target !== 'string' || target.trim() === '') {
         return 'Error: review requires a non-empty target';
       }
-      if (!ctx.provider) {
+      const provider = opts.provider ?? ctx.provider;
+      if (!provider) {
         return 'Error: no provider available to spawn a reviewer';
       }
       const result = await runSubagent({
-        provider: ctx.provider,
+        provider,
         prompt: `Review the following:\n\n${target}`,
         systemPrompt,
         tools: opts.tools,
