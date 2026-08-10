@@ -292,3 +292,42 @@ describe('AutoApprovePermissionEngine', () => {
     expect(e.check({ kind: 'shell', command: 'rm -rf /', cwd: '/' })).toBe('allow');
   });
 });
+
+describe('Agent — project rules', () => {
+  it('composes rules at the top of the system message', async () => {
+    const provider = new NullProvider({
+      scripts: [{ textDeltas: ['ok'], finishReason: 'stop' }],
+    });
+    const agent = new Agent({
+      provider,
+      tools: [],
+      systemPrompt: 'Base system prompt.',
+      rules: '- Always use Vitest.',
+      maxSteps: 1,
+    });
+
+    const events: unknown[] = [];
+    for await (const ev of agent.run([{ role: 'user', content: 'hi' }])) events.push(ev);
+
+    const systems = provider.expectMessagesOfRole('system');
+    expect(systems.length).toBe(1);
+    const content = systems[0]?.content ?? '';
+    expect(content.startsWith('- Always use Vitest.')).toBe(true);
+    expect(content).toContain('Base system prompt.');
+  });
+
+  it('omits rules entirely when none are provided', async () => {
+    const provider = new NullProvider({
+      scripts: [{ textDeltas: ['ok'], finishReason: 'stop' }],
+    });
+    const agent = new Agent({
+      provider,
+      tools: [],
+      systemPrompt: 'Base system prompt.',
+    });
+
+    await collect(agent, 'hi');
+    const systems = provider.expectMessagesOfRole('system');
+    expect(systems[0]?.content).toBe('Base system prompt.');
+  });
+});
