@@ -10,7 +10,11 @@ import {
   createLspTools,
   formatDiagnostic,
 } from '@helion/lsp';
-import { type EditDiagnosticsProvider, createBuiltinTools } from '@helion/tools';
+import {
+  type EditDiagnosticsProvider,
+  createBuiltinTools,
+  createUpdateRulesTool,
+} from '@helion/tools';
 
 export type ToolSource =
   | 'file_read'
@@ -61,6 +65,11 @@ const TOOL_SPECS: ReadonlyArray<{
     name: 'lsp_diagnostics',
     description: 'Return compiler/language-server diagnostics for a file',
     source: 'lsp',
+  },
+  {
+    name: 'update_project_rules',
+    description: 'Persist a project convention to .helion/rules.md so future sessions obey it',
+    source: 'file_write',
   },
   {
     name: 'lsp_definition',
@@ -114,10 +123,32 @@ export async function listBuiltInTools(opts: ListBuiltInToolsOptions): Promise<T
     .filter((t): t is Tool => t !== undefined);
   return [
     ...tools,
+    createUpdateRulesTool(fs),
     createSubagentTool({ tools: subagentTools }),
     createReviewTool({ tools: reviewTools }),
     ...(lspEnabled ? createLspTools({ manager: lspManager }) : []),
   ];
+}
+
+/**
+ * Episodic project memory: `.helion/rules.md` first, then the repo's
+ * `AGENTS.md` (first found wins). Returned text is placed at the top of the
+ * system prompt so persistent conventions lead every session.
+ */
+export async function loadProjectRules(cwd: string): Promise<string | undefined> {
+  const root = path.resolve(cwd);
+  const candidates = ['.helion/rules.md', 'AGENTS.md'];
+  for (const rel of candidates) {
+    const abs = path.join(root, rel);
+    try {
+      const content = await fsp.readFile(abs, 'utf8');
+      const trimmed = content.trim();
+      if (trimmed.length > 0) return trimmed;
+    } catch {
+      // not present — try the next candidate
+    }
+  }
+  return undefined;
 }
 
 export function listBuiltInToolSpecs(): BuiltInToolSpec[] {
