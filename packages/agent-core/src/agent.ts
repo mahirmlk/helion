@@ -8,10 +8,14 @@ import {
 import type { SessionStore } from '@helion/sessions';
 import type { CacheStrategy } from './cache.js';
 import type { AgentEvent } from './events.js';
+import type { LoopDecision, LoopDetector } from './loop-detector.js';
 import { AutoApprovePermissionEngine } from './permissions.js';
 import type { CompletionRequest, ModelProvider } from './provider.js';
 import { type SchedulerOptions, executionBatches } from './scheduler.js';
 import { SpeculativeExecutor, isSpeculatable } from './speculative.js';
+import { pruneStaleReads } from './stale-context.js';
+import { limitToolOutput } from './tool-output.js';
+import { selectToolsForTurn } from './tool-select.js';
 import type {
   Message,
   PermissionEngine,
@@ -27,6 +31,12 @@ export type AgentOptions = {
   provider: ModelProvider;
   tools: Tool[];
   systemPrompt: string;
+  /**
+   * Project rules / episodic memory (e.g. the contents of `.helion/rules.md`).
+   * When set, this text is composed at the *very top* of the system message,
+   * above the base systemPrompt, so persistent project conventions always lead.
+   */
+  rules?: string;
   maxSteps?: number;
   maxTokens?: number;
   temperature?: number;
@@ -61,10 +71,53 @@ export type AgentOptions = {
    * build; the resolved files are embedded in the system message.
    */
   relatedFilesProvider?: () => Promise<RelatedFile[]> | RelatedFile[];
+  /**
+   * Loop circuit breaker. When supplied, the run intercepts repeated identical
+   * tool calls that previously failed, nudging the model to change approach and
+   * hard-stopping the session before tokens are burned. Pass `false` to disable.
+   */
+  loopDetector?: LoopDetector | false;
+  /**
+   * Hard token budget for any single tool result. Outputs above this are
+   * middle-truncated with a "use read to see more" marker before entering the
+   * context window. Default 2000; `0` disables.
+   */
+  maxToolOutputTokens?: number;
+  /**
+   * When true, read tool results that predate a later edit of the same file are
+   * replaced with a stale-content notice before the request is sent to the
+   * provider. Default true.
+   */
+  staleReadPruning?: boolean;
+  /**
+   * When true, the tool schemas advertised to the provider are reduced per turn
+   * based on the conversation phase: while planning, execution tools (write,
+   * edit, bash, network, subagents) are hidden to cut tokens and focus the model.
+   * Tools already referenced in history are always kept for provider schema
+   * consistency. Default false.
+   */
+  dynamicToolSelection?: boolean;
 };
 
 const DEFAULT_MAX_STEPS = 25;
 const DEFAULT_MAX_TOKENS = 8192;
+const DEFAULT_MAX_TOOL_OUTPUT_TOKENS = 2000;
+
+export const LOOP_WARNING_MESSAGE =
+  'You are in a loop. You have tried this exact tool call before and it failed. ' +
+  'Stop, analyze the error message, and try a completely different approach.';
+export const LOOP_STOP_MESSAGE = 'Agent stuck in tool-call loop.';
+
+/** Abort reason surfaced to a running tool when the whole run is interrupted. */
+export const RUN_ABORT_REASON = 'Process interrupted by user.';
+/** Abort reason surfaced to a running tool when its per-call timeout fires. */
+export const TOOL_TIMEOUT_REASON = 'tool call timed out.';
+
+function interruptionReason(reason: unknown): string {
+  if (typeof reason === 'string' && reason.length > 0) return reason;
+  if (reason instanceof Error && reason.name === 'AbortError') return TOOL_TIMEOUT_REASON;
+  return 'tool call aborted or timed out';
+}
 
 const READ_ONLY_TOOLS = new Set(['read', 'glob', 'grep']);
 const WRITE_TOOLS = new Set(['write', 'edit']);
@@ -80,6 +133,7 @@ export class Agent {
   protected readonly provider: ModelProvider;
   protected readonly tools: Tool[];
   protected readonly systemPrompt: string;
+  protected readonly rules: string | undefined;
   protected readonly maxSteps: number;
   protected readonly maxTokens: number;
   protected readonly temperature: number | undefined;
@@ -105,11 +159,16 @@ export class Agent {
   protected readonly relatedFilesProvider:
     | (() => Promise<RelatedFile[]> | RelatedFile[])
     | undefined;
+  protected readonly loopDetector: LoopDetector | undefined;
+  protected readonly maxToolOutputTokens: number;
+  protected readonly staleReadPruning: boolean;
+  protected readonly dynamicToolSelection: boolean;
 
   constructor(options: AgentOptions) {
     this.provider = options.provider;
     this.tools = options.tools;
     this.systemPrompt = options.systemPrompt;
+    this.rules = options.rules?.trim() ? options.rules : undefined;
     this.maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
     this.maxTokens = options.maxTokens ?? DEFAULT_MAX_TOKENS;
     this.temperature = options.temperature;
@@ -133,6 +192,10 @@ export class Agent {
     this.toolTimeoutMs = options.toolTimeoutMs;
     this.onToolCallDelta = options.onToolCallDelta;
     this.relatedFilesProvider = options.relatedFilesProvider;
+    this.loopDetector = options.loopDetector === false ? undefined : options.loopDetector;
+    this.maxToolOutputTokens = options.maxToolOutputTokens ?? DEFAULT_MAX_TOOL_OUTPUT_TOKENS;
+    this.staleReadPruning = options.staleReadPruning ?? true;
+    this.dynamicToolSelection = options.dynamicToolSelection ?? false;
   }
 
   async *run(messages: Message[]): AsyncIterable<AgentEvent> {
@@ -140,6 +203,7 @@ export class Agent {
       provider: this.provider,
       tools: this.tools,
       systemPrompt: this.systemPrompt,
+      ...(this.rules ? { rules: this.rules } : {}),
       maxSteps: this.maxSteps,
       cwd: this.cwd,
       env: this.env,
@@ -159,6 +223,9 @@ export class Agent {
       ...(this.speculative ? { speculative: this.speculative } : {}),
       ...(this.onToolCallDelta ? { onToolCallDelta: this.onToolCallDelta } : {}),
       ...(this.relatedFilesProvider ? { relatedFilesProvider: this.relatedFilesProvider } : {}),
+      ...(this.loopDetector ? { loopDetector: this.loopDetector } : {}),
+      ...(this.staleReadPruning !== undefined ? { staleReadPruning: this.staleReadPruning } : {}),
+      ...(this.dynamicToolSelection ? { dynamicToolSelection: true } : {}),
     });
   }
 
@@ -233,12 +300,12 @@ export class Agent {
     }
 
     const toolAbort = new AbortController();
-    const onRunAbort = (): void => toolAbort.abort();
-    if (this.abortSignal.aborted) toolAbort.abort();
+    const onRunAbort = (): void => toolAbort.abort(RUN_ABORT_REASON);
+    if (this.abortSignal.aborted) toolAbort.abort(RUN_ABORT_REASON);
     else this.abortSignal.addEventListener('abort', onRunAbort, { once: true });
     const timeoutId =
       this.toolTimeoutMs !== undefined
-        ? setTimeout(() => toolAbort.abort(), this.toolTimeoutMs)
+        ? setTimeout(() => toolAbort.abort(TOOL_TIMEOUT_REASON), this.toolTimeoutMs)
         : undefined;
 
     const ctx: ToolContext = {
@@ -273,7 +340,24 @@ export class Agent {
       this.speculative?.clear();
     }
 
-    yield this.toolResult(call, output, isError, Date.now() - start);
+    const capped = await this.truncateToolOutput(output);
+    yield this.toolResult(call, capped, isError, Date.now() - start);
+  }
+
+  /**
+   * Enforces the per-result token budget so a single oversized tool result can
+   * never blow up the context window.
+   */
+  private async truncateToolOutput(output: string): Promise<string> {
+    if (this.maxToolOutputTokens <= 0) return output;
+    const result = await limitToolOutput(output, {
+      maxTokens: this.maxToolOutputTokens,
+      countTokens: async (t) => {
+        const n = await this.provider.countTokens(t);
+        return n > 0 ? n : Math.ceil(t.length / 4);
+      },
+    });
+    return result.content;
   }
 
   /**
@@ -305,14 +389,15 @@ export class Agent {
 
   /**
    * Runs a tool call, forcing rejection once the given signal fires so an
-   * abort or per-tool timeout surfaces as a tool error instead of a hang.
+   * run abort or per-tool timeout surfaces as a tool error (with the specific
+   * interruption reason) instead of a hang.
    */
   private async runToolWithTimeout<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
     if (signal.aborted) {
-      throw new Error('tool call aborted');
+      throw new Error(interruptionReason(signal.reason));
     }
     return new Promise<T>((resolve, reject) => {
-      const onAbort = (): void => reject(new Error('tool call aborted or timed out'));
+      const onAbort = (): void => reject(new Error(interruptionReason(signal.reason)));
       signal.addEventListener('abort', onAbort, { once: true });
       promise.then(
         (value) => {
@@ -387,6 +472,8 @@ export type RunLoopOptions = {
   provider: ModelProvider;
   tools: Tool[];
   systemPrompt: string;
+  /** Optional project rules composed above the system prompt. */
+  rules?: string;
   maxSteps: number;
   cwd: string;
   env: Readonly<Record<string, string>>;
@@ -407,6 +494,9 @@ export type RunLoopOptions = {
   speculative?: SpeculativeExecutor;
   onToolCallDelta?: (info: { id: string; name: string; argumentsBuffer: string }) => void;
   relatedFilesProvider?: () => Promise<RelatedFile[]> | RelatedFile[];
+  loopDetector?: LoopDetector;
+  staleReadPruning?: boolean;
+  dynamicToolSelection?: boolean;
 };
 
 type CallModelResult = {
@@ -415,6 +505,9 @@ type CallModelResult = {
   events: AgentEvent[];
   finishReason: string | undefined;
   error: { message: string; code?: string } | undefined;
+  /** True when the generation was cut off by the abort signal; the partial
+   *  assistant message and its events are discarded, nothing reaches history. */
+  aborted?: boolean;
   usage?: {
     input_tokens: number;
     output_tokens: number;
@@ -431,17 +524,17 @@ type PendingCompaction = {
 
 export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
   let summary: string | null = null;
-  let history: Message[] = [
-    { role: 'system', content: opts.systemPrompt },
-    ...opts.initialMessages,
-  ];
+  // Project rules lead the system prompt so persistent conventions outrank the
+  // generic system message, the repo map, and retrieved snippets.
+  const systemPrompt = opts.rules ? `${opts.rules}\n\n${opts.systemPrompt}` : opts.systemPrompt;
+  let history: Message[] = [{ role: 'system', content: systemPrompt }, ...opts.initialMessages];
 
   if (opts.sessionStore) {
     const rec = await opts.sessionStore.load(opts.sessionId);
     if (rec) {
       summary = rec.metadata.summary ?? null;
       history = [
-        { role: 'system', content: opts.systemPrompt },
+        { role: 'system', content: systemPrompt },
         ...rec.messages,
         ...opts.initialMessages,
       ];
@@ -544,9 +637,28 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
     return result ? [await applyCompaction(result, done.beforeTokens)] : [];
   };
 
+  const SALVAGE_MESSAGE =
+    'User interrupted the previous step. Please wait for their new instructions.';
+
+  /**
+   * Every abort path funnels through here so an interrupted run still leaves a
+   * schema-valid, resumable session: in-flight compaction is flushed, a salvage
+   * system note is appended to history + session store, and a single
+   * `session_end { reason: 'aborted' }` is emitted.
+   */
+  const abortRun = async function* (): AsyncGenerator<AgentEvent> {
+    for (const ev of await flushPendingCompaction()) yield ev;
+    const salvage: Message = { role: 'system', content: SALVAGE_MESSAGE };
+    history.push(salvage);
+    if (opts.sessionStore) {
+      await opts.sessionStore.appendMessage(opts.sessionId, salvage).catch(() => {});
+    }
+    yield { type: 'session_end', reason: 'aborted' };
+  };
+
   for (let step = 0; step < opts.maxSteps; step++) {
     if (opts.abortSignal.aborted) {
-      yield { type: 'session_end', reason: 'aborted' };
+      yield* abortRun();
       return;
     }
 
@@ -584,16 +696,33 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
 
     yield { type: 'status', status: 'thinking' };
 
+    // Stale-context pruning: drop read results that predate a later edit of the
+    // same file so the model cannot reason from an outdated snapshot.
+    const requestHistory = opts.staleReadPruning === false ? history : pruneStaleReads(history);
+
+    // Dynamic tool selection: in the planning phase hide execution tools; keep
+    // every tool already referenced in history.
+    const turnTools = opts.dynamicToolSelection
+      ? selectToolsForTurn({ tools: opts.tools, history: requestHistory })
+      : opts.tools;
+
     const result = await callModel({
       provider: opts.provider,
-      tools: opts.tools,
-      history,
+      tools: turnTools,
+      history: requestHistory,
       maxTokens: opts.maxTokens,
       ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
       abortSignal: opts.abortSignal,
       ...(opts.cacheStrategy ? { cacheStrategy: opts.cacheStrategy } : {}),
       ...(opts.onToolCallDelta ? { onToolCallDelta: opts.onToolCallDelta } : {}),
     });
+    // Mid-stream interruption: the generation was cut off by the abort signal.
+    // The partial assistant message and its events are discarded; nothing
+    // half-generated is replayed or persisted.
+    if (result.aborted) {
+      yield* abortRun();
+      return;
+    }
     for (const ev of result.events) yield ev;
 
     if (result.error) {
@@ -660,21 +789,53 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
     const batches = executionBatches(result.pendingCalls, opts.scheduler ?? {});
     for (const batch of batches) {
       if (opts.abortSignal.aborted) {
-        yield { type: 'session_end', reason: 'aborted' };
+        yield* abortRun();
         return;
+      }
+
+      // Loop gate: catch a repeated identical call that previously failed
+      // before we burn more tokens re-executing it.
+      let decisions: LoopDecision[] | undefined;
+      if (opts.loopDetector) {
+        decisions = batch.map((call) => opts.loopDetector!.check(call));
+        const stopIndex = decisions.findIndex((d) => d === 'stop');
+        if (stopIndex !== -1) {
+          for (const ev of await flushPendingCompaction()) yield ev;
+          yield { type: 'session_end', reason: 'error', message: LOOP_STOP_MESSAGE };
+          return;
+        }
       }
 
       // Execute independent calls concurrently, merging their event streams.
       // Events are yielded as they arrive (so permission prompts surface
       // immediately); tool messages are appended in original call order to
-      // keep history deterministic for the next model turn.
-      const entries = batch.map((call) => ({
-        call,
-        iter: opts.executeToolCall(call)[Symbol.asyncIterator](),
-      }));
+      // keep history deterministic for the next model turn. Calls the loop
+      // detector flagged as repeats are intercepted with a synthetic tool
+      // result — that keeps the tool_call -> tool_result schema valid while a
+      // system admonition pushes the model to change approach next turn.
+      const entries = batch.map((call, i) => {
+        if (decisions?.[i] === 'warn') {
+          return { call, iter: loopWarningIteration(call)[Symbol.asyncIterator]() };
+        }
+        return { call, iter: opts.executeToolCall(call)[Symbol.asyncIterator]() };
+      });
 
+      const warnedIds = new Set<string>();
+      for (let i = 0; i < batch.length; i++) {
+        if (decisions?.[i] === 'warn') warnedIds.add(batch[i]!.id);
+      }
+      if (warnedIds.size > 0) {
+        const admonition: Message = { role: 'system', content: LOOP_WARNING_MESSAGE };
+        history.push(admonition);
+        if (opts.sessionStore) {
+          await opts.sessionStore.appendMessage(opts.sessionId, admonition).catch(() => {});
+        }
+      }
+
+      const resultFlags = new Map<string, boolean>();
       for await (const { event, message, callId } of mergeToolExecutions(entries)) {
         yield event;
+        if (event.type === 'tool_result') resultFlags.set(event.id, event.is_error);
         if (message !== null) {
           history.push(message);
           if (opts.sessionStore) {
@@ -684,8 +845,18 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
         void callId;
       }
 
-      // After each batch, learn the executed calls into the speculative index
-      // and pre-fire predicted read-only follow-ups for the next model turn.
+      // Learn the executed calls into the loop detector and the speculative
+      // index so the next model turn is guided by what actually happened.
+      // Intercepted (warned) calls count as failed attempts too, so a third
+      // identical call hard-stops the run.
+      if (opts.loopDetector) {
+        for (const call of batch) {
+          opts.loopDetector.record(
+            call,
+            warnedIds.has(call.id) ? true : (resultFlags.get(call.id) ?? false),
+          );
+        }
+      }
       opts.speculative?.afterTurn(batch);
     }
   }
@@ -795,6 +966,23 @@ async function callModel(opts: {
       }
     }
   } catch (err) {
+    // A throw that follows the abort signal firing is an interruption, not a
+    // provider error. Discard the partial assistant message and its events so
+    // nothing half-generated reaches history or the session store.
+    if (opts.abortSignal.aborted) {
+      return {
+        assistantMessage: {
+          role: 'assistant',
+          content: '',
+          ...(finishReason ? { finish_reason: finishReason } : {}),
+        },
+        pendingCalls: [],
+        events: [],
+        finishReason,
+        error: undefined,
+        aborted: true,
+      };
+    }
     error = {
       message: err instanceof Error ? err.message : String(err),
       code: 'provider_threw',
@@ -856,6 +1044,36 @@ type ToolExecutionEntry = {
   call: ToolCall;
   iter: AsyncIterator<{ event: AgentEvent; message: Message | null }>;
 };
+
+/**
+ * Synthetic event stream for a tool call the loop detector intercepted (a
+ * repeated identical call that previously failed). Yields a failed
+ * `tool_result` so the `tool_call -> tool_result` pairing in history stays
+ * valid while the call is never re-executed.
+ */
+function loopWarningIteration(
+  call: ToolCall,
+): AsyncIterable<{ event: AgentEvent; message: Message | null }> {
+  const output = `[Loop detected] Tool call ${call.name} was already attempted with identical arguments and failed. The call was not executed. Stop, analyze the error message, and try a completely different approach.`;
+  return (async function* () {
+    yield {
+      event: {
+        type: 'tool_result',
+        id: call.id,
+        name: call.name,
+        output,
+        is_error: true,
+        duration_ms: 0,
+      },
+      message: {
+        role: 'tool',
+        tool_call_id: call.id,
+        name: call.name,
+        content: output,
+      },
+    };
+  })();
+}
 
 type MergedToolEvent = {
   event: AgentEvent;
