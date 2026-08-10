@@ -21,3 +21,5 @@ export {
   resolveWithin,
 } from './path-jail.js';
 export { SpeculativeVfs, type VfsChange } from './speculative-vfs.js';
+export { GroundingTracker } from './grounding.js';
+export type { TrackedFile, GroundingDiff } from './grounding.js';
