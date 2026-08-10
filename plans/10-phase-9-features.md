@@ -1,19 +1,18 @@
 # Helion — Phase 9: Pre-Ship Feature Execution
 
 > **Status:** complete (9-A, 9-B, 9-C, 9-D, 9-E, 9-F, 9-G all done). This plan is the source
-> of truth for delivering the features specified in
-> [`FEATURES.md`](../FEATURES.md). It defines the order, files, and exit criteria
-> for each feature.
+> of truth for delivering the differentiation / performance features. It defines the
+> order, files, and exit criteria for each feature.
 
 ---
 
 ## Scope
 
-[`FEATURES.md`](../FEATURES.md) lists seven differentiation / performance
+The pre-ship feature roadmap lists seven differentiation / performance
 features. This plan breaks them into executable phases, ordered by dependency
 so each builds on stable, tested primitives:
 
-| FEATURES.md # | Feature | Package(s) | Priority |
+| # | Feature | Package(s) | Priority |
 |---|---|---|---|
 | 3 | Parallel Safe Tool Execution | agent-core | high |
 | 1 | Speculative Tool Execution (PASTE) | agent-core | high |
