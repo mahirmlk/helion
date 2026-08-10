@@ -27,7 +27,7 @@ These decisions shaped every item below:
 | **Ship a standalone binary** | `bun build --compile` produces a self-contained `dist/helion.exe` (item 2), avoiding the "require Bun installed" distribution problem. |
 | **One logical change per commit** | Conventional commits; every deliverable updates `CHANGELOG.md`, `ARCHITECTURE.md`, and the tracker. |
 | **Type-safety is a feature** | Strict TS (`noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`), no `any`, no `as unknown as X` in `agent-core`. |
-| **A feature without a test is not complete** | Full suite currently at **1027 passing tests** (107 test files); typecheck + Biome must stay clean. |
+| **A feature without a test is not complete** | Full suite currently at **1202 passing tests** (128 test files); typecheck + Biome must stay clean. |
 
 ---
 
@@ -182,8 +182,10 @@ same flush cycle. Flushes are serialized to prevent interleaved batch inserts.
 
 **Decision:** Added `--headless` — a JSON-lines protocol (`packages/cli/src/commands/headless.ts`)
 that reads user messages and permission decisions from stdin and writes `AgentEvent`
-JSON to stdout. This is the integration seam for CI, pre-commit hooks, and the Tauri
-sidecar.
+JSON to stdout. When a `--ipc <path>` is provided alongside `--headless`, the same
+loop serves over a Unix domain socket / Named Pipe instead, encoding every event as a
+MessagePack frame via `packages/daemon/src/ipc/`. This is the integration seam for CI,
+pre-commit hooks, and the Tauri sidecar.
 
 ---
 
@@ -258,7 +260,7 @@ deferred** (structural changes to the repo and the runtime boundary, per `AGENTS
 | # | Risk | Decision | Status |
 |---|---|---|---|
 | 1 | Custom terminal render engine runs on a React/Ink hot path — the very path we built the engine to replace | New **direct-buffer path** bypasses React: `render.StreamBuffer` (2D cell grid + painted snapshot) + `render.renderPatches` (ANSI blitter), consumed by a CLI `StreamPainter` on a ~60fps diff tick. Ink keeps only static chrome. | **DONE** (code + tests) |
-| 2 | `agent-core` "in Rust" (napi-rs in Tauri) is a false seam — it runs in-process on the UI thread, not as the agent | Defer; document the **sidecar** design: the Node/TS agent stays in `agent-core`, ships as a standalone binary (`bun build --compile`) and runs as a separate process speaking the existing headless JSON-lines protocol over UDS/Named Pipes (MessagePack later). No in-process FFI. | **DECIDED — docs only** |
+| 2 | `agent-core` "in Rust" (napi-rs in Tauri) is a false seam — it runs in-process on the UI thread, not as the agent | **Sidecar is real**: the Node/TS agent stays in `agent-core`, ships as a standalone binary (`bun build --compile`) and runs as a separate process serving MessagePack frames over a Unix domain socket / Named Pipe (`--headless --ipc <path>`, `packages/daemon/src/ipc/`), with stdio JSON-lines as the fallback transport. No in-process FFI. | **DONE** (code + tests) |
 | 3 | 25+ packages inflate build/lint/CI time and package-manager overhead | Defer consolidation to a focused follow-up: collapse to ~8 modules (agent, cli/daemon, native, rag, sessions, context, providers, ui/desktop) around existing boundaries; each module keeps a thin package.json so imports stay `@helion/<name>`. | **DECIDED — docs only** |
 | 4 | BM25-only RAG is blind to paraphrase and out-of-vocabulary synonyms | **Hybrid retrieval**: BM25 fused with dense embeddings. `OllamaEmbedder` (local `/api/embeddings`), pure-TS in-memory cosine `VectorIndex` (exact kNN; HNSW-swappable surface), `hybridSearch` weight-fuses normalized scores. BM25 is the instant offline fallback. | **DONE** (code + tests) |
 
@@ -272,6 +274,28 @@ backend later changes nothing at the call sites.
 blocks the UI; a sidecar process gets a real memory/time budget, survives UI crashes,
 and already fits the daemon architecture (item 3). The TS agent → binary boundary is
 exactly the existing `helion` executable, so the IPC contract is unchanged.
+
+---
+
+## Phase 10 — self-regulation layer (token & context protection)
+
+Phase 10 (see `plans/11-phase-10-agent-core-elite.md`, delivered) added a defensive
+layer around the agent loop whose primary job is keeping the context window bounded,
+the reload cost low, and the run resumable. These are token-economics decisions as
+much as stability ones:
+
+| Guardrail | Token/context impact |
+|---|---|
+| **Tool-output capping** (`tool-output.ts`, on by default) | Caps each tool result at `maxToolOutputTokens` (default 2000); middle-truncates with a "use read to see more" marker. Prevents one noisy call from permanently crowding out the window. |
+| **Stale-context pruning** (`stale-context.ts`, on by default) | Read results that predate a later edit of the same file are replaced with a short notice before each request, so the model stops re-requesting files it believes it already has and never reasons from an old snapshot. |
+| **Dynamic tool selection** (`tool-select.ts`, opt-in via `dynamicToolSelection`) | While planning, execution tools (`write`/`edit`/`bash`/network/subagents) are hidden from the advertised schema — smaller tool payload per turn. Tools already referenced are kept for provider schema consistency. |
+| **Loop circuit breaker** (`loop-detector.ts`, opt-in via `loopDetector`) | Intercepts repeated identical-failed tool calls and hard-stops at the third attempt, avoiding multi-turn token burn on a stuck/hallucinating model. |
+| **Small-model delegation** (`subagent.ts`) | `createSubagentTool`/`createReviewTool` accept a `provider` override so delegated research/review runs on a cheap `small` model instead of the parent's main model. |
+| **Per-tool timeouts** (`toolTimeoutMs`) | A hung tool (parked permission prompt, blocking shell) aborts with a distinct reason instead of blocking the whole run indefinitely. |
+
+Full suite: **1202 tests passing**, `tsc --noEmit` clean, Biome clean (Phase 10 added
+38 tests across `loop-detector`, `tool-output`, `stale-context`, `tool-select`,
+`interruption`, `rules-tool`, plus agent-core/subagent rules cases).
 
 ---
 
@@ -300,7 +324,7 @@ SCALING.md's three "fundamental issues" and their disposition:
 3. **Intelligence** — LSP + subagents: ✅ `packages/lsp/` + subagent/review primitives.
 
 Of the 15 items: **13 delivered ✅, 1 cancelled (blocked) ⛔, 1 addressed-as-scoped ✅.**
-Full suite: **1027 tests passing**, `tsc --noEmit` clean, Biome clean.
+Full suite: **1202 tests passing**, `tsc --noEmit` clean, Biome clean.
 
 ---
 
