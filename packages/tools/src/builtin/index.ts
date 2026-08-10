@@ -57,4 +57,10 @@ export type {
 export { createGlobTool, GlobToolParameters } from './glob.js';
 export { createGrepTool, GrepToolParameters } from './grep.js';
 export { createReadTool, ReadToolParameters } from './read.js';
+export {
+  createUpdateRulesTool,
+  UpdateRulesToolParameters,
+  DEFAULT_RULES_PATH,
+  type UpdateRulesToolOptions,
+} from './rules.js';
 export { createWriteTool, WriteToolParameters } from './write.js';
