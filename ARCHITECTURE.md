@@ -373,6 +373,44 @@ export class Agent {
 - **Permission checks are explicit** — every tool call goes through the engine.
 - **Budget is checked every step** — `usage.wouldExceedBudget()` can short-circuit.
 
+### 4.1 The self-regulation layer
+
+The loop is wrapped in small, opt-in guardrails that keep it resumable, bounded,
+and honest:
+
+- **Tool-output truncation** (`agent-core/src/tool-output.ts`, on by default): each
+  tool result is capped at `maxToolOutputTokens` (default 2000); oversized output is
+  middle-truncated with a "use read to see more" marker so one noisy call can never
+  blow up the window.
+- **Stale-context pruning** (`agent-core/src/stale-context.ts`, on by default): read
+  results that predate a later write/edit of the same file are replaced with a
+  stale-content notice before the next request, so the model never reasons from an
+  outdated snapshot.
+- **Loop circuit breaker** (`agent-core/src/loop-detector.ts`, opt-in via
+  `loopDetector`): learns failed tool calls; a repeat attempt is intercepted with a
+  system admonition and a third identical attempt hard-stops the run.
+- **Dynamic tool selection** (`agent-core/src/tool-select.ts`, opt-in via
+  `dynamicToolSelection`): while the agent is still planning, execution tools
+  (`write`/`edit`/`bash`/network/subagents) are hidden from the advertised schema to
+  cut tokens; tools already referenced in history are always kept for provider
+  schema consistency.
+- **Graceful interruption & context salvage**: a mid-stream abort discards the
+  partial assistant message; every abort path flushes pending compaction and appends
+  a salvage system note before `session_end { reason: 'aborted' }`. Per-tool timeouts
+  surface a distinct `tool call timed out.` reason vs the run-abort
+  `Process interrupted by user.`.
+- **Episodic project memory** (`Agent.rules`): rules loaded from `.helion/rules.md`
+  (or `AGENTS.md`) are composed at the top of the system prompt, and the
+  `update_project_rules` tool persists new conventions to that file — so lessons from
+  one session carry into the next. See [Rules & Episodic Memory](./docs/concepts/rules).
+- **Small-model delegation** (`agent-core/src/subagent.ts`): `createSubagentTool` and
+  `createReviewTool` accept an optional `provider` override; when set, delegated work
+  runs on that provider (e.g. a cheap `small` model) instead of the parent's context
+  provider, while the main loop keeps the big one.
+
+None of these can orphan the schema: every pruning/interruption path still yields a
+`tool_call` → `tool_result` pair, and tools already used are never hidden.
+
 ---
 
 ## 5. Data Flow
@@ -485,6 +523,60 @@ A single `ToolRegistry` instance per agent session. Tools are registered at star
 - Validates args with `ajv` before calling `execute()`
 - Returns errors as `{ is_error: true, content: '...' }` rather than throwing (so the model can see what went wrong)
 - Maintains an index by name and by tag (e.g., `read-only`, `destructive`) for permission rules
+
+### 6.1.1 Tool Execution Constraints (Forced Grounding)
+
+To prevent hallucinated edits and unverified assumptions, the registry's tools enforce
+hard constraints. Grounding is stateful per session and independent of the permission
+engine (which decides *may* the agent run a tool at all; grounding decides *can* the
+tool act on that file):
+
+**Read-before-write (state tracking).** The session carries a `GroundingTracker`
+(`packages/fs/src/grounding.ts`) — a per-session map of file path → `mtimeMs` observed
+at last read. The `edit` tool and the existing-file `write` path call
+`requiresRead()` before acting and reject a target that is neither read nor written in
+this session (creating a brand-new file needs no prior read):
+
+```
+Error: You must call read on this file before editing it to understand its current state.
+```
+
+The gate returns three states: `not_read` (must read first), `stale` (the file changed
+on disk since the last read — e.g. an external IDE edit — so the agent must re-read),
+and `ok`. A successful write also grounds the session (`recordWrite`), so
+write→edit churn doesn't require a redundant read. Paths are normalized and compared
+byte-for-byte (case-folded on Windows only).
+
+**Exact-match fallback (tiered search/replace).** `applyEdit()` in
+`packages/fs/src/edit.ts` never guesses. The `replace` tier sequence:
+
+1. **Tier 1 — byte-for-byte exact match.** Applied as-is. This is the only tier that
+   honors `replace_all`; a fuzzy match with `replace_all` returns a not-found error
+   rather than applying a guess to every occurrence.
+2. **Tier 2 — whitespace-normalized, then indentation-normalized match.** Interior runs
+   of tabs/spaces are collapsed and the strings recompared line-by-line (tabs are folded
+   so a spaces-vs-tabs mismatch is invisible). The replacement is re-indented to the
+   original span so the file keeps its own formatting. The result is flagged
+   `reconciledBy: 'whitespace' | 'indentation'` and surfaced as a warning so the model
+   knows its input was auto-corrected.
+3. **Tier 3 — retry against real bytes.** When the string tiers fail, the editor does
+   not guess. The error carries a `context` window — the closest row plus its line-
+   numbered neighbours — so the model re-reads the actual file content and retries with
+   the exact text (`error: 'not_found' | 'ambiguous'`).
+
+**Structured shell output.** The `bash` tool returns stdout, stderr, exit code, and
+duration as labeled sections. It then runs `extractDiagnostics()` over that output —
+`packages/tools/src/builtin/bash-diagnostics.ts` parses compiler/linter/toolchain
+locations (both `FILE:LINE:COL:` and `FILE(LINE,COL):` shapes, ANSI-stripped), dedupes
+them, caps at 50, and appends a `[diagnostics_json]` block. The model gets a compact,
+root-caused list instead of hunting through a raw interleaved log.
+
+**Auto-lint on edit.** The `edit` tool accepts an optional `diagnostics` provider
+(`EditDiagnosticsProvider`, `packages/tools/src/builtin/edit.ts`). After a successful
+write it calls the LSP manager for that file and appends any newly introduced
+diagnostics to the `tool_result` as a `[diagnostics]` block — so the model sees the
+compiler's verdict in the same turn it made the change. The CLI wires this via
+`lsp_diagnostics` on the freshly written content (`packages/cli/src/lib/built-in-tools.ts`).
 
 ### 6.2 Context Manager
 
@@ -627,9 +719,9 @@ Built on **Tauri 2** with React + Vite frontend. Three-pane layout:
 - **Right**: file tree + Monaco editor + diff viewer
 
 **IPC:**
-- Frontend calls Rust via Tauri commands
-- Rust pushes `AgentEvent`s to the frontend via Tauri events
-- The agent loop runs in Rust (via `napi-rs` linking against `agent-core` compiled to `.node`) for performance
+- Frontend calls Rust via Tauri commands (`send_user_message`, `grant_permission`, `switch_model`)
+- Rust pushes `AgentEvent`s to the frontend via Tauri events (`agent://event`)
+- The agent loop runs in a **Sidecar process** (a compiled `bun build --compile` binary of `agent-core`, built by `scripts/build-sidecar.mjs`, speaking the headless MessagePack protocol over UDS / Named Pipes). Tauri spawns and manages this process via `tauri-plugin-shell`, ensuring the UI thread is never blocked by LLM streaming or tool execution.
 
 **Sandbox:**
 - `apps/desktop/src-tauri/src/sandbox.rs` implements the cross-platform sandbox
