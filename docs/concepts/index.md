@@ -9,6 +9,7 @@ How Helion works under the hood.
 | [Permissions](./permissions) | Layered safety checks on every tool call |
 | [Retrieval (RAG)](./retrieval) | Chunking + BM25 to keep large repos in context |
 | [Sessions](./sessions) | SQLite + append-only journal session store |
+| [Rules & Episodic Memory](./rules) | `.helion/rules.md` conventions persisted across sessions |
 | [Hermes](./hermes) | Per-session kanban board |
 
 Each page links to the relevant `packages/` source.
