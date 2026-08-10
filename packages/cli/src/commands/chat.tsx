@@ -45,6 +45,8 @@ export type ChatAppOptions = {
   provider: ModelProvider;
   tools: Tool[];
   systemPrompt: string;
+  /** Project rules / episodic memory placed at the top of the system message. */
+  rules?: string;
   cwd: string;
   env: Readonly<Record<string, string>>;
   branch?: string;
@@ -105,6 +107,7 @@ export function ChatApp(opts: ChatAppOptions) {
     provider: opts.provider,
     tools: opts.tools,
     systemPrompt: opts.systemPrompt,
+    ...(opts.rules ? { rules: opts.rules } : {}),
     cwd: opts.cwd,
     env: opts.env,
   });
