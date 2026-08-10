@@ -67,6 +67,7 @@ export type AppStore = SessionState & {
   stopSession(): Promise<void>;
   sendUserMessage(text: string): Promise<void>;
   resolveCurrentPermission(decision: 'allow' | 'deny'): Promise<void>;
+  switchToModel(model: string): Promise<void>;
   setOpenFile(file: OpenFile | null): void;
   refreshSessions(): Promise<void>;
   reset(): void;
