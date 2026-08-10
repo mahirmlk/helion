@@ -8,6 +8,8 @@ export type RunAgentOptions = {
   provider: import('@helion/agent-core').ModelProvider;
   tools: Tool[];
   systemPrompt: string;
+  /** Project rules / episodic memory placed at the top of the system message. */
+  rules?: string;
   cwd: string;
   env: Readonly<Record<string, string>>;
   abortSignal?: AbortSignal;
@@ -48,6 +50,7 @@ export function useAgent(options: RunAgentOptions): AgentController {
       provider: providerRef.current,
       tools: options.tools,
       systemPrompt: options.systemPrompt,
+      ...(options.rules ? { rules: options.rules } : {}),
       cwd: options.cwd,
       env: options.env,
       abortSignal: signal,
