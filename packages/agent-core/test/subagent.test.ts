@@ -150,6 +150,24 @@ describe('createSubagentTool', () => {
     const out = await tool.execute({ task: 'Do a task' }, makeCtx());
     expect(out).toContain('no provider');
   });
+
+  it('runs the subagent on a configured small-model provider', async () => {
+    const smallProvider = new NullProvider({
+      scripts: [{ textDeltas: ['small model report'], finishReason: 'stop' }],
+    });
+    const parentProvider = new NullProvider({
+      scripts: [{ textDeltas: ['should not be used'], finishReason: 'stop' }],
+    });
+    const tool = createSubagentTool({ tools: [], provider: smallProvider });
+
+    const out = await tool.execute({ task: 'Do a task', name: 'writer' }, makeCtx(parentProvider));
+
+    expect(out).toContain('small model report');
+    expect(out).not.toContain('should not be used');
+    // The small provider handled the subagent generation, not the parent.
+    expect(smallProvider.callCount).toBeGreaterThan(0);
+    expect(parentProvider.callCount).toBe(0);
+  });
 });
 
 describe('createReviewTool', () => {
@@ -170,5 +188,23 @@ describe('createReviewTool', () => {
     const tool = createReviewTool({ tools: [] });
     const out = await tool.execute({}, makeCtx(new NullProvider({ scripts: [] })));
     expect(out).toContain('non-empty target');
+  });
+
+  it('runs the reviewer on a configured small-model provider', async () => {
+    const smallProvider = new NullProvider({
+      scripts: [
+        { textDeltas: ['ISSUE: found by small model', 'REQUEST_CHANGES'], finishReason: 'stop' },
+      ],
+    });
+    const parentProvider = new NullProvider({
+      scripts: [{ textDeltas: ['should not be used'], finishReason: 'stop' }],
+    });
+    const tool = createReviewTool({ tools: [], provider: smallProvider });
+
+    const out = await tool.execute({ target: 'src/lib/a.ts' }, makeCtx(parentProvider));
+
+    expect(out).toContain('ISSUE: found by small model');
+    expect(smallProvider.callCount).toBeGreaterThan(0);
+    expect(parentProvider.callCount).toBe(0);
   });
 });
