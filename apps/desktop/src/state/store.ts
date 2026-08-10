@@ -1,19 +1,18 @@
 import type { Tool } from '@helion/agent-core';
 import { create } from 'zustand';
 import {
-  formatAbortMessage,
-  formatUserMessage,
+  grantPermission,
   isError,
   isSessionEnd,
   isTextDelta,
   isUsage,
   listSessions,
-  resolvePermission,
-  sendStdin,
+  sendUserMessage,
   startSession,
   stopSession,
   subscribeToAgentEvents,
   subscribeToFileChanges,
+  switchModel,
 } from './ipc.js';
 import type {
   AppStore,
@@ -91,14 +90,6 @@ export const useAppStore = create<AppStore>((set, get) => ({
   },
 
   async stopSession() {
-    const id = get().id;
-    if (id) {
-      try {
-        await sendStdin(id, formatAbortMessage());
-      } catch {
-        // ignore
-      }
-    }
     try {
       await stopSession();
     } catch {
@@ -129,7 +120,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
     };
     set({ messages: [...get().messages, userMsg], running: true, error: null });
     try {
-      await sendStdin(id, formatUserMessage(text));
+      await sendUserMessage(id, text);
     } catch (err) {
       set({ running: false, error: err instanceof Error ? err.message : String(err) });
     }
@@ -140,12 +131,26 @@ export const useAppStore = create<AppStore>((set, get) => ({
     const pending = get().pendingPermission;
     if (!id || !pending) return;
     try {
-      await resolvePermission(id, pending.requestId, decision);
+      await grantPermission(id, pending.requestId, decision);
     } catch (err) {
       set({ error: err instanceof Error ? err.message : String(err) });
       return;
     }
     set({ pendingPermission: null });
+  },
+
+  async switchToModel(model: string) {
+    const id = get().id;
+    if (!id) {
+      set({ model });
+      return;
+    }
+    try {
+      await switchModel(id, model);
+      set({ model });
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : String(err) });
+    }
   },
 
   setOpenFile(file: OpenFile | null) {
