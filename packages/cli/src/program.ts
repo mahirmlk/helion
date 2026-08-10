@@ -55,6 +55,10 @@ export function buildProgram(opts: ProgramOptions): Command {
       false,
     )
     .option(
+      '--ipc <path>',
+      'with --headless: bind a Unix domain socket / Named Pipe at <path> and speak MessagePack frames instead of stdio',
+    )
+    .option(
       '--stream',
       'stream output directly to the terminal buffer (bypasses React/Ink) at up to 60fps',
       false,
