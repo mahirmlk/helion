@@ -196,3 +196,102 @@ describe('applyEdit — replace', () => {
     if (!r.ok) expect(r.error).toBe('not_found');
   });
 });
+
+describe('applyEdit — multi-tier search/replace', () => {
+  it('tier 1: applies a byte-exact match with no reconciliation tag', () => {
+    const r = applyEdit('  a\n  b', { kind: 'replace', path: 'a.txt', old: 'b', new: 'c' }, true);
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.newContent).toBe('  a\n  c');
+      expect(r.reconciledBy).toBeUndefined();
+    }
+  });
+
+  it('tier 2: accepts a whitespace-mismatched search and flags it', () => {
+    // File uses a single tab; search mixes space+tab and a double run. Both
+    // collapse to one space, so the strings match after whitespace-normalization.
+    const original = 'if (x) {\n\treturn 1;\n}\n';
+    const r = applyEdit(
+      original,
+      { kind: 'replace', path: 'a.ts', old: '\t\treturn 1;', new: 'return 2;' },
+      true,
+    );
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.reconciledBy).toBe('whitespace');
+      // The file keeps its own (single-tab) indentation on the whole block.
+      expect(r.newContent.startsWith('if (x) {\n\treturn 2;')).toBe(true);
+    }
+  });
+
+  it('tier 2: indentation-only difference is reconciled', () => {
+    const original = 'const a = {\n\tx: 1,\n};\n';
+    const r = applyEdit(
+      original,
+      { kind: 'replace', path: 'a.ts', old: '    x: 1,', new: 'x: 999,' },
+      true,
+    );
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.reconciledBy).toBeDefined();
+      // Re-indents to the file's tab, not the search's spaces.
+      expect(r.newContent).toContain('\tx: 999,');
+    }
+  });
+
+  it('tier 3: not_found errors carry a line-numbered context window', () => {
+    const original = Array.from({ length: 20 }, (_, i) => `line ${i}`).join('\n');
+    const r = applyEdit(
+      original,
+      { kind: 'replace', path: 'a.txt', old: 'near line 12 exact\nxxx', new: 'z' },
+      true,
+    );
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.error).toBe('not_found');
+      expect(r.context).toBeDefined();
+      expect(r.context?.lines.length).toBeGreaterThan(0);
+      // The window should include the closest row (line 12) plus neighbours.
+      const joined = r.context!.lines.join('\n');
+      expect(joined).toMatch(/line 1[0-4]/);
+      expect(r.context!.startLine).toBe(10); // 12 - 3 = 9 (0-based) -> 1-based 10
+      expect(r.context!.endLine).toBe(16); // 12 + 3 = 15 (0-based) -> 1-based 16
+    }
+  });
+
+  it('tier 3: context is absent for file_exists errors', () => {
+    const r = applyEdit('existing', { kind: 'create', path: 'a.txt', content: 'x' }, true);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.context).toBeUndefined();
+  });
+
+  it('replace_all refuses a fuzzy-only match (never guess)', () => {
+    const original = 'a  b  a  b';
+    const r = applyEdit(
+      original,
+      { kind: 'replace', path: 'a.txt', old: 'a\tb', new: 'x', replace_all: true },
+      true,
+    );
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toBe('not_found');
+  });
+
+  it('reconciles a multi-line block with mixed indentation', () => {
+    const original = 'function f() {\n        const x = 1;\n    const y = 2;\n}\n';
+    const r = applyEdit(
+      original,
+      {
+        kind: 'replace',
+        path: 'a.ts',
+        old: '  const x = 1;\n  const y = 2;',
+        new: '  const z = 3;',
+      },
+      true,
+    );
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      // Original indentation of the matched block is preserved (8 + 4 spaces).
+      expect(r.newContent).toBe('function f() {\n        const z = 3;\n}\n');
+    }
+  });
+});
