@@ -2,23 +2,39 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, State};
-use tauri_plugin_shell::process::{CommandChild, CommandEvent};
-use tauri_plugin_shell::ShellExt;
+use tauri::{AppHandle, State};
+use tauri_plugin_shell::process::CommandChild;
 use tokio::sync::Mutex;
 
+use crate::ipc;
 use crate::sidecar::{self, SidecarConfig};
 use crate::watcher::{self, WatcherHandle};
 
 #[derive(Default)]
 pub struct BridgeState {
     pub child: Arc<Mutex<Option<CommandChild>>>,
+    pub writer: Arc<Mutex<Option<ipc::WriteHalf>>>,
     pub watcher: Arc<Mutex<Option<WatcherHandle>>>,
 }
 
 impl BridgeState {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Write one command frame to the sidecar socket, if connected.
+    async fn send_raw(&self, payload: serde_json::Value) -> Result<(), String> {
+        let mut slot = self.writer.lock().await;
+        let Some(writer) = slot.as_mut() else {
+            return Err("sidecar socket not connected".to_string());
+        };
+        ipc::write_frame(writer, &payload)
+            .await
+            .map_err(|e| format!("sidecar write failed: {e}"))
+    }
+
+    async fn send_command(&self, payload: serde_json::Value) -> Result<(), String> {
+        self.send_raw(payload).await
     }
 }
 
@@ -40,9 +56,9 @@ pub struct StartSessionResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SendStdinRequest {
+pub struct UserMessageRequest {
     pub session_id: String,
-    pub line: serde_json::Value,
+    pub content: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -50,6 +66,12 @@ pub struct PermissionDecisionRequest {
     pub session_id: String,
     pub request_id: String,
     pub decision: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SwitchModelRequest {
+    pub session_id: String,
+    pub model: String,
 }
 
 #[tauri::command]
@@ -72,62 +94,45 @@ pub async fn start_session(
         }
     }
 
+    let session_id = format!("sess_{}", std::process::id());
+
     let cfg = SidecarConfig {
         cwd: req.cwd.clone(),
         env: req.env,
         model: req.model,
         plan: req.plan,
     };
-    let child = sidecar::spawn(&app, cfg).await?;
-    let model = req.model.unwrap_or_else(|| "default".to_string());
+    let handle = sidecar::spawn(&app, cfg).await?;
+    let model = req.model.clone().unwrap_or_else(|| "default".to_string());
 
     let mut slot = state.child.lock().await;
     if let Some(old) = slot.take() {
         let _ = old.kill();
     }
-    *slot = Some(child);
+    *slot = Some(handle.child);
 
-    let session_id = format!("sess_{}", std::process::id());
-    Ok(StartSessionResponse {
-        session_id,
-        model,
-    })
+    let mut ws = state.writer.lock().await;
+    *ws = handle.writer.lock().await.take();
+    drop(ws);
+
+    Ok(StartSessionResponse { session_id, model })
 }
 
 #[tauri::command]
-pub async fn send_stdin(
+pub async fn send_user_message(
     state: State<'_, BridgeState>,
-    req: SendStdinRequest,
+    req: UserMessageRequest,
 ) -> Result<(), String> {
-    let slot = state.child.lock().await;
-    let Some(child) = slot.as_ref() else {
-        return Err("no active session".to_string());
-    };
-    let serialized = serde_json::to_string(&req.line)
-        .map_err(|e| format!("serialize stdin: {e}"))?;
-    let mut bytes = serialized.into_bytes();
-    if !bytes.ends_with(b"\n") {
-        bytes.push(b'\n');
-    }
-    child
-        .write(&bytes)
-        .map_err(|e| format!("stdin write failed: {e}"))?;
-    Ok(())
+    let payload = serde_json::json!({
+        "type": "user_message",
+        "content": req.content,
+    });
+    let _ = req.session_id;
+    state.send_command(payload).await
 }
 
 #[tauri::command]
-pub async fn stop_session(state: State<'_, BridgeState>) -> Result<(), String> {
-    let mut slot = state.child.lock().await;
-    if let Some(child) = slot.take() {
-        let _ = child.kill();
-    }
-    let mut w = state.watcher.lock().await;
-    *w = None;
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn resolve_permission(
+pub async fn grant_permission(
     state: State<'_, BridgeState>,
     req: PermissionDecisionRequest,
 ) -> Result<(), String> {
@@ -136,19 +141,35 @@ pub async fn resolve_permission(
         "request_id": req.request_id,
         "decision": req.decision,
     });
-    let slot = state.child.lock().await;
-    let Some(child) = slot.as_ref() else {
-        return Err("no active session".to_string());
-    };
-    let mut bytes = serde_json::to_string(&payload)
-        .map_err(|e| format!("serialize permission_decision: {e}"))?
-        .into_bytes();
-    if !bytes.ends_with(b"\n") {
-        bytes.push(b'\n');
+    let _ = req.session_id;
+    state.send_command(payload).await
+}
+
+#[tauri::command]
+pub async fn switch_model(
+    state: State<'_, BridgeState>,
+    req: SwitchModelRequest,
+) -> Result<(), String> {
+    let payload = serde_json::json!({
+        "type": "switch_model",
+        "model": req.model,
+    });
+    let _ = req.session_id;
+    state.send_command(payload).await
+}
+
+#[tauri::command]
+pub async fn stop_session(state: State<'_, BridgeState>) -> Result<(), String> {
+    {
+        let mut slot = state.writer.lock().await;
+        *slot = None;
     }
-    child
-        .write(&bytes)
-        .map_err(|e| format!("stdin write failed: {e}"))?;
+    let mut slot = state.child.lock().await;
+    if let Some(child) = slot.take() {
+        let _ = child.kill();
+    }
+    let mut w = state.watcher.lock().await;
+    *w = None;
     Ok(())
 }
 
