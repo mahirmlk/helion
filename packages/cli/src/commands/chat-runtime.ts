@@ -3,6 +3,7 @@ import { type McpEvent, McpRegistry, loadMcpConfig } from '@helion/mcp';
 import { type SessionMetadata, SessionStore } from '@helion/sessions';
 import { render } from 'ink';
 import React from 'react';
+import { loadProjectRules } from '../lib/built-in-tools.js';
 import {
   createSessionBranch,
   currentBranch as getCurrentBranch,
@@ -143,6 +144,7 @@ export async function runChat(flags: ChatFlags): Promise<void> {
     const mcpTools = registry.tools();
     const allTools = mergeTools(flags.tools, mcpTools);
     const env = process.env as Record<string, string>;
+    const rules = await loadProjectRules(flags.cwd);
 
     const { waitUntilExit } = render(
       React.createElement(ChatApp, {
@@ -150,6 +152,7 @@ export async function runChat(flags: ChatFlags): Promise<void> {
         provider,
         tools: allTools,
         systemPrompt: flags.systemPrompt,
+        ...(rules ? { rules } : {}),
         cwd: flags.cwd,
         env,
         ...(currentBranch ? { branch: currentBranch } : {}),
