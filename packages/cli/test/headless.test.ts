@@ -1,5 +1,8 @@
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { Message, ModelProvider, Tool } from '@helion/agent-core';
+import { IpcClient } from '@helion/daemon';
 import { describe, expect, it } from 'vitest';
 import { runHeadless } from '../src/commands/headless.js';
 
@@ -152,5 +155,55 @@ describe('runHeadless', () => {
     expect(events[0]?.type).toBe('session_start');
     expect(events.some((e) => e.type === 'text_delta')).toBe(true);
     expect(events[events.length - 1]?.type).toBe('session_end');
+  }, 15_000);
+
+  it('serves AgentEvents as MessagePack frames over a Named Pipe when ipc is set', async () => {
+    const ipcPath =
+      process.platform === 'win32'
+        ? `\\\\.\\pipe\\helion-test-${process.pid}-${Date.now()}`
+        : path.join(tmpdir(), `helion-test-${process.pid}-${Date.now()}.sock`);
+    const stderr = new PassThrough();
+
+    const done = runHeadless({
+      provider: echoProvider(),
+      tools: NO_TOOLS,
+      systemPrompt: 'sys',
+      cwd: process.cwd(),
+      env: {},
+      initialPrompt: 'over ipc',
+      ipc: ipcPath,
+      stdout: new PassThrough() as unknown as NodeJS.WritableStream,
+      stderr: stderr as unknown as NodeJS.WritableStream,
+    });
+
+    const received: Array<{ type: string; [k: string]: unknown }> = [];
+    const client = new IpcClient(ipcPath, {
+      onMessage: (value) => {
+        if (typeof value === 'object' && value !== null) {
+          received.push(value as { type: string });
+        }
+      },
+      onError: () => {},
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    await client.connect();
+
+    // Exercise a round trip: send a follow-up turn over the socket.
+    await new Promise((r) => setTimeout(r, 100));
+    client.send({ type: 'user_message', content: 'turn two' });
+    await new Promise((r) => setTimeout(r, 100));
+    client.send({ type: 'abort' });
+
+    const code = await done;
+    expect(code).toBe(0);
+    client.close();
+
+    const types = received.map((e) => e.type);
+    expect(types[0]).toBe('session_start');
+    expect(types).toContain('text_delta');
+    const deltas = received.filter((e) => e.type === 'text_delta');
+    expect(deltas.some((d) => String(d.delta).includes('over ipc'))).toBe(true);
+    expect(deltas.some((d) => String(d.delta).includes('turn two'))).toBe(true);
+    expect(types[types.length - 1]).toBe('session_end');
   }, 15_000);
 });
