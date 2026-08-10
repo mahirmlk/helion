@@ -1,6 +1,7 @@
 pub mod bridge;
 pub mod commands;
 pub mod filesystem;
+pub mod ipc;
 pub mod sandbox;
 pub mod sessions;
 pub mod sidecar;
@@ -42,9 +43,10 @@ pub fn run() {
             commands::get_app_info,
             commands::get_sandbox_status,
             bridge::start_session,
-            bridge::send_stdin,
+            bridge::send_user_message,
+            bridge::grant_permission,
+            bridge::switch_model,
             bridge::stop_session,
-            bridge::resolve_permission,
             bridge::restart_watcher,
             filesystem::list_dir,
             filesystem::read_file,
