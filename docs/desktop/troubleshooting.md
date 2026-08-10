@@ -13,7 +13,7 @@ or set `HELION_SIDECAR_PATH` to an existing binary.
 ## Permission prompts never get a decision
 
 The `permission_required` event has a `requestId` that must round-trip back through
-`resolvePermission`. Make sure your session isn't hitting a `deny` rule in
+`grantPermission`. Make sure your session isn't hitting a `deny` rule in
 `permissions.json` first.
 
 ## File watcher never fires
