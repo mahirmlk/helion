@@ -94,3 +94,6 @@ Desktop.ini
 
 # Tool scratch
 .tool-scratch/
+
+# Temporary files
+.tmp-*
