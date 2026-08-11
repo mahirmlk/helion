@@ -3,7 +3,7 @@
 > **Purpose:** This file is the operating manual for AI agents (and humans) contributing to the Helion codebase. It defines who does what, with which tools, and under which guardrails.
 >
 > For *what Helion is and how it's built*, see [`README.md`](./README.md) and [`ARCHITECTURE.md`](./ARCHITECTURE.md).
-> For *which features ship in which order*, see [`plans/`](./plans/).
+> For *which features shipped in which order*, see [`docs/archived-plans/`](./docs/archived-plans/) (historical reference).
 
 ---
 
@@ -257,10 +257,10 @@ These rules apply whenever an agent (human or AI) writes code in this repo.
 
 | Task | What to do |
 |---|---|
-| Add a new built-in tool | Implement `Tool` in `packages/tools/src/builtin/`, register in `registerBuiltinTools()`, add JSON Schema, add tests. See `plans/02-phase-1-tooling.md` for the pattern. |
-| Add a new provider | Create `packages/provider-<name>/`, implement `ModelProvider`, add to `ProviderRegistry`, add to `models.yaml` schema. See `plans/03-phase-2-local-models.md`. |
-| Add a new slash command | Add to `packages/cli/src/commands/`, register in `commands/index.ts`, add help text. See `plans/05-phase-4-cli-polish.md`. |
-| Add a new MCP server (for testing) | Add config to `examples/mcp/`, document in `docs/mcp/`. See `plans/06-phase-5-mcp.md`. |
+| Add a new built-in tool | Implement `Tool` in `packages/tools/src/builtin/`, register in `registerBuiltinTools()`, add JSON Schema, add tests. See `docs/archived-plans/02-phase-1-tooling.md` for the pattern. |
+| Add a new provider | Create `packages/provider-<name>/`, implement `ModelProvider`, add to `ProviderRegistry`, add to `models.yaml` schema. See `docs/archived-plans/03-phase-2-local-models.md`. |
+| Add a new slash command | Add to `packages/cli/src/commands/`, register in `commands/index.ts`, add help text. See `docs/archived-plans/05-phase-4-cli-polish.md`. |
+| Add a new MCP server (for testing) | Add config to `examples/mcp/`, document in `docs/mcp/`. See `docs/archived-plans/06-phase-5-mcp.md`. |
 | Run the eval suite | `bun run evals` (uses default model from `models.yaml`); `--model=<name>` to override; `--all-models` for comparison. |
 | Check the codebase health | `@aegis` for security, `@critic` for consistency, `@scout` for deps, `dead-code-hunter` skill for cleanup. |
 | Investigate a test failure | `@augur` — "Why is test X failing? Grep the test, check recent changes, trace the code path." |
