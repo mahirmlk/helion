@@ -1,4 +1,5 @@
 import type { JSONSchema, Tool } from '@helion/agent-core';
+import { errorResult, textResult } from '@helion/agent-core';
 import { runArray, validateUrl } from './run.js';
 
 export const WebReadParameters: JSONSchema = {
@@ -73,9 +74,9 @@ export function createWebReadTool(): Tool {
         maxOutputBytes: 500_000,
       });
       if (result.exitCode !== 0) {
-        return `[error] Failed to read URL: ${result.stderr}`;
+        return errorResult(`[error] Failed to read URL: ${result.stderr}`);
       }
-      return result.stdout || '[empty response]';
+      return textResult(result.stdout || '[empty response]');
     },
   };
 }
