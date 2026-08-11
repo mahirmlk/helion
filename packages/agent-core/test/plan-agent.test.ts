@@ -21,6 +21,7 @@ function makeProvider(emit: () => AsyncIterable<CompletionChunk>): ModelProvider
       supportsPromptCache: false,
     } satisfies ProviderCapabilities,
     complete: emit,
+    estimateTokens: () => 0,
     countTokens: async () => 0,
   };
 }

@@ -287,9 +287,9 @@ describe('Agent — error handling', () => {
 });
 
 describe('AutoApprovePermissionEngine', () => {
-  it('returns allow for any action', () => {
+  it('returns allow for any action', async () => {
     const e = new AutoApprovePermissionEngine();
-    expect(e.check({ kind: 'shell', command: 'rm -rf /', cwd: '/' })).toBe('allow');
+    expect(await e.check({ kind: 'shell', command: 'rm -rf /', cwd: '/' })).toBe('allow');
   });
 });
 
