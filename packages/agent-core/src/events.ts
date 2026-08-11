@@ -1,4 +1,4 @@
-import type { PermissionAction } from './types.js';
+import type { PermissionAction, ToolResult } from './types.js';
 
 export type AgentEvent =
   | { type: 'session_start'; session_id: string; model: string }
@@ -6,6 +6,8 @@ export type AgentEvent =
   | { type: 'status'; status: 'tool_executing'; tool: string }
   | { type: 'message_start'; role: 'assistant' | 'user' }
   | { type: 'text_delta'; delta: string }
+  | { type: 'thinking_delta'; delta: string }
+  | { type: 'thinking_end' }
   | { type: 'tool_call_start'; id: string; name: string }
   | { type: 'tool_call_delta'; id: string; arguments_delta: string }
   | { type: 'tool_call_end'; id: string; name: string; arguments: unknown }
@@ -16,6 +18,9 @@ export type AgentEvent =
       output: string;
       is_error: boolean;
       duration_ms: number;
+      /** Structured form of the result when the tool returned one; lets a UI
+       *  render a JSON tree or an image preview instead of the flattened text. */
+      structured?: ToolResult;
     }
   | { type: 'permission_required'; request: PermissionRequest; requestId: string }
   | {

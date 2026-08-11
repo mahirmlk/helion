@@ -1,5 +1,6 @@
 import { Agent } from './agent.js';
 import type { ModelProvider } from './provider.js';
+import { errorResult, textResult } from './types.js';
 import type {
   PermissionAction,
   PermissionDecision,
@@ -56,7 +57,7 @@ export type RunSubagentOptions = {
  * unless the parent explicitly passes an engine in `permissions`.
  */
 class SubagentDefaultPermissionEngine implements PermissionEngine {
-  check(action: PermissionAction): PermissionDecision {
+  async check(action: PermissionAction): Promise<PermissionDecision> {
     return action.kind === 'file_read' ? 'allow' : 'deny';
   }
 }
@@ -123,11 +124,11 @@ export function createSubagentTool(opts: SubagentToolOptions): Tool {
     execute: async (args, ctx) => {
       const { task, name } = args as { task?: unknown; name?: unknown };
       if (typeof task !== 'string' || task.trim() === '') {
-        return 'Error: subagent requires a non-empty task string';
+        return errorResult('Error: subagent requires a non-empty task string');
       }
       const provider = opts.provider ?? ctx.provider;
       if (!provider) {
-        return 'Error: no provider available to spawn a subagent';
+        return errorResult('Error: no provider available to spawn a subagent');
       }
       const result = await runSubagent({
         provider,
@@ -145,7 +146,7 @@ export function createSubagentTool(opts: SubagentToolOptions): Tool {
         ...(opts.defaultMaxTokens !== undefined ? { maxTokens: opts.defaultMaxTokens } : {}),
       });
       const label = typeof name === 'string' && name.trim() ? name.trim() : 'subagent';
-      return formatSubagentResult(label, result);
+      return textResult(formatSubagentResult(label, result));
     },
   };
 }
@@ -178,11 +179,11 @@ export function createReviewTool(opts: ReviewToolOptions): Tool {
     execute: async (args, ctx) => {
       const { target } = args as { target?: unknown };
       if (typeof target !== 'string' || target.trim() === '') {
-        return 'Error: review requires a non-empty target';
+        return errorResult('Error: review requires a non-empty target');
       }
       const provider = opts.provider ?? ctx.provider;
       if (!provider) {
-        return 'Error: no provider available to spawn a reviewer';
+        return errorResult('Error: no provider available to spawn a reviewer');
       }
       const result = await runSubagent({
         provider,
@@ -197,7 +198,7 @@ export function createReviewTool(opts: ReviewToolOptions): Tool {
           ? { onPermissionRequest: ctx.onPermissionRequest }
           : {}),
       });
-      return formatSubagentResult('review', result);
+      return textResult(formatSubagentResult('review', result));
     },
   };
 }
