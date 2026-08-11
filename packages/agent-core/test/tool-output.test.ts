@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Agent, type Tool, limitToolOutput } from '../src/index.js';
+import { Agent, type Tool, limitToolOutput, textResult } from '../src/index.js';
 import { NullProvider } from './fixtures/null-provider.js';
 
 const BigOutputTool: Tool = {
@@ -8,7 +8,7 @@ const BigOutputTool: Tool = {
   parameters: { type: 'object', properties: {} },
   execute: async () => {
     const line = 'the quick brown fox jumps over the lazy dog end of line\n';
-    return line.repeat(2000); // ~84k chars
+    return textResult(line.repeat(2000)); // ~84k chars
   },
 };
 

@@ -4,6 +4,7 @@ import {
   createReviewTool,
   createSubagentTool,
   runSubagent,
+  stringifyToolResult,
 } from '../src/index.js';
 import { EchoTool } from './fixtures/echo-tool.js';
 import { NullProvider } from './fixtures/null-provider.js';
@@ -95,15 +96,15 @@ describe('createSubagentTool', () => {
 
     const out = await tool.execute({ task: 'Do a task', name: 'writer' }, makeCtx(provider));
 
-    expect(out).toContain('writer');
-    expect(out).toContain('report body');
-    expect(out).toContain('steps');
+    expect(stringifyToolResult(out)).toContain('writer');
+    expect(stringifyToolResult(out)).toContain('report body');
+    expect(stringifyToolResult(out)).toContain('steps');
   });
 
   it('validates the task argument', async () => {
     const tool = createSubagentTool({ tools: [] });
     const out = await tool.execute({}, makeCtx(new NullProvider({ scripts: [] })));
-    expect(out).toContain('non-empty task');
+    expect(stringifyToolResult(out)).toContain('non-empty task');
   });
 
   it('inherits the parent permission engine for subagent tool calls', async () => {
@@ -141,14 +142,14 @@ describe('createSubagentTool', () => {
       },
     );
 
-    expect(out).toContain('helper');
+    expect(stringifyToolResult(out)).toContain('helper');
     expect(checked.some((c) => c.kind === 'shell')).toBe(true);
   });
 
   it('errors when no provider is available in the tool context', async () => {
     const tool = createSubagentTool({ tools: [] });
     const out = await tool.execute({ task: 'Do a task' }, makeCtx());
-    expect(out).toContain('no provider');
+    expect(stringifyToolResult(out)).toContain('no provider');
   });
 
   it('runs the subagent on a configured small-model provider', async () => {
@@ -162,8 +163,8 @@ describe('createSubagentTool', () => {
 
     const out = await tool.execute({ task: 'Do a task', name: 'writer' }, makeCtx(parentProvider));
 
-    expect(out).toContain('small model report');
-    expect(out).not.toContain('should not be used');
+    expect(stringifyToolResult(out)).toContain('small model report');
+    expect(stringifyToolResult(out)).not.toContain('should not be used');
     // The small provider handled the subagent generation, not the parent.
     expect(smallProvider.callCount).toBeGreaterThan(0);
     expect(parentProvider.callCount).toBe(0);
@@ -179,15 +180,15 @@ describe('createReviewTool', () => {
 
     const out = await tool.execute({ target: 'src/lib/a.ts' }, makeCtx(provider));
 
-    expect(out).toContain('review');
-    expect(out).toContain('ISSUE: wrong constant');
-    expect(out).toContain('APPROVE');
+    expect(stringifyToolResult(out)).toContain('review');
+    expect(stringifyToolResult(out)).toContain('ISSUE: wrong constant');
+    expect(stringifyToolResult(out)).toContain('APPROVE');
   });
 
   it('validates the target argument', async () => {
     const tool = createReviewTool({ tools: [] });
     const out = await tool.execute({}, makeCtx(new NullProvider({ scripts: [] })));
-    expect(out).toContain('non-empty target');
+    expect(stringifyToolResult(out)).toContain('non-empty target');
   });
 
   it('runs the reviewer on a configured small-model provider', async () => {
@@ -203,7 +204,7 @@ describe('createReviewTool', () => {
 
     const out = await tool.execute({ target: 'src/lib/a.ts' }, makeCtx(parentProvider));
 
-    expect(out).toContain('ISSUE: found by small model');
+    expect(stringifyToolResult(out)).toContain('ISSUE: found by small model');
     expect(smallProvider.callCount).toBeGreaterThan(0);
     expect(parentProvider.callCount).toBe(0);
   });

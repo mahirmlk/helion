@@ -4,6 +4,7 @@ import {
   isPlanningPhase,
   referencedToolNames,
   selectToolsForTurn,
+  textResult,
 } from '../src/index.js';
 import type { Message, Tool } from '../src/types.js';
 
@@ -11,7 +12,7 @@ const tool = (name: string): Tool => ({
   name,
   description: `tool: ${name}`,
   parameters: { type: 'object', properties: {} },
-  execute: async () => 'ok',
+  execute: async () => textResult('ok'),
 });
 
 const readTool = tool('read');
