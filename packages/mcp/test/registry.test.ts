@@ -1,3 +1,4 @@
+import { stringifyToolResult } from '@helion/agent-core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { McpClient } from '../src/client.js';
 import type { McpServer, McpStdioServer } from '../src/config.js';
@@ -83,7 +84,7 @@ describe('McpRegistry', () => {
         permissions: { check: () => 'allow' },
       },
     );
-    expect(out).toBe('called s/echo');
+    expect(stringifyToolResult(out)).toBe('called s/echo');
     await reg.stopAll();
   });
 
