@@ -29,6 +29,10 @@ export {
 export {
   embedIndex,
   hybridRetrieve,
+  retrieveByMode,
   type EmbedIndexOptions,
   type HybridRetrieveOptions,
+  type RetrievalMode,
+  type ModeRetrieveOptions,
+  type ModeRetrieveResult,
 } from './embed.js';
