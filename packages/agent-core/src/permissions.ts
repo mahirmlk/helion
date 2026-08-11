@@ -6,19 +6,19 @@ import type {
 } from './types.js';
 
 export class AutoApprovePermissionEngine implements PermissionEngine {
-  check(_action: PermissionAction): PermissionDecision {
+  async check(_action: PermissionAction): Promise<PermissionDecision> {
     return 'allow';
   }
 }
 
 export class DenyAllPermissionEngine implements PermissionEngine {
-  check(_action: PermissionAction): PermissionDecision {
+  async check(_action: PermissionAction): Promise<PermissionDecision> {
     return 'deny';
   }
 }
 
 export class AskAllPermissionEngine implements PermissionEngine {
-  check(_action: PermissionAction): PermissionDecision {
+  async check(_action: PermissionAction): Promise<PermissionDecision> {
     return 'ask';
   }
 }

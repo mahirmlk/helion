@@ -5,6 +5,7 @@ export type {
   PermissionAction,
   PermissionDecision,
   PermissionEngine,
+  PermissionRequestHandler,
   PermissionScope,
   Role,
   Tool,
@@ -12,7 +13,15 @@ export type {
   ToolContext,
   ToolResult,
 } from './types.js';
-export { isMessage, isToolCall } from './types.js';
+export {
+  isMessage,
+  isToolCall,
+  errorResult,
+  isErrorToolResult,
+  jsonResult,
+  stringifyToolResult,
+  textResult,
+} from './types.js';
 
 export type {
   AgentEvent,

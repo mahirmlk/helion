@@ -80,14 +80,13 @@ export function errorResult(message: string, code?: string): ToolResult {
  * `tool` message and what the `tool_result` event carries as `output`; the
  * structured form stays available for UI rendering.
  */
-export function stringifyToolResult(result: ToolResult): string {
+export function stringifyToolResult(result: ToolResult | string): string {
+  if (typeof result === 'string') return result;
   switch (result.type) {
     case 'text':
       return result.content;
     case 'json':
-      return typeof result.data === 'string'
-        ? result.data
-        : JSON.stringify(result.data, null, 2);
+      return typeof result.data === 'string' ? result.data : JSON.stringify(result.data, null, 2);
     case 'image':
       return `[image: ${result.mime_type}] (${result.base64.length} base64 chars)`;
     case 'error':
@@ -96,8 +95,8 @@ export function stringifyToolResult(result: ToolResult): string {
 }
 
 /** True when the tool result is an error (drives `is_error` on the event). */
-export function isErrorToolResult(result: ToolResult): boolean {
-  return result.type === 'error';
+export function isErrorToolResult(result: ToolResult | string): boolean {
+  return typeof result !== 'string' && result.type === 'error';
 }
 
 export type Tool = {
@@ -122,9 +121,6 @@ export interface PermissionEngine {
   check(action: PermissionAction): Promise<PermissionDecision>;
   remember?(action: PermissionAction, decision: PermissionDecision, scope: PermissionScope): void;
 }
-
-/** Alias for the JSON shape of a `PermissionRequest` carried on events. */
-export type { PermissionAction as PermissionRequestAction };
 
 export function isMessage(value: unknown): value is Message {
   if (typeof value !== 'object' || value === null) return false;

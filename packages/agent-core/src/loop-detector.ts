@@ -37,7 +37,7 @@ export class LoopDetector {
   private readonly skip: ((name: string) => boolean) | undefined;
 
   private readonly recent: string[] = [];
-  private readonly errorStatus = new Map<string, boolean>();
+  private readonly lastErrorType = new Map<string, string | undefined>();
 
   constructor(options: LoopDetectorOptions = {}) {
     this.windowSize = options.windowSize ?? 6;
@@ -46,12 +46,17 @@ export class LoopDetector {
   }
 
   /**
-   * Record an executed call. `isError` is the outcome its `tool_result` carried.
+   * Record an executed call. `isError` is the outcome its `tool_result` carried;
+   * `errorType` is a stable tag for the failure (e.g. the tool error code). The
+   * breaker signature is `tool_name + canonicalized_args + last error type`, so
+   * a repeated call that now fails a *different* way no longer counts against
+   * the loop.
    */
-  record(call: ToolCall, isError: boolean): void {
-    const key = callKey(call);
-    this.errorStatus.set(key, isError);
-    this.recent.push(key);
+  record(call: ToolCall, isError: boolean, errorType?: string): void {
+    const base = callKey(call);
+    const tag = isError ? errorType ?? 'error' : undefined;
+    this.lastErrorType.set(base, tag);
+    this.recent.push(tag === undefined ? base : `${base}#err:${tag}`);
     if (this.recent.length > this.windowSize) {
       this.recent.splice(0, this.recent.length - this.windowSize);
     }
@@ -63,20 +68,21 @@ export class LoopDetector {
   check(call: ToolCall): LoopDecision {
     if (this.skip?.(call.name)) return 'ok';
     const key = callKey(call);
+    const tag = this.lastErrorType.get(key);
+    if (tag === undefined) return 'ok';
+    // The caller compares the upcoming call against the last failure of the
+    // *same* signature (name + args + error type). Only those exact entries
+    // accumulate; a later success or a different failure mode resets `tag`.
+    const signature = `${key}#err:${tag}`;
     let occurrences = 0;
-    for (const k of this.recent) if (k === key) occurrences += 1;
+    for (const k of this.recent) if (k === signature) occurrences += 1;
     if (occurrences === 0) return 'ok';
-
-    // Only an identical call that previously FAILED is a loop candidate: a
-    // successful repeated read (re-checking a file after an edit) is legitimate.
-    const previousFailed = this.errorStatus.get(key) === true;
-    if (!previousFailed) return 'ok';
     if (occurrences >= this.maxOccurrences - 1) return 'stop';
     return 'warn';
   }
 
   reset(): void {
     this.recent.length = 0;
-    this.errorStatus.clear();
+    this.lastErrorType.clear();
   }
 }
