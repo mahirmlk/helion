@@ -114,7 +114,7 @@ export class PromptedProvider implements ModelProvider {
           rePromptCount += 1;
           workingMessages = [
             ...workingMessages,
-            { role: 'assistant', content: rawText },
+            { role: 'assistant', content: rawText, finish_reason: 'stop' },
             rePromptMessage(firstError.reason, firstError.call),
           ];
           continue;
@@ -128,7 +128,7 @@ export class PromptedProvider implements ModelProvider {
         rePromptCount += 1;
         workingMessages = [
           ...workingMessages,
-          { role: 'assistant', content: rawText },
+          { role: 'assistant', content: rawText, finish_reason: 'stop' },
           {
             role: 'user',
             content:
@@ -148,8 +148,12 @@ export class PromptedProvider implements ModelProvider {
     }
   }
 
+  estimateTokens(text: string): number {
+    return this.inner.estimateTokens(text);
+  }
+
   async countTokens(text: string): Promise<number> {
-    return this.inner.countTokens(text);
+    return this.inner.countTokens ? this.inner.countTokens(text) : this.inner.estimateTokens(text);
   }
 }
 
