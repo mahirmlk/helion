@@ -3,6 +3,29 @@ export interface Tokenizer {
   countMessages?(messages: ReadonlyArray<{ role: string; content: string }>): number;
 }
 
+/**
+ * Adapter that wraps a `ModelProvider` as a `Tokenizer`.
+ * Delegates to `provider.estimateTokens()` so the context manager uses the
+ * same token-counting logic as the provider boundary.
+ */
+export class ProviderTokenizer implements Tokenizer {
+  constructor(
+    private readonly provider: { estimateTokens(text: string): number },
+  ) {}
+
+  count(text: string): number {
+    return this.provider.estimateTokens(text);
+  }
+
+  countMessages(messages: ReadonlyArray<{ role: string; content: string }>): number {
+    let total = 0;
+    for (const m of messages) {
+      total += this.count(`${m.role}\n${m.content}\n`);
+    }
+    return total;
+  }
+}
+
 export class ApproxTokenizer implements Tokenizer {
   private readonly charsPerToken: number;
 
