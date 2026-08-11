@@ -64,5 +64,88 @@ export async function hybridRetrieve(opts: {
   return index.retrieveHybrid(query, (i) => denseByIndex.get(i), opts.options);
 }
 
+/**
+ * Which retrieval strategy a caller wants. `lexical` is the offline BM25
+ * default and needs no model server.
+ */
+export type RetrievalMode = 'lexical' | 'semantic' | 'hybrid';
+
+export type ModeRetrieveOptions = HybridRetrieveOptions & {
+  /**
+   * Explicit strategy. Defaults to `lexical`.
+   */
+  mode?: RetrievalMode;
+  /**
+   * Invoked once when a requested mode cannot be honoured and retrieval fell
+   * back to `lexical` — surfaced so callers can warn the user instead of a
+   * silent self-degrade.
+   */
+  onWarning?: (message: string) => void;
+  /**
+   * Invoked when degradation occurs. The error has `code: 'RAG_FALLBACK'` so
+   * callers can distinguish a RAG degrade from other failures.
+   */
+  onError?: (error: { message: string; code: string }) => void;
+};
+
+export type ModeRetrieveResult = {
+  chunks: RetrievedChunk[];
+  /** The mode actually used after any degrade. */
+  mode: RetrievalMode;
+  /** True when the requested mode was unavailable and we fell back to lexical. */
+  degraded: boolean;
+};
+
+/**
+ * Mode-aware retrieval. Requests `semantic` or `hybrid` without dense assets
+ * (no `vectorIndex`/`embedder`) — which is exactly the "no Ollama" case — do
+ * NOT degrade silently: `onWarning` is invoked and the result reports the
+ * degrade explicitly.
+ */
+export async function retrieveByMode(opts: {
+  index: RagIndex;
+  query: string;
+  vectorIndex?: VectorIndex;
+  embedder?: Pick<OllamaEmbedder, 'embed'>;
+  options?: ModeRetrieveOptions;
+}): Promise<ModeRetrieveResult> {
+  const { index, query } = opts;
+  const options = opts.options ?? {};
+  const requested = options.mode ?? 'lexical';
+  const topK = options.topK ?? 8;
+
+  if (requested === 'lexical') {
+    return { chunks: index.retrieve(query, topK), mode: 'lexical', degraded: false };
+  }
+
+  const denseAvailable = opts.vectorIndex !== undefined && opts.embedder !== undefined;
+  if (!denseAvailable) {
+    const message =
+      `dense retrieval requested (${requested}) but no vector index / embedder is ` +
+      'available; falling back to lexical BM25.';
+    options.onWarning?.(message);
+    options.onError?.({ message, code: 'RAG_FALLBACK' });
+    return { chunks: index.retrieve(query, topK), mode: 'lexical', degraded: true };
+  }
+
+  if (requested === 'semantic') {
+    const vector = await opts.embedder!.embed(query);
+    const hits = opts.vectorIndex!.query(vector, topK);
+    const denseByIndex = new Map<number, number>();
+    for (const hit of hits) denseByIndex.set(Number(hit.id), hit.score);
+    const chunks = index.retrieveHybrid(query, (i) => denseByIndex.get(i), { ...options, topK });
+    return { chunks, mode: 'semantic', degraded: false };
+  }
+
+  const chunks = await hybridRetrieve({
+    index,
+    vectorIndex: opts.vectorIndex!,
+    embedder: opts.embedder!,
+    query,
+    options,
+  });
+  return { chunks, mode: 'hybrid', degraded: false };
+}
+
 export type { RetrievedChunk };
 export { hybridSearch };
