@@ -2,7 +2,7 @@ export class OpenAIProviderNotImplemented extends Error {
   constructor() {
     super(
       'createOpenAIProvider() is a legacy stub. Use OpenAICompatProvider from @helion/provider-openai instead. ' +
-        'See plans/03-phase-2-local-models.md for the design.',
+        'See docs/archived-plans/03-phase-2-local-models.md for the design.',
     );
     this.name = 'OpenAIProviderNotImplemented';
   }
