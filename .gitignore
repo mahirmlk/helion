@@ -94,3 +94,6 @@ Desktop.ini
 
 # Tool scratch
 .kilo/
+
+# Temporary files
+.tmp-*
