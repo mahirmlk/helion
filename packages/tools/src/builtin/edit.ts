@@ -1,4 +1,5 @@
 import type { JSONSchema, Tool } from '@helion/agent-core';
+import { errorResult, textResult } from '@helion/agent-core';
 import type { EditResult, FileStore } from '@helion/fs';
 import { type GroundingTracker, recordWrite, requiresRead } from '../grounding.js';
 
@@ -76,7 +77,7 @@ export function createEditTool(fs: FileStore, options: EditToolOptions = {}): To
         replace_all?: boolean;
       };
       const diff = await requiresRead(grounding, fs, path);
-      if (diff && grounding) return grounding.reason(diff);
+      if (diff && grounding) return errorResult(grounding.reason(diff));
       const result = await fs.applyEdit({
         kind: 'replace',
         path,
@@ -86,12 +87,15 @@ export function createEditTool(fs: FileStore, options: EditToolOptions = {}): To
       });
       await recordWrite(grounding, fs, path);
       const out = formatEditResult(result);
-      if (!result.ok || !diagnostics) return out;
+      if (!result.ok) return errorResult(out);
+      if (!diagnostics) return textResult(out);
       try {
         const extra = await diagnostics(path, result.newContent);
-        return extra ? `${out}\n[diagnostics]\n${extra}` : out;
+        return extra ? textResult(`${out}\n[diagnostics]\n${extra}`) : textResult(out);
       } catch (err) {
-        return `${out}\n[diagnostics] error: ${err instanceof Error ? err.message : String(err)}`;
+        return errorResult(
+          `${out}\n[diagnostics] error: ${err instanceof Error ? err.message : String(err)}`,
+        );
       }
     },
   };

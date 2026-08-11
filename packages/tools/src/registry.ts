@@ -1,4 +1,4 @@
-import type { JSONSchema, Tool, ToolContext } from '@helion/agent-core';
+import type { JSONSchema, Tool, ToolContext, ToolResult } from '@helion/agent-core';
 import Ajv from 'ajv';
 
 export type RegisteredTool = Tool & {
@@ -50,7 +50,7 @@ export class ToolRegistry {
     return this.list().filter((t) => t.tags?.includes(tag));
   }
 
-  async execute(name: string, args: unknown, ctx: ToolContext): Promise<string> {
+  async execute(name: string, args: unknown, ctx: ToolContext): Promise<ToolResult> {
     const tool = this.tools.get(name);
     if (!tool) {
       throw new ToolNotFoundError(name);
@@ -82,4 +82,4 @@ export class ToolValidationError extends Error {
 }
 
 export type { JSONSchema };
-export type { Tool, ToolContext };
+export type { Tool, ToolContext, ToolResult };

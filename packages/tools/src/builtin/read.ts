@@ -1,4 +1,5 @@
 import type { JSONSchema, Tool } from '@helion/agent-core';
+import { textResult } from '@helion/agent-core';
 import type { FileStore } from '@helion/fs';
 import { type GroundingTracker, recordRead } from '../grounding.js';
 
@@ -37,13 +38,17 @@ export function createReadTool(fs: FileStore, options: ReadToolOptions = {}): To
       await recordRead(grounding, fs, path);
       const lines = content.split(/\r?\n/);
       if (start_line === undefined && end_line === undefined) {
-        return lines.map((l, i) => `${String(i + 1).padStart(5, ' ')}  ${l}`).join('\n');
+        return textResult(
+          lines.map((l, i) => `${String(i + 1).padStart(5, ' ')}  ${l}`).join('\n'),
+        );
       }
       const s = Math.max(1, start_line ?? 1);
       const e = Math.min(lines.length, end_line ?? lines.length);
       const slice = lines.slice(s - 1, e);
       const width = String(e).length;
-      return slice.map((l, i) => `${String(s + i).padStart(width, ' ')}  ${l}`).join('\n');
+      return textResult(
+        slice.map((l, i) => `${String(s + i).padStart(width, ' ')}  ${l}`).join('\n'),
+      );
     },
   };
 }

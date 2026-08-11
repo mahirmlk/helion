@@ -1,7 +1,11 @@
 import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { AutoApprovePermissionEngine, type ToolContext } from '@helion/agent-core';
+import {
+  AutoApprovePermissionEngine,
+  stringifyToolResult,
+  type ToolContext,
+} from '@helion/agent-core';
 import { FileStore, GroundingTracker } from '@helion/fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createBuiltinTools } from '../src/index.js';
@@ -39,14 +43,14 @@ afterEach(async () => {
 describe('grounded tools — write', () => {
   it('allows creating a brand-new file without a prior read', async () => {
     const out = await byName().get('write')?.execute({ path: 'n.txt', content: 'hi' }, ctx());
-    expect(out).toContain('wrote n.txt');
+    expect(stringifyToolResult(out!)).toContain('wrote n.txt');
     expect(await fs.read('n.txt')).toBe('hi');
   });
 
   it('refuses overwriting an existing file before reading it', async () => {
     await fs.write('o.txt', 'old');
     const out = await byName().get('write')?.execute({ path: 'o.txt', content: 'new' }, ctx());
-    expect(out).toContain('You must call read');
+    expect(stringifyToolResult(out!)).toContain('You must call read');
     expect(await fs.read('o.txt')).toBe('old'); // not touched
   });
 
@@ -54,7 +58,7 @@ describe('grounded tools — write', () => {
     await fs.write('o.txt', 'old');
     await byName().get('read')?.execute({ path: 'o.txt' }, ctx());
     const out = await byName().get('write')?.execute({ path: 'o.txt', content: 'new' }, ctx());
-    expect(out).toContain('wrote o.txt');
+    expect(stringifyToolResult(out!)).toContain('wrote o.txt');
     expect(await fs.read('o.txt')).toBe('new');
   });
 
@@ -65,7 +69,7 @@ describe('grounded tools — write', () => {
     await sleep(5);
     await fsp.writeFile(path.join(tmpDir, 'o.txt'), 'external', 'utf8');
     const out = await byName().get('write')?.execute({ path: 'o.txt', content: 'new' }, ctx());
-    expect(out).toContain('re-read');
+    expect(stringifyToolResult(out!)).toContain('re-read');
     expect(await fs.read('o.txt')).toBe('external');
   });
 });
@@ -76,7 +80,7 @@ describe('grounded: edit', () => {
     const out = await byName()
       .get('edit')
       ?.execute({ path: 'e.ts', old: 'x = 1', new: 'x = 2' }, ctx());
-    expect(out).toContain('You must call read');
+    expect(stringifyToolResult(out!)).toContain('You must call read');
     expect(await fs.read('e.ts')).toBe('const x = 1;');
   });
 
@@ -86,7 +90,7 @@ describe('grounded: edit', () => {
     const out = await byName()
       .get('edit')
       ?.execute({ path: 'e.ts', old: 'const x = 1;', new: 'const x = 99;' }, ctx());
-    expect(out).toContain('edited e.ts');
+    expect(stringifyToolResult(out!)).toContain('edited e.ts');
     expect(await fs.read('e.ts')).toBe('const x = 99;');
   });
 
@@ -95,7 +99,7 @@ describe('grounded: edit', () => {
     const out = await byName()
       .get('edit')
       ?.execute({ path: 'e.ts', old: 'alpha', new: 'beta' }, ctx());
-    expect(out).toContain('edited e.ts');
+    expect(stringifyToolResult(out!)).toContain('edited e.ts');
     expect(await fs.read('e.ts')).toBe('beta');
   });
 
@@ -106,7 +110,7 @@ describe('grounded: edit', () => {
     const out = await byName()
       .get('edit')
       ?.execute({ path: 'e.ts', old: 'v = 2', new: 'v = 3' }, ctx());
-    expect(out).toContain('re-read');
+    expect(stringifyToolResult(out!)).toContain('re-read');
     expect(await fs.read('e.ts')).toBe('const v = 2;');
   });
 });
@@ -118,6 +122,6 @@ describe('grounding off', () => {
     const out = await new Map(bare.map((t) => [t.name, t]))
       .get('write')
       ?.execute({ path: 'o.txt', content: 'new' }, ctx());
-    expect(out).toContain('wrote o.txt');
+    expect(stringifyToolResult(out!)).toContain('wrote o.txt');
   });
 });

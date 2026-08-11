@@ -1,4 +1,5 @@
 import type { JSONSchema, Tool } from '@helion/agent-core';
+import { errorResult, textResult } from '@helion/agent-core';
 import type { FileStore } from '@helion/fs';
 import { type GroundingTracker, recordWrite, requiresRead } from '../grounding.js';
 
@@ -30,11 +31,11 @@ export function createWriteTool(fs: FileStore, options: WriteToolOptions = {}): 
       const { path, content } = args as { path: string; content: string };
       const diff = await requiresRead(grounding, fs, path);
       if (diff && grounding) {
-        return grounding.reason(diff);
+        return errorResult(grounding.reason(diff));
       }
       await fs.write(path, content);
       await recordWrite(grounding, fs, path);
-      return `wrote ${path} (${content.length} bytes)`;
+      return textResult(`wrote ${path} (${content.length} bytes)`);
     },
   };
 }

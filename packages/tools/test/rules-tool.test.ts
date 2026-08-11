@@ -1,6 +1,7 @@
 import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { stringifyToolResult } from '@helion/agent-core';
 import { FileStore } from '@helion/fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_RULES_PATH, createUpdateRulesTool } from '../src/index.js';
@@ -22,7 +23,7 @@ describe('update_project_rules', () => {
     const tool = createUpdateRulesTool(fs);
     const out = await tool.execute({ rule: 'Use Vitest for all tests.' });
 
-    expect(out).toContain(DEFAULT_RULES_PATH);
+    expect(stringifyToolResult(out!)).toContain(DEFAULT_RULES_PATH);
     const content = await fsp.readFile(path.join(tmpDir, DEFAULT_RULES_PATH), 'utf8');
     expect(content).toContain('Use Vitest for all tests.');
   });
@@ -54,7 +55,7 @@ describe('update_project_rules', () => {
   it('errors on a missing rule argument', async () => {
     const tool = createUpdateRulesTool(fs);
     const out = await tool.execute({});
-    expect(out).toContain('non-empty rule');
+    expect(stringifyToolResult(out!)).toContain('non-empty rule');
   });
 
   it('writes inside the project root via the FileStore path jail', async () => {
