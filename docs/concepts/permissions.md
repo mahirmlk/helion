@@ -8,7 +8,7 @@ Every tool call goes through `PermissionEngine.check(action)`. The engine is com
 
 ```ts
 export interface PermissionEngine {
-  check(action: PermissionAction): PermissionDecision | Promise<PermissionDecision>;
+  check(action: PermissionAction): Promise<PermissionDecision>;
   remember?(action: PermissionAction, decision: PermissionDecision, scope: PermissionScope): void;
 }
 ```

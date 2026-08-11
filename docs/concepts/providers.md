@@ -15,7 +15,8 @@ export interface ModelProvider {
     supportsExactCount?: boolean;
   };
   complete(req: CompletionRequest): AsyncIterable<CompletionChunk>;
-  countTokens(text: string): Promise<number>;
+  estimateTokens(text: string): number;
+  countTokens?(text: string): Promise<number>;
   countRequestTokens?(request: CompletionRequest): Promise<number | null>;
 }
 ```
@@ -30,7 +31,7 @@ The agent loop sees only this interface. Concrete providers live in `packages/pr
 
 ## Token counting & safety margins
 
-`countTokens(text)` estimates locally with `@helion/native` — the `BpeTokenizer` (cl100k/o200k from `gpt-tokenizer`) or the `UnicodeTokenizer` heuristic, selected by `createTokenizer()`. Providers take a `tokenizerEncoding` option. When available, `countRequestTokens(request)` returns an exact count for the whole request.
+`estimateTokens(text)` is a synchronous local heuristic via `@helion/native` — the `BpeTokenizer` (cl100k/o200k from `gpt-tokenizer`) or the `UnicodeTokenizer` heuristic, selected by `createTokenizer()`. Providers take a `tokenizerEncoding` option. `countTokens?(text)` is an optional async provider-specific method (e.g. Anthropic's exact count-tokens API). When available, `countRequestTokens(request)` returns an exact count for the whole request.
 
 Context budgeting keeps a safety margin so the assembled window never overflows the model's real limit: `budgetForMaxContext(maxContextTokens, { marginRatio })` derives a `ContextBudget` keeping 5% of the window free by default, and `countWithMargin`/`wouldExceedMaxTokens` apply the same margin per string. When a provider advertises `supportsExactCount`, the agent confirms a local-estimate compaction trigger with the exact API before summarizing.
 
