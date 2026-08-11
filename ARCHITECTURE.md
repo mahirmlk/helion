@@ -4,7 +4,7 @@
 
 This document is the canonical technical reference for Helion. It answers: *what are the major subsystems, how do they talk, what are the key interfaces, and what are the non-negotiable constraints?*
 
-For *what gets built and when*, see [`plans/`](./plans/).
+For *what gets built and when*, see [`docs/archived-plans/`](./docs/archived-plans/) (historical reference).
 For *how agents operate within the project*, see [`AGENTS.md`](./AGENTS.md).
 For *how to contribute*, see [`CONTRIBUTING.md`](./CONTRIBUTING.md).
 
@@ -142,8 +142,11 @@ Every interaction between the core and the UIs is an `AsyncIterable<AgentEvent>`
 ```ts
 export type AgentEvent =
   | { type: 'session_start'; session_id: string; model: string }
+  | { type: 'status'; status: 'thinking'; tool?: string }
   | { type: 'message_start'; role: 'assistant' }
   | { type: 'text_delta'; delta: string }
+  | { type: 'thinking_delta'; delta: string }
+  | { type: 'thinking_end' }
   | { type: 'tool_call_start'; id: string; name: string }
   | { type: 'tool_call_delta'; id: string; arguments_delta: string }
   | { type: 'tool_call_end'; id: string; arguments: unknown }
@@ -152,9 +155,12 @@ export type AgentEvent =
   | { type: 'permission_resolved'; request: PermissionRequest; requestId: string; decision: 'allow' | 'deny' }
   | { type: 'usage'; input_tokens: number; output_tokens: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number; cost_usd: number }
   | { type: 'compaction'; before_tokens: number; after_tokens: number; summary: string }
+  | { type: 'edit_ghost'; id: string; name: string; path?: string; ready: boolean; preview?: string }
+  | { type: 'plan_proposed'; steps: Array<{ id: string; tool: string; args: unknown; rationale: string }>; text: string }
+  | { type: 'plan_step_status'; planId: string; stepId: string; stepIndex: number; status: 'pending' | 'running' | 'done' | 'error' }
   | { type: 'message_end'; finish_reason: 'stop' | 'tool_use' | 'max_tokens' | 'error' | 'plan' }
-  | { type: 'error'; error: { message: string; code?: string; stack?: string } }
-  | { type: 'session_end'; reason: 'completed' | 'aborted' | 'error' | 'budget_exceeded' };
+  | { type: 'error'; error: { message: string; code?: string } }
+  | { type: 'session_end'; reason: 'completed' | 'aborted' | 'error' | 'budget_exceeded' | 'max_steps' | 'plan'; message?: string };
 ```
 
 **Why a single tagged union, not a class hierarchy:** discriminated unions are exhaustive in TypeScript; the UI can render every variant with a switch, and adding a new event type is a single file change that the compiler will surface everywhere it's not handled.
@@ -173,7 +179,7 @@ export type ContentBlock =
 export type Message =
   | { role: 'system'; content: string }
   | { role: 'user'; content: string | ContentBlock[] }
-  | { role: 'assistant'; content: string; tool_calls?: ToolCall[]; finish_reason?: string }
+  | { role: 'assistant'; content: string; tool_calls?: ToolCall[]; finish_reason: string }
   | { role: 'tool'; tool_call_id: string; name: string; content: string };
 ```
 
@@ -205,7 +211,11 @@ export type ToolContext = {
   shell: ShellExecutor;
 };
 
-export type ToolResult = string;     // text-only; images via separate `read_image` tool
+export type ToolResult =
+  | { type: 'text'; content: string }
+  | { type: 'json'; data: unknown }
+  | { type: 'image'; base64: string; mime_type: string }
+  | { type: 'error'; message: string; code?: string };
 ```
 
 **Key invariant:** `args` passed to `execute` is **always validated** against `parameters` by the registry. Tools can trust the shape. If the model emits invalid args, the registry returns an error result and the model gets a chance to retry.
@@ -226,6 +236,8 @@ export type CompletionRequest = {
 export type CompletionChunk =
   | { type: 'message_start' }
   | { type: 'text_delta'; text: string }
+  | { type: 'thinking_delta'; text: string }
+  | { type: 'thinking_end' }
   | { type: 'tool_call_start'; id: string; name: string }
   | { type: 'tool_call_delta'; id: string; arguments_delta: string }
   | { type: 'tool_call_end'; id: string; arguments: unknown }
@@ -241,9 +253,11 @@ export interface ModelProvider {
     maxContextTokens: number;
     supportsImages: boolean;
     supportsPromptCache: boolean;
+    supportsExactCount?: boolean;
   };
   complete(req: CompletionRequest): AsyncIterable<CompletionChunk>;
-  countTokens(text: string): Promise<number>;
+  estimateTokens(text: string): number;
+  countTokens?(text: string): Promise<number>;
 }
 ```
 
@@ -262,7 +276,7 @@ export type PermissionDecision = 'allow' | 'deny' | 'ask';
 export type PermissionScope = 'once' | 'session' | 'always';
 
 export interface PermissionEngine {
-  check(action: PermissionAction): PermissionDecision | Promise<PermissionDecision>;
+  check(action: PermissionAction): Promise<PermissionDecision>;
   remember?(action: PermissionAction, decision: PermissionDecision, scope: PermissionScope): void;
 }
 ```
@@ -408,8 +422,12 @@ and honest:
   runs on that provider (e.g. a cheap `small` model) instead of the parent's context
   provider, while the main loop keeps the big one.
 
-None of these can orphan the schema: every pruning/interruption path still yields a
-`tool_call` → `tool_result` pair, and tools already used are never hidden.
+### 4.4 Concurrency
+
+Concurrent agent sessions editing the same project are **not supported in V1**.
+SQLite WAL mode supports concurrent reads, but file mutations assume a single
+writer. Running multiple agent instances against the same working tree risks
+data races on `FileStore` journals and on the filesystem itself.
 
 ---
 
@@ -609,7 +627,7 @@ The single source of truth for project files. All path operations are relative t
 
 **Journaling:** every successful write appends a content snapshot to the session's file journal, enabling undo. Under rapid edits the journal is an append-only JSONL log that is batch-flushed into SQLite (see §6.6); old entries are GC'd with the session.
 
-**Edit engine:** the `applyEdit()` function is the *only* way the agent modifies a file. It implements the validated search/replace algorithm (see `plans/02-phase-1-tooling.md`).
+**Edit engine:** the `applyEdit()` function is the *only* way the agent modifies a file. It implements the validated search/replace algorithm (see `docs/archived-plans/02-phase-1-tooling.md`).
 
 ### 6.5 Permission Engine
 
@@ -652,7 +670,7 @@ A thin wrapper around `@modelcontextprotocol/sdk` that:
 
 `packages/rag` provides the retrieval layer for large codebases (SCALING.md item 12): instead of dumping the whole repo into context, only the chunks most relevant to the user's query are retrieved.
 
-Dependency-free and offline by default — the lexical path (sparse token vectors + BM25) needs no model server and stays deterministic and testable. A hybrid path (`hybridSearch`) fuses BM25 with dense-embedding cosine scores so paraphrase/synonym matches ("auth" ↔ `validateSession`) rank correctly when an embedding model is available, while BM25 alone still answers when one isn't.
+Dependency-free and offline by default — the lexical path (sparse token vectors + BM25) needs no model server and stays deterministic and testable. A hybrid path (`hybridSearch`) fuses BM25 with dense-embedding cosine scores so paraphrase/synonym matches ("auth" ↔ `validateSession`) rank correctly when an embedding model is available, while BM25 alone still answers when one isn't. A mode-aware orchestrator (`retrieveByMode`) accepts an explicit `RetrievalMode` (`'lexical' | 'semantic' | 'hybrid'`); when dense retrieval is requested but no embedder or vector index is available, it degrades to lexical with an `onWarning` callback instead of silently self-degrading.
 
 **Pipeline:**
 1. **Chunk** — `chunkText()` splits files into fixed-line chunks with a sliding overlap; each chunk carries `path`, `startLine`, `endLine`.
@@ -660,6 +678,7 @@ Dependency-free and offline by default — the lexical path (sparse token vector
 3. **Index** — `RagIndex.addFile()` stores chunks + their token vectors; `buildIndexFromDir()` walks a repo (skipping `.git`, `node_modules`, `dist`, …), probes for binary files, and carries a `maxFiles` cap.
 4. **Rank (lexical)** — `retrieve(query, topK)` scores chunks with Okapi BM25 (inverse-document-frequency down-weights ubiquitous tokens like `function`).
 5. **Rank (hybrid)** — `retrieveHybrid(query, denseScore, opts)` fuses normalized BM25 with a per-chunk dense cosine score via `hybridSearch` (weighted sum, both components in 0..1). The dense side is optional: omit the callback and it degrades to pure BM25.
+6. **Mode-aware retrieval** — `retrieveByMode({ index, query, mode, ... })` wraps lexical/semantic/hybrid behind an explicit mode flag. Semantic or hybrid requested without a dense vector index or embedder triggers an `onWarning` callback and falls back to lexical (no silent degrade). Returns `{ chunks, mode, degraded }`.
 6. **Dense vectors** — `OllamaEmbedder` (`src/ollama.ts`) calls a local Ollama server's `/api/embeddings` to embed chunks and queries (fully injectable `fetchImpl` for tests). `embedIndex()` embeds every chunk into a pure-TypeScript in-memory `VectorIndex` (`src/vector.ts`) — a flat exact-kNN cosine index with the same surface as a native HNSW addon, so one can be swapped in later without changing callers. `hybridRetrieve()` composes all three: embed the query, nearest-neighbour lookup, then BM25 fusion.
 7. **Render** — `formatRetrievedSnippets()` turns hits into `<file path lines="1-60">…</file>` blocks for the context manager (§6.2).
 8. **Persist** — `serialize()` / `deserialize()` round-trip both `RagIndex` and `VectorIndex` as JSON (chunks are re-tokenized on load).
@@ -753,10 +772,13 @@ Components:
 - Streams `messages.stream({...})`; translates events:
   - `message_start` → `message_start`
   - `content_block_start` (text) → `text_delta` (empty)
+  - `content_block_start` (thinking) → `thinking_delta` (empty)
   - `content_block_delta` (text_delta) → `text_delta`
+  - `content_block_delta` (thinking_delta) → `thinking_delta`
   - `content_block_start` (tool_use) → `tool_call_start`
   - `content_block_delta` (input_json_delta) → `tool_call_delta`
   - `content_block_stop` (tool_use) → `tool_call_end` (with parsed JSON)
+  - `content_block_stop` (thinking) → `thinking_end`
   - `message_delta` → `message_end` with usage
 - Handles `AbortSignal` from request
 - **Prompt caching** (SCALING.md item 9): streams via the beta prompt-caching client (`client.beta.promptCaching.messages.stream`); `cache_control: { type: 'ephemeral' }` breakpoints are emitted on stable prefixes (system prompt, tools, conversation). Reads cache usage from `message_start` and reports it as `cache_read_input_tokens` / `cache_creation_input_tokens` on the `usage` event.
@@ -809,7 +831,8 @@ Example:
 SCALING.md item 15. `@helion/native` is the source of truth for token counting:
 
 - `BpeTokenizer` wraps `gpt-tokenizer`'s bundled OpenAI BPE vocabularies (`cl100k_base` via `gpt-tokenizer/encoding/cl100k_base`, `o200k_base` for newer models). No external data files — works offline and bundles into the compiled CLI binary. `createTokenizer(encoding)` returns a BPE tokenizer for `cl100k`/`o200k` or the fast `UnicodeTokenizer` heuristic otherwise.
-- Providers count locally: `OpenAICompatProvider` uses a per-instance `tokenizer` (module-level `defaultTokenizer` shared as a fast path) with the `tokenizerEncoding` option; `AnthropicProvider` does the same plus an optional `useExactCounting` that calls the official Anthropic count-tokens API through `countRequestTokens(request)` (reusing `toAnthropicMessages`/`toAnthropicTools` to build the exact request body). `ModelProvider` gains optional `countRequestTokens?(request)` and a `supportsExactCount` capability.
+- **Two-tier counting**: `estimateTokens(text): number` is a synchronous local heuristic on the hot path (context budgets, tool-output truncation, cache breakpoints) — no `await` needed. `countTokens?(text): Promise<number>` is an optional async provider-specific method (e.g. Anthropic's exact count-tokens API). Providers implement `estimateTokens` via `createTokenizer(encoding).countWithMargin()` (5% safety margin); `countTokens` is optional and only providers with an exact API implement it. Callers use `estimateTokens` for speed; the agent confirms compaction triggers with `countTokens` when the provider advertises `supportsExactCount`.
+- Providers count locally: `OpenAICompatProvider` uses a per-instance `tokenizer` (module-level `defaultTokenizer` shared as a fast path) with the `tokenizerEncoding` option; `AnthropicProvider` does the same plus an optional `useExactCounting` that calls the official Anthropic count-tokens API through `countRequestTokens(request)` (reusing `toAnthropicMessages`/`toAnthropicTools` to build the exact request body) and advertises `supportsExactCount`.
 - **Safety margin**: `budgetForMaxContext(maxContextTokens, { marginRatio = 0.05 })` derives a `ContextBudget` that keeps 5% of the provider's real window free; `countWithMargin(text, marginRatio)` and `wouldExceedMaxTokens(tokenizer, text, max)` apply the same per-string margin.
 - **Compaction confirmation**: when the provider advertises `supportsExactCount`, the agent verifies a local-estimate compaction trigger with the exact API before summarizing, skipping the summarization pass when the exact count is actually under budget.
 
@@ -907,6 +930,8 @@ These are the rules every PR must respect. Violations are blocking.
 6. **Every `AgentEvent` is a tagged union variant.** Adding a new variant is a single-file change but the compiler enforces exhaustive handling.
 7. **The CLI and Desktop consume the same `AsyncIterable<AgentEvent>`.** No UI-specific events in the stream.
 8. **No feature is "Desktop-only" or "CLI-only"** — both surfaces expose parity. (Phase 6 exit criterion.)
+9. **Plugins may only interact with the core via `ToolRegistry` and `HookRegistry`.** No direct imports of `agent-core` internals.
+10. **`ToolResult` is a discriminated union**, not a flat string. Callers switch on `result.type` — `text | json | image | error`.
 
 ---
 
