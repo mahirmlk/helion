@@ -29,6 +29,7 @@ const dummyProvider: ModelProvider = {
   async *complete() {
     yield { type: 'message_end', finish_reason: 'stop' };
   },
+  estimateTokens: () => 0,
   async countTokens() {
     return 0;
   },

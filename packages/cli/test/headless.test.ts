@@ -24,6 +24,7 @@ function echoProvider(): ModelProvider {
       yield { type: 'message_end', finish_reason: 'stop' };
       yield { type: 'session_end', reason: 'completed' };
     },
+    estimateTokens: () => 0,
     async countTokens() {
       return 0;
     },
