@@ -1,4 +1,5 @@
-import type { JSONSchema, Tool, ToolContext } from '@helion/agent-core';
+import type { JSONSchema, Tool, ToolContext, ToolResult } from '@helion/agent-core';
+import { errorResult, textResult } from '@helion/agent-core';
 import { Board, type BoardOwner, type BoardStatus, type BoardTask } from '@helion/board';
 
 const boardCache = new Map<string, Board>();
@@ -62,7 +63,7 @@ export function createManageBoardTool(getBoard: () => Board): Tool {
     description: 'Manage the per-session kanban board. Use this to track tasks.',
     parameters: ACTION_SCHEMA,
     tags: ['board'],
-    execute: async (args, _ctx: ToolContext): Promise<string> => {
+    execute: async (args, _ctx: ToolContext): Promise<ToolResult> => {
       const a = (args ?? {}) as {
         action?: string;
         title?: string;
@@ -75,41 +76,50 @@ export function createManageBoardTool(getBoard: () => Board): Tool {
       const board = getBoard();
       switch (a.action) {
         case 'create': {
-          if (!a.title) return 'error: title is required for create';
+          if (!a.title) return errorResult('error: title is required for create');
           const t = board.add({
             title: a.title,
             ...(a.description !== undefined ? { description: a.description } : {}),
             owner: a.owner ?? 'agent',
             ...(a.dependsOn ? { dependsOn: a.dependsOn } : {}),
           });
-          return `created task ${t.id} (${t.title})`;
+          return textResult(`created task ${t.id} (${t.title})`);
         }
         case 'list': {
           const tasks = board.list();
-          return tasks.length === 0
-            ? 'no tasks'
-            : tasks.map((t) => `${t.id} [${t.status}] ${t.title}`).join('\n');
+          return textResult(
+            tasks.length === 0
+              ? 'no tasks'
+              : tasks.map((t) => `${t.id} [${t.status}] ${t.title}`).join('\n'),
+          );
         }
         case 'move': {
-          if (!a.taskId || !a.status) return 'error: taskId and status are required for move';
+          if (!a.taskId || !a.status)
+            return errorResult('error: taskId and status are required for move');
           const t = board.move(a.taskId, a.status, a.owner);
-          return t ? `moved ${t.id} to ${t.status}` : `error: task ${a.taskId} not found`;
+          return t
+            ? textResult(`moved ${t.id} to ${t.status}`)
+            : errorResult(`error: task ${a.taskId} not found`);
         }
         case 'close': {
-          if (!a.taskId) return 'error: taskId is required for close';
+          if (!a.taskId) return errorResult('error: taskId is required for close');
           const t = board.close(a.taskId, 'done');
-          return t ? `closed ${t.id}` : `error: task ${a.taskId} not found`;
+          return t
+            ? textResult(`closed ${t.id}`)
+            : errorResult(`error: task ${a.taskId} not found`);
         }
         case 'update': {
-          if (!a.taskId) return 'error: taskId is required for update';
+          if (!a.taskId) return errorResult('error: taskId is required for update');
           const t = board.update(a.taskId, {
             ...(a.title !== undefined ? { title: a.title } : {}),
             ...(a.description !== undefined ? { description: a.description } : {}),
           });
-          return t ? `updated ${t.id}` : `error: task ${a.taskId} not found`;
+          return t
+            ? textResult(`updated ${t.id}`)
+            : errorResult(`error: task ${a.taskId} not found`);
         }
         default:
-          return `error: unknown action ${String(a.action)}`;
+          return errorResult(`error: unknown action ${String(a.action)}`);
       }
     },
   };
