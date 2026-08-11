@@ -1,4 +1,5 @@
 import type { JSONSchema, Tool } from '@helion/agent-core';
+import { textResult } from '@helion/agent-core';
 import type { FileStore } from '@helion/fs';
 import { globToRegex } from './glob-utils.js';
 
@@ -26,8 +27,8 @@ export function createGlobTool(fs: FileStore): Tool {
         .filter((e) => e.isFile && re.test(e.path))
         .map((e) => e.path)
         .sort();
-      if (matched.length === 0) return '(no matches)';
-      return matched.join('\n');
+      if (matched.length === 0) return textResult('(no matches)');
+      return textResult(matched.join('\n'));
     },
   };
 }

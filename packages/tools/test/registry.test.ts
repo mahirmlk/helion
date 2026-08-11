@@ -60,14 +60,14 @@ describe('ToolRegistry — execute', () => {
     const r = new ToolRegistry();
     r.register(EchoTool);
     const out = await r.execute('echo', { message: 'hi' }, ctx);
-    expect(out).toBe('echo: hi');
+    expect(out).toEqual({ type: 'text', content: 'echo: hi' });
   });
 
   it('runs a tool with no required args', async () => {
     const r = new ToolRegistry();
     r.register(NoArgsTool);
     const out = await r.execute('no_args', {}, ctx);
-    expect(out).toBe('constant result');
+    expect(out).toEqual({ type: 'text', content: 'constant result' });
   });
 
   it('rejects an unknown tool', async () => {

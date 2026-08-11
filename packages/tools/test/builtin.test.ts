@@ -1,7 +1,11 @@
 import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { AutoApprovePermissionEngine, type ToolContext } from '@helion/agent-core';
+import {
+  AutoApprovePermissionEngine,
+  stringifyToolResult,
+  type ToolContext,
+} from '@helion/agent-core';
 import { FileStore } from '@helion/fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createBuiltinTools, createEditTool } from '../src/index.js';
@@ -34,9 +38,9 @@ describe('read tool', () => {
   it('reads a full file with line numbers', async () => {
     await fs.write('a.txt', 'one\ntwo\nthree\n');
     const out = await byName().get('read')?.execute({ path: 'a.txt' }, ctx);
-    expect(out).toContain('1  one');
-    expect(out).toContain('2  two');
-    expect(out).toContain('3  three');
+    expect(stringifyToolResult(out!)).toContain('1  one');
+    expect(stringifyToolResult(out!)).toContain('2  two');
+    expect(stringifyToolResult(out!)).toContain('3  three');
   });
 
   it('reads a line range', async () => {
@@ -44,17 +48,17 @@ describe('read tool', () => {
     const out = await byName()
       .get('read')
       ?.execute({ path: 'a.txt', start_line: 2, end_line: 3 }, ctx);
-    expect(out).toContain('2  b');
-    expect(out).toContain('3  c');
-    expect(out).not.toContain('1  a');
-    expect(out).not.toContain('4  d');
+    expect(stringifyToolResult(out!)).toContain('2  b');
+    expect(stringifyToolResult(out!)).toContain('3  c');
+    expect(stringifyToolResult(out!)).not.toContain('1  a');
+    expect(stringifyToolResult(out!)).not.toContain('4  d');
   });
 });
 
 describe('write tool', () => {
   it('creates a new file', async () => {
     const out = await byName().get('write')?.execute({ path: 'n.txt', content: 'hi' }, ctx);
-    expect(out).toContain('wrote n.txt');
+    expect(stringifyToolResult(out!)).toContain('wrote n.txt');
     expect(await fs.read('n.txt')).toBe('hi');
   });
 
@@ -71,15 +75,15 @@ describe('edit tool', () => {
     const out = await byName()
       .get('edit')
       ?.execute({ path: 'e.ts', old: 'const y = 2;', new: 'const y = 99;' }, ctx);
-    expect(out).toContain('edited');
+    expect(stringifyToolResult(out!)).toContain('edited');
     expect(await fs.read('e.ts')).toBe('const x = 1;\nconst y = 99;');
   });
 
   it('returns an error string for ambiguous match (not replace_all)', async () => {
     await fs.write('e.txt', 'foo foo foo');
     const out = await byName().get('edit')?.execute({ path: 'e.txt', old: 'foo', new: 'bar' }, ctx);
-    expect(out).toContain('error');
-    expect(out).toContain('ambiguous');
+    expect(stringifyToolResult(out!)).toContain('error');
+    expect(stringifyToolResult(out!)).toContain('ambiguous');
   });
 
   it('replaces all with replace_all=true', async () => {
@@ -108,9 +112,9 @@ describe('edit diagnostics hook', () => {
       { path: 'd.ts', old: 'const x: number = 2;', new: 'const x = "oops";' },
       ctx,
     );
-    expect(out).toContain('edited');
-    expect(out).toContain('[diagnostics]');
-    expect(out).toContain('type mismatch');
+    expect(stringifyToolResult(out!)).toContain('edited');
+    expect(stringifyToolResult(out!)).toContain('[diagnostics]');
+    expect(stringifyToolResult(out!)).toContain('type mismatch');
     expect(calls[0]).toMatchObject({ path: 'd.ts' });
     expect(calls[0]?.newContent).toContain('const x = "oops";');
   });
@@ -122,8 +126,8 @@ describe('edit diagnostics hook', () => {
       { path: 'x.ts', old: 'const x = 1;', new: 'const x = 2;' },
       ctx,
     );
-    expect(out).toContain('edited');
-    expect(out).not.toContain('[diagnostics]');
+    expect(stringifyToolResult(out!)).toContain('edited');
+    expect(stringifyToolResult(out!)).not.toContain('[diagnostics]');
   });
 
   it('surfaces provider errors without failing the edit', async () => {
@@ -137,8 +141,8 @@ describe('edit diagnostics hook', () => {
       { path: 'y.ts', old: 'const y = 1;', new: 'const y = 2;' },
       ctx,
     );
-    expect(out).toContain('edited');
-    expect(out).toContain('ls failed');
+    expect(stringifyToolResult(out!)).toContain('edited');
+    expect(stringifyToolResult(out!)).toContain('ls failed');
   });
 });
 
@@ -148,7 +152,7 @@ describe('glob tool', () => {
     await fs.write('src/b.ts', 'b');
     await fs.write('src/c.txt', 'c');
     const out = await byName().get('glob')?.execute({ pattern: 'src/*.ts' }, ctx);
-    const lines = out.split('\n');
+    const lines = stringifyToolResult(out!).split('\n');
     expect(lines).toContain('src/a.ts');
     expect(lines).toContain('src/b.ts');
     expect(lines).not.toContain('src/c.txt');
@@ -157,7 +161,7 @@ describe('glob tool', () => {
   it('handles ** (deep wildcard)', async () => {
     await fs.write('a/b/c/deep.ts', 'd');
     const out = await byName().get('glob')?.execute({ pattern: 'a/**/*.ts' }, ctx);
-    expect(out).toContain('a/b/c/deep.ts');
+    expect(stringifyToolResult(out!)).toContain('a/b/c/deep.ts');
   });
 
   it('matches *.ts at any depth, not just the root', async () => {
@@ -165,9 +169,9 @@ describe('glob tool', () => {
     await fs.write('src/one.ts', 'o');
     await fs.write('src/deep/two.ts', 't');
     const out = await byName().get('glob')?.execute({ pattern: '*.ts' }, ctx);
-    expect(out).toContain('root.ts');
-    expect(out).toContain('src/one.ts');
-    expect(out).toContain('src/deep/two.ts');
+    expect(stringifyToolResult(out!)).toContain('root.ts');
+    expect(stringifyToolResult(out!)).toContain('src/one.ts');
+    expect(stringifyToolResult(out!)).toContain('src/deep/two.ts');
   });
 });
 
@@ -175,40 +179,40 @@ describe('grep tool', () => {
   it('finds matches with line numbers', async () => {
     await fs.write('a.ts', 'const a = 1;\nconst b = 2;\nconst c = a + b;');
     const out = await byName().get('grep')?.execute({ pattern: 'const' }, ctx);
-    expect(out).toContain('a.ts:1:');
-    expect(out).toContain('a.ts:2:');
-    expect(out).toContain('a.ts:3:');
+    expect(stringifyToolResult(out!)).toContain('a.ts:1:');
+    expect(stringifyToolResult(out!)).toContain('a.ts:2:');
+    expect(stringifyToolResult(out!)).toContain('a.ts:3:');
   });
 
   it('honors include glob', async () => {
     await fs.write('a.ts', 'foo');
     await fs.write('b.js', 'foo');
     const out = await byName().get('grep')?.execute({ pattern: 'foo', include: '*.ts' }, ctx);
-    expect(out).toContain('a.ts');
-    expect(out).not.toContain('b.js');
+    expect(stringifyToolResult(out!)).toContain('a.ts');
+    expect(stringifyToolResult(out!)).not.toContain('b.js');
   });
 
   it('applies include glob at any depth', async () => {
     await fs.write('src/nested/deep.ts', 'foo');
     await fs.write('src/nested/deep.js', 'foo');
     const out = await byName().get('grep')?.execute({ pattern: 'foo', include: '*.ts' }, ctx);
-    expect(out).toContain('src/nested/deep.ts');
-    expect(out).not.toContain('deep.js');
+    expect(stringifyToolResult(out!)).toContain('src/nested/deep.ts');
+    expect(stringifyToolResult(out!)).not.toContain('deep.js');
   });
 
   it('returns context lines', async () => {
     await fs.write('a.ts', 'line1\nTARGET\nline3\nline4');
     const out = await byName().get('grep')?.execute({ pattern: 'TARGET', context: 1 }, ctx);
-    expect(out).toContain('line1');
-    expect(out).toContain('TARGET');
-    expect(out).toContain('line3');
-    expect(out).not.toContain('line4');
+    expect(stringifyToolResult(out!)).toContain('line1');
+    expect(stringifyToolResult(out!)).toContain('TARGET');
+    expect(stringifyToolResult(out!)).toContain('line3');
+    expect(stringifyToolResult(out!)).not.toContain('line4');
   });
 
   it('returns (no matches) for no hits', async () => {
     await fs.write('a.ts', 'x');
     const out = await byName().get('grep')?.execute({ pattern: 'NOTHERE' }, ctx);
-    expect(out).toBe('(no matches)');
+    expect(stringifyToolResult(out!)).toBe('(no matches)');
   });
 
   it('rejects nested-quantifier patterns (ReDoS guard)', async () => {
@@ -223,9 +227,9 @@ describe('grep tool', () => {
   it('accepts linear-time patterns including quantified groups and classes', async () => {
     await fs.write('a.ts', 'foofoo bar');
     const out = await byName().get('grep')?.execute({ pattern: '(foo)+' }, ctx);
-    expect(out).toContain('a.ts:1:');
+    expect(stringifyToolResult(out!)).toContain('a.ts:1:');
     const out2 = await byName().get('grep')?.execute({ pattern: '[a*]+' }, ctx);
-    expect(out2).toContain('a.ts:1:');
+    expect(stringifyToolResult(out2!)).toContain('a.ts:1:');
   });
 
   it('rejects patterns over the length cap', async () => {
@@ -239,20 +243,20 @@ describe('bash tool', () => {
   it('runs a simple command and returns exit code', async () => {
     const cmd = process.platform === 'win32' ? 'echo hi' : 'echo hi';
     const out = await byName().get('bash')?.execute({ command: cmd }, ctx);
-    expect(out).toContain('hi');
-    expect(out).toContain('exit_code] 0');
+    expect(stringifyToolResult(out!)).toContain('hi');
+    expect(stringifyToolResult(out!)).toContain('exit_code] 0');
   });
 
   it('captures non-zero exit codes', async () => {
     const cmd = process.platform === 'win32' ? 'exit 7' : 'exit 7';
     const out = await byName().get('bash')?.execute({ command: cmd }, ctx);
-    expect(out).toContain('exit_code] 7');
+    expect(stringifyToolResult(out!)).toContain('exit_code] 7');
   });
 
   it('clamps timeout_ms 0 up to the minimum instead of disabling the timeout', async () => {
     const cmd = process.platform === 'win32' ? 'ping -n 30 127.0.0.1 > NUL' : 'sleep 30';
     const out = await byName().get('bash')?.execute({ command: cmd, timeout_ms: 0 }, ctx);
-    expect(out).toContain('timed out');
+    expect(stringifyToolResult(out!)).toContain('timed out');
   });
 
   it('clamps max_output_bytes 0 up to the minimum instead of disabling the cap', async () => {
@@ -261,6 +265,6 @@ describe('bash tool', () => {
         ? 'for /L %i in (1,1,2000) do @echo line'
         : 'for i in $(seq 1 2000); do echo line; done';
     const out = await byName().get('bash')?.execute({ command: cmd, max_output_bytes: 0 }, ctx);
-    expect(out).toContain('truncated');
+    expect(stringifyToolResult(out!)).toContain('truncated');
   });
 });

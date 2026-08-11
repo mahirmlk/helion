@@ -1,4 +1,5 @@
 import type { JSONSchema, Tool } from '@helion/agent-core';
+import { errorResult, textResult } from '@helion/agent-core';
 import type { FileStore } from '@helion/fs';
 
 export const DEFAULT_RULES_PATH = '.helion/rules.md';
@@ -46,7 +47,7 @@ export function createUpdateRulesTool(fs: FileStore, options: UpdateRulesToolOpt
     execute: async (args) => {
       const { rule, action } = args as { rule?: unknown; action?: unknown };
       if (typeof rule !== 'string' || rule.trim() === '') {
-        return 'Error: update_project_rules requires a non-empty rule string';
+        return errorResult('Error: update_project_rules requires a non-empty rule string');
       }
       const mode = action === 'replace' ? 'replace' : 'append';
       const ruleText = rule.trim();
@@ -65,9 +66,13 @@ export function createUpdateRulesTool(fs: FileStore, options: UpdateRulesToolOpt
           next = body.length > 0 ? `${body}\n\n- ${ruleText}\n` : `- ${ruleText}\n`;
         }
         await fs.write(rulesPath, next);
-        return `Updated ${rulesPath} (${mode}): a new project rule is persisted for future sessions.`;
+        return textResult(
+          `Updated ${rulesPath} (${mode}): a new project rule is persisted for future sessions.`,
+        );
       } catch (err) {
-        return `Error updating ${rulesPath}: ${err instanceof Error ? err.message : String(err)}`;
+        return errorResult(
+          `Error updating ${rulesPath}: ${err instanceof Error ? err.message : String(err)}`,
+        );
       }
     },
   };
