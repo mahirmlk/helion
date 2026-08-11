@@ -10,12 +10,13 @@ import type { CacheStrategy } from './cache.js';
 import type { AgentEvent } from './events.js';
 import type { LoopDecision, LoopDetector } from './loop-detector.js';
 import { AutoApprovePermissionEngine } from './permissions.js';
-import type { CompletionRequest, ModelProvider } from './provider.js';
+import type { CompletionRequest, CompletionChunk, ModelProvider } from './provider.js';
 import { type SchedulerOptions, executionBatches } from './scheduler.js';
 import { SpeculativeExecutor, isSpeculatable } from './speculative.js';
 import { pruneStaleReads } from './stale-context.js';
 import { limitToolOutput } from './tool-output.js';
 import { selectToolsForTurn } from './tool-select.js';
+import { errorResult, isErrorToolResult, stringifyToolResult } from './types.js';
 import type {
   Message,
   PermissionEngine,
@@ -329,19 +330,24 @@ export class Agent {
       output = await this.runToolWithTimeout(tool.execute(call.arguments, ctx), toolAbort.signal);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      output = `Error executing ${call.name}: ${message}`;
+      output = errorResult(`Error executing ${call.name}: ${message}`);
       isError = true;
     } finally {
       if (timeoutId !== undefined) clearTimeout(timeoutId);
       if (!this.abortSignal.aborted) this.abortSignal.removeEventListener('abort', onRunAbort);
     }
 
+    // A tool returning an `error` result (instead of throwing) is still a
+    // failure from the model's perspective and must be flagged as such.
+    if (isErrorToolResult(output)) isError = true;
+
     if (!isError && WRITE_TOOLS.has(call.name)) {
       this.speculative?.clear();
     }
 
-    const capped = await this.truncateToolOutput(output);
-    yield this.toolResult(call, capped, isError, Date.now() - start);
+    const text = stringifyToolResult(output);
+    const capped = await this.truncateToolOutput(text);
+    yield this.toolResult(call, capped, isError, Date.now() - start, output);
   }
 
   /**
@@ -352,8 +358,8 @@ export class Agent {
     if (this.maxToolOutputTokens <= 0) return output;
     const result = await limitToolOutput(output, {
       maxTokens: this.maxToolOutputTokens,
-      countTokens: async (t) => {
-        const n = await this.provider.countTokens(t);
+      countTokens: (t) => {
+        const n = this.provider.estimateTokens(t);
         return n > 0 ? n : Math.ceil(t.length / 4);
       },
     });
@@ -437,7 +443,7 @@ export class Agent {
           : {}),
       };
       const output = await tool.execute(call.arguments, ctx);
-      return { ok: true, output };
+      return { ok: true, output: stringifyToolResult(output) };
     } catch {
       return { ok: false };
     }
@@ -448,6 +454,7 @@ export class Agent {
     output: string,
     isError: boolean,
     durationMs: number,
+    structured?: ToolResult,
   ): { event: AgentEvent; message: Message } {
     return {
       event: {
@@ -457,6 +464,7 @@ export class Agent {
         output,
         is_error: isError,
         duration_ms: durationMs,
+        ...(structured !== undefined && structured.type !== 'text' ? { structured } : {}),
       },
       message: {
         role: 'tool',
@@ -832,10 +840,16 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
         }
       }
 
-      const resultFlags = new Map<string, boolean>();
+      const resultFlags = new Map<string, { isError: boolean; errorType: string | undefined }>();
       for await (const { event, message, callId } of mergeToolExecutions(entries)) {
         yield event;
-        if (event.type === 'tool_result') resultFlags.set(event.id, event.is_error);
+        if (event.type === 'tool_result') {
+          resultFlags.set(event.id, {
+            isError: event.is_error,
+            errorType:
+              event.structured?.type === 'error' ? (event.structured.code ?? 'error') : undefined,
+          });
+        }
         if (message !== null) {
           history.push(message);
           if (opts.sessionStore) {
@@ -851,10 +865,14 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
       // identical call hard-stops the run.
       if (opts.loopDetector) {
         for (const call of batch) {
-          opts.loopDetector.record(
-            call,
-            warnedIds.has(call.id) ? true : (resultFlags.get(call.id) ?? false),
-          );
+          const outcome = resultFlags.get(call.id);
+          if (warnedIds.has(call.id)) {
+            opts.loopDetector.record(call, true, 'intercepted');
+          } else if (outcome) {
+            opts.loopDetector.record(call, outcome.isError, outcome.errorType);
+          } else {
+            opts.loopDetector.record(call, false);
+          }
         }
       }
       opts.speculative?.afterTurn(batch);
@@ -885,7 +903,7 @@ async function callModel(opts: {
   };
 
   if (opts.cacheStrategy && opts.provider.capabilities.supportsPromptCache) {
-    const cache = await opts.cacheStrategy.annotate(req, (text) => opts.provider.countTokens(text));
+    const cache = await opts.cacheStrategy.annotate(req, (text) => opts.provider.estimateTokens(text));
     if (cache.breakpoints.length > 0) req.cache = cache;
   }
 
@@ -910,13 +928,19 @@ async function callModel(opts: {
   events.push({ type: 'message_start', role: 'assistant' });
 
   try {
-    for await (const chunk of opts.provider.complete(req)) {
+    for await (const chunk of streamWithRetry(opts.provider, req, opts.abortSignal)) {
       switch (chunk.type) {
         case 'message_start':
           break;
         case 'text_delta':
           assistantContent += chunk.text;
           events.push({ type: 'text_delta', delta: chunk.text });
+          break;
+        case 'thinking_delta':
+          events.push({ type: 'thinking_delta', delta: chunk.text });
+          break;
+        case 'thinking_end':
+          events.push({ type: 'thinking_end' });
           break;
         case 'tool_call_start':
           pendingCalls.set(chunk.id, { name: chunk.name, argsBuffer: '' });
@@ -974,7 +998,7 @@ async function callModel(opts: {
         assistantMessage: {
           role: 'assistant',
           content: '',
-          ...(finishReason ? { finish_reason: finishReason } : {}),
+          finish_reason: finishReason ?? 'stop',
         },
         pendingCalls: [],
         events: [],
@@ -1001,7 +1025,7 @@ async function callModel(opts: {
     role: 'assistant',
     content: assistantContent,
     ...(calls.length > 0 ? { tool_calls: calls } : {}),
-    ...(finishReason ? { finish_reason: finishReason } : {}),
+    finish_reason: finishReason ?? 'stop',
   };
 
   if (usage) {
@@ -1034,6 +1058,49 @@ function normalizeFinishReason(
 ): 'stop' | 'tool_use' | 'max_tokens' | 'error' {
   if (reason === 'tool_use' || reason === 'max_tokens' || reason === 'error') return reason;
   return 'stop';
+}
+
+const MAX_PROVIDER_RETRIES = 3;
+const BASE_RETRY_DELAY_MS = 1_000;
+
+function isRetryableProviderError(err: unknown): boolean {
+  if (err instanceof Error) {
+    const msg = err.message.toLowerCase();
+    if (msg.includes('429') || msg.includes('rate') || msg.includes('limit')) return true;
+    if (msg.includes('500') || msg.includes('502') || msg.includes('503')) return true;
+    if (msg.includes('timeout') || msg.includes('etimedout') || msg.includes('econnreset')) return true;
+    if (msg.includes('network') || msg.includes('fetch')) return true;
+  }
+  const status = (err as { status?: number; statusCode?: number })?.status
+    ?? (err as { status?: number; statusCode?: number })?.statusCode;
+  if (status === 429 || status === 500 || status === 502 || status === 503) return true;
+  return false;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function* streamWithRetry(
+  provider: ModelProvider,
+  req: CompletionRequest,
+  abortSignal: AbortSignal,
+): AsyncIterable<CompletionChunk> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= MAX_PROVIDER_RETRIES; attempt++) {
+    if (abortSignal.aborted) return;
+    try {
+      yield* provider.complete(req);
+      return;
+    } catch (err) {
+      if (abortSignal.aborted) return;
+      lastError = err;
+      if (!isRetryableProviderError(err) || attempt >= MAX_PROVIDER_RETRIES) throw err;
+      const delay = BASE_RETRY_DELAY_MS * Math.pow(2, attempt);
+      await sleep(delay);
+    }
+  }
+  throw lastError;
 }
 
 function randomId(prefix: string): string {
