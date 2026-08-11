@@ -1,4 +1,4 @@
-import type { ToolContext } from '@helion/agent-core';
+import { stringifyToolResult, type ToolContext } from '@helion/agent-core';
 import { describe, expect, it } from 'vitest';
 import { createManageBoardTool, getOrCreateBoard } from '../src/tool.js';
 
@@ -14,19 +14,20 @@ describe('manage_board tool', () => {
     const board = getOrCreateBoard('sess_test_tool');
     const tool = createManageBoardTool(() => board);
     const created = await tool.execute({ action: 'create', title: 'do thing' }, ctx);
-    expect(created).toMatch(/created task/);
+    expect(stringifyToolResult(created)).toMatch(/created task/);
     const listOut = await tool.execute({ action: 'list' }, ctx);
-    expect(listOut).toMatch(/do thing/);
-    const id = (await tool.execute({ action: 'list' }, ctx)).split('\n')[0]?.split(' ')[0] ?? '';
+    expect(stringifyToolResult(listOut)).toMatch(/do thing/);
+    const id =
+      stringifyToolResult(await tool.execute({ action: 'list' }, ctx)).split('\n')[0]?.split(' ')[0] ?? '';
     const moved = await tool.execute({ action: 'move', taskId: id, status: 'doing' }, ctx);
-    expect(moved).toMatch(/moved .* to doing/);
+    expect(stringifyToolResult(moved)).toMatch(/moved .* to doing/);
     const closed = await tool.execute({ action: 'close', taskId: id }, ctx);
-    expect(closed).toMatch(/closed/);
+    expect(stringifyToolResult(closed)).toMatch(/closed/);
   });
 
   it('rejects an unknown action gracefully', async () => {
     const tool = createManageBoardTool(() => getOrCreateBoard('sess_test_err'));
     const out = await tool.execute({ action: 'explode' }, ctx);
-    expect(out).toMatch(/unknown action/);
+    expect(stringifyToolResult(out)).toMatch(/unknown action/);
   });
 });
