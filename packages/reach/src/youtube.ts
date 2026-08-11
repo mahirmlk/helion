@@ -1,4 +1,5 @@
 import type { JSONSchema, Tool } from '@helion/agent-core';
+import { errorResult, textResult } from '@helion/agent-core';
 import { clampLimit, runArray, validateUrl } from './run.js';
 
 const YOUTUBE_HOSTS = [
@@ -45,7 +46,7 @@ export function createYoutubeTranscriptTool(): Tool {
       const { url, lang = 'en' } = args as { url: string; lang?: string };
       validateUrl(url, YOUTUBE_HOSTS);
       if (!LANG_RE.test(lang)) {
-        return `[error] invalid subtitle language code: ${JSON.stringify(lang)}`;
+        return errorResult(`[error] invalid subtitle language code: ${JSON.stringify(lang)}`);
       }
       const result = await runArray(
         'yt-dlp',
@@ -78,14 +79,18 @@ export function createYoutubeTranscriptTool(): Tool {
               description?: string;
             };
             const desc = data.description || 'No description available';
-            return `[No subtitles found]\n\nTitle: ${data.title}\nChannel: ${data.channel}\nDuration: ${data.duration}s\nDescription:\n${desc.slice(0, 3000)}`;
+            return textResult(
+              `[No subtitles found]\n\nTitle: ${data.title}\nChannel: ${data.channel}\nDuration: ${data.duration}s\nDescription:\n${desc.slice(0, 3000)}`,
+            );
           } catch {
-            return `[error] Could not extract transcript: ${result.stderr}`;
+            return errorResult(`[error] Could not extract transcript: ${result.stderr}`);
           }
         }
-        return '[error] yt-dlp not available or video not accessible. Install with: pip install yt-dlp';
+        return errorResult(
+          '[error] yt-dlp not available or video not accessible. Install with: pip install yt-dlp',
+        );
       }
-      return cleanVtt(result.stdout);
+      return textResult(cleanVtt(result.stdout));
     },
   };
 }
@@ -106,7 +111,7 @@ export function createYoutubeSearchTool(): Tool {
         { cwd: process.cwd(), timeoutMs: 20_000, maxOutputBytes: 100_000 },
       );
       if (result.exitCode !== 0) {
-        return `[error] YouTube search failed: ${result.stderr}`;
+        return errorResult(`[error] YouTube search failed: ${result.stderr}`);
       }
       const lines = result.stdout
         .split('\n')
@@ -129,7 +134,7 @@ export function createYoutubeSearchTool(): Tool {
           // skip malformed lines
         }
       }
-      return results.join('\n---\n') || '[no results]';
+      return textResult(results.join('\n---\n') || '[no results]');
     },
   };
 }
