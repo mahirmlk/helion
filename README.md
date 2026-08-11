@@ -155,7 +155,8 @@ helion/
 │   └── desktop/            # Tauri app (planned)
 ├── evals/                  # test cases + runner
 ├── docs/                   # docs site
-├── plans/                  # phased design docs
+├── docs/
+│   └── archived-plans/  # historical phased design docs
 ├── examples/               # example configs (mcp, commands, ...)
 ├── CHANGELOG.md
 └── LICENSE
