@@ -16,6 +16,7 @@ import { bm25Scores } from './bm25.js';
 import { type Chunk, type ChunkOptions, chunkText } from './chunk.js';
 import { hybridSearch } from './hybrid.js';
 import { tokenizeCode } from './tokenize.js';
+import type { VectorIndex } from './vector.js';
 import { type WalkOptions, walkFiles } from './walk.js';
 
 export type { Chunk } from './chunk.js';
@@ -25,6 +26,27 @@ export type TokenizerFn = (text: string) => string[];
 export type Embedder = {
   name: string;
   tokenize: TokenizerFn;
+};
+
+/**
+ * Synchronous dense query embedder used by mode-aware retrieval. The real
+ * `OllamaEmbedder` is async; a sync adapter (or a deterministic fake in
+ * tests) satisfies this seam so `retrieveByMode` stays callable without an
+ * `await`.
+ */
+export type DenseEmbedder = {
+  embed(text: string): number[];
+};
+
+/**
+ * Dense assets attached to a `RagIndex` (via `attachDense`) that enable
+ * `semantic` and `hybrid` retrieval modes. The vector ids are the chunk
+ * insertion indices, matching `RagIndex.retrieveHybrid`'s `denseScore`
+ * callback and `embedIndex`'s output.
+ */
+export type DenseComponent = {
+  vectorIndex: VectorIndex;
+  embedder: DenseEmbedder;
 };
 
 export type RetrievedChunk = Chunk & { score: number };
@@ -40,6 +62,7 @@ export function isTextFile(text: string): boolean {
 export class RagIndex {
   private readonly chunks: Chunk[] = [];
   private readonly docTokens: string[][] = [];
+  private denseComponent_: DenseComponent | undefined = undefined;
 
   constructor(private readonly embedder: Embedder = defaultEmbedder) {}
 
@@ -54,6 +77,19 @@ export class RagIndex {
 
   get embedderName(): string {
     return this.embedder.name;
+  }
+
+  /**
+   * The dense component (vector index + query embedder) when one has been
+   * attached via `attachDense`. Without it, only `lexical` retrieval works.
+   */
+  get denseComponent(): DenseComponent | undefined {
+    return this.denseComponent_;
+  }
+
+  /** Attach dense assets (vector index + embedder) to enable `semantic`/`hybrid`. */
+  attachDense(component: DenseComponent): void {
+    this.denseComponent_ = component;
   }
 
   addChunk(chunk: Chunk): void {
