@@ -100,8 +100,7 @@ helion/
 │   ├── native/                  ← tokenizer, streaming tool-call parser, repo map, render engine
 │   ├── mcp/                     ← MCP client + adapter
 │   ├── security/                ← sandbox policy + escape-test definitions
-│   ├── board/                  ← per-session kanban board
-│   ├── chat-gateway/        ← chat bot gateway
+
 │   ├── subagents/               ← user-defined @-invoked subagents
 │   ├── skills/                  ← reusable procedures (markdown)
 │   ├── hooks/                   ← pre/post-tool-event shell hooks
@@ -167,6 +166,10 @@ export type AgentEvent =
 
 The `usage` event carries prompt-cache metrics when the provider reports them: `cache_read_input_tokens` (tokens served from a cached prefix) and `cache_creation_input_tokens` (tokens written into the cache). Both feed the cost model — cached reads are priced at a fraction of normal input — and are surfaced in the UI as cache hit totals.
 
+`reason: 'plan'` on `session_end` indicates the session ended because the agent finished by proposing a plan that requires user approval before execution. It is not a pause; the session terminates and a new run begins after approval.
+
+**`edit_ghost` lifecycle:** (1) Agent emits `edit_ghost { ready: false }` when proposing. (2) Preview computed → `edit_ghost { ready: true, preview }`. (3) User accepts via UI input channel → agent applies edit → normal `tool_result`. (4) User rejects → ghost discarded.
+
 ### 3.2 `Message` — the conversation log
 
 ```ts
@@ -219,6 +222,8 @@ export type ToolResult =
 ```
 
 **Key invariant:** `args` passed to `execute` is **always validated** against `parameters` by the registry. Tools can trust the shape. If the model emits invalid args, the registry returns an error result and the model gets a chance to retry.
+
+The agent loop calls `stringifyToolResult(result)` to convert `ToolResult` into a string before inserting it into `Message` history. Providers never see the raw `ToolResult` union in the message log; UIs can render the structured form directly (or via `renderToolResult` from `@helion/tools` for the string form).
 
 ### 3.4 `ModelProvider` — the provider contract
 
@@ -798,7 +803,7 @@ Components:
   - `usage` (with `stream_options.include_usage = true`) → final usage chunk
 - `countTokens()` counts with the accurate `BpeTokenizer` (cl100k/o200k from `gpt-tokenizer`) or the `UnicodeTokenizer` heuristic, selected via `createTokenizer()` (`tokenizerEncoding` option)
 
-### 8.4 `provider-shared` (connection pooling)
+### 8.3 `provider-shared` (connection pooling)
 
 SCALING.md item 13. Both concrete providers already create a single SDK client **once per session** and reuse it for every turn, so the TLS handshake is amortized across the conversation. `provider-shared` makes that pool explicit and shared:
 
@@ -806,7 +811,7 @@ SCALING.md item 13. Both concrete providers already create a single SDK client *
 - `DEFAULT_AGENT` — a process-wide shared instance. `AnthropicProvider` and `OpenAICompatProvider` accept an optional `httpAgent` and default to `DEFAULT_AGENT`, so multiple provider instances in one process share the same pool.
 - The OpenAI-compat provider only injects the pooled HTTPS agent for `https:` endpoints; local `http://` servers (Ollama, vLLM, LM Studio) keep the SDK's own scheme-appropriate default agent.
 
-### 8.3 `provider-prompted`
+### 8.4 `provider-prompted`
 
 The fallback for models that can't do native tool use. Wraps *any* text completion provider.
 
@@ -915,6 +920,10 @@ models:
 2. Project root: `.helion/`, `.helion.{yaml,json}`
 3. User config: `~/.config/helion/`
 4. Defaults baked into the binary
+
+### 9.5 Telemetry
+
+`packages/telemetry` is opt-in. When enabled, it transmits only anonymized usage metrics (token counts, tool call frequencies, session durations). No file contents, prompts, or paths leave the device. Enterprises can disable telemetry at build time via `HELION_TELEMETRY=none`.
 
 ---
 
