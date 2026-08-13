@@ -234,6 +234,35 @@ export const useAppStore = create<AppStore>((set, get) => ({
       }
       return;
     }
+    if (ev.type === 'thinking_delta') {
+      const last = get().messages[get().messages.length - 1];
+      if (last && last.role === 'thinking' && last.streaming) {
+        const updated: ChatMessage = { ...last, text: last.text + ev.delta };
+        set({ messages: [...get().messages.slice(0, -1), updated] });
+      } else {
+        const msg: ChatMessage = {
+          id: nextId(),
+          role: 'thinking',
+          text: ev.delta,
+          streaming: true,
+          createdAt: Date.now(),
+        };
+        set({ messages: [...get().messages, msg] });
+      }
+      return;
+    }
+    if (ev.type === 'edit_ghost') {
+      if (ev.ready && ev.preview) {
+        const note: ChatMessage = {
+          id: nextId(),
+          role: 'info',
+          text: `\u270e ghost: ${ev.name} — ${ev.preview.slice(0, 120)}…`,
+          createdAt: Date.now(),
+        };
+        set({ messages: [...get().messages, note] });
+      }
+      return;
+    }
     if (ev.type === 'tool_call_start') {
       const note: ChatMessage = {
         id: nextId(),
