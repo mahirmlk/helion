@@ -17,13 +17,11 @@ features:
   - title: No login, BYO providers
     details: Bring your own API key. Anthropic, OpenAI, Groq, OpenRouter, LiteLLM, self-hosted vLLM.
   - title: Multi-surface
-    details: One headless core powers the CLI, the Tauri desktop app, an HTTP server, and chat gateways.
+    details: One headless core powers the CLI, the Tauri desktop app, the background daemon, and LSP/MCP integrations.
   - title: Custom commands
     details: Drop Markdown files into .helion/commands/ to add slash commands with frontmatter, $ARGUMENTS, and shell/file inlining.
   - title: MCP
     details: External tools (GitHub, Postgres, Playwright, your own server) plug in via the Model Context Protocol.
   - title: Session journal
     details: Every file mutation is journaled. Undo, redo, resume, and share sessions as portable files.
-  - title: task board
-    details: Per-session task board, driven by both the user and the agent.
 ---
