@@ -1,4 +1,5 @@
 import type { JSONSchema, Tool } from '@helion/agent-core';
+import { errorResult, textResult } from '@helion/agent-core';
 import { clampLimit, runArray, validateRepo, validateUrl } from './run.js';
 
 export const GithubRepoParameters: JSONSchema = {
@@ -115,7 +116,7 @@ export function createGithubRepoTool(): Tool {
           argv = ['release', 'list', '--repo', repo, '--limit', String(count)];
           break;
         case 'readme':
-          return readReadme(repo);
+          return textResult(await readReadme(repo));
         default:
           argv = [
             'repo',
@@ -131,9 +132,9 @@ export function createGithubRepoTool(): Tool {
         maxOutputBytes: 100_000,
       });
       if (result.exitCode !== 0) {
-        return `[error] GitHub API failed: ${result.stderr}`;
+        return errorResult(`[error] GitHub API failed: ${result.stderr}`);
       }
-      return result.stdout || '[empty response]';
+      return textResult(result.stdout || '[empty response]');
     },
   };
 }
@@ -184,9 +185,9 @@ export function createGithubSearchTool(): Tool {
         { cwd: process.cwd(), timeoutMs: 15_000, maxOutputBytes: 50_000 },
       );
       if (result.exitCode !== 0) {
-        return `[error] GitHub search failed: ${result.stderr}`;
+        return errorResult(`[error] GitHub search failed: ${result.stderr}`);
       }
-      return result.stdout || '[no results]';
+      return textResult(result.stdout || '[no results]');
     },
   };
 }
@@ -207,9 +208,11 @@ export function createTwitterReadTool(): Tool {
         maxOutputBytes: 50_000,
       });
       if (result.exitCode !== 0) {
-        return `[error] Could not read tweet. Make sure twitter-cli is installed: pip install twitter-cli\nAnd browser is logged into x.com.\nError: ${result.stderr}`;
+        return errorResult(
+          `[error] Could not read tweet. Make sure twitter-cli is installed: pip install twitter-cli\nAnd browser is logged into x.com.\nError: ${result.stderr}`,
+        );
       }
-      return result.stdout || '[empty response]';
+      return textResult(result.stdout || '[empty response]');
     },
   };
 }
@@ -230,9 +233,11 @@ export function createTwitterSearchTool(): Tool {
         maxOutputBytes: 50_000,
       });
       if (result.exitCode !== 0) {
-        return `[error] Twitter search failed. Make sure twitter-cli is installed and browser is logged in.\nError: ${result.stderr}`;
+        return errorResult(
+          `[error] Twitter search failed. Make sure twitter-cli is installed and browser is logged in.\nError: ${result.stderr}`,
+        );
       }
-      return result.stdout || '[no results]';
+      return textResult(result.stdout || '[no results]');
     },
   };
 }
@@ -271,9 +276,11 @@ export function createRedditSearchTool(): Tool {
         });
       }
       if (result.exitCode !== 0) {
-        return `[error] Reddit search failed. Install OpenCLI (browser login) or rdt-cli.\nError: ${result.stderr}`;
+        return errorResult(
+          `[error] Reddit search failed. Install OpenCLI (browser login) or rdt-cli.\nError: ${result.stderr}`,
+        );
       }
-      return result.stdout || '[no results]';
+      return textResult(result.stdout || '[no results]');
     },
   };
 }

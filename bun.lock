@@ -79,9 +79,9 @@
         "@helion/context": "0.1.0",
         "@helion/daemon": "0.1.0",
         "@helion/fs": "0.1.0",
-        "@helion/board": "0.1.0",
         "@helion/lsp": "0.1.0",
         "@helion/mcp": "0.1.0",
+        "@helion/native": "0.1.0",
         "@helion/permissions": "0.1.0",
         "@helion/provider-anthropic": "0.1.0",
         "@helion/provider-openai": "0.1.0",
@@ -117,6 +117,7 @@
       "dependencies": {
         "@helion/agent-core": "0.1.0",
         "@helion/sessions": "0.1.0",
+        "@msgpack/msgpack": "^3.0.0",
       },
       "devDependencies": {
         "vitest": "^2.1.8",
@@ -127,28 +128,6 @@
       "version": "0.1.0",
       "dependencies": {
         "ignore": "^7.0.0",
-      },
-      "devDependencies": {
-        "vitest": "^2.1.8",
-      },
-    },
-    "packages/chat-gateway": {
-      "name": "@helion/chat-gateway",
-      "version": "0.1.0",
-      "dependencies": {
-        "@helion/agent-core": "0.1.0",
-        "@helion/sessions": "0.1.0",
-      },
-      "devDependencies": {
-        "vitest": "^2.1.8",
-      },
-    },
-    "packages/board": {
-      "name": "@helion/board",
-      "version": "0.1.0",
-      "dependencies": {
-        "@helion/agent-core": "0.1.0",
-        "@helion/sessions": "0.1.0",
       },
       "devDependencies": {
         "vitest": "^2.1.8",
@@ -273,7 +252,6 @@
       "version": "0.1.0",
       "dependencies": {
         "@helion/agent-core": "0.1.0",
-        "@helion/shell": "0.1.0",
       },
       "devDependencies": {
         "vitest": "^2.1.8",
@@ -516,10 +494,6 @@
 
     "@helion/fs": ["@helion/fs@workspace:packages/fs"],
 
-    "@helion/chat-gateway": ["@helion/chat-gateway@workspace:packages/chat-gateway"],
-
-    "@helion/board": ["@helion/board@workspace:packages/board"],
-
     "@helion/hooks": ["@helion/hooks@workspace:packages/hooks"],
 
     "@helion/lsp": ["@helion/lsp@workspace:packages/lsp"],
@@ -579,6 +553,8 @@
     "@monaco-editor/loader": ["@monaco-editor/loader@1.7.0", "", { "dependencies": { "state-local": "^1.0.6" } }, "sha512-gIwR1HrJrrx+vfyOhYmCZ0/JcWqG5kbfG7+d3f/C1LXk2EvzAbHSg3MQ5lO2sMlo9izoAZ04shohfKLVT6crVA=="],
 
     "@monaco-editor/react": ["@monaco-editor/react@4.7.0", "", { "dependencies": { "@monaco-editor/loader": "^1.5.0" }, "peerDependencies": { "monaco-editor": ">= 0.25.0 < 1", "react": "^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0", "react-dom": "^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0" } }, "sha512-cyzXQCtO47ydzxpQtCGSQGOC8Gk3ZUeBXFAxD+CWXYFo5OqZyZUonFl0DwUlTyAfRHntBfw2p3w4s9R6oe1eCA=="],
+
+    "@msgpack/msgpack": ["@msgpack/msgpack@3.1.3", "", {}, "sha512-47XIizs9XZXvuJgoaJUIE2lFoID8ugvc0jzSHP+Ptfk8nTbnR8g788wv48N03Kx0UkAv559HWRQ3yzOgzlRNUA=="],
 
     "@rolldown/pluginutils": ["@rolldown/pluginutils@1.0.0-beta.27", "", {}, "sha512-+d0F4MKMCbeVUJwG96uQ4SgAznZNSq93I3V+9NHA4OpvqG8mRCpGdKmK8l/dl02h2CCDHwW2FqilnTyDcAnqjA=="],
 

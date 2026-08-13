@@ -10,6 +10,10 @@ export function formatEvent(ev: AgentEvent): string {
       return `── ${ev.role} message`;
     case 'text_delta':
       return ev.delta;
+    case 'thinking_delta':
+      return `… ${ev.delta}`;
+    case 'thinking_end':
+      return '';
     case 'tool_call_start':
       return `⚙ ${ev.name}(${ev.id})`;
     case 'tool_call_end':

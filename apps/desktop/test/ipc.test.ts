@@ -14,22 +14,24 @@ vi.mock('@tauri-apps/api/event', () => ({
 }));
 
 import {
-  formatAbortMessage,
-  formatPermissionDecision,
-  formatUserMessage,
+  grantPermission,
   isError,
   isPermissionRequired,
   isSessionEnd,
   isTextDelta,
   isToolCallEnd,
   isToolCallStart,
+  isToolResult,
+  isUsage,
+  isCompaction,
+  isPlanProposed,
   ping,
-  resolvePermission,
-  sendStdin,
+  sendUserMessage,
   startSession,
   stopSession,
   subscribeToAgentEvents,
   subscribeToFileChanges,
+  switchModel,
 } from '../src/state/ipc.js';
 
 beforeEach(() => {
@@ -62,12 +64,12 @@ describe('ipc startSession', () => {
   });
 });
 
-describe('ipc sendStdin', () => {
-  it('forwards session id and line', async () => {
+describe('ipc sendUserMessage', () => {
+  it('forwards session id and content', async () => {
     invokeMock.mockResolvedValueOnce(undefined);
-    await sendStdin('sess_1', { type: 'user_message', content: 'hi' });
-    expect(invokeMock).toHaveBeenCalledWith('send_stdin', {
-      req: { session_id: 'sess_1', line: { type: 'user_message', content: 'hi' } },
+    await sendUserMessage('sess_1', 'hi');
+    expect(invokeMock).toHaveBeenCalledWith('send_user_message', {
+      req: { session_id: 'sess_1', content: 'hi' },
     });
   });
 });
@@ -80,12 +82,22 @@ describe('ipc stopSession', () => {
   });
 });
 
-describe('ipc resolvePermission', () => {
-  it('invokes the rust resolve_permission command', async () => {
+describe('ipc grantPermission', () => {
+  it('invokes the rust grant_permission command', async () => {
     invokeMock.mockResolvedValueOnce(undefined);
-    await resolvePermission('sess_1', 'req_42', 'allow');
-    expect(invokeMock).toHaveBeenCalledWith('resolve_permission', {
+    await grantPermission('sess_1', 'req_42', 'allow');
+    expect(invokeMock).toHaveBeenCalledWith('grant_permission', {
       req: { session_id: 'sess_1', request_id: 'req_42', decision: 'allow' },
+    });
+  });
+});
+
+describe('ipc switchModel', () => {
+  it('invokes the rust switch_model command', async () => {
+    invokeMock.mockResolvedValueOnce(undefined);
+    await switchModel('sess_1', 'claude-sonnet-4-5');
+    expect(invokeMock).toHaveBeenCalledWith('switch_model', {
+      req: { session_id: 'sess_1', model: 'claude-sonnet-4-5' },
     });
   });
 });
@@ -129,24 +141,6 @@ describe('ipc event subscriptions', () => {
   });
 });
 
-describe('ipc message formatters', () => {
-  it('formatUserMessage produces a user_message payload', () => {
-    expect(formatUserMessage('hello')).toEqual({ type: 'user_message', content: 'hello' });
-  });
-
-  it('formatAbortMessage produces an abort payload', () => {
-    expect(formatAbortMessage()).toEqual({ type: 'abort' });
-  });
-
-  it('formatPermissionDecision builds a permission_decision payload', () => {
-    expect(formatPermissionDecision('req_1', 'deny')).toEqual({
-      type: 'permission_decision',
-      request_id: 'req_1',
-      decision: 'deny',
-    });
-  });
-});
-
 describe('ipc event type guards', () => {
   it('isTextDelta matches text_delta events', () => {
     expect(isTextDelta({ type: 'text_delta', delta: 'x' } as AgentEvent)).toBe(true);
@@ -183,5 +177,23 @@ describe('ipc event type guards', () => {
       requestId: 'perm_test',
     } as AgentEvent;
     expect(isPermissionRequired(ev)).toBe(true);
+  });
+  it('isToolResult', () => {
+    expect(
+      isToolResult({ type: 'tool_result', id: 'a', name: 'read', content: [] } as AgentEvent),
+    ).toBe(true);
+  });
+  it('isUsage', () => {
+    expect(
+      isUsage({ type: 'usage', inputTokens: 1, outputTokens: 1, model: 'm' } as AgentEvent),
+    ).toBe(true);
+  });
+  it('isCompaction', () => {
+    expect(isCompaction({ type: 'compaction', reason: 'context window full' } as AgentEvent)).toBe(
+      true,
+    );
+  });
+  it('isPlanProposed', () => {
+    expect(isPlanProposed({ type: 'plan_proposed', steps: [] } as AgentEvent)).toBe(true);
   });
 });

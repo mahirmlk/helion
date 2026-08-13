@@ -1,4 +1,5 @@
 import type { Tool } from '@helion/agent-core';
+import { textResult } from '@helion/agent-core';
 
 export const EchoTool: Tool = {
   name: 'echo',
@@ -15,7 +16,7 @@ export const EchoTool: Tool = {
   },
   execute: async (args: unknown) => {
     const { message } = args as { message: string };
-    return `echo: ${message}`;
+    return textResult(`echo: ${message}`);
   },
 };
 
@@ -26,5 +27,5 @@ export const NoArgsTool: Tool = {
     type: 'object',
     properties: {},
   },
-  execute: async (_args: unknown) => 'constant result',
+  execute: async (_args: unknown) => textResult('constant result'),
 };

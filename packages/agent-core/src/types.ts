@@ -19,7 +19,10 @@ export type Message =
       role: 'assistant';
       content: string;
       tool_calls?: ToolCall[];
-      finish_reason?: string;
+      /** Canonical termination of the assistant turn. Defaults to `'stop'`
+       *  when the provider does not report one; persisted with the message so
+       *  a reloaded session keeps the metadata. */
+      finish_reason: string;
     }
   | { role: 'tool'; tool_call_id: string; name: string; content: string };
 
@@ -45,7 +48,56 @@ export type ToolContext = {
   onPermissionRequest?: PermissionRequestHandler;
 };
 
-export type ToolResult = string;
+/**
+ * Structured result of a tool call. Tools may return richer forms than plain
+ * text — JSON the model should reason about, base64 images from MCP servers, or
+ * structured errors — and the agent flattens them to a string the model sees
+ * while the UI can render the structured form.
+ */
+export type ToolResult =
+  | { type: 'text'; content: string }
+  | { type: 'json'; data: unknown }
+  | { type: 'image'; base64: string; mime_type: string }
+  | { type: 'error'; message: string; code?: string };
+
+/** Convenience constructor for the common plain-text result. */
+export function textResult(content: string): ToolResult {
+  return { type: 'text', content };
+}
+
+/** Convenience constructor for a structured JSON result. */
+export function jsonResult(data: unknown): ToolResult {
+  return { type: 'json', data };
+}
+
+/** Convenience constructor for an error result (no throw needed). */
+export function errorResult(message: string, code?: string): ToolResult {
+  return code ? { type: 'error', message, code } : { type: 'error', message };
+}
+
+/**
+ * Canonical string form of a `ToolResult`. This is what the model sees in the
+ * `tool` message and what the `tool_result` event carries as `output`; the
+ * structured form stays available for UI rendering.
+ */
+export function stringifyToolResult(result: ToolResult | string): string {
+  if (typeof result === 'string') return result;
+  switch (result.type) {
+    case 'text':
+      return result.content;
+    case 'json':
+      return typeof result.data === 'string' ? result.data : JSON.stringify(result.data, null, 2);
+    case 'image':
+      return `[image: ${result.mime_type}] (${result.base64.length} base64 chars)`;
+    case 'error':
+      return result.code ? `${result.message} (${result.code})` : result.message;
+  }
+}
+
+/** True when the tool result is an error (drives `is_error` on the event). */
+export function isErrorToolResult(result: ToolResult | string): boolean {
+  return typeof result !== 'string' && result.type === 'error';
+}
 
 export type Tool = {
   name: string;
@@ -66,7 +118,7 @@ export type PermissionDecision = 'allow' | 'deny' | 'ask';
 export type PermissionScope = 'once' | 'session' | 'always';
 
 export interface PermissionEngine {
-  check(action: PermissionAction): PermissionDecision | Promise<PermissionDecision>;
+  check(action: PermissionAction): Promise<PermissionDecision>;
   remember?(action: PermissionAction, decision: PermissionDecision, scope: PermissionScope): void;
 }
 

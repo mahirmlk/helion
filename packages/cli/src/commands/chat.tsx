@@ -5,6 +5,8 @@ import {
   type ModelProvider,
   type PermissionAction,
   PlanAgent,
+  PlanExecutor,
+  type PlanStep,
   type Tool,
 } from '@helion/agent-core';
 import { StaticPermissionEngine } from '@helion/permissions';
@@ -24,6 +26,7 @@ import { InputBox } from '../components/input-box.jsx';
 import { ThreePanelLayout } from '../components/layout.jsx';
 import { MessageStream } from '../components/message-stream.jsx';
 import { PermissionPrompt } from '../components/permission-prompt.jsx';
+import { PlanPrompt } from '../components/plan-prompt.jsx';
 import { SessionsPanel } from '../components/sessions-panel.jsx';
 import { WelcomePanel, type WelcomePanelProps } from '../components/welcome-panel.jsx';
 import { useAgent } from '../hooks/use-agent.js';
@@ -42,6 +45,8 @@ export type ChatAppOptions = {
   provider: ModelProvider;
   tools: Tool[];
   systemPrompt: string;
+  /** Project rules / episodic memory placed at the top of the system message. */
+  rules?: string;
   cwd: string;
   env: Readonly<Record<string, string>>;
   branch?: string;
@@ -61,6 +66,8 @@ export function ChatApp(opts: ChatAppOptions) {
   const running = useCliStore((s) => s.running);
   const history = useCliStore((s) => s.history);
   const pendingPermission = useCliStore((s) => s.pendingPermission);
+  const pendingPlan = useCliStore((s) => s.pendingPlan);
+  const executingPlan = useCliStore((s) => s.executingPlan);
   const sessionId = useCliStore((s) => s.sessionId);
   const exitReason = useCliStore((s) => s.exitReason);
   const returnHome = useCliStore((s) => s.returnHome);
@@ -100,6 +107,7 @@ export function ChatApp(opts: ChatAppOptions) {
     provider: opts.provider,
     tools: opts.tools,
     systemPrompt: opts.systemPrompt,
+    ...(opts.rules ? { rules: opts.rules } : {}),
     cwd: opts.cwd,
     env: opts.env,
   });
@@ -301,6 +309,54 @@ export function ChatApp(opts: ChatAppOptions) {
       setError(msg);
     } finally {
       setRunning(false);
+    }
+  }
+
+  async function executePlan(steps: PlanStep[]): Promise<void> {
+    if (running) return;
+    pushMessage({
+      kind: 'info',
+      id: useCliStore.getState().newId(),
+      text: 'plan approved — executing',
+      at: Date.now(),
+    });
+    setRunning(true);
+    const executor = new PlanExecutor({
+      provider: controller.currentProvider,
+      tools: opts.tools,
+      systemPrompt: opts.systemPrompt,
+      cwd: opts.cwd,
+      env: opts.env,
+      permissions: new StaticPermissionEngine({}),
+      onPermissionRequest: (request: PermissionAction) =>
+        new Promise<'allow' | 'deny' | 'allow_session' | 'allow_always' | 'deny_always'>(
+          (resolve) => {
+            const id = useCliStore.getState().newId();
+            useCliStore.getState().enqueuePermission({
+              id,
+              tool: request.kind,
+              detail: JSON.stringify(request),
+              resolve: (decision) => resolve(decision),
+            });
+          },
+        ),
+    });
+    try {
+      for await (const ev of executor.runSteps('pending', steps)) {
+        applyEvent(ev);
+      }
+      pushMessage({
+        kind: 'info',
+        id: useCliStore.getState().newId(),
+        text: 'plan complete',
+        at: Date.now(),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(msg);
+    } finally {
+      setRunning(false);
+      useCliStore.getState().setExecutingPlan(false);
     }
   }
 
@@ -723,7 +779,25 @@ export function ChatApp(opts: ChatAppOptions) {
         </Box>
       )}
       <PermissionPrompt onResolved={() => undefined} />
-      {!showWelcome && <InputBox disabled={running} placeholder="Describe the next step…" />}
+      <PlanPrompt
+        onApprove={(steps) => {
+          void executePlan(steps);
+        }}
+        onReject={() => {
+          pushMessage({
+            kind: 'info',
+            id: useCliStore.getState().newId(),
+            text: 'plan rejected',
+            at: Date.now(),
+          });
+        }}
+      />
+      {!showWelcome && (
+        <InputBox
+          disabled={running || pendingPermission !== null || pendingPlan !== null || executingPlan}
+          placeholder="Describe the next step…"
+        />
+      )}
     </Box>
   );
 

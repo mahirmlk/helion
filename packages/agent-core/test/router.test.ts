@@ -23,6 +23,7 @@ function fakeProvider(model: string): ModelProvider {
       yield { type: 'message_start' };
       yield { type: 'message_end', finish_reason: 'stop' };
     },
+    estimateTokens: () => 0,
     async countTokens() {
       return 0;
     },

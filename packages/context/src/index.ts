@@ -1,5 +1,5 @@
 export type { Tokenizer } from './tokenizer.js';
-export { ApproxTokenizer, CachingTokenizer, CompositeTokenizer } from './tokenizer.js';
+export { ApproxTokenizer, CachingTokenizer, CompositeTokenizer, ProviderTokenizer } from './tokenizer.js';
 export {
   ContextManager,
   DEFAULT_BUDGET,

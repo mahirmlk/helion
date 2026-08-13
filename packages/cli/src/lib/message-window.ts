@@ -69,6 +69,9 @@ export function estimateMessageHeight(message: DisplayMessage, width: number): n
 
     case 'plan':
       return 2 + countLines(message.text, width) + message.steps.length;
+
+    case 'thinking':
+      return 1 + countLines(message.text, width);
   }
 }
 

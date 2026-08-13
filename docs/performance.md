@@ -6,7 +6,7 @@ comparable CLI agents). It is the audit trail for the V1 hardening
 phase: what was flagged, what we decided, and why.
 
 The source of truth for delivery status lives in the
-[SCALING delivery tracker](../plans/08-phase-7-hardening.md).
+[SCALING delivery tracker](../docs/archived-plans/08-phase-7-hardening.md).
 
 > **Note on item numbering.** This page follows `SCALING.md`'s official numbering
 > (1–15, as it was originally written). The hardening-plan tracker uses its own
@@ -27,7 +27,7 @@ These decisions shaped every item below:
 | **Ship a standalone binary** | `bun build --compile` produces a self-contained `dist/helion.exe` (item 2), avoiding the "require Bun installed" distribution problem. |
 | **One logical change per commit** | Conventional commits; every deliverable updates `CHANGELOG.md`, `ARCHITECTURE.md`, and the tracker. |
 | **Type-safety is a feature** | Strict TS (`noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`), no `any`, no `as unknown as X` in `agent-core`. |
-| **A feature without a test is not complete** | Full suite currently at **1027 passing tests** (107 test files); typecheck + Biome must stay clean. |
+| **A feature without a test is not complete** | Full suite currently at **1218 tests** (129 test files); typecheck + Biome must stay clean. |
 
 ---
 
@@ -182,8 +182,10 @@ same flush cycle. Flushes are serialized to prevent interleaved batch inserts.
 
 **Decision:** Added `--headless` — a JSON-lines protocol (`packages/cli/src/commands/headless.ts`)
 that reads user messages and permission decisions from stdin and writes `AgentEvent`
-JSON to stdout. This is the integration seam for CI, pre-commit hooks, and the Tauri
-sidecar.
+JSON to stdout. When a `--ipc <path>` is provided alongside `--headless`, the same
+loop serves over a Unix domain socket / Named Pipe instead, encoding every event as a
+MessagePack frame via `packages/daemon/src/ipc/`. This is the integration seam for CI,
+pre-commit hooks, and the Tauri sidecar.
 
 ---
 
@@ -239,7 +241,10 @@ overflows or wasted tokens.
    `countRequestTokens(request)` calls the official Anthropic count-tokens API (reusing
    `toAnthropicMessages`/`toAnthropicTools`) and returns real `input_tokens`, falling
    back to the local estimator on error. `ModelProvider` gains optional
-   `countRequestTokens?` and a `supportsExactCount` capability.
+   `countRequestTokens?` and a `supportsExactCount` capability. The provider interface
+   now splits counting into two tiers: `estimateTokens(text): number` (sync, required)
+   for hot-path budget checks, and `countTokens?(text): Promise<number>` (async,
+   optional) for provider-specific exact counting.
 3. **Safety margin**: `budgetForMaxContext(maxContextTokens, { marginRatio = 0.05 })`
    derives a `ContextBudget` keeping 5% of the provider's real window free;
    `countWithMargin`/`wouldExceedMaxTokens` apply the same per-string margin. When a
@@ -258,7 +263,7 @@ deferred** (structural changes to the repo and the runtime boundary, per `AGENTS
 | # | Risk | Decision | Status |
 |---|---|---|---|
 | 1 | Custom terminal render engine runs on a React/Ink hot path — the very path we built the engine to replace | New **direct-buffer path** bypasses React: `render.StreamBuffer` (2D cell grid + painted snapshot) + `render.renderPatches` (ANSI blitter), consumed by a CLI `StreamPainter` on a ~60fps diff tick. Ink keeps only static chrome. | **DONE** (code + tests) |
-| 2 | `agent-core` "in Rust" (napi-rs in Tauri) is a false seam — it runs in-process on the UI thread, not as the agent | Defer; document the **sidecar** design: the Node/TS agent stays in `agent-core`, ships as a standalone binary (`bun build --compile`) and runs as a separate process speaking the existing headless JSON-lines protocol over UDS/Named Pipes (MessagePack later). No in-process FFI. | **DECIDED — docs only** |
+| 2 | `agent-core` "in Rust" (napi-rs in Tauri) is a false seam — it runs in-process on the UI thread, not as the agent | **Sidecar is real**: the Node/TS agent stays in `agent-core`, ships as a standalone binary (`bun build --compile`) and runs as a separate process serving MessagePack frames over a Unix domain socket / Named Pipe (`--headless --ipc <path>`, `packages/daemon/src/ipc/`), with stdio JSON-lines as the fallback transport. No in-process FFI. | **DONE** (code + tests) |
 | 3 | 25+ packages inflate build/lint/CI time and package-manager overhead | Defer consolidation to a focused follow-up: collapse to ~8 modules (agent, cli/daemon, native, rag, sessions, context, providers, ui/desktop) around existing boundaries; each module keeps a thin package.json so imports stay `@helion/<name>`. | **DECIDED — docs only** |
 | 4 | BM25-only RAG is blind to paraphrase and out-of-vocabulary synonyms | **Hybrid retrieval**: BM25 fused with dense embeddings. `OllamaEmbedder` (local `/api/embeddings`), pure-TS in-memory cosine `VectorIndex` (exact kNN; HNSW-swappable surface), `hybridSearch` weight-fuses normalized scores. BM25 is the instant offline fallback. | **DONE** (code + tests) |
 
@@ -272,6 +277,85 @@ backend later changes nothing at the call sites.
 blocks the UI; a sidecar process gets a real memory/time budget, survives UI crashes,
 and already fits the daemon architecture (item 3). The TS agent → binary boundary is
 exactly the existing `helion` executable, so the IPC contract is unchanged.
+
+---
+
+## Phase 10 — self-regulation layer (token & context protection)
+
+Phase 10 (see `docs/archived-plans/11-phase-10-agent-core-elite.md`, delivered) added a defensive
+layer around the agent loop whose primary job is keeping the context window bounded,
+the reload cost low, and the run resumable. These are token-economics decisions as
+much as stability ones:
+
+| Guardrail | Token/context impact |
+|---|---|
+| **Tool-output capping** (`tool-output.ts`, on by default) | Caps each tool result at `maxToolOutputTokens` (default 2000); middle-truncates with a "use read to see more" marker. Prevents one noisy call from permanently crowding out the window. |
+| **Stale-context pruning** (`stale-context.ts`, on by default) | Read results that predate a later edit of the same file are replaced with a short notice before each request, so the model stops re-requesting files it believes it already has and never reasons from an old snapshot. |
+| **Dynamic tool selection** (`tool-select.ts`, opt-in via `dynamicToolSelection`) | While planning, execution tools (`write`/`edit`/`bash`/network/subagents) are hidden from the advertised schema — smaller tool payload per turn. Tools already referenced are kept for provider schema consistency. |
+| **Loop circuit breaker** (`loop-detector.ts`, opt-in via `loopDetector`) | Intercepts repeated identical-failed tool calls and hard-stops at the third attempt, avoiding multi-turn token burn on a stuck/hallucinating model. |
+| **Small-model delegation** (`subagent.ts`) | `createSubagentTool`/`createReviewTool` accept a `provider` override so delegated research/review runs on a cheap `small` model instead of the parent's main model. |
+| **Per-tool timeouts** (`toolTimeoutMs`) | A hung tool (parked permission prompt, blocking shell) aborts with a distinct reason instead of blocking the whole run indefinitely. |
+
+Full suite: **1218 tests passing**, `tsc --noEmit` clean, Biome clean (Phase 10 added
+38 tests across `loop-detector`, `tool-output`, `stale-context`, `tool-select`,
+`interruption`, `rules-tool`, plus agent-core/subagent rules cases).
+
+---
+
+## Post-Phase 10 interface hardening
+
+The interface changes below landed after Phase 10 to close gaps flagged in the
+UPDATES.md review. They affect the provider contract, the tool-result surface, the
+permission engine, and the agent event stream — all downstream of `agent-core`.
+
+### `ToolResult` discriminated union
+
+`ToolResult` was `string`; now a discriminated union (`text | json | image | error`).
+`stringifyToolResult()` converts to string for the model; UIs can render structured
+forms (collapsible JSON trees, image previews, error code badges). `isErrorToolResult()`
+type-narrows errors. `textResult()`, `jsonResult()`, `errorResult()` constructors
+standardize creation.
+
+### `PermissionEngine.check()` is always async
+
+`check()` now returns `Promise<PermissionDecision>` (was
+`PermissionDecision | Promise<PermissionDecision>`). Callers no longer need conditional
+`await` / `Promise.resolve()` wrapping. Static engines return
+`Promise.resolve('allow')`.
+
+### `finish_reason` required on assistant messages
+
+`Message` assistant variant's `finish_reason` is now required (was optional). Defaults to
+`'stop'` when the provider does not report one; persisted with the message so reloaded
+sessions keep the metadata.
+
+### Token-counting two-tier split
+
+`estimateTokens(text): number` is a synchronous local heuristic on the hot path (context
+budgets, tool-output truncation, cache breakpoints — no `await`). `countTokens?(text):
+Promise<number>` is an optional async provider-specific method (e.g. Anthropic's exact
+count-tokens API). Callers use `estimateTokens` for speed; the agent confirms compaction
+triggers with `countTokens` when the provider advertises `supportsExactCount`.
+
+### Thinking events
+
+New `thinking_delta` and `thinking_end` event types in both `AgentEvent` and
+`CompletionChunk`. The Anthropic provider maps extended-thinking blocks through these
+events. The CLI renders `thinking_delta` as `… ` prefixed text in `formatEvent`.
+
+### Mode-aware RAG retrieval
+
+`retrieveByMode({ index, query, mode, ... })` accepts an explicit `RetrievalMode`
+(`'lexical' | 'semantic' | 'hybrid'`). When semantic/hybrid is requested but no vector
+index or embedder is available, it degrades to lexical with an `onWarning` callback
+instead of silently self-degrading. Returns `{ chunks, mode, degraded }`.
+
+### Loop breaker key includes error type
+
+`LoopDetector.record(call, isError, errorType?)` accepts an optional error type string
+(typically the tool error's `code`). The breaker signature is
+`tool_name + canonicalized_args + last_error_type`, so a repeated call that now fails
+with a *different* error type no longer counts against the loop.
 
 ---
 
@@ -300,13 +384,13 @@ SCALING.md's three "fundamental issues" and their disposition:
 3. **Intelligence** — LSP + subagents: ✅ `packages/lsp/` + subagent/review primitives.
 
 Of the 15 items: **13 delivered ✅, 1 cancelled (blocked) ⛔, 1 addressed-as-scoped ✅.**
-Full suite: **1027 tests passing**, `tsc --noEmit` clean, Biome clean.
+Full suite: **1218 tests passing**, `tsc --noEmit` clean, Biome clean.
 
 ---
 
 ## Related docs
 
-- [`plans/08-phase-7-hardening.md`](../plans/08-phase-7-hardening.md) — delivery tracker & definition of done
+- [`docs/archived-plans/08-phase-7-hardening.md`](../docs/archived-plans/08-phase-7-hardening.md) — delivery tracker & definition of done
 - [`ARCHITECTURE.md`](../ARCHITECTURE.md) — §8 provider layer, §8.4 pooling, §8.5 token counting
 - [`docs/concepts/providers.md`](./concepts/providers.md) — provider interface incl. `countRequestTokens` / `supportsExactCount`
 - [`CHANGELOG.md`](../CHANGELOG.md) — per-item delivery notes

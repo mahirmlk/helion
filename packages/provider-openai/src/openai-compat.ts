@@ -151,6 +151,15 @@ export class OpenAICompatProvider implements ModelProvider {
     };
   }
 
+  /**
+   * Synchronous local heuristic for the hot path (context budgets, tool-output
+   * truncation, cache breakpoints). Backed by the local tokenizer with a 5%
+   * safety margin.
+   */
+  estimateTokens(text: string): number {
+    return this.tokenizer.countWithMargin(text);
+  }
+
   async countTokens(text: string): Promise<number> {
     return this.tokenizer.countWithMargin(text);
   }

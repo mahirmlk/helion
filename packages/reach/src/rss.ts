@@ -1,4 +1,5 @@
 import type { JSONSchema, Tool } from '@helion/agent-core';
+import { errorResult, textResult } from '@helion/agent-core';
 import { clampLimit, runArray, validateUrl } from './run.js';
 
 export const RssReadParameters: JSONSchema = {
@@ -28,9 +29,9 @@ export function createRssReadTool(): Tool {
         maxOutputBytes: 500_000,
       });
       if (result.exitCode !== 0 || !result.stdout.trim()) {
-        return `[error] Failed to fetch RSS feed: ${result.stderr}`;
+        return errorResult(`[error] Failed to fetch RSS feed: ${result.stderr}`);
       }
-      return parseRssXml(result.stdout, count);
+      return textResult(parseRssXml(result.stdout, count));
     },
   };
 }

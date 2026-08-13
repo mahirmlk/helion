@@ -10,6 +10,8 @@ export {
 
 export { EchoTool, NoArgsTool } from './echo.js';
 
+export { renderToolResult } from './render-result.js';
+
 export { StreamingEditParser, scanObject, type StreamedEditArgs } from './stream-edit.js';
 
 export {
@@ -25,13 +27,32 @@ export {
   createGlobTool,
   createGrepTool,
   createReadTool,
+  createUpdateRulesTool,
   createWriteTool,
+  formatEditResult,
   BashToolParameters,
   EditToolParameters,
   GlobToolParameters,
   GrepToolParameters,
   ReadToolParameters,
+  UpdateRulesToolParameters,
   WriteToolParameters,
+  DEFAULT_RULES_PATH,
   type BashToolOptions,
   type BuiltinToolDeps,
+  type EditDiagnosticsProvider,
+  type EditToolOptions,
+  type UpdateRulesToolOptions,
+  extractDiagnostics,
+  formatDiagnosticsBlock,
+  stripAnsi,
 } from './builtin/index.js';
+export type { ParsedDiagnostic } from './builtin/index.js';
+
+export {
+  GroundingTracker,
+  requiresRead,
+  recordRead,
+  recordWrite,
+} from './grounding.js';
+export type { TrackedFile, GroundingDiff } from './grounding.js';

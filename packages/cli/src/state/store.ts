@@ -30,10 +30,17 @@ export type DisplayMessage =
   | {
       kind: 'plan';
       id: string;
-      steps: Array<{ id: string; tool: string; args: unknown; rationale: string }>;
+      steps: Array<{
+        id: string;
+        tool: string;
+        args: unknown;
+        rationale: string;
+        status?: 'pending' | 'running' | 'done' | 'error';
+      }>;
       text: string;
       at: number;
     }
+  | { kind: 'thinking'; id: string; text: string; at: number }
   | { kind: 'info'; id: string; text: string; at: number };
 
 export type AgentStats = {
@@ -91,6 +98,15 @@ export type CliState = {
   searchQuery: string;
   searchMode: boolean;
   planMode: boolean;
+  /** A proposed plan awaiting the user's approval, or null. */
+  pendingPlan: Array<{
+    id: string;
+    tool: string;
+    args: unknown;
+    rationale: string;
+  }> | null;
+  /** Whether an approved plan is currently executing its steps. */
+  executingPlan: boolean;
   overlay: 'none' | 'command-palette' | 'search' | 'diff';
   phase: AgentPhase;
   sessionsWidth: number;
@@ -112,6 +128,11 @@ export type CliState = {
   setSearchMode: (on: boolean) => void;
   setSearchQuery: (q: string) => void;
   setPlanMode: (v: boolean) => void;
+  setPendingPlan: (
+    plan: Array<{ id: string; tool: string; args: unknown; rationale: string }> | null,
+  ) => void;
+  setExecutingPlan: (v: boolean) => void;
+  applyPlanStepStatus: (stepId: string, status: 'pending' | 'running' | 'done' | 'error') => void;
   setOverlay: (v: CliState['overlay']) => void;
   setPhase: (p: AgentPhase) => void;
   setSessionsWidth: (w: number) => void;
@@ -157,6 +178,8 @@ export const useCliStore = create<CliState>((set, get) => ({
   searchQuery: '',
   searchMode: false,
   planMode: false,
+  pendingPlan: null,
+  executingPlan: false,
   overlay: 'none',
   phase: 'idle',
   sessionsWidth: 22,
@@ -191,6 +214,19 @@ export const useCliStore = create<CliState>((set, get) => ({
   setSearchMode: (on) => set({ searchMode: on, searchQuery: on ? '' : '' }),
   setSearchQuery: (q) => set({ searchQuery: q }),
   setPlanMode: (v) => set({ planMode: v }),
+  setPendingPlan: (pendingPlan) => set({ pendingPlan }),
+  setExecutingPlan: (executingPlan) => set({ executingPlan }),
+  applyPlanStepStatus: (stepId, status) =>
+    set((s) => ({
+      messages: s.messages.map((m) =>
+        m.kind === 'plan'
+          ? {
+              ...m,
+              steps: m.steps.map((st) => (st.id === stepId ? { ...st, status } : st)),
+            }
+          : m,
+      ),
+    })),
   setOverlay: (v) => set({ overlay: v }),
   setPhase: (phase) => set({ phase }),
   setSessionsWidth: (w) => set({ sessionsWidth: clampWidth(w) }),
@@ -272,6 +308,33 @@ export const useCliStore = create<CliState>((set, get) => ({
             set({ messages: next });
             break;
           }
+        }
+        break;
+      }
+      case 'thinking_delta': {
+        const msgs = get().messages;
+        let found = false;
+        for (let i = msgs.length - 1; i >= 0; i--) {
+          if (msgs[i]!.kind === 'thinking') {
+            found = true;
+            const targetId = msgs[i]!.id;
+            set({
+              messages: msgs.map((mm) =>
+                mm.id === targetId && mm.kind === 'thinking'
+                  ? { ...mm, text: mm.text + e.delta }
+                  : mm,
+              ),
+            });
+            break;
+          }
+        }
+        if (!found) {
+          set({
+            messages: [
+              ...msgs,
+              { kind: 'thinking', id: makeId('think'), text: e.delta, at: Date.now() },
+            ],
+          });
         }
         break;
       }
@@ -442,6 +505,21 @@ export const useCliStore = create<CliState>((set, get) => ({
             },
           ],
         });
+        set({ pendingPlan: e.steps });
+        break;
+      case 'plan_step_status':
+        set((s) => ({
+          messages: s.messages.map((m) =>
+            m.kind === 'plan'
+              ? {
+                  ...m,
+                  steps: m.steps.map((st) =>
+                    st.id === e.stepId ? { ...st, status: e.status } : st,
+                  ),
+                }
+              : m,
+          ),
+        }));
         break;
       case 'error':
         set({

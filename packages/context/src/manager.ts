@@ -224,7 +224,12 @@ export class ContextManager {
         if (group.length === 1) {
           next.push(group[0]!);
         } else {
-          next.push(await compactor([{ role: 'assistant', content: group.join('\n\n') }], options));
+          next.push(
+            await compactor(
+              [{ role: 'assistant', content: group.join('\n\n'), finish_reason: 'stop' }],
+              options,
+            ),
+          );
         }
       }
       summaries = next;

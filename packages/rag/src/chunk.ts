@@ -10,6 +10,8 @@ export type Chunk = {
   startLine: number;
   endLine: number;
   text: string;
+  /** Relevance score from the retrieval ranking (set on retrieval, not on indexing). */
+  score?: number;
 };
 
 export type ChunkOptions = {

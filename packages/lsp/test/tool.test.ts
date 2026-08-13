@@ -1,3 +1,4 @@
+import { stringifyToolResult } from '@helion/agent-core';
 import { describe, expect, test } from 'vitest';
 import { type LspToolOptions, createLspTools } from '../src/tool.js';
 
@@ -38,20 +39,20 @@ describe('LSP tools', () => {
     });
     const [diag] = createLspTools({ manager });
     const out = await diag.execute({ path: 'a.ts' }, ctx);
-    expect(String(out)).toContain('a.ts');
-    expect(String(out)).toContain('Type error here');
+    expect(stringifyToolResult(out)).toContain('a.ts');
+    expect(stringifyToolResult(out)).toContain('Type error here');
   });
 
   test('diagnostics reports no diagnostics cleanly', async () => {
     const [diag] = createLspTools({ manager: mockManager() });
     const out = await diag.execute({ path: 'a.ts' }, ctx);
-    expect(String(out)).toBe('No diagnostics.');
+    expect(stringifyToolResult(out)).toBe('No diagnostics.');
   });
 
   test('diagnostics requires a path', async () => {
     const [diag] = createLspTools({ manager: mockManager() });
     const out = await diag.execute({}, ctx);
-    expect(String(out)).toContain('requires a path');
+    expect(stringifyToolResult(out)).toContain('requires a path');
   });
 
   test('definition returns formatted locations', async () => {
@@ -65,7 +66,7 @@ describe('LSP tools', () => {
     });
     const tools = createLspTools({ manager });
     const out = await tools[1].execute({ path: 'a.ts', line: 5, character: 3 }, ctx);
-    expect(String(out)).toContain('lib.ts:4:1');
+    expect(stringifyToolResult(out)).toContain('lib.ts:4:1');
   });
 
   test('definition passes zero-based position', async () => {
@@ -92,13 +93,13 @@ describe('LSP tools', () => {
     });
     const tools = createLspTools({ manager });
     const out = await tools[2].execute({ path: 'a.ts', line: 1, character: 1 }, ctx);
-    expect(String(out)).toContain('main.ts:1:1');
+    expect(stringifyToolResult(out)).toContain('main.ts:1:1');
   });
 
   test('disabled manager reports LSP disabled', async () => {
     const tools = createLspTools({ manager: mockManager({ enabled: false }) });
     const out = await tools[0].execute({ path: 'a.ts' }, ctx);
-    expect(String(out)).toBe('LSP disabled');
+    expect(stringifyToolResult(out)).toBe('LSP disabled');
   });
 
   test('manager errors are surfaced', async () => {
@@ -109,6 +110,6 @@ describe('LSP tools', () => {
     });
     const [diag] = createLspTools({ manager });
     const out = await diag.execute({ path: 'a.ts' }, ctx);
-    expect(String(out)).toContain('server crashed');
+    expect(stringifyToolResult(out)).toContain('server crashed');
   });
 });
