@@ -192,6 +192,15 @@ const MessageRow = memo(function MessageRow({ message }: { message: DisplayMessa
           </Text>
         </Box>
       );
+
+    case 'thinking':
+      return (
+        <Box marginLeft={2} marginTop={1}>
+          <Text color="gray" dimColor>
+            {message.text.length === 0 ? '⋯' : message.text}
+          </Text>
+        </Box>
+      );
   }
 });
 
