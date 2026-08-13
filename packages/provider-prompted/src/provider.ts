@@ -70,10 +70,16 @@ export class PromptedProvider implements ModelProvider {
         }
         if (chunk.type === 'message_end') {
           innerFinishReason = chunk.finish_reason;
+          continue;
         }
         if (chunk.type === 'error') {
           yield chunk;
           return;
+        }
+        // Thinking chunks carry reasoning the caller wants to surface as-is
+        // (agent events / CLI rendering); don't feed them to the tool parser.
+        if (chunk.type === 'thinking_delta' || chunk.type === 'thinking_end') {
+          yield chunk;
         }
       }
 
@@ -110,32 +116,47 @@ export class PromptedProvider implements ModelProvider {
           return;
         }
 
-        if (firstError && rePromptCount < this.maxReprompts) {
-          rePromptCount += 1;
-          workingMessages = [
-            ...workingMessages,
-            { role: 'assistant', content: rawText, finish_reason: 'stop' },
-            rePromptMessage(firstError.reason, firstError.call),
-          ];
-          continue;
+        if (firstError) {
+          if (rePromptCount < this.maxReprompts) {
+            rePromptCount += 1;
+            workingMessages = [
+              ...workingMessages,
+              { role: 'assistant', content: rawText, finish_reason: 'stop' },
+              rePromptMessage(firstError.reason, firstError.call),
+            ];
+            continue;
+          }
+          // Cap reached — the model kept emitting invalid tool calls. Surface an
+          // error instead of looping forever (the `ToolResult` error contract).
+          yield repromptErrorChunk(
+            `Tool call re-prompt limit (${this.maxReprompts}) exceeded: ${firstError.reason}`,
+          );
+          return;
         }
 
         yield { type: 'message_end', finish_reason: mapFinishReason(innerFinishReason) };
         return;
       }
 
-      if (hasIncompleteToolCall(rawText) && rePromptCount < this.maxReprompts) {
-        rePromptCount += 1;
-        workingMessages = [
-          ...workingMessages,
-          { role: 'assistant', content: rawText, finish_reason: 'stop' },
-          {
-            role: 'user',
-            content:
-              'Your previous response was cut off mid-tool-call. Please complete the tool call block, or re-respond without a tool call.',
-          },
-        ];
-        continue;
+      if (hasIncompleteToolCall(rawText)) {
+        if (rePromptCount < this.maxReprompts) {
+          rePromptCount += 1;
+          workingMessages = [
+            ...workingMessages,
+            { role: 'assistant', content: rawText, finish_reason: 'stop' },
+            {
+              role: 'user',
+              content:
+                'Your previous response was cut off mid-tool-call. Please complete the tool call block, or re-respond without a tool call.',
+            },
+          ];
+          continue;
+        }
+        // Cap reached — the model kept truncating its tool call.
+        yield repromptErrorChunk(
+          `Incomplete tool call after ${this.maxReprompts} re-prompts; giving up`,
+        );
+        return;
       }
 
       if (textWithoutToolCalls) {
@@ -183,4 +204,8 @@ function mapFinishReason(reason: string | undefined): 'stop' | 'max_tokens' | 'e
   if (reason === 'max_tokens' || reason === 'length') return 'max_tokens';
   if (reason === 'error') return 'error';
   return 'stop';
+}
+
+function repromptErrorChunk(message: string): CompletionChunk {
+  return { type: 'error', error: { message, code: 'reprompt_failed' } };
 }
