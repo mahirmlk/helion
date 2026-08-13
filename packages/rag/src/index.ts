@@ -8,6 +8,8 @@ export {
   formatRetrievedSnippets,
   isTextFile,
   type BuildIndexOptions,
+  type DenseComponent,
+  type DenseEmbedder,
   type Embedder,
   type RetrievedChunk,
   type TokenizerFn,
@@ -33,6 +35,5 @@ export {
   type EmbedIndexOptions,
   type HybridRetrieveOptions,
   type RetrievalMode,
-  type ModeRetrieveOptions,
   type ModeRetrieveResult,
 } from './embed.js';
