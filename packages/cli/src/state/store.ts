@@ -40,6 +40,7 @@ export type DisplayMessage =
       text: string;
       at: number;
     }
+  | { kind: 'thinking'; id: string; text: string; at: number }
   | { kind: 'info'; id: string; text: string; at: number };
 
 export type AgentStats = {
@@ -307,6 +308,33 @@ export const useCliStore = create<CliState>((set, get) => ({
             set({ messages: next });
             break;
           }
+        }
+        break;
+      }
+      case 'thinking_delta': {
+        const msgs = get().messages;
+        let found = false;
+        for (let i = msgs.length - 1; i >= 0; i--) {
+          if (msgs[i]!.kind === 'thinking') {
+            found = true;
+            const targetId = msgs[i]!.id;
+            set({
+              messages: msgs.map((mm) =>
+                mm.id === targetId && mm.kind === 'thinking'
+                  ? { ...mm, text: mm.text + e.delta }
+                  : mm,
+              ),
+            });
+            break;
+          }
+        }
+        if (!found) {
+          set({
+            messages: [
+              ...msgs,
+              { kind: 'thinking', id: makeId('think'), text: e.delta, at: Date.now() },
+            ],
+          });
         }
         break;
       }
