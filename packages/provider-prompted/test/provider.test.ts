@@ -29,6 +29,10 @@ class ScriptedTextProvider implements ModelProvider {
     }
     yield { type: 'message_end', finish_reason: 'stop' };
   }
+  estimateTokens(_text: string): number {
+    return 0;
+  }
+
   async countTokens(_text: string): Promise<number> {
     return 0;
   }

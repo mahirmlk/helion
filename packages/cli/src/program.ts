@@ -55,6 +55,10 @@ export function buildProgram(opts: ProgramOptions): Command {
       false,
     )
     .option(
+      '--ipc <path>',
+      'with --headless: bind a Unix domain socket / Named Pipe at <path> and speak MessagePack frames instead of stdio',
+    )
+    .option(
       '--stream',
       'stream output directly to the terminal buffer (bypasses React/Ink) at up to 60fps',
       false,
@@ -359,86 +363,6 @@ export function buildProgram(opts: ProgramOptions): Command {
     .action(async (flags) => {
       const { runConnectInteractive } = await import('./commands/providers.js');
       await runConnectInteractive({ yes: flags.yes });
-    });
-
-  program
-    .command('kanban')
-    .description('Show the per-session Hermes kanban board')
-    .option('--cwd <path>', 'working directory', process.cwd())
-    .option('--session-id <id>', 'session id', 'default')
-    .action(async (flags) => {
-      const { runKanbanCli } = await import('./commands/kanban.js');
-      await runKanbanCli({
-        cwd: flags.cwd,
-        sessionId: flags.sessionId,
-        subcommand: 'show',
-      });
-    });
-
-  const task = program.command('task').description('Manage Hermes tasks');
-
-  task
-    .command('add <title>')
-    .description('Add a task to the board')
-    .option('--cwd <path>', 'working directory', process.cwd())
-    .option('--session-id <id>', 'session id', 'default')
-    .option('--description <text>', 'task description')
-    .option('--depends-on <ids>', 'comma-separated task ids')
-    .action(async (title: string, flags) => {
-      const { runKanbanCli } = await import('./commands/kanban.js');
-      await runKanbanCli({
-        cwd: flags.cwd,
-        sessionId: flags.sessionId,
-        subcommand: 'add',
-        title,
-        ...(flags.description ? { description: flags.description } : {}),
-        ...(flags.dependsOn ? { dependsOn: flags.dependsOn } : {}),
-      });
-    });
-
-  task
-    .command('move <id> <status>')
-    .description('Move a task to a new status')
-    .option('--cwd <path>', 'working directory', process.cwd())
-    .option('--session-id <id>', 'session id', 'default')
-    .action(async (id: string, status: string, flags) => {
-      const { runKanbanCli } = await import('./commands/kanban.js');
-      await runKanbanCli({
-        cwd: flags.cwd,
-        sessionId: flags.sessionId,
-        subcommand: 'move',
-        taskId: id,
-        status: status as 'todo' | 'doing' | 'review' | 'done' | 'dropped',
-      });
-    });
-
-  task
-    .command('close <id>')
-    .description('Close a task as done')
-    .option('--cwd <path>', 'working directory', process.cwd())
-    .option('--session-id <id>', 'session id', 'default')
-    .action(async (id: string, flags) => {
-      const { runKanbanCli } = await import('./commands/kanban.js');
-      await runKanbanCli({
-        cwd: flags.cwd,
-        sessionId: flags.sessionId,
-        subcommand: 'close',
-        taskId: id,
-      });
-    });
-
-  task
-    .command('list')
-    .description('List all tasks on the board')
-    .option('--cwd <path>', 'working directory', process.cwd())
-    .option('--session-id <id>', 'session id', 'default')
-    .action(async (flags) => {
-      const { runKanbanCli } = await import('./commands/kanban.js');
-      await runKanbanCli({
-        cwd: flags.cwd,
-        sessionId: flags.sessionId,
-        subcommand: 'list',
-      });
     });
 
   return program;

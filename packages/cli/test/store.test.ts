@@ -218,3 +218,66 @@ describe('CliState.enqueuePermission / resolvePermission', () => {
     expect(useCliStore.getState().pendingPermission).toBeNull();
   });
 });
+
+describe('CliState plan flow', () => {
+  beforeEach(() => {
+    resetStore();
+  });
+
+  it('plan_proposed stores the plan as pending', () => {
+    useCliStore.getState().applyEvent({
+      type: 'plan_proposed',
+      steps: [{ id: 's1', tool: 'read', args: { path: 'a.ts' }, rationale: 'inspect' }],
+      text: 'Read a.ts',
+    });
+    const msgs = useCliStore.getState().messages;
+    expect(msgs.length).toBe(1);
+    expect(msgs[0]?.kind).toBe('plan');
+    expect(useCliStore.getState().pendingPlan).toHaveLength(1);
+  });
+
+  it('approve clears pendingPlan and marks executing', () => {
+    useCliStore.getState().applyEvent({
+      type: 'plan_proposed',
+      steps: [{ id: 's1', tool: 'edit', args: {}, rationale: 'fix' }],
+      text: '',
+    });
+    expect(useCliStore.getState().pendingPlan).not.toBeNull();
+    useCliStore.getState().setPendingPlan(null);
+    useCliStore.getState().setExecutingPlan(true);
+    expect(useCliStore.getState().pendingPlan).toBeNull();
+    expect(useCliStore.getState().executingPlan).toBe(true);
+  });
+
+  it('plan_step_status updates the matching step in the plan message', () => {
+    useCliStore.getState().applyEvent({
+      type: 'plan_proposed',
+      steps: [
+        { id: 's1', tool: 'read', args: 'a.ts', rationale: 'r1' },
+        { id: 's2', tool: 'edit', args: 'a.ts', rationale: 'r2' },
+      ],
+      text: '',
+    });
+    useCliStore.getState().applyEvent({
+      type: 'plan_step_status',
+      planId: 'x',
+      stepId: 's2',
+      stepIndex: 1,
+      status: 'running',
+    });
+    useCliStore.getState().applyEvent({
+      type: 'plan_step_status',
+      planId: 'x',
+      stepId: 's1',
+      stepIndex: 0,
+      status: 'done',
+    });
+    const plan = useCliStore.getState().messages.find((m) => m.kind === 'plan');
+    expect(plan?.kind).toBe('plan');
+    if (plan?.kind === 'plan') {
+      const steps = plan.steps;
+      expect(steps[0]?.status).toBe('done');
+      expect(steps[1]?.status).toBe('running');
+    }
+  });
+});

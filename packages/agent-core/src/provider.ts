@@ -15,6 +15,8 @@ export type CompletionRequest = {
 export type CompletionChunk =
   | { type: 'message_start' }
   | { type: 'text_delta'; text: string }
+  | { type: 'thinking_delta'; text: string }
+  | { type: 'thinking_end' }
   | { type: 'tool_call_start'; id: string; name: string }
   | { type: 'tool_call_delta'; id: string; arguments_delta: string }
   | { type: 'tool_call_end'; id: string; name: string; arguments: unknown }
@@ -47,11 +49,23 @@ export interface ModelProvider {
   readonly model: string;
   readonly capabilities: ProviderCapabilities;
   complete(req: CompletionRequest): AsyncIterable<CompletionChunk>;
-  countTokens(text: string): Promise<number>;
+  /**
+   * Synchronous local token estimate for a single text. Used on the hot path
+   * (context budgets, compaction checks, tool-output truncation, cache
+   * breakpoints) where an await on every call would force everything upstream
+   * to be async. Providers may implement this as a quick heuristic.
+   */
+  estimateTokens(text: string): number;
+  /**
+   * Optional exact token count for a single text via the provider's counting
+   * API. When omitted, callers use `estimateTokens`. Reserved for final
+   * billing/verification — the hot path uses `estimateTokens`.
+   */
+  countTokens?(text: string): Promise<number>;
   /**
    * Exact token count for a whole request (system + messages + tools). Returns
    * `null` when the provider has no exact API or it errored (caller falls back
-   * to `countTokens`). Optional — local estimators may omit it.
+   * to `estimateTokens`). Optional — local estimators may omit it.
    */
   countRequestTokens?(request: CompletionRequest): Promise<number | null>;
 }

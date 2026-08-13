@@ -1,19 +1,18 @@
 import type { Tool } from '@helion/agent-core';
 import { create } from 'zustand';
 import {
-  formatAbortMessage,
-  formatUserMessage,
+  grantPermission,
   isError,
   isSessionEnd,
   isTextDelta,
   isUsage,
   listSessions,
-  resolvePermission,
-  sendStdin,
+  sendUserMessage,
   startSession,
   stopSession,
   subscribeToAgentEvents,
   subscribeToFileChanges,
+  switchModel,
 } from './ipc.js';
 import type {
   AppStore,
@@ -91,14 +90,6 @@ export const useAppStore = create<AppStore>((set, get) => ({
   },
 
   async stopSession() {
-    const id = get().id;
-    if (id) {
-      try {
-        await sendStdin(id, formatAbortMessage());
-      } catch {
-        // ignore
-      }
-    }
     try {
       await stopSession();
     } catch {
@@ -129,7 +120,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
     };
     set({ messages: [...get().messages, userMsg], running: true, error: null });
     try {
-      await sendStdin(id, formatUserMessage(text));
+      await sendUserMessage(id, text);
     } catch (err) {
       set({ running: false, error: err instanceof Error ? err.message : String(err) });
     }
@@ -140,12 +131,26 @@ export const useAppStore = create<AppStore>((set, get) => ({
     const pending = get().pendingPermission;
     if (!id || !pending) return;
     try {
-      await resolvePermission(id, pending.requestId, decision);
+      await grantPermission(id, pending.requestId, decision);
     } catch (err) {
       set({ error: err instanceof Error ? err.message : String(err) });
       return;
     }
     set({ pendingPermission: null });
+  },
+
+  async switchToModel(model: string) {
+    const id = get().id;
+    if (!id) {
+      set({ model });
+      return;
+    }
+    try {
+      await switchModel(id, model);
+      set({ model });
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : String(err) });
+    }
   },
 
   setOpenFile(file: OpenFile | null) {
@@ -226,6 +231,35 @@ export const useAppStore = create<AppStore>((set, get) => ({
       if (last && last.role === 'assistant' && last.streaming) {
         const updated: ChatMessage = { ...last, streaming: false };
         set({ messages: [...get().messages.slice(0, -1), updated] });
+      }
+      return;
+    }
+    if (ev.type === 'thinking_delta') {
+      const last = get().messages[get().messages.length - 1];
+      if (last && last.role === 'thinking' && last.streaming) {
+        const updated: ChatMessage = { ...last, text: last.text + ev.delta };
+        set({ messages: [...get().messages.slice(0, -1), updated] });
+      } else {
+        const msg: ChatMessage = {
+          id: nextId(),
+          role: 'thinking',
+          text: ev.delta,
+          streaming: true,
+          createdAt: Date.now(),
+        };
+        set({ messages: [...get().messages, msg] });
+      }
+      return;
+    }
+    if (ev.type === 'edit_ghost') {
+      if (ev.ready && ev.preview) {
+        const note: ChatMessage = {
+          id: nextId(),
+          role: 'info',
+          text: `\u270e ghost: ${ev.name} — ${ev.preview.slice(0, 120)}…`,
+          createdAt: Date.now(),
+        };
+        set({ messages: [...get().messages, note] });
       }
       return;
     }

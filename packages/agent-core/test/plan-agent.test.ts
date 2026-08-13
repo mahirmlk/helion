@@ -3,8 +3,10 @@ import {
   type CompletionChunk,
   type ModelProvider,
   PlanAgent,
+  PlanExecutor,
   type ProviderCapabilities,
   type ProviderId,
+  type Tool,
 } from '../src/index.js';
 
 function makeProvider(emit: () => AsyncIterable<CompletionChunk>): ModelProvider {
@@ -19,6 +21,7 @@ function makeProvider(emit: () => AsyncIterable<CompletionChunk>): ModelProvider
       supportsPromptCache: false,
     } satisfies ProviderCapabilities,
     complete: emit,
+    estimateTokens: () => 0,
     countTokens: async () => 0,
   };
 }
@@ -109,5 +112,92 @@ describe('PlanAgent', () => {
     if (end?.type === 'session_end') {
       expect(end.reason).toBe('plan');
     }
+  });
+});
+
+describe('PlanExecutor', () => {
+  const tools: Tool[] = [
+    {
+      name: 'noop',
+      description: 'n',
+      parameters: { type: 'object' },
+      execute: async () => 'ok',
+    },
+    {
+      name: 'boom',
+      description: 'b',
+      parameters: { type: 'object' },
+      execute: async () => {
+        throw new Error('kaboom');
+      },
+    },
+  ];
+
+  it('executes approved steps one at a time with kanban transitions', async () => {
+    const executor = new PlanExecutor({
+      provider: makeProvider(async function* () {}),
+      tools,
+      systemPrompt: 's',
+    });
+    const events = await collectEvents(
+      executor.runSteps('plan1', [
+        { id: 'p1', tool: 'noop', args: {}, rationale: 'step 1' },
+        { id: 'p2', tool: 'noop', args: {}, rationale: 'step 2' },
+      ]),
+    );
+    const statuses = events
+      .filter((e) => e.type === 'plan_step_status')
+      .map((e) => (e.type === 'plan_step_status' ? { id: e.stepId, status: e.status } : null));
+    expect(statuses).toEqual([
+      { id: 'p1', status: 'running' },
+      { id: 'p1', status: 'done' },
+      { id: 'p2', status: 'running' },
+      { id: 'p2', status: 'done' },
+    ]);
+    const results = events
+      .filter((e) => e.type === 'tool_result')
+      .map((e) => (e.type === 'tool_result' ? { id: e.id, isError: e.is_error } : null));
+    expect(results).toEqual([
+      { id: 'p1', isError: false },
+      { id: 'p2', isError: false },
+    ]);
+  });
+
+  it('marks a failing step as error and keeps going', async () => {
+    const executor = new PlanExecutor({
+      provider: makeProvider(async function* () {}),
+      tools,
+      systemPrompt: 's',
+    });
+    const events = await collectEvents(
+      executor.runSteps('plan2', [
+        { id: 'p1', tool: 'boom', args: [], rationale: 'fails' },
+        { id: 'p2', tool: 'noop', args: [], rationale: 'recover' },
+      ]),
+    );
+    const statuses = events
+      .filter((e) => e.type === 'plan_step_status')
+      .map((e) => (e.type === 'plan_step_status' ? { id: e.stepId, status: e.status } : null));
+    expect(statuses).toEqual([
+      { id: 'p1', status: 'running' },
+      { id: 'p1', status: 'error' },
+      { id: 'p2', status: 'running' },
+      { id: 'p2', status: 'done' },
+    ]);
+  });
+
+  it('emits tool_call_start/end for each step for the UI', async () => {
+    const executor = new PlanExecutor({
+      provider: makeProvider(async function* () {}),
+      tools,
+      systemPrompt: 's',
+    });
+    const events = await collectEvents(
+      executor.runSteps('plan3', [{ id: 'p1', tool: 'noop', args: {}, rationale: 'x' }]),
+    );
+    const starts = events
+      .filter((e) => e.type === 'tool_call_start')
+      .map((e) => (e.type === 'tool_call_start' ? e.name : null));
+    expect(starts).toEqual(['noop']);
   });
 });

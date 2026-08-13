@@ -44,6 +44,7 @@ export {
 export {
   listBuiltInTools,
   listBuiltInToolSpecs,
+  loadProjectRules,
   type BuiltInToolSpec,
 } from './lib/built-in-tools.js';
 export { defaultSystemPrompt, DEFAULT_SYSTEM_PROMPT } from './lib/system-prompt.js';

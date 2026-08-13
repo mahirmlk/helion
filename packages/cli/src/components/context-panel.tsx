@@ -112,6 +112,8 @@ function messageLabel(message: DisplayMessage): string {
       return 'plan proposed';
     case 'info':
       return 'system update';
+    case 'thinking':
+      return 'thinking';
   }
 }
 

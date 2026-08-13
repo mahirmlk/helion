@@ -33,7 +33,6 @@ export default defineConfig({
           { text: 'Permissions', link: '/concepts/permissions' },
           { text: 'Retrieval (RAG)', link: '/concepts/retrieval' },
           { text: 'Sessions', link: '/concepts/sessions' },
-          { text: 'Hermes', link: '/concepts/hermes' },
         ],
       },
       {

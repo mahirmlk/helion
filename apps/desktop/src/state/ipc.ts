@@ -35,11 +35,6 @@ export type StartSessionRequest = {
   plan?: boolean;
 };
 
-export type SendStdinLine =
-  | { type: 'user_message'; content: string }
-  | { type: 'abort' }
-  | { type: 'permission_decision'; request_id: string; decision: 'allow' | 'deny' };
-
 export type DirEntry = {
   name: string;
   path: string;
@@ -100,24 +95,30 @@ export async function startSession(req: StartSessionRequest): Promise<IpcSession
   };
 }
 
-export async function sendStdin(sessionId: string, line: SendStdinLine): Promise<void> {
-  await invoke<void>('send_stdin', {
-    req: { session_id: sessionId, line },
+export async function sendUserMessage(sessionId: string, content: string): Promise<void> {
+  await invoke<void>('send_user_message', {
+    req: { session_id: sessionId, content },
+  });
+}
+
+export async function grantPermission(
+  sessionId: string,
+  requestId: string,
+  decision: PermissionDecision,
+): Promise<void> {
+  await invoke<void>('grant_permission', {
+    req: { session_id: sessionId, request_id: requestId, decision },
+  });
+}
+
+export async function switchModel(sessionId: string, model: string): Promise<void> {
+  await invoke<void>('switch_model', {
+    req: { session_id: sessionId, model },
   });
 }
 
 export async function stopSession(): Promise<void> {
   await invoke<void>('stop_session');
-}
-
-export async function resolvePermission(
-  sessionId: string,
-  requestId: string,
-  decision: PermissionDecision,
-): Promise<void> {
-  await invoke<void>('resolve_permission', {
-    req: { session_id: sessionId, request_id: requestId, decision },
-  });
 }
 
 export async function listDir(root: string, relative?: string): Promise<DirEntry[]> {
@@ -178,21 +179,6 @@ export async function subscribeToFileChanges(
   handler: (ev: WatchEvent) => void,
 ): Promise<UnlistenFn> {
   return listen<WatchEvent>('fs://change', (e) => handler(e.payload));
-}
-
-export function formatUserMessage(content: string): SendStdinLine {
-  return { type: 'user_message', content };
-}
-
-export function formatAbortMessage(): SendStdinLine {
-  return { type: 'abort' };
-}
-
-export function formatPermissionDecision(
-  requestId: string,
-  decision: PermissionDecision,
-): SendStdinLine {
-  return { type: 'permission_decision', request_id: requestId, decision };
 }
 
 type PermissionRequiredEvent = Extract<AgentEvent, { type: 'permission_required' }>;

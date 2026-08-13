@@ -56,7 +56,7 @@
         {
           "name": "helion",
           "cmd": "helion",
-          "args": ["run", "--headless"],
+          "args": true,
           "sidecar": true
         }
       ]

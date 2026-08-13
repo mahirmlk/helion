@@ -171,6 +171,15 @@ export class AnthropicProvider implements ModelProvider {
     }
   }
 
+  /**
+   * Synchronous local heuristic for the hot path (context budgets, tool-output
+   * truncation, cache breakpoints). Backed by the local tokenizer with a 5%
+   * safety margin.
+   */
+  estimateTokens(text: string): number {
+    return this.localTokenizer.countWithMargin(text);
+  }
+
   async countTokens(text: string): Promise<number> {
     return this.localTokenizer.countWithMargin(text);
   }
@@ -258,30 +267,45 @@ export function toCompletionChunk(
     case 'message_start':
       return null;
     case 'content_block_start': {
-      if (event.content_block.type === 'text') {
+      const blockType = (event.content_block as { type?: string }).type;
+      if (blockType === 'text') {
         return { type: 'text_delta', text: '' };
       }
-      if (event.content_block.type === 'tool_use') {
+      if (blockType === 'thinking') {
+        return { type: 'thinking_delta', text: '' };
+      }
+      if (blockType === 'tool_use') {
         return {
           type: 'tool_call_start',
-          id: event.content_block.id,
-          name: event.content_block.name,
+          id: (event.content_block as { id: string; name: string }).id,
+          name: (event.content_block as { id: string; name: string }).name,
         };
       }
       return null;
     }
     case 'content_block_delta': {
-      if (event.delta.type === 'text_delta') {
-        return { type: 'text_delta', text: event.delta.text };
+      const deltaType = (event.delta as { type?: string }).type;
+      if (deltaType === 'text_delta') {
+        return { type: 'text_delta', text: (event.delta as { text: string }).text };
       }
-      if (event.delta.type === 'input_json_delta') {
+      if (deltaType === 'thinking_delta') {
+        return {
+          type: 'thinking_delta',
+          text: (event.delta as unknown as { thinking: string }).thinking,
+        };
+      }
+      if (deltaType === 'signature_delta') {
+        // Signature deltas accompany thinking blocks; nothing to surface yet.
+        return null;
+      }
+      if (deltaType === 'input_json_delta') {
         // Deltas must carry the real `toolu_...` id so the agent's
         // `pendingCalls` accumulator can append partial JSON to the right call.
         const block = toolUseAt(receivedMessages, event.index);
         return {
           type: 'tool_call_delta',
           id: block?.id ?? String(event.index),
-          arguments_delta: event.delta.partial_json,
+          arguments_delta: (event.delta as { partial_json: string }).partial_json,
         };
       }
       return null;
@@ -297,6 +321,10 @@ export function toCompletionChunk(
           name: block.name,
           arguments: fromAnthropicToolUseBlock(block).arguments,
         };
+      }
+      const contentBlock = receivedMessages.at(-1)?.content[event.index];
+      if (contentBlock?.type === 'thinking') {
+        return { type: 'thinking_end' };
       }
       return null;
     }

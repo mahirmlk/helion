@@ -2,7 +2,7 @@
 
 > Thanks for considering a contribution. Helion is in early development; small, focused PRs are easier to review and merge than big ones.
 
-This guide covers the **practical** parts: setup, workflow, and how to extend Helion. For *why* Helion is built the way it is, read [`ARCHITECTURE.md`](./ARCHITECTURE.md). For *what's being worked on*, see the [GitHub Project board](../../projects) and the [`plans/`](./plans/) directory.
+This guide covers the **practical** parts: setup, workflow, and how to extend Helion. For *why* Helion is built the way it is, read [`ARCHITECTURE.md`](./ARCHITECTURE.md). For *what's being worked on*, see the [GitHub Project board](../../projects) and the [`docs/archived-plans/`](./docs/archived-plans/) directory (historical reference).
 
 For the agent (AI) contributor guide, see [`AGENTS.md`](./AGENTS.md).
 
@@ -62,7 +62,7 @@ See [`ARCHITECTURE.md`](./ARCHITECTURE.md) for the full design. Quick reference:
 | `apps/desktop/` | Tauri desktop application |
 | `evals/` | Eval cases + runner |
 | `docs/` | VitePress documentation site |
-| `plans/` | Phased implementation plans |
+| `docs/archived-plans/` | Historical phased implementation plans |
 
 ---
 

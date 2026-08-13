@@ -26,7 +26,7 @@ export class StaticPermissionEngine implements PermissionEngine {
     this.rules = parseRuleSet(config);
   }
 
-  check(action: PermissionAction): PermissionDecision {
+  async check(action: PermissionAction): Promise<PermissionDecision> {
     if (this.matchesAny(this.rules.deny, action)) return 'deny';
     if (this.matchesAny(this.rules.allow, action)) return 'allow';
     if (this.matchesAny(this.rules.ask, action)) return 'ask';

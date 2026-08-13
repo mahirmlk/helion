@@ -43,8 +43,15 @@ export {
 export {
   Markdown,
   DiffView,
+  ThinkingBlock,
+  PlanProgress,
+  GhostEditPreview,
   type MarkdownProps,
   type DiffViewProps,
   type DiffLine,
   type DiffSide,
+  type ThinkingBlockProps,
+  type PlanProgressProps,
+  type PlanStep,
+  type GhostEditPreviewProps,
 } from './components/index.js';

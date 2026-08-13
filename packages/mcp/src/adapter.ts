@@ -1,6 +1,7 @@
-import type { JSONSchema, Tool } from '@helion/agent-core';
+import type { JSONSchema, Tool, ToolResult } from '@helion/agent-core';
+import { errorResult, textResult } from '@helion/agent-core';
 import type { McpClient } from './client.js';
-import type { McpToolDescriptor, McpToolResult } from './types.js';
+import type { McpContent, McpToolDescriptor, McpToolResult } from './types.js';
 
 export type McpToolAdapterOptions = {
   client: McpClient;
@@ -22,7 +23,7 @@ export function mcpToolToHelion(opts: McpToolAdapterOptions): Tool {
       // underlying request is actually canceled — a bare Promise.race would
       // return control while the server-side side effect kept running.
       const result = await client.callTool(descriptor.name, args, toolTimeoutMs);
-      return stringifyToolResult(result);
+      return toToolResult(result);
     },
   };
 }
@@ -31,14 +32,24 @@ export function formatToolName(serverId: string, toolName: string): string {
   return `mcp_${serverId}_${toolName}`.replace(/[^a-zA-Z0-9_]/g, '_');
 }
 
-export function stringifyToolResult(result: McpToolResult): string {
-  if (result.isError) {
-    const text = result.content
-      .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-      .map((c) => c.text)
-      .join('\n');
-    throw new Error(text || 'mcp tool returned an error');
+/**
+ * Maps an MCP `CallToolResult` into the agent-core `ToolResult` union. Errors
+ * become structured `error` results; a lone image becomes a structured `image`
+ * result the UI can render directly; anything else is flattened text.
+ */
+export function toToolResult(result: McpToolResult): ToolResult {
+  const text = formatMcpToolResult(result);
+  if (result.isError) return errorResult(text || 'mcp tool returned an error');
+  const images = result.content.filter(
+    (c): c is Extract<McpContent, { type: 'image' }> => c.type === 'image',
+  );
+  if (images.length === 1 && result.content.length === 1) {
+    return { type: 'image', base64: images[0]!.data, mime_type: images[0]!.mimeType };
   }
+  return textResult(text);
+}
+
+export function formatMcpToolResult(result: McpToolResult): string {
   const textParts = result.content
     .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
     .map((c) => c.text);

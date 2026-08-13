@@ -18,3 +18,5 @@ export {
   encodeLine,
   LineDecoder,
 } from './protocol.js';
+export { IpcServer, IpcClient, encodeFrame, decodeFrame, createFrameStream } from './ipc/index.js';
+export type { IpcServerOptions, IpcClientOptions } from './ipc/index.js';

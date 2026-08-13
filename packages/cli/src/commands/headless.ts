@@ -6,10 +6,13 @@ import {
   type ModelProvider,
   type Tool,
 } from '@helion/agent-core';
+import { IpcServer } from '@helion/daemon';
 import { StaticPermissionEngine } from '@helion/permissions';
 
 export type HeadlessOptions = {
   provider: ModelProvider;
+  /** Rebuild `provider` for a new model id (used by `switch_model`). */
+  providerFactory?: (modelHint?: string) => Promise<ModelProvider>;
   tools: Tool[];
   systemPrompt: string;
   cwd: string;
@@ -20,12 +23,19 @@ export type HeadlessOptions = {
   stdout?: NodeJS.WritableStream;
   stderr?: NodeJS.WritableStream;
   signal?: AbortSignal;
+  /**
+   * When set, serve the agent over IPC instead of stdio: bind a Unix domain
+   * socket (or Named Pipe on Windows) at this path, encode every AgentEvent as
+   * a MessagePack frame, and accept MessagePack-encoded StdinMessage frames.
+   */
+  ipc?: string;
 };
 
 export type StdinMessage =
   | { type: 'user_message'; content: string }
   | { type: 'abort' }
-  | { type: 'permission_decision'; request_id: string; decision: 'allow' | 'deny' };
+  | { type: 'permission_decision'; request_id: string; decision: 'allow' | 'deny' }
+  | { type: 'switch_model'; model: string };
 
 export class HeadlessProtocolError extends Error {
   constructor(
@@ -43,14 +53,45 @@ type PendingPermission = {
   resolve: (decision: 'allow' | 'deny') => void;
 };
 
+type RouteContext = {
+  queue: StdinMessage[];
+  wakeup: Wakeup;
+  pendingPermissions: Map<string, PendingPermission>;
+  stderr: NodeJS.WritableStream;
+  requestModel: (model: string) => void;
+};
+
+function routeMessage(msg: StdinMessage, ctx: RouteContext): void {
+  if (msg.type === 'permission_decision') {
+    const pending = ctx.pendingPermissions.get(msg.request_id);
+    if (pending) {
+      pending.resolve(msg.decision);
+      ctx.pendingPermissions.delete(msg.request_id);
+    } else {
+      ctx.stderr.write(
+        `# headless: permission_decision for unknown request_id ${msg.request_id}\n`,
+      );
+    }
+    return;
+  }
+  if (msg.type === 'switch_model') {
+    ctx.requestModel(msg.model);
+    return;
+  }
+  ctx.queue.push(msg);
+  ctx.wakeup.notify();
+}
+
+function isStdinMessage(value: unknown): value is StdinMessage {
+  if (typeof value !== 'object' || value === null) return false;
+  const t = (value as { type?: unknown }).type;
+  return typeof t === 'string';
+}
+
 export async function runHeadless(opts: HeadlessOptions): Promise<number> {
   const stdin = opts.stdin ?? process.stdin;
   const stdout = opts.stdout ?? process.stdout;
   const stderr = opts.stderr ?? process.stderr;
-
-  const write = (ev: AgentEvent): void => {
-    stdout.write(`${JSON.stringify(ev)}\n`);
-  };
 
   const messages: Message[] = [];
   if (opts.initialPrompt && opts.initialPrompt.length > 0) {
@@ -59,9 +100,6 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
 
   const sessionId = opts.sessionId ?? `sess_${Date.now().toString(36)}`;
 
-  write({ type: 'session_start', session_id: sessionId, model: opts.provider.model });
-
-  const rl = createInterface({ input: stdin, crlfDelay: Number.POSITIVE_INFINITY });
   const abortController = new AbortController();
   if (opts.signal) {
     if (opts.signal.aborted) abortController.abort();
@@ -70,58 +108,107 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
 
   const queue: StdinMessage[] = [];
   const wakeup = new Wakeup();
-
   const pendingPermissions = new Map<string, PendingPermission>();
+  let pendingModel: string | null = null;
 
-  rl.on('line', (line) => {
-    if (line.trim().length === 0) return;
-    try {
-      const parsed = JSON.parse(line) as StdinMessage;
-      if (parsed.type === 'permission_decision') {
-        const pending = pendingPermissions.get(parsed.request_id);
-        if (pending) {
-          pending.resolve(parsed.decision);
-          pendingPermissions.delete(parsed.request_id);
-        } else {
-          stderr.write(
-            `# headless: permission_decision for unknown request_id ${parsed.request_id}\n`,
-          );
-        }
-        return;
+  const route = (msg: StdinMessage): void =>
+    routeMessage(msg, {
+      queue,
+      wakeup,
+      pendingPermissions,
+      stderr,
+      requestModel: (model) => {
+        pendingModel = model;
+        wakeup.notify();
+      },
+    });
+
+  // Transport: stdio (JSON lines) by default, IPC (MessagePack frames) when a
+  // socket path is provided.
+  const ipcServer =
+    opts.ipc !== undefined
+      ? new IpcServer({
+          path: opts.ipc,
+          onMessage: (value) => {
+            if (!isStdinMessage(value)) {
+              stderr.write(
+                `# headless: ignoring non-message ipc value: ${JSON.stringify(value)}\n`,
+              );
+              return;
+            }
+            route(value);
+          },
+          onDisconnect: () => {
+            // Host closed the socket (e.g. the Tauri app quit); end the loop.
+            queue.push({ type: 'abort' });
+            wakeup.notify();
+            abortController.abort();
+          },
+          onError: (err) => {
+            stderr.write(`# headless: ipc error: ${err.message}\n`);
+          },
+        })
+      : null;
+
+  const write = (ev: AgentEvent): void => {
+    if (ipcServer) ipcServer.send(ev);
+    else stdout.write(`${JSON.stringify(ev)}\n`);
+  };
+
+  write({ type: 'session_start', session_id: sessionId, model: opts.provider.model });
+
+  const rl =
+    opts.ipc !== undefined
+      ? null
+      : createInterface({ input: stdin, crlfDelay: Number.POSITIVE_INFINITY });
+  if (rl) {
+    rl.on('line', (line) => {
+      if (line.trim().length === 0) return;
+      try {
+        route(JSON.parse(line) as StdinMessage);
+      } catch (err) {
+        stderr.write(
+          `# headless: bad json on stdin: ${err instanceof Error ? err.message : String(err)}\n`,
+        );
       }
-      queue.push(parsed);
+    });
+    rl.on('close', () => {
+      queue.push({ type: 'abort' });
       wakeup.notify();
-    } catch (err) {
+      abortController.abort();
+    });
+  } else if (ipcServer) {
+    ipcServer.listen().catch((err: unknown) => {
       stderr.write(
-        `# headless: bad json on stdin: ${err instanceof Error ? err.message : String(err)}\n`,
+        `# headless: failed to bind ipc socket ${opts.ipc}: ${err instanceof Error ? err.message : String(err)}\n`,
       );
-    }
-  });
-  rl.on('close', () => {
-    queue.push({ type: 'abort' });
-    wakeup.notify();
-    abortController.abort();
-  });
+      abortController.abort();
+    });
+  }
 
   const acSignal = abortController.signal;
-  const provider = opts.provider;
   const tools = opts.tools;
 
-  const agent = new Agent({
-    provider,
-    tools,
-    systemPrompt: opts.systemPrompt,
-    cwd: opts.cwd,
-    env: opts.env,
-    abortSignal: acSignal,
-    permissions: new StaticPermissionEngine({}),
-    onPermissionRequest: (request, requestId) => {
-      void request;
-      return new Promise<'allow' | 'deny'>((resolve) => {
-        pendingPermissions.set(requestId, { resolve });
-      });
-    },
-  });
+  let provider: ModelProvider = opts.provider;
+
+  const makeAgent = (): Agent =>
+    new Agent({
+      provider,
+      tools,
+      systemPrompt: opts.systemPrompt,
+      cwd: opts.cwd,
+      env: opts.env,
+      abortSignal: acSignal,
+      permissions: new StaticPermissionEngine({}),
+      onPermissionRequest: (request, requestId) => {
+        void request;
+        return new Promise<'allow' | 'deny'>((resolve) => {
+          pendingPermissions.set(requestId, { resolve });
+        });
+      },
+    });
+
+  let agent = makeAgent();
 
   let reason: 'completed' | 'aborted' | 'error' | 'budget_exceeded' | 'max_steps' | 'plan' =
     'completed';
@@ -137,6 +224,16 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
         }
         if (next.type === 'user_message') {
           messages.push({ role: 'user', content: next.content });
+        }
+      }
+      if (pendingModel !== null) {
+        if (opts.providerFactory) {
+          provider = await opts.providerFactory(pendingModel);
+          pendingModel = null;
+          agent = makeAgent();
+        } else {
+          stderr.write(`# headless: switch_model "${pendingModel}" ignored (no providerFactory)\n`);
+          pendingModel = null;
         }
       }
       if (messages.length === 0) {
@@ -166,7 +263,8 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
   pendingPermissions.clear();
 
   write({ type: 'session_end', reason });
-  rl.close();
+  rl?.close();
+  await ipcServer?.close();
   return reason === 'error' ? 1 : 0;
 }
 

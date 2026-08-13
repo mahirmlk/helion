@@ -47,6 +47,7 @@ describe('SubagentRegistry', () => {
         model: 'm',
         capabilities: {} as never,
         complete: async function* () {},
+        estimateTokens: () => 0,
         countTokens: async () => 0,
       },
       tools: [],

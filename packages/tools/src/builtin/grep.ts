@@ -1,5 +1,6 @@
 import { promises as fsp } from 'node:fs';
 import type { JSONSchema, Tool } from '@helion/agent-core';
+import { textResult } from '@helion/agent-core';
 import type { FileStore } from '@helion/fs';
 import { globToRegex } from './glob-utils.js';
 
@@ -136,10 +137,12 @@ export function createGrepTool(fs: FileStore): Tool {
           }
         }
       }
-      if (matches.length === 0) return '(no matches)';
+      if (matches.length === 0) return textResult('(no matches)');
       const truncated = matches.length > 200;
       const out = matches.slice(0, 200).join('\n');
-      return truncated ? `${out}\n... [truncated, ${matches.length - 200} more matches]` : out;
+      return textResult(
+        truncated ? `${out}\n... [truncated, ${matches.length - 200} more matches]` : out,
+      );
     },
   };
 }

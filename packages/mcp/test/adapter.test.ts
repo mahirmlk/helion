@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatToolName, mcpToolToHelion, stringifyToolResult } from '../src/adapter.js';
+import { formatMcpToolResult, formatToolName, mcpToolToHelion, toToolResult } from '../src/adapter.js';
 import type { McpClient } from '../src/client.js';
 import type { McpToolDescriptor, McpToolResult } from '../src/types.js';
 
@@ -22,9 +22,9 @@ describe('formatToolName', () => {
   });
 });
 
-describe('stringifyToolResult', () => {
+describe('formatMcpToolResult', () => {
   it('joins text content with newlines', () => {
-    const out = stringifyToolResult({
+    const out = formatMcpToolResult({
       content: [
         { type: 'text', text: 'first' },
         { type: 'text', text: 'second' },
@@ -35,7 +35,7 @@ describe('stringifyToolResult', () => {
   });
 
   it('mentions attached images and audio', () => {
-    const out = stringifyToolResult({
+    const out = formatMcpToolResult({
       content: [
         { type: 'text', text: 'ok' },
         { type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' },
@@ -49,16 +49,33 @@ describe('stringifyToolResult', () => {
   });
 
   it('returns empty string for an empty content list', () => {
-    expect(stringifyToolResult({ content: [], isError: false })).toBe('');
+    expect(formatMcpToolResult({ content: [], isError: false })).toBe('');
+  });
+});
+
+describe('toToolResult', () => {
+  it('maps isError to a structured error result', () => {
+    const out = toToolResult({ content: [{ type: 'text', text: 'broken' }], isError: true });
+    expect(out.type).toBe('error');
   });
 
-  it('throws when isError is true', () => {
-    expect(() =>
-      stringifyToolResult({
-        content: [{ type: 'text', text: 'broken' }],
-        isError: true,
-      }),
-    ).toThrow(/broken/);
+  it('maps a lone image to a structured image result', () => {
+    const out = toToolResult({
+      content: [{ type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' }],
+      isError: false,
+    });
+    expect(out.type).toBe('image');
+  });
+
+  it('flattens mixed content to text', () => {
+    const out = toToolResult({
+      content: [
+        { type: 'text', text: 'ok' },
+        { type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' },
+      ],
+      isError: false,
+    });
+    expect(out.type).toBe('text');
   });
 });
 
@@ -107,10 +124,10 @@ describe('mcpToolToHelion', () => {
         cwd: process.cwd(),
         env: {},
         abortSignal: new AbortController().signal,
-        permissions: { check: () => 'allow' },
+        permissions: { check: async () => 'allow' },
       },
     );
-    expect(out).toBe('pong');
+    expect(out).toEqual({ type: 'text', content: 'pong' });
     expect(calls).toEqual([{ name: 'echo', args: { value: 'ping' } }]);
   });
 
@@ -125,17 +142,16 @@ describe('mcpToolToHelion', () => {
       descriptor,
       serverId: 'demo',
     });
-    await expect(
-      tool.execute(
-        {},
-        {
-          cwd: process.cwd(),
-          env: {},
-          abortSignal: new AbortController().signal,
-          permissions: { check: () => 'allow' },
-        },
-      ),
-    ).rejects.toThrow(/bad/);
+    const out = await tool.execute(
+      {},
+      {
+        cwd: process.cwd(),
+        env: {},
+        abortSignal: new AbortController().signal,
+        permissions: { check: async () => 'allow' },
+      },
+    );
+    expect(out).toEqual({ type: 'error', message: 'bad' });
   });
 
   it('forwards toolTimeoutMs to the client so the request is actually canceled', async () => {
@@ -162,7 +178,7 @@ describe('mcpToolToHelion', () => {
         cwd: process.cwd(),
         env: {},
         abortSignal: new AbortController().signal,
-        permissions: { check: () => 'allow' },
+        permissions: { check: async () => 'allow' },
       },
     );
     expect(seen[0]).toEqual({ name: 'echo', timeout: 1234 });

@@ -1,7 +1,7 @@
 import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { Tool, ToolContext } from '@helion/agent-core';
+import { type Tool, type ToolContext, stringifyToolResult } from '@helion/agent-core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { listBuiltInToolSpecs, listBuiltInTools } from '../src/lib/built-in-tools.js';
 
@@ -91,7 +91,7 @@ describe('built-in tool execute (smoke)', () => {
     await fsp.writeFile(target, 'line1\nline2\nline3\n', 'utf8');
     const tools = await listBuiltInTools({ cwd: tmp, env });
     const t = findTool(tools, 'read');
-    const out = await t.execute({ path: 'hello.txt' }, makeCtx());
+    const out = stringifyToolResult(await t.execute({ path: 'hello.txt' }, makeCtx()));
     expect(out).toContain('line2');
     expect(out).toContain('1  line1');
   });
@@ -99,7 +99,9 @@ describe('built-in tool execute (smoke)', () => {
   it('write creates a new file and reports its size', async () => {
     const tools = await listBuiltInTools({ cwd: tmp, env });
     const t = findTool(tools, 'write');
-    const out = await t.execute({ path: 'out.txt', content: 'hello world' }, makeCtx());
+    const out = stringifyToolResult(
+      await t.execute({ path: 'out.txt', content: 'hello world' }, makeCtx()),
+    );
     expect(out).toContain('wrote');
     const onDisk = await fsp.readFile(path.join(tmp, 'out.txt'), 'utf8');
     expect(onDisk).toBe('hello world');
@@ -109,10 +111,14 @@ describe('built-in tool execute (smoke)', () => {
     const target = path.join(tmp, 'src.ts');
     await fsp.writeFile(target, 'const a = 1;\nconst b = 2;\n', 'utf8');
     const tools = await listBuiltInTools({ cwd: tmp, env });
+    const read = findTool(tools, 'read');
+    await read.execute({ path: 'src.ts' }, makeCtx());
     const t = findTool(tools, 'edit');
-    const out = await t.execute(
-      { path: 'src.ts', old: 'const a = 1;', new: 'const a = 42;' },
-      makeCtx(),
+    const out = stringifyToolResult(
+      await t.execute(
+        { path: 'src.ts', old: 'const a = 1;', new: 'const a = 42;' },
+        makeCtx(),
+      ),
     );
     expect(out).toContain('edited');
     const onDisk = await fsp.readFile(target, 'utf8');
@@ -125,7 +131,7 @@ describe('built-in tool execute (smoke)', () => {
     await fsp.writeFile(path.join(tmp, 'sub', 'b.ts'), '', 'utf8');
     const tools = await listBuiltInTools({ cwd: tmp, env });
     const t = findTool(tools, 'glob');
-    const out = await t.execute({ pattern: '**/*.ts' }, makeCtx());
+    const out = stringifyToolResult(await t.execute({ pattern: '**/*.ts' }, makeCtx()));
     expect(out).toContain('sub/b.ts');
   });
 
@@ -133,7 +139,7 @@ describe('built-in tool execute (smoke)', () => {
     await fsp.writeFile(path.join(tmp, 'findme.txt'), 'alpha\nbeta\ngamma\n', 'utf8');
     const tools = await listBuiltInTools({ cwd: tmp, env });
     const t = findTool(tools, 'grep');
-    const out = await t.execute({ pattern: 'beta' }, makeCtx());
+    const out = stringifyToolResult(await t.execute({ pattern: 'beta' }, makeCtx()));
     expect(out).toContain('findme.txt');
     expect(out).toContain('beta');
   });

@@ -50,6 +50,10 @@ class ScriptedProvider implements ModelProvider {
       finish_reason: script?.toolCalls?.length ? 'tool_use' : 'stop',
     };
   }
+  estimateTokens(_text: string): number {
+    return 0;
+  }
+
   async countTokens(_text: string): Promise<number> {
     return 0;
   }

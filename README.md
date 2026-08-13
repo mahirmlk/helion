@@ -13,15 +13,14 @@ The name *Helion* reflects what the agent does: it co-authors the story of a cod
 - **No login, BYO providers.** Bring your own API key. Anthropic, OpenAI, Groq, OpenRouter, LiteLLM, self-hosted vLLM — Helion talks to anything with a chat-completions endpoint, or to a custom protocol you describe.
 - **Direct provider addition.** Add a provider from the CLI (`helion connect` or `helion providers add <id>`) or the Desktop app. No account, no central proxy, no telemetry by default.
 - **Custom providers.** Point Helion at any OpenAI-compatible endpoint via `baseURL` in `models.yaml`. Add a new protocol by writing a `ModelProvider` and registering it.
-- **Multi-surface.** The same headless `Agent` core powers the CLI, a future Desktop, an HTTP server, and gateways like Telegram. One `AsyncIterable<AgentEvent>` for every UI.
+- **Multi-surface.** The same headless `Agent` core powers the CLI, the Tauri Desktop app, the background daemon, and LSP/MCP integrations. One `AsyncIterable<AgentEvent>` for every UI.
 - **Custom commands.** Drop Markdown files into `.helion/commands/` to add slash commands. Frontmatter controls the agent, model, and template; the body supports `$ARGUMENTS`, positional args, `` !`shell` `` injection, and `@file` inlining.
 - **Plan mode.** The agent proposes a plan; you approve before any tool runs. Toggle between plan and build with a single keystroke.
 - **Tool-server protocol.** External tools (GitHub, Postgres, Playwright, Figma, your own server) plug in via the standard Model Context Protocol.
 - **Session journal.** Every file mutation is journaled. Undo, redo, resume, and share sessions as portable files.
 - **Prompt caching.** Stable prefixes (system prompt, tools, conversation) are auto-marked for Anthropic prompt caching — up to 90% cheaper on repeated turns, with cache hit/cost surfaced in the usage meter.
 - **Code retrieval (RAG).** A local, offline retrieval layer chunks the repo and BM25-ranks the most relevant snippets for the current query — no embedding server required.
-- **Hermes kanban (coming).** Per-session task board, driven by both the user and the agent. The agent can break a request into tasks, work them in order, and mark them done.
-- **Telegram gateway (coming).** Run Helion as a Telegram bot. Chat with the agent from your phone; let the agent push messages to you.
+
 
 ---
 
@@ -102,7 +101,7 @@ UIs (CLI, Desktop, Server, Gateways)
 Headless agent-core (ReAct loop, types, event stream)
     │ depends on
     ▼
-Subsystems: context, tools, permissions, sessions, repo-map, rag, hermes, subagents, skills, hooks
+Subsystems: context, tools, permissions, sessions, repo-map, rag, subagents, skills, hooks
     │ depends on
     ▼
 Provider layer (Anthropic, OpenAI-compat, Prompted fallback)
@@ -141,8 +140,7 @@ helion/
 │   ├── native/             # tokenizer (Unicode + BPE), tool-call parser, repo map core
 │   ├── sessions/           # SQLite + journal session store
 │   ├── mcp/                # tool-server client + adapter
-│   ├── hermes/             # per-session kanban board
-│   ├── gateway-telegram/   # Telegram bot gateway
+
 │   ├── subagents/          # user-defined @-invoked subagents
 │   ├── skills/             # reusable procedures (markdown)
 │   ├── hooks/              # pre/post shell hooks
@@ -155,7 +153,8 @@ helion/
 │   └── desktop/            # Tauri app (planned)
 ├── evals/                  # test cases + runner
 ├── docs/                   # docs site
-├── plans/                  # phased design docs
+├── docs/
+│   └── archived-plans/  # historical phased design docs
 ├── examples/               # example configs (mcp, commands, ...)
 ├── CHANGELOG.md
 └── LICENSE

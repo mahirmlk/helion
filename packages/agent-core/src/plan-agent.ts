@@ -84,3 +84,39 @@ export class PlanAgent extends Agent {
     return this;
   }
 }
+
+/**
+ * Executes a previously-proposed plan (approved by the user) one step at a
+ * time. Each step is a real tool call routed through the standard permission
+ * gate, so a step touches nothing it is not allowed to. Step transitions are
+ * surfaced as `plan_step_status` events so the UI can show a kanban.
+ */
+export class PlanExecutor extends Agent {
+  async *runSteps(planId: string, steps: PlanStep[]): AsyncIterable<AgentEvent> {
+    for (let i = 0; i < steps.length; i++) {
+      const step = steps[i]!;
+      yield {
+        type: 'plan_step_status',
+        planId,
+        stepId: step.id,
+        stepIndex: i,
+        status: 'running',
+      };
+      const call: ToolCall = { id: step.id, name: step.tool, arguments: step.args };
+      yield { type: 'tool_call_start', id: step.id, name: step.tool };
+      yield { type: 'tool_call_end', id: step.id, name: step.tool, arguments: step.args };
+      let isError = true;
+      for await (const { event } of this.executeToolCall(call)) {
+        if (event.type === 'tool_result') isError = event.is_error;
+        yield event;
+      }
+      yield {
+        type: 'plan_step_status',
+        planId,
+        stepId: step.id,
+        stepIndex: i,
+        status: isError ? 'error' : 'done',
+      };
+    }
+  }
+}

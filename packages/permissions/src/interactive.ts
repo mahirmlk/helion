@@ -36,7 +36,7 @@ export class InteractivePermissionEngine implements PermissionEngine {
   }
 
   async check(action: PermissionAction): Promise<PermissionDecision> {
-    const baseDecision = this.base.check(action);
+    const baseDecision = await this.base.check(action);
     if (baseDecision === 'deny') return 'deny';
     if (baseDecision === 'allow') return 'allow';
     if (this.matchesSession(action, 'deny')) return 'deny';

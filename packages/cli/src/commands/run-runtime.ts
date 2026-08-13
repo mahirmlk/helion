@@ -1,7 +1,7 @@
 import type { ModelProvider, Tool } from '@helion/agent-core';
+import { StreamPainter } from '../render/stream-painter.js';
 import { runHeadless } from './headless.js';
 import { runOnce } from './run.js';
-import { StreamPainter } from '../render/stream-painter.js';
 
 export type RunFlags = {
   prompt: string;
@@ -12,6 +12,11 @@ export type RunFlags = {
   persist?: boolean;
   plan?: boolean;
   headless?: boolean;
+  /**
+   * When set with `headless`, serve AgentEvents over a Unix domain socket /
+   * Named Pipe at this path instead of stdio JSON-lines.
+   */
+  ipc?: string;
   record?: boolean;
   /** Stream output directly to the terminal buffer, bypassing React/Ink. */
   stream?: boolean;
@@ -27,12 +32,14 @@ export async function runRun(flags: RunFlags): Promise<void> {
   if (flags.headless) {
     const code = await runHeadless({
       provider,
+      providerFactory: flags.providerFactory,
       tools: flags.tools,
       systemPrompt: flags.systemPrompt,
       cwd: flags.cwd,
       env,
       initialPrompt: flags.prompt,
       ...(flags.sessionId ? { sessionId: flags.sessionId } : {}),
+      ...(flags.ipc ? { ipc: flags.ipc } : {}),
     });
     process.exitCode = code;
     return;

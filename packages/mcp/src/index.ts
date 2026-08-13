@@ -17,7 +17,8 @@ export { McpClient, type McpClientOptions } from './client.js';
 export {
   mcpToolToHelion,
   formatToolName,
-  stringifyToolResult,
+  formatMcpToolResult,
+  toToolResult,
   type McpToolAdapterOptions,
 } from './adapter.js';
 export { McpSupervisor, type SupervisorOptions } from './supervisor.js';

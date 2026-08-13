@@ -4,6 +4,7 @@
 
 import path from 'node:path';
 import type { Tool } from '@helion/agent-core';
+import { errorResult, textResult } from '@helion/agent-core';
 import type { LspManager } from './manager.js';
 import { formatDiagnostic, formatLocation } from './protocol.js';
 
@@ -30,16 +31,18 @@ export function createDiagnosticsTool(opts: LspToolOptions): Tool {
     execute: async (args, ctx) => {
       const { path: file } = args as { path?: unknown };
       if (typeof file !== 'string' || file.trim() === '') {
-        return 'Error: lsp_diagnostics requires a path';
+        return errorResult('Error: lsp_diagnostics requires a path');
       }
-      if (!opts.manager.enabled) return 'LSP disabled';
+      if (!opts.manager.enabled) return textResult('LSP disabled');
       const abs = resolveWithin(ctx.cwd, file);
       try {
         const diags = await opts.manager.diagnostics(abs);
-        if (diags.length === 0) return 'No diagnostics.';
-        return diags.map((d) => `${file}: ${formatDiagnostic(d)}`).join('\n');
+        if (diags.length === 0) return textResult('No diagnostics.');
+        return textResult(diags.map((d) => `${file}: ${formatDiagnostic(d)}`).join('\n'));
       } catch (err) {
-        return `Error running language server: ${err instanceof Error ? err.message : String(err)}`;
+        return errorResult(
+          `Error running language server: ${err instanceof Error ? err.message : String(err)}`,
+        );
       }
     },
   };
@@ -72,21 +75,23 @@ export function createDefinitionTool(opts: LspToolOptions): Tool {
         character?: unknown;
       };
       if (typeof file !== 'string' || file.trim() === '')
-        return 'Error: lsp_definition requires a path';
+        return errorResult('Error: lsp_definition requires a path');
       if (typeof line !== 'number' || typeof character !== 'number') {
-        return 'Error: lsp_definition requires numeric line and character';
+        return errorResult('Error: lsp_definition requires numeric line and character');
       }
-      if (!opts.manager.enabled) return 'LSP disabled';
+      if (!opts.manager.enabled) return textResult('LSP disabled');
       const abs = resolveWithin(ctx.cwd, file);
       try {
         const locs = await opts.manager.definition(abs, {
           line: line - 1,
           character: character - 1,
         });
-        if (locs.length === 0) return 'No definition found.';
-        return locs.map((l) => formatLocation(l)).join('\n');
+        if (locs.length === 0) return textResult('No definition found.');
+        return textResult(locs.map((l) => formatLocation(l)).join('\n'));
       } catch (err) {
-        return `Error running language server: ${err instanceof Error ? err.message : String(err)}`;
+        return errorResult(
+          `Error running language server: ${err instanceof Error ? err.message : String(err)}`,
+        );
       }
     },
   };
@@ -119,21 +124,23 @@ export function createReferencesTool(opts: LspToolOptions): Tool {
         character?: unknown;
       };
       if (typeof file !== 'string' || file.trim() === '')
-        return 'Error: lsp_references requires a path';
+        return errorResult('Error: lsp_references requires a path');
       if (typeof line !== 'number' || typeof character !== 'number') {
-        return 'Error: lsp_references requires numeric line and character';
+        return errorResult('Error: lsp_references requires numeric line and character');
       }
-      if (!opts.manager.enabled) return 'LSP disabled';
+      if (!opts.manager.enabled) return textResult('LSP disabled');
       const abs = resolveWithin(ctx.cwd, file);
       try {
         const locs = await opts.manager.references(abs, {
           line: line - 1,
           character: character - 1,
         });
-        if (locs.length === 0) return 'No references found.';
-        return locs.map((l) => formatLocation(l)).join('\n');
+        if (locs.length === 0) return textResult('No references found.');
+        return textResult(locs.map((l) => formatLocation(l)).join('\n'));
       } catch (err) {
-        return `Error running language server: ${err instanceof Error ? err.message : String(err)}`;
+        return errorResult(
+          `Error running language server: ${err instanceof Error ? err.message : String(err)}`,
+        );
       }
     },
   };

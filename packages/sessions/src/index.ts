@@ -659,13 +659,15 @@ function rowToMessage(row: SqliteRow): Message {
       role: 'assistant';
       content: string;
       tool_calls?: unknown;
-      finish_reason?: string;
+      finish_reason: string;
     } = {
       role,
       content: content as string,
+      // Legacy rows predate finish_reason; default to 'stop' so a reloaded
+      // session always carries the now-required canonical terminator.
+      finish_reason: row.finish_reason ? String(row.finish_reason) : 'stop',
     };
     if (row.tool_calls) msg.tool_calls = parseJson(String(row.tool_calls));
-    if (row.finish_reason) msg.finish_reason = String(row.finish_reason);
     return msg as Message;
   }
   if (role === 'tool') {
