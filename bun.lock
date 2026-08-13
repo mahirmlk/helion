@@ -79,7 +79,6 @@
         "@helion/context": "0.1.0",
         "@helion/daemon": "0.1.0",
         "@helion/fs": "0.1.0",
-        "@helion/board": "0.1.0",
         "@helion/lsp": "0.1.0",
         "@helion/mcp": "0.1.0",
         "@helion/native": "0.1.0",
@@ -129,27 +128,6 @@
       "version": "0.1.0",
       "dependencies": {
         "ignore": "^7.0.0",
-      },
-      "devDependencies": {
-        "vitest": "^2.1.8",
-      },
-    },
-    "packages/chat-gateway": {
-      "name": "@helion/chat-gateway",
-      "version": "0.1.0",
-      "dependencies": {
-        "@helion/agent-core": "0.1.0",
-      },
-      "devDependencies": {
-        "vitest": "^2.1.8",
-      },
-    },
-    "packages/board": {
-      "name": "@helion/board",
-      "version": "0.1.0",
-      "dependencies": {
-        "@helion/agent-core": "0.1.0",
-        "@helion/sessions": "0.1.0",
       },
       "devDependencies": {
         "vitest": "^2.1.8",
@@ -515,10 +493,6 @@
     "@helion/evals": ["@helion/evals@workspace:evals"],
 
     "@helion/fs": ["@helion/fs@workspace:packages/fs"],
-
-    "@helion/chat-gateway": ["@helion/chat-gateway@workspace:packages/chat-gateway"],
-
-    "@helion/board": ["@helion/board@workspace:packages/board"],
 
     "@helion/hooks": ["@helion/hooks@workspace:packages/hooks"],
 
