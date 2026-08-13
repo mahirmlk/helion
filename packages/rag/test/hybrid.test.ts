@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RagIndex, embedIndex, hybridRetrieve, retrieveByMode } from '../src/index.js';
+import { RagIndex, VectorIndex, embedIndex, hybridRetrieve, retrieveByMode } from '../src/index.js';
 import { hybridSearch } from '../src/index.js';
 import { OllamaEmbedder } from '../src/index.js';
 
@@ -141,57 +141,52 @@ describe('OllamaEmbedder', () => {
 });
 
 describe('retrieveByMode', () => {
-  it('runs lexical retrieval without any dense assets', async () => {
+  it('runs lexical retrieval without any dense assets', () => {
     const index = makeIndex();
-    const out = await retrieveByMode({ index, query: 'session' });
+    const out = retrieveByMode({ index, query: 'session', mode: 'lexical' });
     expect(out.degraded).toBe(false);
     expect(out.mode).toBe('lexical');
     expect(out.chunks.length).toBeGreaterThan(0);
     expect(out.chunks.map((c) => c.path)).toContain('src/session.ts');
   });
 
-  it('warns and degrades to lexical when semantic is requested without an embedder', async () => {
+  it('warns and degrades to lexical when semantic is requested without an embedder', () => {
     const index = makeIndex();
     const warnings: string[] = [];
-    const out = await retrieveByMode({
+    const out = retrieveByMode({
       index,
       query: 'session',
-      options: { mode: 'semantic', onWarning: (m) => warnings.push(m) },
+      mode: 'semantic',
+      onWarning: (m) => warnings.push(m),
     });
     expect(out.degraded).toBe(true);
     expect(out.mode).toBe('lexical');
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]!).toMatch(/no vector index \/ embedder is available/);
+    expect(warnings).toEqual(['Dense retrieval unavailable; falling back to lexical']);
   });
 
-  it('warns and degrades to lexical when hybrid is requested without an embedder', async () => {
+  it('warns and degrades to lexical when hybrid is requested without an embedder', () => {
     const index = makeIndex();
     const warnings: string[] = [];
-    const out = await retrieveByMode({
+    const out = retrieveByMode({
       index,
       query: 'session',
-      options: { mode: 'hybrid', onWarning: (m) => warnings.push(m) },
+      mode: 'hybrid',
+      onWarning: (m) => warnings.push(m),
     });
     expect(out.degraded).toBe(true);
     expect(out.mode).toBe('lexical');
-    expect(warnings).toHaveLength(1);
+    expect(warnings).toEqual(['Dense retrieval unavailable; falling back to lexical']);
   });
 
-  it('uses dense retrieval with a vector index and embedder present', async () => {
+  it('uses dense retrieval with a vector index and embedder attached to the index', () => {
     const index = makeIndex();
     const vec = (text: string) => (text.includes('render') ? [1, 0, 0] : [0, 0, 1]);
-    const embedder = {
-      embed: async (text: string) => vec(text),
-      embedMany: async (texts: string[]) => texts.map(vec),
-    };
-    const vectorIndex = await embedIndex(index, embedder);
-    const out = await retrieveByMode({
-      index,
-      vectorIndex,
-      embedder,
-      query: 'render the ui button',
-      options: { mode: 'hybrid' },
-    });
+    const vectorIndex = new VectorIndex();
+    for (let i = 0; i < index.allChunks.length; i++) {
+      vectorIndex.add(String(i), vec(index.allChunks[i]!.text));
+    }
+    index.attachDense({ vectorIndex, embedder: { embed: vec } });
+    const out = retrieveByMode({ index, query: 'render the ui button', mode: 'hybrid' });
     expect(out.degraded).toBe(false);
     expect(out.mode).toBe('hybrid');
     expect(out.chunks.length).toBeGreaterThan(0);
