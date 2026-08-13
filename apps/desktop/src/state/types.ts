@@ -7,7 +7,8 @@ export type ChatMessageRole =
   | 'tool'
   | 'error'
   | 'info'
-  | 'permission';
+  | 'permission'
+  | 'thinking';
 
 export type ChatMessage = {
   id: string;
