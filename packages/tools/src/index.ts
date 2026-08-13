@@ -10,6 +10,8 @@ export {
 
 export { EchoTool, NoArgsTool } from './echo.js';
 
+export { renderToolResult } from './render-result.js';
+
 export { StreamingEditParser, scanObject, type StreamedEditArgs } from './stream-edit.js';
 
 export {
