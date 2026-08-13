@@ -26,7 +26,6 @@
     "@helion/context": "0.1.0",
     "@helion/daemon": "0.1.0",
     "@helion/fs": "0.1.0",
-    "@helion/hermes": "0.1.0",
     "@helion/lsp": "0.1.0",
     "@helion/mcp": "0.1.0",
     "@helion/native": "0.1.0",
