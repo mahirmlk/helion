@@ -171,6 +171,7 @@ function MessageRow(props: {
     error: { bg: 'rgb(251 113 133 / 10%)', label: 'error' },
     info: { bg: 'rgb(255 255 255 / 4%)', label: 'info' },
     permission: { bg: 'rgb(251 191 36 / 10%)', label: 'permission' },
+    thinking: { bg: 'transparent', label: '⋯' },
   };
   const p = palette[m.role] ?? palette.info!;
   return (
