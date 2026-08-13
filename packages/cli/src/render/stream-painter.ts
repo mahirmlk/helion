@@ -24,6 +24,8 @@ export type StreamPainterOptions = {
 };
 
 const TOOL_STYLE = { fg: basic('brightBlack') };
+const THINKING_STYLE = { fg: basic('brightBlack') };
+const GHOST_STYLE = { fg: basic('cyan') };
 
 export class StreamPainter {
   private readonly stdout: NodeJS.WritableStream;
@@ -78,6 +80,24 @@ export class StreamPainter {
       case 'session_end':
         this.buffer.write('\n');
         this.dirty = true;
+        break;
+      case 'thinking_delta':
+        this.buffer.write(ev.delta, THINKING_STYLE);
+        this.dirty = true;
+        break;
+      case 'thinking_end':
+        this.buffer.write('\n');
+        this.dirty = true;
+        break;
+      case 'plan_step_status':
+        this.buffer.write(`\n[plan] step ${ev.stepIndex}: ${ev.status}\n`, TOOL_STYLE);
+        this.dirty = true;
+        break;
+      case 'edit_ghost':
+        if (ev.ready && ev.preview) {
+          this.buffer.write(`\n[ghost] ${ev.name}: ${ev.preview.slice(0, 80)}…\n`, GHOST_STYLE);
+          this.dirty = true;
+        }
         break;
       default:
         break;
@@ -136,6 +156,20 @@ export class StreamPainter {
         break;
       case 'session_end':
         this.stdout.write('\n');
+        break;
+      case 'thinking_delta':
+        this.stdout.write(ev.delta);
+        break;
+      case 'thinking_end':
+        this.stdout.write('\n');
+        break;
+      case 'plan_step_status':
+        this.stdout.write(`\n[plan] step ${ev.stepIndex}: ${ev.status}\n`);
+        break;
+      case 'edit_ghost':
+        if (ev.ready && ev.preview) {
+          this.stdout.write(`\n[ghost] ${ev.name}: ${ev.preview.slice(0, 80)}…\n`);
+        }
         break;
       default:
         break;
