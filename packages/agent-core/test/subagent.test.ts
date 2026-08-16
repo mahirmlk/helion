@@ -143,7 +143,7 @@ describe('createSubagentTool', () => {
     );
 
     expect(stringifyToolResult(out)).toContain('helper');
-    expect(checked.some((c) => c.kind === 'shell')).toBe(true);
+    expect(checked.some((c) => c.kind === 'other')).toBe(true);
   });
 
   it('errors when no provider is available in the tool context', async () => {

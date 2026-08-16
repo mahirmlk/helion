@@ -35,7 +35,11 @@ export type {
   ProviderCapabilities,
   ProviderId,
 } from './provider.js';
-export { ProviderError } from './provider.js';
+export {
+  ProviderError,
+  isRetryableProviderMessage,
+  isRetryableProviderStatus,
+} from './provider.js';
 
 export {
   CacheStrategy,
@@ -124,6 +128,7 @@ export {
   DenyAllPermissionEngine,
   AskAllPermissionEngine,
   CallbackPermissionEngine,
+  ReadonlyPermissionEngine,
 } from './permissions.js';
 
 export {

@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { Agent, AskAllPermissionEngine, DenyAllPermissionEngine, type Tool } from '../src/index.js';
+import {
+  Agent,
+  AskAllPermissionEngine,
+  DenyAllPermissionEngine,
+  type PermissionAction,
+  type PermissionDecision,
+  type PermissionEngine,
+  type Tool,
+} from '../src/index.js';
 import { EchoTool } from './fixtures/echo-tool.js';
 import { NullProvider } from './fixtures/null-provider.js';
 
@@ -72,6 +80,29 @@ describe('Agent — read tools default to allow', () => {
       | undefined;
     expect(result?.is_error).toBe(false);
     expect(result?.output).toBe('read:a.txt');
+  });
+
+  it('denies write tools when no engine is supplied (fail-closed default)', async () => {
+    const provider = new NullProvider({
+      scripts: [
+        {
+          toolCalls: [{ id: 'tc_1', name: 'write', arguments: { path: 'a.txt', content: 'x' } }],
+          finishReason: 'tool_use',
+        },
+        { textDeltas: ['done'] },
+      ],
+    });
+    const agent = new Agent({
+      provider,
+      tools: [makeScriptedWrite()],
+      systemPrompt: 'x',
+    });
+    const events = await collect(agent, 'write a.txt');
+    const result = events.find((e) => (e as { type: string }).type === 'tool_result') as
+      | { is_error: boolean; output: string }
+      | undefined;
+    expect(result?.is_error).toBe(true);
+    expect(result?.output).toContain('Denied by policy');
   });
 });
 
@@ -338,5 +369,43 @@ describe('Agent — echo tool still works under default policies', () => {
     });
     await collect(agent, 'echo x');
     expect(prompted).toBe(1);
+  });
+});
+
+describe('Agent — tool result integrity', () => {
+  it('synthesizes a failed tool_result when the executor throws before its first event', async () => {
+    // A rejecting permission engine makes executeToolCall throw before any
+    // yield; the merge must still produce a tool_result or the transcript
+    // would contain a tool_call with no matching tool message.
+    class RejectingEngine implements PermissionEngine {
+      async check(_action: PermissionAction): Promise<PermissionDecision> {
+        throw new Error('engine bug');
+      }
+    }
+    const provider = new NullProvider({
+      scripts: [
+        {
+          toolCalls: [{ id: 'tc_1', name: 'read', arguments: { path: 'a.txt' } }],
+          finishReason: 'tool_use',
+        },
+        { textDeltas: ['done'] },
+      ],
+    });
+    const agent = new Agent({
+      provider,
+      tools: [makeScriptedCall()],
+      systemPrompt: 'x',
+      permissions: new RejectingEngine(),
+    });
+    const events = await collect(agent, 'read a.txt');
+    const result = events.find((e) => (e as { type: string }).type === 'tool_result') as
+      | { id: string; is_error: boolean; output: string }
+      | undefined;
+    expect(result?.id).toBe('tc_1');
+    expect(result?.is_error).toBe(true);
+    expect(result?.output).toContain('failed before producing a result');
+    const end = events.at(-1) as { type: string; reason?: string };
+    expect(end.type).toBe('session_end');
+    expect(end.reason).toBe('completed');
   });
 });
