@@ -21,6 +21,10 @@ function makeFakePeer() {
     const wire = encodeMessage(msg);
     onData?.(Buffer.from(wire, 'utf8'));
   };
+  const sendRaw = (text: string) => {
+    const length = Buffer.byteLength(text, 'utf8');
+    onData?.(Buffer.from(`Content-Length: ${length}\r\n\r\n${text}`, 'utf8'));
+  };
   const respond = (id: number | string, result: unknown) => send({ jsonrpc: '2.0', id, result });
   const notify = (method: string, params: unknown) =>
     send({ jsonrpc: '2.0', id: null, method, params });
@@ -42,7 +46,7 @@ function makeFakePeer() {
     },
   });
 
-  return { client, sent, send, respond, notify, fail, close, stderr };
+  return { client, sent, send, sendRaw, respond, notify, fail, close, stderr };
 }
 
 describe('LspClient', () => {
@@ -130,6 +134,23 @@ describe('LspClient', () => {
     const cached = peer.client.diagnostics('file:///a.ts');
     expect(cached).toHaveLength(1);
     expect(cached[0].message).toContain('not assignable');
+  });
+
+  test('skips malformed frames instead of crashing, then keeps processing', async () => {
+    const peer = makeFakePeer();
+    await initAndRespond(peer);
+    const handler = vi.fn();
+    peer.client.onDiagnostics(handler);
+    // A server crash mid-write can emit garbage bodies; none of these may
+    // throw inside the stdout data handler.
+    expect(() => peer.sendRaw('{not valid json')).not.toThrow();
+    expect(() => peer.sendRaw('"a bare string"')).not.toThrow();
+    expect(() => peer.sendRaw('null')).not.toThrow();
+    peer.notify('textDocument/publishDiagnostics', {
+      uri: 'file:///a.ts',
+      diagnostics: [],
+    });
+    expect(handler).toHaveBeenCalledTimes(1);
   });
 
   test('collects stderr through $stderr listener', () => {

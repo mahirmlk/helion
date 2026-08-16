@@ -69,6 +69,16 @@ function parseHeaders(headerBuf: Buffer): Record<string, string> {
   return headers;
 }
 
-export function parseLspMessage(frame: FramedMessage): LspMessage {
-  return JSON.parse(frame.content) as LspMessage;
+/** Parse a frame body as a JSON-RPC message. Returns null for bodies that
+ *  are not valid JSON or not JSON objects — callers must skip those instead
+ *  of letting a misbehaving server crash the host. */
+export function parseLspMessage(frame: FramedMessage): LspMessage | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(frame.content);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+  return parsed as LspMessage;
 }
