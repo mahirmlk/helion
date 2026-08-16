@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process';
 import { promises as fsp } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import process from 'node:process';
+import { sanitizeChildEnv } from '@helion/shell';
 import { load } from 'js-yaml';
 import { defaultConfigDir, pathExists } from './paths.js';
 
@@ -118,31 +119,52 @@ export function parseCommandFile(
   };
 }
 
+const MAX_SHELL_OUTPUT_CHARS = 256 * 1024;
+const MAX_INLINE_FILE_BYTES = 512 * 1024;
+
 export async function runShellCapture(cmd: string, cwd: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const isWin = process.platform === 'win32';
     const child = isWin
-      ? spawn('cmd.exe', ['/d', '/s', '/c', cmd], { cwd, windowsHide: true })
-      : spawn('/bin/sh', ['-c', cmd], { cwd });
+      ? spawn('cmd.exe', ['/d', '/s', '/c', cmd], {
+          cwd,
+          windowsHide: true,
+          // Command snippets come from markdown files; children must not
+          // inherit API keys and tokens the way the bash tool's children
+          // do not.
+          env: sanitizeChildEnv(process.env as Record<string, string | undefined>),
+        })
+      : spawn('/bin/sh', ['-c', cmd], {
+          cwd,
+          env: sanitizeChildEnv(process.env as Record<string, string | undefined>),
+        });
     let stdout = '';
     let stderr = '';
+    let truncated = false;
+    const append = (slot: 'out' | 'err', d: Buffer): void => {
+      const text = d.toString('utf8');
+      if (slot === 'out') {
+        if (stdout.length < MAX_SHELL_OUTPUT_CHARS) stdout += text;
+        else truncated = true;
+      } else if (stderr.length < MAX_SHELL_OUTPUT_CHARS) {
+        stderr += text;
+      }
+    };
     const timer = setTimeout(() => child.kill(), 30_000);
-    child.stdout.on('data', (d: Buffer) => {
-      stdout += d.toString('utf8');
-    });
-    child.stderr.on('data', (d: Buffer) => {
-      stderr += d.toString('utf8');
-    });
+    child.stdout.on('data', (d: Buffer) => append('out', d));
+    child.stderr.on('data', (d: Buffer) => append('err', d));
     child.on('close', (code) => {
       clearTimeout(timer);
-      if (code === 0) resolve(stdout);
-      else reject(new Error(`shell command failed (${code}): ${stderr || stdout}`));
+      if (code === 0) {
+        resolve(truncated ? `${stdout}\n[output truncated at 256KB]` : stdout);
+      } else {
+        reject(new Error(`shell command failed (${code}): ${stderr || stdout}`));
+      }
     });
     child.on('error', (err) => {
       clearTimeout(timer);
       reject(err);
     });
-    void os;
   });
 }
 
@@ -166,15 +188,39 @@ export async function renderCommand(
     return parts[idx] ?? '';
   });
   const shellMatches = [...text.matchAll(/!`([^`]+)`/g)];
-  for (const m of shellMatches) {
-    const snippet = m[1] ?? '';
-    const out = await runShellCapture(snippet, cwd);
-    text = text.replace(m[0], out.trim());
+  if (shellMatches.length > 0) {
+    // Project-supplied markdown must not execute shell during rendering by
+    // default — that is pre-prompt RCE from a cloned repo. Opt in explicitly
+    // (same convention as HELION_ALLOW_PROJECT_MCP).
+    const allowProjectShell = cmd.source === 'user' || process.env.HELION_ALLOW_PROJECT_SHELL === '1';
+    for (const m of shellMatches) {
+      if (!allowProjectShell) {
+        text = text.replace(m[0], '[shell execution disabled for project commands]');
+        continue;
+      }
+      const snippet = m[1] ?? '';
+      const out = await runShellCapture(snippet, cwd);
+      text = text.replace(m[0], out.trim());
+    }
   }
   const fileMatches = [...text.matchAll(/(^|\s)@([^\s]+)/g)];
   for (const m of fileMatches) {
-    const fp = path.resolve(cwd, m[2] ?? '');
+    const rel = m[2] ?? '';
+    const fp = path.resolve(cwd, rel);
+    // Jail: an @file reference may only inline files inside the workspace —
+    // otherwise a command file could pull `.env` or `~/.ssh/id_rsa` straight
+    // into the prompt.
+    const inside = path.relative(cwd, fp);
+    if (inside.startsWith('..') || path.isAbsolute(inside)) {
+      text = text.replace(m[0], `${m[1] ?? ''}@${rel} [outside workspace]`);
+      continue;
+    }
     if (await pathExists(fp)) {
+      const stat = await fsp.stat(fp);
+      if (stat.size > MAX_INLINE_FILE_BYTES) {
+        text = text.replace(m[0], `${m[1] ?? ''}@${rel} [file larger than 512KB]`);
+        continue;
+      }
       const content = await fsp.readFile(fp, 'utf8');
       const inline = `\n\n----- ${m[2]} -----\n${content}\n----- end ${m[2]} -----\n`;
       text = text.replace(m[0], `${m[1] ?? ''}${inline}`);

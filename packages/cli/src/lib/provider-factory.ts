@@ -71,10 +71,12 @@ async function makeAnthropic(config: ModelConfig): Promise<ModelProvider> {
     );
   }
   const baseURL = stringOpt(options, 'baseURL');
+  const maxContextTokens = intOpt(options, 'maxContextTokens');
   return new AnthropicProvider({
     apiKey,
     model: config.model,
     ...(baseURL ? { baseURL } : {}),
+    ...(maxContextTokens !== undefined ? { maxContextTokens } : {}),
   });
 }
 
@@ -93,6 +95,7 @@ async function makeOpenAICompat(providerId: string, config: ModelConfig): Promis
     );
   }
   const organization = stringOpt(options, 'organization');
+  const maxContextTokens = intOpt(options, 'maxContextTokens');
   const toolCalling =
     options.toolCalling === 'prompted' || options.toolCalling === 'native'
       ? options.toolCalling
@@ -104,6 +107,7 @@ async function makeOpenAICompat(providerId: string, config: ModelConfig): Promis
     providerId: providerId as 'anthropic' | 'openai' | 'groq' | 'ollama' | 'vllm' | 'custom',
     ...(organization !== undefined ? { organization } : {}),
     ...(toolCalling !== undefined ? { toolCalling } : {}),
+    ...(maxContextTokens !== undefined ? { maxContextTokens } : {}),
   });
 }
 
@@ -115,6 +119,11 @@ function defaultBaseURLFor(providerId: string): string | undefined {
 function stringOpt(options: Record<string, unknown>, key: string): string | undefined {
   const v = options[key];
   return typeof v === 'string' && v.length > 0 ? v : undefined;
+}
+
+function intOpt(options: Record<string, unknown>, key: string): number | undefined {
+  const v = options[key];
+  return typeof v === 'number' && Number.isInteger(v) ? v : undefined;
 }
 
 export function probeEnvProvider(): ProviderResolution | null {

@@ -46,7 +46,7 @@ const TOOL_SPECS: ReadonlyArray<{
   },
   {
     name: 'bash',
-    description: 'Run a shell command in the sandboxed executor',
+    description: 'Run a shell command (permission-gated, runs unsandboxed as your user)',
     source: 'shell',
   },
   { name: 'glob', description: 'List files matching a glob', source: 'search' },
