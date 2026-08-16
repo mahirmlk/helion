@@ -3,12 +3,14 @@ import type { MessageStream } from '@anthropic-ai/sdk/lib/MessageStream';
 import type { PromptCachingBetaMessageStream } from '@anthropic-ai/sdk/lib/PromptCachingBetaMessageStream';
 import type { RawPromptCachingBetaMessageStreamEvent } from '@anthropic-ai/sdk/resources/beta/prompt-caching/messages';
 import type { RawMessageStreamEvent } from '@anthropic-ai/sdk/resources/messages';
-import type {
-  CompletionChunk,
-  CompletionRequest,
-  ModelProvider,
-  ProviderCapabilities,
-  ProviderId,
+import {
+  type CompletionChunk,
+  type CompletionRequest,
+  type ModelProvider,
+  type ProviderCapabilities,
+  type ProviderId,
+  isRetryableProviderMessage,
+  isRetryableProviderStatus,
 } from '@helion/agent-core';
 import { type NativeTokenizer, type TokenizerEncoding, createTokenizer } from '@helion/native';
 import { DEFAULT_AGENT, type PooledAgent } from '@helion/provider-shared';
@@ -35,6 +37,8 @@ export type AnthropicProviderOptions = {
 const DEFAULT_MODEL = 'claude-sonnet-4-5';
 const DEFAULT_MAX_TOKENS = 8192;
 const DEFAULT_MAX_CONTEXT = 200_000;
+const MIN_MAX_CONTEXT = 1_000;
+const MAX_MAX_CONTEXT = 10_000_000;
 
 const tokenizer: NativeTokenizer = createTokenizer('cl100k');
 
@@ -58,7 +62,7 @@ export class AnthropicProvider implements ModelProvider {
     this.capabilities = {
       toolCalling: 'native',
       streaming: 'sse',
-      maxContextTokens: options.maxContextTokens ?? DEFAULT_MAX_CONTEXT,
+      maxContextTokens: sanitizeMaxContextTokens(options.maxContextTokens) ?? DEFAULT_MAX_CONTEXT,
       supportsImages: true,
       supportsPromptCache: true,
       ...(options.useExactCounting ? { supportsExactCount: true } : {}),
@@ -217,11 +221,25 @@ function toErrorChunk(err: unknown): CompletionChunk {
       error: {
         message: err.message,
         code: String(err.status),
+        retryable: isRetryableProviderStatus(err.status),
       },
     };
   }
   const message = err instanceof Error ? err.message : String(err);
-  return { type: 'error', error: { message, code: 'unknown' } };
+  return {
+    type: 'error',
+    error: {
+      message,
+      code: 'unknown',
+      retryable: isRetryableProviderMessage(message),
+    },
+  };
+}
+
+/** Positive integers are clamped to [1_000, 10_000_000]; anything else falls back to the default. */
+function sanitizeMaxContextTokens(value: number | undefined): number | undefined {
+  if (value === undefined || !Number.isInteger(value) || value <= 0) return undefined;
+  return Math.min(Math.max(value, MIN_MAX_CONTEXT), MAX_MAX_CONTEXT);
 }
 
 type AnthropicStreamEvent = RawMessageStreamEvent | RawPromptCachingBetaMessageStreamEvent;

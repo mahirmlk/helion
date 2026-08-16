@@ -30,7 +30,10 @@ export type CompletionChunk =
         cache_creation_input_tokens?: number;
       };
     }
-  | { type: 'error'; error: { message: string; code?: string } };
+  | {
+      type: 'error';
+      error: { message: string; code?: string; retryable?: boolean };
+    };
 
 export type ProviderId = 'anthropic' | 'openai' | 'groq' | 'ollama' | 'vllm' | 'custom';
 
@@ -79,4 +82,38 @@ export class ProviderError extends Error {
     super(message);
     this.name = 'ProviderError';
   }
+}
+
+/**
+ * HTTP statuses a provider may recover from on a fresh request: request
+ * timeout, rate limit, server errors, and Anthropic's overloaded (529).
+ */
+export function isRetryableProviderStatus(status: number | undefined): boolean {
+  return (
+    status === 408 ||
+    status === 429 ||
+    status === 500 ||
+    status === 502 ||
+    status === 503 ||
+    status === 529
+  );
+}
+
+/** Network/overload signals recognized in provider error messages. */
+export function isRetryableProviderMessage(message: string): boolean {
+  const msg = message.toLowerCase();
+  return (
+    msg.includes('429') ||
+    msg.includes('rate') ||
+    msg.includes('limit') ||
+    msg.includes('500') ||
+    msg.includes('502') ||
+    msg.includes('503') ||
+    msg.includes('timeout') ||
+    msg.includes('etimedout') ||
+    msg.includes('econnreset') ||
+    msg.includes('network') ||
+    msg.includes('fetch') ||
+    msg.includes('overloaded')
+  );
 }
