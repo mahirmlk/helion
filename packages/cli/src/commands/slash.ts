@@ -9,7 +9,6 @@ export type CommandCategory =
   | 'agent'
   | 'context'
   | 'git'
-  | 'workspace'
   | 'workflow';
 
 export type CommandSpec = {
@@ -118,20 +117,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   { name: 'usage', description: 'Show token usage for this session', category: 'info' },
   { name: 'cost', description: 'Show $ spent in this session', category: 'info' },
 
-  // Workspace
-  {
-    name: 'workspace-save',
-    args: '<name>',
-    description: 'Save current layout as workspace',
-    category: 'workspace',
-  },
-  {
-    name: 'workspace-load',
-    args: '<name>',
-    description: 'Load a saved workspace',
-    category: 'workspace',
-  },
-  { name: 'workspace-list', description: 'List saved workspaces', category: 'workspace' },
+  // Workspace (access via Ctrl+W only)
 
   // Workflow
   {
@@ -216,7 +202,6 @@ export function helpText(): string {
     'git',
     'mcp',
     'info',
-    'workspace',
     'workflow',
     'theme',
     'system',
@@ -230,7 +215,6 @@ export function helpText(): string {
     git: 'Git',
     mcp: 'MCP',
     info: 'Info',
-    workspace: 'Workspace',
     workflow: 'AI Workflow',
     theme: 'Theme',
     system: 'System',

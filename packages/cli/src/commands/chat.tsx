@@ -30,6 +30,7 @@ import { PlanPrompt } from '../components/plan-prompt.jsx';
 import { SessionsPanel } from '../components/sessions-panel.jsx';
 import { WelcomePanel, type WelcomePanelProps } from '../components/welcome-panel.jsx';
 import { HelpOverlay } from '../components/help-overlay.jsx';
+import { WorkspacePanel } from '../components/workspace-panel.jsx';
 import { useAgent } from '../hooks/use-agent.js';
 import { initKeyBindings, useKeyBindings } from '../hooks/use-keybindings.js';
 
@@ -56,7 +57,7 @@ const SUBAGENTS = [
 
 export type ChatAppOptions = {
   initialMessages: Message[];
-  provider: ModelProvider;
+  provider: ModelProvider | null;
   tools: Tool[];
   systemPrompt: string;
   /** Project rules / episodic memory placed at the top of the system message. */
@@ -226,12 +227,7 @@ export function ChatApp(opts: ChatAppOptions) {
         break;
       }
       case 'switchWorkspace':
-        pushMessage({
-          kind: 'info',
-          id: useCliStore.getState().newId(),
-          text: 'workspace switch \u2014 use /workspace-load <name> to switch',
-          at: Date.now(),
-        });
+        setOverlay(overlay === 'workspace' ? 'none' : 'workspace');
         break;
       case 'toggleDetailedView':
         useCliStore.getState().toggleDetailedView();
@@ -239,8 +235,8 @@ export function ChatApp(opts: ChatAppOptions) {
       case 'clearScreen':
         useCliStore.getState().reset({
           sessionId,
-          model: opts.provider.model,
-          providerId: opts.provider.id,
+          model: opts.provider?.model ?? 'none',
+          providerId: opts.provider?.id ?? 'none',
           cwd: opts.cwd,
         });
         break;
@@ -386,6 +382,15 @@ export function ChatApp(opts: ChatAppOptions) {
       return;
     }
     if (running) return;
+    if (!controller.currentProvider) {
+      pushMessage({
+        kind: 'error',
+        id: useCliStore.getState().newId(),
+        message: 'No provider configured. Run `helion connect` or set ANTHROPIC_API_KEY environment variable.',
+        at: Date.now(),
+      });
+      return;
+    }
     const userMsg: Message = { role: 'user', content: text };
     pushMessage({ kind: 'user', id: useCliStore.getState().newId(), text, at: Date.now() });
     useCliStore.getState().appendHistory(userMsg);
@@ -429,6 +434,15 @@ export function ChatApp(opts: ChatAppOptions) {
 
   async function executePlan(steps: PlanStep[]): Promise<void> {
     if (running) return;
+    if (!controller.currentProvider) {
+      pushMessage({
+        kind: 'error',
+        id: useCliStore.getState().newId(),
+        message: 'No provider configured. Run `helion connect` or set ANTHROPIC_API_KEY environment variable.',
+        at: Date.now(),
+      });
+      return;
+    }
     pushMessage({
       kind: 'info',
       id: useCliStore.getState().newId(),
@@ -854,7 +868,7 @@ export function ChatApp(opts: ChatAppOptions) {
       {showWelcome && overlay === 'none' ? (
         <WelcomePanel
           cwd={opts.cwd}
-          model={opts.provider.model}
+          model={opts.provider?.model ?? 'none'}
           sessionId={sessionId}
           {...(opts.branch ? { branch: opts.branch } : {})}
           {...(opts.recentSessions ? { recentSessions: opts.recentSessions } : {})}
@@ -868,7 +882,7 @@ export function ChatApp(opts: ChatAppOptions) {
           <Header
             cwd={opts.cwd}
             sessionId={sessionId}
-            model={opts.provider.model}
+            model={opts.provider?.model ?? 'none'}
             {...(opts.branch ? { branch: opts.branch } : {})}
             contextTokens={stats.inputTokens + stats.outputTokens}
             agentCount={running ? 1 : 0}
@@ -981,6 +995,15 @@ export function ChatApp(opts: ChatAppOptions) {
       <ThreePanelLayout
         {...layoutProps}
         overlay={<HelpOverlay onDismiss={() => setOverlay('none')} />}
+      />
+    );
+  }
+
+  if (overlay === 'workspace') {
+    return (
+      <ThreePanelLayout
+        {...layoutProps}
+        overlay={<WorkspacePanel onDismiss={() => setOverlay('none')} />}
       />
     );
   }

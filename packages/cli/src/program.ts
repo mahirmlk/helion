@@ -3,7 +3,7 @@ import { printCompletion } from './lib/completion.js';
 import { version } from './version.js';
 
 export type ProgramOptions = {
-  providerFactory: (modelHint?: string) => Promise<import('@helion/agent-core').ModelProvider>;
+  providerFactory: (modelHint?: string) => Promise<import('@helion/agent-core').ModelProvider | null>;
   toolsLoader: () => Promise<import('@helion/agent-core').Tool[]>;
   systemPrompt: string;
 };

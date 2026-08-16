@@ -5,7 +5,7 @@ import { resolvePermissionViaUI } from '../components/permission-bridge.js';
 import { useCliStore } from '../state/store.js';
 
 export type RunAgentOptions = {
-  provider: import('@helion/agent-core').ModelProvider;
+  provider: import('@helion/agent-core').ModelProvider | null;
   tools: Tool[];
   systemPrompt: string;
   /** Project rules / episodic memory placed at the top of the system message. */
@@ -21,7 +21,7 @@ export type AgentController = {
   start: (messages: Message[]) => Promise<void>;
   abort: () => void;
   switchProvider: (provider: import('@helion/agent-core').ModelProvider) => void;
-  currentProvider: import('@helion/agent-core').ModelProvider;
+  currentProvider: import('@helion/agent-core').ModelProvider | null;
 };
 
 export function useAgent(options: RunAgentOptions): AgentController {
@@ -45,6 +45,20 @@ export function useAgent(options: RunAgentOptions): AgentController {
     setRunning(true);
     abortRef.current = new AbortController();
     const signal = abortRef.current.signal;
+    for (const m of initialMessages) {
+      if (m.role === 'user') useCliStore.getState().appendHistory(m);
+    }
+
+    if (!providerRef.current) {
+      if (initialMessages.length > 0) {
+        const msg = 'No provider configured. Run `helion connect` or set ANTHROPIC_API_KEY environment variable.';
+        setError(msg);
+        applyEvent({ type: 'error', error: { message: msg } });
+      }
+      runningRef.current = false;
+      setRunning(false);
+      return;
+    }
 
     const agent = new Agent({
       provider: providerRef.current,

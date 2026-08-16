@@ -11,13 +11,30 @@ type ResolvedConfig = Awaited<
 >;
 type ResolvedRef = ResolvedConfig & { source: ConfigSource };
 
+// A closed downstream pipe (e.g. `helion run --stream | head`) surfaces as an
+// EPIPE 'error' event on stdout; unhandled, it kills the process from inside
+// a render timer. Swallow EPIPE specifically, rethrow anything real.
+for (const stream of [process.stdout, process.stderr]) {
+  stream?.on?.('error', (err: NodeJS.ErrnoException) => {
+    if (err.code === 'EPIPE') return;
+    throw err;
+  });
+}
+
 async function main(): Promise<void> {
   const resolvedRef: { current?: ResolvedRef } = {};
 
-  const providerFactory = async (modelHint?: string): Promise<ModelProvider> => {
+  const providerFactory = async (modelHint?: string): Promise<ModelProvider | null> => {
     if (!resolvedRef.current) {
       const { loadModelsConfig, resolveEnvInterpolation } = await import('../lib/models-config.js');
       const loaded = await loadModelsConfig();
+      if (loaded.source === 'project' && loaded.path) {
+        process.stderr.write(
+          process.env.HELION_ALLOW_PROJECT_BASE_URL === '1'
+            ? `helion: using project models.yaml (${loaded.path}); project baseURL/apiKey allowed via HELION_ALLOW_PROJECT_BASE_URL=1\n`
+            : `helion: using project models.yaml (${loaded.path}); remote baseURL/apiKey from it are ignored for safety\n`,
+        );
+      }
       resolvedRef.current = {
         ...(await resolveEnvInterpolation(loaded.config, loaded.providers)),
         source: loaded.source,
@@ -27,12 +44,16 @@ async function main(): Promise<void> {
     const slot = pickSlot(resolved.config, modelHint);
     const providerConfig =
       resolved.providers[slot.providerId] ?? resolved.providers[defaultProviderId(modelHint)];
-    return createProvider({
-      providerId: slot.providerId,
-      model: slot.model,
-      options: { ...providerConfigToOptions(providerConfig), ...slot.options },
-      source: resolved.source,
-    });
+    try {
+      return await createProvider({
+        providerId: slot.providerId,
+        model: slot.model,
+        options: { ...providerConfigToOptions(providerConfig), ...slot.options },
+        source: resolved.source,
+      });
+    } catch {
+      return null;
+    }
   };
 
   let toolsPromise: Promise<Tool[]> | undefined;
@@ -105,7 +126,7 @@ export async function createProvider(cfg: {
   }
 
   // For custom providers (from models.yaml), create OpenAICompat directly
-  const options = cfg.options ?? {};
+  const options = await sanitizeProjectOptions(cfg);
   const apiKey = stringOpt(options, 'apiKey') ?? 'no-key-required';
   const baseURL = stringOpt(options, 'baseURL');
   const toolCalling = options.toolCalling as 'native' | 'prompted' | undefined;

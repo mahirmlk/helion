@@ -19,7 +19,7 @@ export type DaemonFlags = {
 };
 
 export type DaemonRuntimeDeps = {
-  providerFactory: (modelHint?: string) => Promise<ModelProvider>;
+  providerFactory: (modelHint?: string) => Promise<ModelProvider | null>;
   tools: Tool[];
   systemPrompt: string;
 };
@@ -31,6 +31,11 @@ function resolveDataDir(flags: DaemonFlags): string {
 export async function runDaemonServe(flags: DaemonFlags, deps: DaemonRuntimeDeps): Promise<void> {
   const dataDir = resolveDataDir(flags);
   const provider = await deps.providerFactory();
+  if (!provider) {
+    process.stderr.write('No provider configured. Run `helion connect` or set ANTHROPIC_API_KEY environment variable.\n');
+    process.exitCode = 1;
+    return;
+  }
   const daemon = new HelionDaemon({
     dataDir,
     sessionDirFor: (cwd: string) => projectSessionsDir(cwd, dataDir),
