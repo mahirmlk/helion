@@ -16,9 +16,9 @@ describe('keybinding registry', () => {
     expect(reg.resolve('b', { ctrl: true, meta: false })).toBe('toggleSessions');
   });
 
-  it('resolves Ctrl+] to toggleContext', () => {
+  it('resolves Ctrl+L to cycleAutonomy', () => {
     const reg = createKeyBindingRegistry();
-    expect(reg.resolve(']', { ctrl: true, meta: false })).toBe('toggleContext');
+    expect(reg.resolve('l', { ctrl: true, meta: false })).toBe('cycleAutonomy');
   });
 
   it('resolves Ctrl+C to interrupt', () => {

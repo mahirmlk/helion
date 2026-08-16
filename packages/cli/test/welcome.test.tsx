@@ -17,7 +17,7 @@ describe('<WelcomePanel />', () => {
     // the logo accent dot pushed right so it sits above the final letter.
     expect(frame).toContain('█▄▄█');
     expect(frame).toContain('█▀▀█');
-    expect(frame).toContain('Chat History');
+    expect(frame).toContain('Sessions');
     expect(frame).toContain('Project     helion');
     // the old pixelated block logo is gone
     expect(frame).not.toContain('████');

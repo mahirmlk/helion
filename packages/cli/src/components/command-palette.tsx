@@ -1,6 +1,5 @@
 import { Box, Text, useInput } from 'ink';
 import { useCallback, useMemo, useState } from 'react';
-import { useTheme } from '../hooks/use-theme.js';
 import { type SearchResult, fuzzyMatch, rankResults } from '../search/fuzzy.js';
 
 export type PaletteItem = {
@@ -18,7 +17,6 @@ type Props = {
 };
 
 export function CommandPalette({ items, onSelect, onDismiss }: Props): React.ReactElement {
-  const _theme = useTheme();
   const [query, setQuery] = useState('');
   const [selectedIdx, setSelectedIdx] = useState(0);
 
@@ -89,23 +87,23 @@ export function CommandPalette({ items, onSelect, onDismiss }: Props): React.Rea
   return (
     <Box flexDirection="column" paddingX={1} marginY={1}>
       <Box marginBottom={1}>
-        <Text color="cyan" bold>
+        <Text color="#eeeeee" bold>
           {'\u256D'} Command Palette {'\u256F'}
         </Text>
-        <Text color="gray"> — type to filter</Text>
+        <Text color="#555555"> \u2014 type to filter</Text>
       </Box>
       <Box marginBottom={1}>
-        <Text color="white">{'\u276F '}</Text>
-        <Text color="white">{query}</Text>
-        <Text color="cyan">{'\u258C'}</Text>
+        <Text color="#eeeeee">{'\u276F '}</Text>
+        <Text color="#eeeeee">{query}</Text>
+        <Text color="#ef6f2e">{'\u258C'}</Text>
       </Box>
       {filtered.length === 0 ? (
-        <Text color="gray"> no matches</Text>
+        <Text color="#555555"> no matches</Text>
       ) : (
         <Box flexDirection="column">
           {[...categories.entries()].map(([cat, catItems]) => (
             <Box key={cat} flexDirection="column">
-              <Text color="gray" dimColor>
+              <Text color="#555555" dimColor>
                 {' '}
                 [{cat}]
               </Text>
@@ -114,11 +112,11 @@ export function CommandPalette({ items, onSelect, onDismiss }: Props): React.Rea
                 const selected = globalIdx === selectedIdx;
                 return (
                   <Box key={item.id} paddingLeft={2}>
-                    <Text color={selected ? 'cyan' : 'white'} bold={selected}>
+                    <Text color={selected ? '#ef6f2e' : '#eeeeee'} bold={selected}>
                       {selected ? '\u25B8 ' : '  '}
                       {item.label}
                     </Text>
-                    <Text color="gray">
+                    <Text color="#555555">
                       {' \u2014 '}
                       {item.description}
                     </Text>
@@ -130,7 +128,7 @@ export function CommandPalette({ items, onSelect, onDismiss }: Props): React.Rea
         </Box>
       )}
       <Box marginTop={1}>
-        <Text color="gray" dimColor>
+        <Text color="#555555" dimColor>
           {' '}
           \u2191\u2193 navigate \u00B7 enter select \u00B7 esc dismiss
         </Text>

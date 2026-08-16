@@ -1,6 +1,5 @@
 import { Box, Text, useInput } from 'ink';
 import { useCallback, useMemo, useState } from 'react';
-import { useTheme } from '../hooks/use-theme.js';
 import { type SearchResult, fuzzyMatch, rankResults } from '../search/fuzzy.js';
 
 type Props = {
@@ -18,7 +17,6 @@ export function GlobalSearch({
   onSelectCommand,
   onDismiss,
 }: Props): React.ReactElement {
-  const _theme = useTheme();
   const [query, setQuery] = useState('');
   const [selectedIdx, setSelectedIdx] = useState(0);
 
@@ -103,29 +101,29 @@ export function GlobalSearch({
   return (
     <Box flexDirection="column" paddingX={1} marginY={1}>
       <Box marginBottom={1}>
-        <Text color="magenta" bold>
+        <Text color="#eeeeee" bold>
           {'\u256D'} Global Search {'\u256F'}
         </Text>
-        <Text color="gray"> — sessions, commands</Text>
+        <Text color="#555555"> \u2014 sessions, commands</Text>
       </Box>
       <Box marginBottom={1}>
-        <Text color="white">{'\u276F '}</Text>
-        <Text color="white">{query}</Text>
-        <Text color="magenta">{'\u258C'}</Text>
+        <Text color="#eeeeee">{'\u276F '}</Text>
+        <Text color="#eeeeee">{query}</Text>
+        <Text color="#ef6f2e">{'\u258C'}</Text>
       </Box>
       {results.length === 0 ? (
-        <Text color="gray"> no matches</Text>
+        <Text color="#555555"> no matches</Text>
       ) : (
         <Box flexDirection="column">
           {results.slice(0, 15).map((r, i) => {
             const selected = i === selectedIdx;
             return (
               <Box key={r.id} paddingLeft={1}>
-                <Text color={selected ? 'magenta' : 'gray'}>{selected ? '\u25B8 ' : '  '}</Text>
-                <Text color={selected ? 'white' : 'gray'}>
+                <Text color={selected ? '#ef6f2e' : '#555555'}>{selected ? '\u25B8 ' : '  '}</Text>
+                <Text color={selected ? '#eeeeee' : '#999999'}>
                   {TYPE_ICON[r.type] ?? '?'} {r.label}
                 </Text>
-                <Text color="gray" dimColor>
+                <Text color="#555555" dimColor>
                   {' \u2014 '}
                   {r.detail}
                 </Text>
@@ -135,7 +133,7 @@ export function GlobalSearch({
         </Box>
       )}
       <Box marginTop={1}>
-        <Text color="gray" dimColor>
+        <Text color="#555555" dimColor>
           {' '}
           \u2191\u2193 navigate \u00B7 enter select \u00B7 esc dismiss
         </Text>
