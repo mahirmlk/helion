@@ -1,5 +1,4 @@
 import { Box, Text } from 'ink';
-import { useTheme } from '../hooks/use-theme.js';
 import { useCliStore } from '../state/store.js';
 
 export type InputBoxProps = {
@@ -16,7 +15,6 @@ export function InputBox({
   welcome = false,
 }: InputBoxProps) {
   const input = useCliStore((s) => s.input);
-  const theme = useTheme();
   return (
     <Box
       paddingX={welcome ? 1 : 0}
@@ -25,22 +23,22 @@ export function InputBox({
       marginBottom={1}
       width="100%"
     >
-      <Text color={theme.accent('')} bold>
-        {'❯'}{' '}
+      <Text color="#eeeeee" bold>
+        {'\u276F'}{' '}
       </Text>
       {input.length === 0 ? (
         placeholder ? (
-          <Text color={theme.dim('')} dimColor>
+          <Text color="#555555" dimColor>
             {placeholder}
           </Text>
         ) : (
-          <Text> </Text>
+          <Text color="#555555">/ commands · @ agents · # context</Text>
         )
       ) : (
-        <Text>{input}</Text>
+        <Text color="#eeeeee">{input}</Text>
       )}
-      {!disabled && showCursor && <Text color={theme.accent('')}>▍</Text>}
-      {disabled && <Text color={theme.dim('')}> [working]</Text>}
+      {!disabled && showCursor && <Text color="#ef6f2e">{'\u2588'}</Text>}
+      {disabled && <Text color="#555555"> [working]</Text>}
     </Box>
   );
 }

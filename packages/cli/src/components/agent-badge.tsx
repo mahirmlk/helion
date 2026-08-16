@@ -3,11 +3,11 @@ import { Box, Text } from 'ink';
 export type AgentStatus = 'idle' | 'running' | 'waiting' | 'complete' | 'failed';
 
 const STATUS_DISPLAY: Record<AgentStatus, { icon: string; color: string; label: string }> = {
-  idle: { icon: '\u25CB', color: 'gray', label: 'Idle' },
-  running: { icon: '\u26A1', color: 'yellow', label: 'Running' },
-  waiting: { icon: '\u231B', color: 'yellow', label: 'Waiting' },
-  complete: { icon: '\u2713', color: 'green', label: 'Complete' },
-  failed: { icon: '\u2717', color: 'red', label: 'Failed' },
+  idle: { icon: '\u25CB', color: '#555555', label: 'Idle' },
+  running: { icon: '\u25CF', color: '#ef6f2e', label: 'Running' },
+  waiting: { icon: '\u231B', color: '#999999', label: 'Waiting' },
+  complete: { icon: '\u2713', color: '#999999', label: 'Complete' },
+  failed: { icon: '\u2717', color: '#999999', label: 'Failed' },
 };
 
 type Props = {
@@ -20,7 +20,7 @@ export function AgentBadge({ status, name }: Props): React.ReactElement {
   return (
     <Box flexDirection="row">
       <Text color={display.color}>{display.icon}</Text>
-      {name ? <Text color="gray"> {name}</Text> : null}
+      {name ? <Text color="#999999"> {name}</Text> : null}
       <Text color={display.color}> {display.label}</Text>
     </Box>
   );

@@ -4,9 +4,7 @@ import { useEffect, useState } from 'react';
 import { useCliStore } from '../state/store.js';
 
 export type PlanPromptProps = {
-  /** Invoked with the approved steps when the user confirms the plan. */
   onApprove?: (steps: PlanStep[]) => void;
-  /** Invoked when the user rejects the plan. */
   onReject?: () => void;
 };
 
@@ -37,15 +35,15 @@ export function PlanPrompt({ onApprove, onReject }: PlanPromptProps) {
 
   return (
     <Box flexDirection="column" paddingX={1} marginY={1}>
-      <Text color="magenta" bold>
-        Plan ready — approve to execute
+      <Text color="#ef6f2e" bold>
+        Plan ready \u2014 approve to execute
       </Text>
       <Box marginTop={1} flexDirection="column">
         {pendingPlan.map((step, i) => (
           <Text key={step.id}>
-            <Text color="gray">{String(i + 1).padStart(2, ' ')}.</Text>{' '}
-            <Text bold>{step.tool}</Text>{' '}
-            <Text color="gray" dimColor>
+            <Text color="#555555">{String(i + 1).padStart(2, ' ')}.</Text>{' '}
+            <Text color="#eeeeee" bold>{step.tool}</Text>{' '}
+            <Text color="#555555" dimColor>
               {step.rationale}
             </Text>
           </Text>
@@ -55,19 +53,19 @@ export function PlanPrompt({ onApprove, onReject }: PlanPromptProps) {
         {options.map((opt, i) => (
           <Text key={opt.label}>
             <Text
-              {...(i === selected ? { color: 'cyan' as const } : { color: 'gray' as const })}
+              {...(i === selected ? { color: '#ef6f2e' as const } : { color: '#555555' as const })}
               inverse={i === selected}
             >
               {' '}
               [{i === 0 ? 'y' : 'n'}]{' '}
             </Text>
-            {i === selected ? <Text color="cyan"> {opt.label}</Text> : <Text> {opt.label}</Text>}
+            {i === selected ? <Text color="#eeeeee"> {opt.label}</Text> : <Text color="#999999"> {opt.label}</Text>}
           </Text>
         ))}
       </Box>
       <Box marginTop={1}>
-        <Text color="gray" dimColor>
-          keyboard: y = approve · n = reject · \u2191/\u2193 to select · enter to confirm
+        <Text color="#555555" dimColor>
+          keyboard: y = approve \u00B7 n = reject \u00B7 \u2191/\u2193 to select \u00B7 enter to confirm
         </Text>
       </Box>
     </Box>

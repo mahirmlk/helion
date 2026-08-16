@@ -38,22 +38,22 @@ export function PermissionPrompt({ onResolved }: PermissionPromptProps) {
 
   return (
     <Box flexDirection="column" paddingX={1} marginY={1}>
-      <Text color="yellow" bold>
+      <Text color="#ef6f2e" bold>
         {'\u26A0'} Permission required
       </Text>
       <Box marginTop={1} flexDirection="column">
         <Text>
-          <Text color="gray">Tool: </Text>
-          <Text bold>{pending.tool}</Text>
+          <Text color="#555555">Tool: </Text>
+          <Text color="#eeeeee" bold>{pending.tool}</Text>
         </Text>
         <Text>
-          <Text color="gray">Action: </Text>
-          <Text>{pending.detail}</Text>
+          <Text color="#555555">Action: </Text>
+          <Text color="#eeeeee">{pending.detail}</Text>
         </Text>
         {pending.cwd && (
           <Text>
-            <Text color="gray">Cwd: </Text>
-            <Text>{pending.cwd}</Text>
+            <Text color="#555555">Cwd: </Text>
+            <Text color="#eeeeee">{pending.cwd}</Text>
           </Text>
         )}
       </Box>
@@ -61,18 +61,18 @@ export function PermissionPrompt({ onResolved }: PermissionPromptProps) {
         {options.map((opt, i) => (
           <Text key={opt.key}>
             <Text
-              {...(i === selected ? { color: 'cyan' as const } : { color: 'gray' as const })}
+              {...(i === selected ? { color: '#ef6f2e' as const } : { color: '#555555' as const })}
               inverse={i === selected}
             >
               {' '}
               [{opt.key}]{' '}
             </Text>
-            {i === selected ? <Text color="cyan"> {opt.label}</Text> : <Text> {opt.label}</Text>}
+            {i === selected ? <Text color="#eeeeee"> {opt.label}</Text> : <Text color="#999999"> {opt.label}</Text>}
           </Text>
         ))}
       </Box>
       <Box marginTop={1}>
-        <Text color="gray" dimColor>
+        <Text color="#555555" dimColor>
           keyboard: y / n / s / a \u00B7 j/k or \u2191/\u2193 to select \u00B7 enter to confirm
         </Text>
       </Box>

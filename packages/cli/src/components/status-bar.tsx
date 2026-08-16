@@ -17,32 +17,32 @@ export function StatusBar({ initialStart }: StatusBarProps) {
   return (
     <Box paddingX={1} flexDirection="row" justifyContent="space-between">
       <Box>
-        <Text color="cyan" bold>
+        <Text color={running ? '#ef6f2e' : '#999999'} bold>
           {stats.steps > 0 ? `${stats.steps} steps` : 'idle'}
         </Text>
-        <Text color="gray"> | </Text>
+        <Text color="#555555"> | </Text>
         <Text>
-          <Text color="cyan">{formatTokens(stats.inputTokens + stats.outputTokens)}</Text>
-          <Text color="gray"> Tokens</Text>
+          <Text color="#999999">{formatTokens(stats.inputTokens + stats.outputTokens)}</Text>
+          <Text color="#555555"> Tokens</Text>
         </Text>
         {running && (
           <>
-            <Text color="gray"> | </Text>
-            <Text color="yellow">Planner Active</Text>
+            <Text color="#555555"> | </Text>
+            <Text color="#ef6f2e">Running</Text>
           </>
         )}
         {bgCount > 0 && (
           <>
-            <Text color="gray"> | </Text>
-            <Text color="magenta">● {bgCount} bg</Text>
+            <Text color="#555555"> | </Text>
+            <Text color="#ef6f2e">● {bgCount} bg</Text>
           </>
         )}
       </Box>
       <Box>
         {hints.map((hint, i) => (
           <Text key={hint}>
-            {i > 0 && <Text color="gray"> · </Text>}
-            <Text color="gray">{hint}</Text>
+            {i > 0 && <Text color="#555555"> · </Text>}
+            <Text color="#555555">{hint}</Text>
           </Text>
         ))}
       </Box>

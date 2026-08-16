@@ -1,7 +1,6 @@
 import path from 'node:path';
 import { Box, Text } from 'ink';
 import { useEffect, useState } from 'react';
-import { useTheme } from '../hooks/use-theme.js';
 import { formatRelativeTime } from '../lib/format.js';
 import { InputBox } from './input-box.jsx';
 
@@ -39,7 +38,6 @@ export function WelcomePanel({
   disabled = false,
   placeholder,
 }: WelcomePanelProps): React.ReactElement {
-  const theme = useTheme();
   const project = path.basename(cwd) || cwd;
   const sessions = recentSessions.filter((session) => session.id !== sessionId).slice(0, 4);
   const [rotatingPlaceholder, setRotatingPlaceholder] = useState<string>(PLACEHOLDERS[0]);
@@ -62,48 +60,42 @@ export function WelcomePanel({
         <Box width={84} marginTop={2}>
           <InputBox disabled={disabled} welcome placeholder={placeholder ?? rotatingPlaceholder} />
         </Box>
-        <SuggestedMissions />
 
-        <Box flexDirection="row" width={84} marginTop={3}>
+        <Box flexDirection="row" width={84} marginTop={2}>
           <Box flexDirection="column" width={38}>
-            <Text color={theme.dim('')}>Workspace Context</Text>
+            <Text color="#eeeeee" bold>Workspace</Text>
             <ContextRow label="Project" value={project} />
-            <ContextRow label="Repository" value={project} />
-            <ContextRow label="Branch" value={branch ?? '—'} />
+            <ContextRow label="Branch" value={branch ?? '\u2014'} />
             <ContextRow label="Agents" value={String(agentsCount)} />
             <ContextRow label="Tools" value={String(toolsCount)} />
             <ContextRow label="Memory" value="Ready" />
-            <ContextRow label="Status" value="Ready" accent />
           </Box>
           <Box flexDirection="column" flexGrow={1} marginLeft={8}>
-            <Text color={theme.dim('')}>Chat History</Text>
+            <Text color="#eeeeee" bold>Sessions</Text>
             {sessions.length > 0 ? (
               sessions.map((session) => (
                 <Text key={session.id}>
-                  <Text color={theme.accent('')}>{truncate(session.title, 24)}</Text>
-                  <Text color={theme.dim('')}> · {formatRelativeTime(session.updatedAt)}</Text>
+                  <Text color="#999999">{truncate(session.title, 24)}</Text>
+                  <Text color="#555555"> · {formatRelativeTime(session.updatedAt)}</Text>
                 </Text>
               ))
             ) : (
-              <Text color={theme.dim('')}>No previous chats yet</Text>
+              <Text color="#555555">No previous chats yet</Text>
             )}
           </Box>
         </Box>
-      </Box>
-    </Box>
-  );
-}
 
-function SuggestedMissions(): React.ReactElement {
-  const theme = useTheme();
-  return (
-    <Box flexDirection="row" marginTop={1}>
-      <Text color={theme.dim('')}>Suggested </Text>
-      {['Build', 'Review', 'Explain', 'Research', 'Deploy'].map((mission, index) => (
-        <Text key={mission} color={index === 0 ? theme.accent('') : theme.dim('')}>
-          {index > 0 ? '  ' : ''}[ {mission} ]
-        </Text>
-      ))}
+        <Box flexDirection="column" width={84} marginTop={2}>
+          <Text color="#eeeeee" bold>Workspaces</Text>
+          <Box flexDirection="row" marginTop={1}>
+            <Text color="#ef6f2e">{'● '}</Text>
+            <Text color="#eeeeee">{project}</Text>
+          </Box>
+          <Text color="#555555">  Confluence</Text>
+          <Text color="#555555">  Aether</Text>
+          <Text color="#555555">  playground</Text>
+        </Box>
+      </Box>
     </Box>
   );
 }
@@ -113,11 +105,10 @@ function ContextRow({
   value,
   accent = false,
 }: { label: string; value: string; accent?: boolean }) {
-  const theme = useTheme();
   return (
     <Text>
-      <Text color={theme.dim('')}>{label.padEnd(12)}</Text>
-      {accent ? <Text color={theme.accent('')}>{value}</Text> : <Text>{value}</Text>}
+      <Text color="#555555">{label.padEnd(12)}</Text>
+      {accent ? <Text color="#ef6f2e">{value}</Text> : <Text color="#999999">{value}</Text>}
     </Text>
   );
 }
@@ -164,14 +155,14 @@ function renderLogoLine(line: string, fg: string, shadow: string): React.ReactEl
       content = ' ';
       backgroundColor = shadow;
     } else if (char === '^') {
-      content = '▀';
+      content = '\u2580';
       color = fg;
       backgroundColor = shadow;
     } else if (char === '~') {
-      content = '▀';
+      content = '\u2580';
       color = shadow;
     } else if (char === ',') {
-      content = '▄';
+      content = '\u2584';
       color = shadow;
     } else {
       content = char;
@@ -210,5 +201,5 @@ function HelionLogo(): React.ReactElement {
 }
 
 function truncate(value: string, max: number): string {
-  return value.length > max ? `${value.slice(0, max - 1)}…` : value;
+  return value.length > max ? `${value.slice(0, max - 1)}\u2026` : value;
 }
