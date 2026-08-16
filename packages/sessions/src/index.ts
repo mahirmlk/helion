@@ -173,7 +173,9 @@ export class SessionStore {
         'INSERT INTO compaction_events (session_id, seq, before_tokens, after_tokens, summary, recorded_at)\n         VALUES (?, ?, ?, ?, ?, ?)',
       ),
       insertJournal: db.prepare(
-        'INSERT INTO file_journal (session_id, seq, path, content, recorded_at)\n         VALUES (?, ?, ?, ?, ?)',
+        // OR IGNORE: flushes and save() replay the same journal file, so a
+        // replay after a failed truncate must not explode on duplicate PKs.
+        'INSERT OR IGNORE INTO file_journal (session_id, seq, path, content, recorded_at)\n         VALUES (?, ?, ?, ?, ?)',
       ),
       deleteMessages: db.prepare('DELETE FROM messages WHERE session_id = ?'),
       deleteCompaction: db.prepare('DELETE FROM compaction_events WHERE session_id = ?'),
@@ -307,7 +309,7 @@ export class SessionStore {
       db.exec('ROLLBACK');
       throw err;
     }
-    await truncateJournal(this.dir, metadata.id).catch(() => {});
+    await truncateJournal(this.dir, metadata.id);
     this.pendingJournal.delete(metadata.id);
     this.pendingTouch.delete(metadata.id);
     this.lastJournalFlush.set(metadata.id, Date.now());
@@ -432,7 +434,12 @@ export class SessionStore {
   ): Promise<FileJournalEntry> {
     await this.init();
     await this.ensureSession(id);
-    return this.runPerSession(id, () => this.appendFileSnapshotInner(id, entry));
+    const full = await this.runPerSession(id, () => this.appendFileSnapshotInner(id, entry));
+    // Flush outside the per-session chain: flushJournalInner acquires the
+    // same chain around its read → insert → truncate critical section, so
+    // flushing from inside an append would deadlock.
+    await this.maybeFlushJournal(id);
+    return full;
   }
 
   private async appendFileSnapshotInner(
@@ -444,7 +451,6 @@ export class SessionStore {
     this.journalSeq.set(id, next + 1);
     await this.touch(id);
     this.pendingJournal.set(id, (this.pendingJournal.get(id) ?? 0) + 1);
-    await this.maybeFlushJournal(id);
     return full;
   }
 
@@ -562,20 +568,27 @@ export class SessionStore {
   private async flushJournalInner(id: string): Promise<number> {
     await this.drainTouch(id);
     const { db, stmt } = this.requireDb();
-    const entries = await readJournalEntries(this.dir, id);
-    if (entries.length > 0) {
-      db.exec('BEGIN');
-      try {
-        for (const e of entries) {
-          stmt.insertJournal.run(id, e.seq, e.path, e.content, e.recordedAt);
+    // Hold the session's append chain across read → insert → truncate: an
+    // append landing between the read and the truncate would be wiped from
+    // the file before ever reaching SQLite. Appends never flush from inside
+    // the chain, so this cannot deadlock.
+    const entries = await this.runPerSession(id, async () => {
+      const journal = await readJournalEntries(this.dir, id);
+      if (journal.length > 0) {
+        db.exec('BEGIN');
+        try {
+          for (const e of journal) {
+            stmt.insertJournal.run(id, e.seq, e.path, e.content, e.recordedAt);
+          }
+          db.exec('COMMIT');
+        } catch (err) {
+          db.exec('ROLLBACK');
+          throw err;
         }
-        db.exec('COMMIT');
-      } catch (err) {
-        db.exec('ROLLBACK');
-        throw err;
+        await truncateJournal(this.dir, id);
       }
-      await truncateJournal(this.dir, id).catch(() => {});
-    }
+      return journal;
+    });
     this.pendingJournal.delete(id);
     this.lastJournalFlush.set(id, Date.now());
     return entries.length;

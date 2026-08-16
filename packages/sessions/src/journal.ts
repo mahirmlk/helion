@@ -100,12 +100,22 @@ export async function readJournalEntries(dir: string, sessionId: string): Promis
 /**
  * Rewrites the log atomically (write-tmp-then-rename). Used after a successful
  * SQLite flush to drop the consumed entries.
+ *
+ * A failed rename (e.g. Windows rename-while-open under an AV scanner) leaves
+ * the journal untruncated — harmless, since replays are idempotent
+ * (`INSERT OR IGNORE`) — but the tmp file is removed so orphans don't pile up.
+ * Never throws: a truncate failure must not fail the flush that already
+ * committed its rows.
  */
 export async function truncateJournal(dir: string, sessionId: string): Promise<void> {
   const p = journalPath(dir, sessionId);
   const tmp = `${p}${JOURNAL_TMP_SUFFIX}${process.pid}-${Date.now()}`;
   await fsp.writeFile(tmp, '', 'utf8');
-  await fsp.rename(tmp, p).catch(() => {});
+  try {
+    await fsp.rename(tmp, p);
+  } catch {
+    await fsp.unlink(tmp).catch(() => {});
+  }
 }
 
 export async function removeJournal(dir: string, sessionId: string): Promise<void> {
