@@ -13,12 +13,15 @@ export type DaemonClientOptions = {
   port: number;
   /** Auth token issued by the daemon (read from the daemon address file). */
   token?: string;
+  connectTimeoutMs?: number;
+  requestTimeoutMs?: number;
 };
 
 type PendingRequest = {
   resolve: (data: unknown) => void;
   reject: (err: Error) => void;
   tolerateClose: boolean;
+  timer: ReturnType<typeof setTimeout>;
 };
 
 /**
@@ -43,9 +46,20 @@ export class DaemonClient {
     const socket = connect({ host: this.opts.host ?? '127.0.0.1', port: this.opts.port });
     this.socket = socket;
     socket.setEncoding('utf8');
+    const timeoutMs = this.opts.connectTimeoutMs ?? 5_000;
     await new Promise<void>((resolve, reject) => {
-      socket.once('connect', resolve);
-      socket.once('error', reject);
+      const timer = setTimeout(() => {
+        socket.destroy();
+        reject(new Error('daemon connect timeout'));
+      }, timeoutMs);
+      socket.once('connect', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      socket.once('error', (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
     });
     socket.on('data', (chunk: string) => {
       for (const line of this.decoder.push(chunk)) this.handleLine(line);
@@ -109,22 +123,31 @@ export class DaemonClient {
       method,
       ...(params ? { params } : {}),
     };
+    const timeoutMs = this.opts.requestTimeoutMs ?? 30_000;
     return new Promise<unknown>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.settle(id, (p) => p.reject(new Error(`daemon request timed out: ${method}`)));
+      }, timeoutMs);
+      timer.unref?.();
       this.pending.set(id, {
         resolve,
         reject,
         tolerateClose: opts?.tolerateClose ?? false,
+        timer,
       });
       socket.write(encodeLine(req), (err) => {
-        if (err) {
-          const pending = this.pending.get(id);
-          if (pending) {
-            this.pending.delete(id);
-            pending.reject(err);
-          }
-        }
+        if (err) this.settle(id, (p) => p.reject(err));
       });
     });
+  }
+
+  /** Removes a pending request, cancels its timeout, and settles it once. */
+  private settle(id: string, fn: (pending: PendingRequest) => void): void {
+    const pending = this.pending.get(id);
+    if (!pending) return;
+    this.pending.delete(id);
+    clearTimeout(pending.timer);
+    fn(pending);
   }
 
   private handleLine(line: string): void {
@@ -132,6 +155,8 @@ export class DaemonClient {
     try {
       res = JSON.parse(line) as DaemonResponse;
     } catch {
+      // A corrupt line means its reply is lost; the request timeout will
+      // reject the caller instead of hanging forever.
       return;
     }
     if (res.type === 'event') {
@@ -139,35 +164,31 @@ export class DaemonClient {
       return;
     }
     if (res.type === 'ok') {
-      const pending = this.pending.get(res.id);
-      if (pending) {
-        this.pending.delete(res.id);
-        pending.resolve(res.data);
-      }
+      this.settle(res.id, (p) => p.resolve(res.data));
       return;
     }
     if (res.type === 'error') {
-      const pending = this.pending.get(res.id);
-      if (pending) {
-        this.pending.delete(res.id);
-        pending.reject(new Error(res.error.message));
-      }
+      this.settle(res.id, (p) => p.reject(new Error(res.error.message)));
     }
   }
 
   private rejectAll(err: Error): void {
-    for (const [, pending] of this.pending) pending.reject(err);
+    for (const [, pending] of this.pending) {
+      clearTimeout(pending.timer);
+      pending.reject(err);
+    }
     this.pending.clear();
   }
 
   private onSocketClose(): void {
-    for (const [id, pending] of this.pending) {
-      this.pending.delete(id);
-      if (pending.tolerateClose) {
-        pending.resolve({ closed: true });
-      } else {
-        pending.reject(new Error('daemon connection closed'));
-      }
+    for (const id of [...this.pending.keys()]) {
+      this.settle(id, (p) => {
+        if (p.tolerateClose) {
+          p.resolve({ closed: true });
+        } else {
+          p.reject(new Error('daemon connection closed'));
+        }
+      });
     }
   }
 }

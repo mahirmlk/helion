@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { type Server, type Socket, createServer } from 'node:net';
 import path from 'node:path';
 import type { Message, ModelProvider, Tool } from '@helion/agent-core';
@@ -116,7 +116,7 @@ export class HelionDaemon {
       });
       return;
     }
-    if (req.token !== this.authToken) {
+    if (!tokenMatches(req.token, this.authToken)) {
       this.reply(socket, {
         type: 'error',
         id: req.id ?? '0',
@@ -274,4 +274,13 @@ function assertValidCwd(cwd: string): void {
   if (!path.isAbsolute(cwd)) {
     throw new Error(`invalid cwd: "${cwd}"`);
   }
+}
+
+/** Constant-time token comparison; length mismatch fails fast. */
+function tokenMatches(presented: unknown, expected: string): boolean {
+  if (typeof presented !== 'string') return false;
+  const a = Buffer.from(presented, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
 }
