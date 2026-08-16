@@ -46,6 +46,9 @@ export type ToolContext = {
   permissions: PermissionEngine;
   provider?: ModelProvider;
   onPermissionRequest?: PermissionRequestHandler;
+  /** The parent run's usage tracker, so delegated work (subagents) counts
+   *  against the same budget as the parent. */
+  usage?: import('./usage.js').UsageTracker;
 };
 
 /**
@@ -112,7 +115,8 @@ export type PermissionAction =
   | { kind: 'file_write'; path: string }
   | { kind: 'shell'; command: string; cwd: string }
   | { kind: 'network'; url: string }
-  | { kind: 'subagent'; tool: string; task: string };
+  | { kind: 'subagent'; tool: string; task: string }
+  | { kind: 'other'; tool: string };
 
 export type PermissionDecision = 'allow' | 'deny' | 'ask';
 export type PermissionScope = 'once' | 'session' | 'always';

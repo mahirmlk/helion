@@ -18,7 +18,8 @@ export function parseRule(raw: string): Rule {
   if (trimmed === '') {
     return { raw, tool: '', argPattern: null, regex: null };
   }
-  const m = trimmed.match(/^([A-Za-z_][\w-]*)(?:\((.*)\))?$/);
+  // `[\s\S]*` (not `.*`) so arguments containing newlines still round-trip.
+  const m = trimmed.match(/^([A-Za-z_][\w-]*)(?:\(([\s\S]*)\))?$/);
   if (!m) {
     return { raw, tool: trimmed, argPattern: null, regex: null };
   }
@@ -26,15 +27,59 @@ export function parseRule(raw: string): Rule {
   const argPattern = m[2];
   let regex: RegExp | null = null;
   if (argPattern !== undefined) {
-    try {
-      const escaped = argPattern.replace(/[.+^$|[\]\\{}()]/g, '\\$&');
-      const pattern = escaped.replace(/:\*/g, '.*').replace(/\*/g, '.*').replace(/\?/g, '.');
-      regex = new RegExp(`^${pattern}`);
-    } catch {
-      regex = null;
-    }
+    regex = argPatternToRegex(argPattern);
   }
   return { raw, tool, argPattern: argPattern ?? null, regex };
+}
+
+/**
+ * Build the matcher for a rule's parenthesized argument.
+ *
+ * Security invariants (audit P2-003):
+ * - Patterns are anchored at BOTH ends. An exact argument (`Bash(git push)`)
+ *   matches exactly that command — never a prefix-superset such as
+ *   `git push --force origin main`. Openness comes only from explicit wildcards.
+ * - Unquoted arguments support deliberate wildcards: `:*` (the prefix idiom,
+ *   e.g. `Bash(git:*)`), `*` (any run of characters), `?` (one character).
+ * - Quoted arguments (produced by `quoteRuleArg`, used when persisting
+ *   approvals) are matched literally — characters that would otherwise act as
+ *   wildcards lose their meaning — so a persisted approval round-trips as
+ *   exactly the argument the user approved.
+ */
+export function argPatternToRegex(argPattern: string): RegExp | null {
+  try {
+    const quoted = isQuotedArg(argPattern);
+    const body = quoted ? unquoteArg(argPattern) : argPattern;
+    // Escape every regex metacharacter — including `*` and `?` — so the body
+    // matches literally by default.
+    const escaped = body.replace(/[.+^$|[\]\\{}()*?]/g, '\\$&');
+    // Re-introduce wildcards only for unquoted patterns. Match the escaped
+    // forms (`\*`, `\?`) because the pass above escaped them.
+    const pattern = quoted
+      ? escaped
+      : escaped.replace(/:\\\*/g, '.*').replace(/\\\*/g, '.*').replace(/\\\?/g, '.');
+    return new RegExp(`^${pattern}$`);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Quote an argument so `parseRule` reads it back as ONE literal argument with no
+ * wildcard meaning. Pairs with `unquoteArg` below.
+ */
+export function quoteRuleArg(s: string): string {
+  return `"${s.replace(/"/g, '\\"')}"`;
+}
+
+function isQuotedArg(s: string): boolean {
+  return s.length >= 2 && s.startsWith('"') && s.endsWith('"');
+}
+
+function unquoteArg(s: string): string {
+  // Positional (first/last char) rather than escape-aware parsing, so bodies
+  // that themselves end in a backslash still round-trip.
+  return s.slice(1, -1).replace(/\\"/g, '"');
 }
 
 export function matchRule(rule: Rule, action: PermissionAction): boolean {
@@ -57,6 +102,8 @@ export function actionToolName(action: PermissionAction): string {
       return 'network';
     case 'subagent':
       return 'subagent';
+    case 'other':
+      return action.tool;
   }
 }
 
@@ -71,6 +118,8 @@ export function actionArgument(action: PermissionAction): string | null {
       return action.url;
     case 'subagent':
       return action.task || action.tool;
+    case 'other':
+      return null;
   }
 }
 

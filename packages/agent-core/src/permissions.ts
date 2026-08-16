@@ -11,6 +11,18 @@ export class AutoApprovePermissionEngine implements PermissionEngine {
   }
 }
 
+/**
+ * Fail-closed default for agents constructed without an explicit engine:
+ * read-only investigation is allowed (the standard coding-agent posture for
+ * reads), while writes, shell, network, and subagents are denied. Embeddings
+ * that want more must pass their own engine — never an implicit auto-approve.
+ */
+export class ReadonlyPermissionEngine implements PermissionEngine {
+  async check(action: PermissionAction): Promise<PermissionDecision> {
+    return action.kind === 'file_read' ? 'allow' : 'deny';
+  }
+}
+
 export class DenyAllPermissionEngine implements PermissionEngine {
   async check(_action: PermissionAction): Promise<PermissionDecision> {
     return 'deny';
@@ -55,6 +67,8 @@ export class CallbackPermissionEngine implements PermissionEngine {
         return `network:${action.url}`;
       case 'subagent':
         return `subagent:${action.tool}:${action.task}`;
+      case 'other':
+        return `other:${action.tool}`;
     }
   }
 }
