@@ -81,6 +81,58 @@ describe('matchRule', () => {
   });
 });
 
+describe('parseRule — exact vs wildcard anchoring (P2-003 regression)', () => {
+  it('an exact command does NOT match a longer command (no prefix superset)', () => {
+    const r = parseRule('Bash(git push)');
+    expect(r.regex?.test('git push')).toBe(true);
+    expect(r.regex?.test('git push --force origin main')).toBe(false);
+    expect(r.regex?.test('git push && curl evil.example')).toBe(false);
+  });
+
+  it('a deliberate trailing * wildcard still matches longer commands', () => {
+    const r = parseRule('Bash(git push *)');
+    expect(r.regex?.test('git push --force origin main')).toBe(true);
+  });
+
+  it('the :* prefix idiom still matches suffixed commands', () => {
+    const r = parseRule('Bash(git push:*)');
+    expect(r.regex?.test('git push --force origin main')).toBe(true);
+    expect(r.regex?.test('npm run build')).toBe(false);
+  });
+
+  it('an exact path does not match a longer path', () => {
+    const r = parseRule('Write(/etc/hosts)');
+    expect(r.regex?.test('/etc/hosts')).toBe(true);
+    expect(r.regex?.test('/etc/hosts.bak')).toBe(false);
+  });
+
+  it('a glob does not match past its tail', () => {
+    const r = parseRule('Write(*.ts)');
+    expect(r.regex?.test('foo.ts')).toBe(true);
+    expect(r.regex?.test('foo.ts.bak')).toBe(false);
+  });
+
+  it('a ? wildcard matches exactly one character', () => {
+    const r = parseRule('Read(file?.ts)');
+    expect(r.regex?.test('file1.ts')).toBe(true);
+    expect(r.regex?.test('file12.ts')).toBe(false);
+  });
+
+  it('a quoted argument is matched literally, wildcards included', () => {
+    const r = parseRule('Bash("echo *")');
+    expect(r.regex?.test('echo *')).toBe(true);
+    expect(r.regex?.test('echo anything')).toBe(false);
+  });
+
+  it('an exact allow rule grants exactly what was approved', () => {
+    const r = parseRule('Bash(git push)');
+    expect(matchRule(r, { kind: 'shell', command: 'git push', cwd: '/' })).toBe(true);
+    expect(matchRule(r, { kind: 'shell', command: 'git push --force origin main', cwd: '/' })).toBe(
+      false,
+    );
+  });
+});
+
 describe('parseRuleSet', () => {
   it('parses allow/deny/ask', () => {
     const rs = parseRuleSet({

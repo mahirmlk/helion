@@ -7,6 +7,8 @@ export {
   parseRule,
   parseRuleSet,
   matchRule,
+  argPatternToRegex,
+  quoteRuleArg,
   actionToolName,
   actionArgument,
   type Rule,
@@ -22,6 +24,7 @@ export {
   actionToRuleString,
   isAlreadyAllowed,
   matchRuleString,
+  projectPermissionsAllowed,
   type PersistedDecision,
   type PermissionLocalFile,
 } from './persist.js';

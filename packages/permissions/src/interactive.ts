@@ -83,7 +83,10 @@ export class InteractivePermissionEngine implements PermissionEngine {
     decision: 'allow' | 'deny',
   ): Promise<void> {
     if (!this.localStore) return;
-    const decisions = await this.localStore.load();
+    // readAll(), not load(): load() suppresses project-scope stores that have
+    // not been opted into, and appending to the suppressed (empty) list would
+    // silently wipe the persisted file.
+    const decisions = await this.localStore.readAll();
     const entry: PersistedDecision = {
       rule: actionToRuleString(action),
       decision,

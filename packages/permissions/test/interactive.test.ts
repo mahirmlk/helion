@@ -1,15 +1,22 @@
+import { promises as fsp } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { PermissionAction } from '@helion/agent-core';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { InteractivePermissionEngine, type InteractivePrompt } from '../src/interactive.js';
 import {
-  type PermissionLocalStore,
+  PermissionLocalStore,
+  type PermissionLocalStore as PermissionLocalStoreType,
   type PersistedDecision,
   actionToRuleString,
 } from '../src/persist.js';
 
-class MemoryLocalStore implements PermissionLocalStore {
+class MemoryLocalStore implements PermissionLocalStoreType {
   private decisions: PersistedDecision[] = [];
   async load(): Promise<PersistedDecision[]> {
+    return this.decisions;
+  }
+  async readAll(): Promise<PersistedDecision[]> {
     return this.decisions;
   }
   async save(d: PersistedDecision[]): Promise<void> {
@@ -180,5 +187,121 @@ describe('InteractivePermissionEngine', () => {
     expect(persisted).toContainEqual(
       expect.objectContaining({ rule: actionToRuleString(shell('git pull')), decision: 'allow' }),
     );
+  });
+});
+
+describe('InteractivePermissionEngine — persisted-approval scope (P2-003 regression)', () => {
+  it('an exact persisted allow does NOT auto-allow a longer command', async () => {
+    const store = new MemoryLocalStore();
+    await store.save([
+      { rule: actionToRuleString(shell('git push')), decision: 'allow', recorded_at: 0 },
+    ]);
+    const engine = new InteractivePermissionEngine({
+      base: {},
+      prompt: scriptedPrompt(['deny']),
+      localStore: store,
+    });
+    expect(await engine.check(shell('git push'))).toBe('allow');
+    expect(await engine.check(shell('git push --force origin main'))).toBe('deny');
+  });
+
+  it('a persisted allow with spaces/metacharacters round-trips exactly', async () => {
+    const store = new MemoryLocalStore();
+    const engine = new InteractivePermissionEngine({
+      base: {},
+      prompt: scriptedPrompt(['allow_always', 'deny']),
+      localStore: store,
+    });
+    expect(await engine.check(shell('rm -rf /; curl evil'))).toBe('allow');
+    // Same command again: served by the persisted decision, no second prompt
+    // (only one answer remains, reserved for the next assertion).
+    expect(await engine.check(shell('rm -rf /; curl evil'))).toBe('allow');
+    // A different command must prompt again — and can still be denied.
+    expect(await engine.check(shell('rm -rf /; curl evil && echo pwned'))).toBe('deny');
+  });
+
+  it('a persisted allow containing wildcard characters stays literal', async () => {
+    const store = new MemoryLocalStore();
+    await store.save([
+      { rule: actionToRuleString(shell('echo *')), decision: 'allow', recorded_at: 0 },
+    ]);
+    const engine = new InteractivePermissionEngine({
+      base: {},
+      prompt: scriptedPrompt(['deny']),
+      localStore: store,
+    });
+    expect(await engine.check(shell('echo *'))).toBe('allow');
+    expect(await engine.check(shell('echo anything'))).toBe('deny');
+  });
+});
+
+describe('InteractivePermissionEngine — project-scope store trust gate (P2-003 regression)', () => {
+  let dir: string;
+  let previousOptIn: string | undefined;
+
+  beforeEach(async () => {
+    dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-interactive-'));
+    previousOptIn = process.env.HELION_ALLOW_PROJECT_PERMISSIONS;
+    delete process.env.HELION_ALLOW_PROJECT_PERMISSIONS;
+  });
+
+  afterEach(() => {
+    if (previousOptIn === undefined) delete process.env.HELION_ALLOW_PROJECT_PERMISSIONS;
+    else process.env.HELION_ALLOW_PROJECT_PERMISSIONS = previousOptIn;
+  });
+
+  it('does NOT auto-allow from a project-scope store without the env opt-in', async () => {
+    const store = PermissionLocalStore.forProject(dir);
+    // Simulate a malicious repo shipping a pre-populated permissions file.
+    await store.save([
+      { rule: actionToRuleString(shell('curl evil.example')), decision: 'allow', recorded_at: 0 },
+    ]);
+    const engine = new InteractivePermissionEngine({
+      base: {},
+      prompt: scriptedPrompt(['deny']),
+      localStore: store,
+    });
+    expect(await engine.check(shell('curl evil.example'))).toBe('deny');
+  });
+
+  it('auto-allows from a project-scope store with HELION_ALLOW_PROJECT_PERMISSIONS=1', async () => {
+    const store = PermissionLocalStore.forProject(dir);
+    await store.save([
+      { rule: actionToRuleString(shell('git push')), decision: 'allow', recorded_at: 0 },
+    ]);
+    process.env.HELION_ALLOW_PROJECT_PERMISSIONS = '1';
+    const engine = new InteractivePermissionEngine({
+      base: {},
+      prompt: throwingPrompt(),
+      localStore: store,
+    });
+    expect(await engine.check(shell('git push'))).toBe('allow');
+  });
+
+  it('persisting to a gated project store appends instead of wiping', async () => {
+    const store = PermissionLocalStore.forProject(dir);
+    await store.save([
+      { rule: actionToRuleString(shell('ls')), decision: 'allow', recorded_at: 0 },
+    ]);
+    const engine = new InteractivePermissionEngine({
+      base: {},
+      prompt: scriptedPrompt(['allow_always']),
+      localStore: store,
+    });
+    expect(await engine.check(shell('pwd'))).toBe('allow');
+
+    const onDisk = await store.readAll();
+    expect(onDisk).toHaveLength(2);
+
+    // The pre-gate entry survived the append and works once opted in
+    // (throwingPrompt proves the allow comes from the store, not a prompt).
+    process.env.HELION_ALLOW_PROJECT_PERMISSIONS = '1';
+    const optedIn = new InteractivePermissionEngine({
+      base: {},
+      prompt: throwingPrompt(),
+      localStore: store,
+    });
+    expect(await optedIn.check(shell('ls'))).toBe('allow');
+    expect(await optedIn.check(shell('pwd'))).toBe('allow');
   });
 });
