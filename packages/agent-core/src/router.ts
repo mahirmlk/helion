@@ -129,7 +129,7 @@ export function loadRouterConfig(raw: unknown): RouterConfig {
   if (!out.default) {
     throw new Error('models.default is required');
   }
-  return out as unknown as RouterConfig;
+  return out as RouterConfig;
 }
 
 function parseModelConfig(v: unknown, slot: string): ModelConfig {
