@@ -66,6 +66,13 @@ export function stdioTransport(
       },
       close: () => {
         if (!child.stdin.destroyed && !child.stdin.writableEnded) child.stdin.end();
+        // Kill the child process tree to prevent orphaned LSP servers.
+        // Without this, a server that ignores stdin-EOF is orphaned on exit.
+        try {
+          child.kill('SIGTERM');
+        } catch {
+          // Best-effort: process may already be dead.
+        }
       },
     };
   };
@@ -217,7 +224,9 @@ export class LspClient {
     this.buffer = rest;
     for (const frame of frames) {
       const message = parseLspMessage(frame);
-      this.handleMessage(message);
+      // A crashed/garbage-speaking server must not take the host process
+      // down: skip frames that are not valid JSON-RPC objects.
+      if (message) this.handleMessage(message);
     }
   }
 
