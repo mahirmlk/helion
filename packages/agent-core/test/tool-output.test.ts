@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { Agent, type Tool, limitToolOutput, textResult } from '../src/index.js';
+import {
+  Agent,
+  AutoApprovePermissionEngine,
+  type Tool,
+  limitToolOutput,
+  textResult,
+} from '../src/index.js';
 import { NullProvider } from './fixtures/null-provider.js';
 
 const BigOutputTool: Tool = {
@@ -72,6 +78,7 @@ describe('Agent — tool output truncation', () => {
       ],
     });
     const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
       provider,
       tools: [BigOutputTool],
       systemPrompt: 'x',

@@ -38,6 +38,12 @@ export type SchedulerOptions = {
    * every shell command strictly sequential.
    */
   parallelBashPatterns?: ReadonlyArray<RegExp>;
+  /**
+   * Maximum number of calls in one concurrent batch. A turn asking for N
+   * independent writes must not open N simultaneous file operations.
+   * Defaults to 8; overflow spills into a following batch (order-preserving).
+   */
+  maxBatchWidth?: number;
 };
 
 export function toolCategory(name: string): 'read' | 'write' | 'shell' | 'other' {
@@ -64,9 +70,10 @@ export function isSafeToParallelize(call: ToolCall, opts: SchedulerOptions): boo
  * Splits `calls` into ordered batches of independent tool calls. Within a
  * batch, calls may be executed concurrently; batches must run strictly in
  * order. A call that conflicts with anything already in the current batch
- * starts a new batch.
+ * starts a new batch. Batch width is capped at `maxBatchWidth` (default 8).
  */
 export function executionBatches(calls: ToolCall[], opts: SchedulerOptions = {}): ToolCall[][] {
+  const maxWidth = opts.maxBatchWidth ?? 8;
   const batches: ToolCall[][] = [];
   let current: ToolCall[] = [];
 
@@ -81,7 +88,7 @@ export function executionBatches(calls: ToolCall[], opts: SchedulerOptions = {})
     }
 
     const conflicting = current.find((other) => conflict(call, other));
-    if (conflicting) {
+    if (conflicting || current.length >= maxWidth) {
       batches.push(current);
       current = [call];
     } else {

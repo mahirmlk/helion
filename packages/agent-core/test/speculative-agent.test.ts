@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentEvent } from '../src/events.js';
-import { Agent } from '../src/index.js';
+import { Agent, AutoApprovePermissionEngine } from '../src/index.js';
 import type { PermissionEngine, Tool } from '../src/types.js';
 import { NullProvider } from './fixtures/null-provider.js';
 
@@ -71,6 +71,7 @@ describe('Agent — speculative execution integration', () => {
     });
 
     const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
       provider,
       tools: [tool],
       systemPrompt: 'x',
@@ -170,6 +171,7 @@ describe('Agent — speculative execution integration', () => {
     });
 
     const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
       provider,
       tools: [tool, writeTool(files)],
       systemPrompt: 'x',

@@ -76,4 +76,24 @@ describe('executionBatches', () => {
     );
     expect(batches.length).toBe(2);
   });
+
+  it('caps batch width, spilling overflow into a following batch', () => {
+    const calls = Array.from({ length: 20 }, (_, i) =>
+      call({ id: String(i), name: 'write', arguments: { path: `f-${i}.ts`, content: 'x' } }),
+    );
+    const batches = executionBatches(calls);
+    for (const batch of batches) {
+      expect(batch.length).toBeLessThanOrEqual(8);
+    }
+    // Order is preserved across the spill.
+    expect(batches.flat().map((c) => c.id)).toEqual(calls.map((c) => c.id));
+  });
+
+  it('honors a custom maxBatchWidth', () => {
+    const calls = Array.from({ length: 5 }, (_, i) =>
+      call({ id: String(i), name: 'read', arguments: { path: `f-${i}.ts` } }),
+    );
+    const batches = executionBatches(calls, { maxBatchWidth: 2 });
+    expect(batches.map((b) => b.length)).toEqual([2, 2, 1]);
+  });
 });

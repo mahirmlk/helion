@@ -67,3 +67,34 @@ describe('UsageTracker', () => {
     expect(called).toBe(true);
   });
 });
+
+describe('UsageTracker — token budget', () => {
+  it('fires onExceed from the token ceiling even for unpriced models', () => {
+    let called = false;
+    const t = new UsageTracker({
+      model: 'custom/local-model',
+      budgetTokens: 1_000,
+      onExceed: () => {
+        called = true;
+      },
+    });
+    t.record(600, 0);
+    expect(called).toBe(false);
+    t.record(600, 0);
+    expect(called).toBe(true);
+    expect(t.wouldExceedBudget(0, 0)).toBe(true);
+  });
+
+  it('budgetTokens: 0 disables the token ceiling', () => {
+    const t = new UsageTracker({ model: 'custom/local-model', budgetTokens: 0 });
+    t.record(10_000_000, 10_000_000);
+    expect(t.wouldExceedBudget(0, 0)).toBe(false);
+  });
+
+  it('token budget counts in+out together', () => {
+    const t = new UsageTracker({ model: 'x', budgetTokens: 100 });
+    t.record(50, 50);
+    expect(t.wouldExceedBudget(0, 0)).toBe(false);
+    expect(t.wouldExceedBudget(1, 0)).toBe(true);
+  });
+});

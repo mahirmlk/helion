@@ -14,6 +14,7 @@ import {
 import { ApproxTokenizer, ContextManager, DEFAULT_BUDGET } from '@helion/context';
 import { SessionStore } from '@helion/sessions';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { AutoApprovePermissionEngine } from '../src/index.js';
 import { NullProvider } from './fixtures/null-provider.js';
 
 class ScriptedProvider implements ModelProvider {
@@ -76,6 +77,7 @@ describe('Agent — session persistence', () => {
   it('persists messages to the session store as the run progresses', async () => {
     const provider = new ScriptedProvider([{ text: 'Hello back.' }]);
     const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
       provider,
       tools: [],
       systemPrompt: 'be brief',
@@ -100,6 +102,7 @@ describe('Agent — session persistence', () => {
       { text: 'done' },
     ]);
     const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
       provider,
       tools: [
         {
@@ -142,6 +145,7 @@ describe('Agent — session persistence', () => {
 
     const provider = new ScriptedProvider([{ text: 'resumed' }]);
     const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
       provider,
       tools: [],
       systemPrompt: 'be brief',
@@ -171,6 +175,7 @@ describe('Agent — context compaction', () => {
     });
     const events: string[] = [];
     const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
       provider,
       tools: [],
       systemPrompt: 'sys',
@@ -190,6 +195,7 @@ describe('Agent — context compaction', () => {
     const mgr = new ContextManager(new ApproxTokenizer());
     const events: string[] = [];
     const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
       provider,
       tools: [],
       systemPrompt: 'sys',
@@ -231,6 +237,7 @@ describe('Agent — context compaction', () => {
     const mgr = new ContextManager(new ApproxTokenizer(2), { ...DEFAULT_BUDGET, total: 100 });
     const events: AgentEvent[] = [];
     const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
       provider: wrapped,
       tools: [],
       systemPrompt: 'sys',
@@ -277,6 +284,7 @@ describe('Agent — context compaction', () => {
     const mgr = new ContextManager(new ApproxTokenizer(2), { ...DEFAULT_BUDGET, total: 100 });
     const events: AgentEvent[] = [];
     const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
       provider: wrapped,
       tools: [],
       systemPrompt: 'sys',
@@ -307,6 +315,7 @@ describe('Agent — context compaction', () => {
     const mgr = new ContextManager(new ApproxTokenizer(2), { ...DEFAULT_BUDGET, total: 100 });
     const events: AgentEvent[] = [];
     const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
       provider: wrapped,
       tools: [],
       systemPrompt: 'sys',
@@ -365,6 +374,7 @@ describe('Agent — context compaction', () => {
     // survives into the next request instead of being re-compacted away.
     const mgr = new ContextManager(new ApproxTokenizer(2), { ...DEFAULT_BUDGET, total: 300 });
     const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
       provider: wrapped,
       tools: [
         {
@@ -415,6 +425,7 @@ describe('Agent — end-to-end long session', () => {
     ]);
 
     const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
       provider,
       tools: [],
       systemPrompt: 'x',

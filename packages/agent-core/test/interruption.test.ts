@@ -1,7 +1,7 @@
 import type { SessionStore } from '@helion/sessions';
 import { describe, expect, it } from 'vitest';
 import type { AgentEvent } from '../src/events.js';
-import { Agent } from '../src/index.js';
+import { Agent, AutoApprovePermissionEngine } from '../src/index.js';
 import type { CompletionChunk, CompletionRequest, ModelProvider } from '../src/provider.js';
 import type { Message, Tool, ToolContext } from '../src/types.js';
 import { NullProvider } from './fixtures/null-provider.js';
@@ -97,6 +97,7 @@ describe('graceful interruption', () => {
     const store = new InMemoryStore();
     const ac = new AbortController();
     const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
       provider: new HangMidStreamProvider(),
       tools: [],
       systemPrompt: 'sys',
@@ -138,6 +139,7 @@ describe('graceful interruption', () => {
     });
 
     const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
       provider,
       tools: [hangingTool()],
       systemPrompt: 'sys',
@@ -176,6 +178,7 @@ describe('graceful interruption', () => {
     });
 
     const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
       provider,
       tools: [hangingTool()],
       systemPrompt: 'sys',

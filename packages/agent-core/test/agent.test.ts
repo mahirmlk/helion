@@ -4,6 +4,7 @@ import {
   AskAllPermissionEngine,
   AutoApprovePermissionEngine,
   DenyAllPermissionEngine,
+  UsageTracker,
 } from '../src/index.js';
 import { EchoTool, FailingTool } from './fixtures/echo-tool.js';
 import { NullProvider } from './fixtures/null-provider.js';
@@ -28,6 +29,7 @@ describe('Agent — text-only turn', () => {
     });
 
     const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
       provider,
       tools: [EchoTool],
       systemPrompt: 'You are helpful.',
@@ -80,6 +82,7 @@ describe('Agent — tool call turn', () => {
     });
 
     const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
       provider,
       tools: [EchoTool],
       systemPrompt: 'Use the echo tool when asked.',
@@ -116,6 +119,7 @@ describe('Agent — tool call turn', () => {
     });
 
     const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
       provider,
       tools: [FailingTool],
       systemPrompt: 'x',
@@ -141,6 +145,7 @@ describe('Agent — tool call turn', () => {
       ],
     });
     const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
       provider,
       tools: [EchoTool],
       systemPrompt: 'x',
@@ -223,6 +228,7 @@ describe('Agent — permissions', () => {
       ],
     });
     const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
       provider,
       tools: [EchoTool],
       systemPrompt: 'x',
@@ -246,6 +252,7 @@ describe('Agent — loop limits', () => {
       })),
     });
     const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
       provider,
       tools: [EchoTool],
       systemPrompt: 'x',
@@ -272,6 +279,7 @@ describe('Agent — error handling', () => {
     });
 
     const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
       provider,
       tools: [],
       systemPrompt: 'x',
@@ -299,6 +307,7 @@ describe('Agent — project rules', () => {
       scripts: [{ textDeltas: ['ok'], finishReason: 'stop' }],
     });
     const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
       provider,
       tools: [],
       systemPrompt: 'Base system prompt.',
@@ -321,6 +330,7 @@ describe('Agent — project rules', () => {
       scripts: [{ textDeltas: ['ok'], finishReason: 'stop' }],
     });
     const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
       provider,
       tools: [],
       systemPrompt: 'Base system prompt.',
@@ -329,5 +339,47 @@ describe('Agent — project rules', () => {
     await collect(agent, 'hi');
     const systems = provider.expectMessagesOfRole('system');
     expect(systems[0]?.content).toBe('Base system prompt.');
+  });
+});
+
+describe('Agent — budget halt', () => {
+  it('halts with session_end budget_exceeded when the token ceiling is hit', async () => {
+    const provider = new NullProvider({
+      scripts: [{ textDeltas: ['hi'], usage: { input_tokens: 900, output_tokens: 200 } }],
+    });
+    const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
+      provider,
+      tools: [],
+      systemPrompt: 'x',
+      usage: new UsageTracker({ model: provider.model, budgetTokens: 1_000 }),
+    });
+    const events: unknown[] = [];
+    for await (const ev of agent.run([{ role: 'user', content: 'hi' }])) {
+      events.push(ev);
+    }
+    const end = events.at(-1) as { type: string; reason?: string };
+    expect(end.type).toBe('session_end');
+    expect(end.reason).toBe('budget_exceeded');
+  });
+
+  it('does not halt below the ceiling', async () => {
+    const provider = new NullProvider({
+      scripts: [{ textDeltas: ['hi'], usage: { input_tokens: 100, output_tokens: 20 } }],
+    });
+    const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
+      provider,
+      tools: [],
+      systemPrompt: 'x',
+      usage: new UsageTracker({ model: provider.model, budgetTokens: 1_000 }),
+    });
+    const events: unknown[] = [];
+    for await (const ev of agent.run([{ role: 'user', content: 'hi' }])) {
+      events.push(ev);
+    }
+    const end = events.at(-1) as { type: string; reason?: string };
+    expect(end.type).toBe('session_end');
+    expect(end.reason).toBe('completed');
   });
 });
