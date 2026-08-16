@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AutoApprovePermissionEngine,
   type CompletionChunk,
   type ModelProvider,
   PlanAgent,
@@ -135,6 +136,7 @@ describe('PlanExecutor', () => {
 
   it('executes approved steps one at a time with kanban transitions', async () => {
     const executor = new PlanExecutor({
+      permissions: new AutoApprovePermissionEngine(),
       provider: makeProvider(async function* () {}),
       tools,
       systemPrompt: 's',
@@ -165,14 +167,15 @@ describe('PlanExecutor', () => {
 
   it('marks a failing step as error and keeps going', async () => {
     const executor = new PlanExecutor({
+      permissions: new AutoApprovePermissionEngine(),
       provider: makeProvider(async function* () {}),
       tools,
       systemPrompt: 's',
     });
     const events = await collectEvents(
       executor.runSteps('plan2', [
-        { id: 'p1', tool: 'boom', args: [], rationale: 'fails' },
-        { id: 'p2', tool: 'noop', args: [], rationale: 'recover' },
+        { id: 'p1', tool: 'boom', args: {}, rationale: 'fails' },
+        { id: 'p2', tool: 'noop', args: {}, rationale: 'recover' },
       ]),
     );
     const statuses = events
@@ -188,6 +191,7 @@ describe('PlanExecutor', () => {
 
   it('emits tool_call_start/end for each step for the UI', async () => {
     const executor = new PlanExecutor({
+      permissions: new AutoApprovePermissionEngine(),
       provider: makeProvider(async function* () {}),
       tools,
       systemPrompt: 's',

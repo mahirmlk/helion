@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { Agent, type Message, pruneStaleReads, staleReadNotice } from '../src/index.js';
+import {
+  Agent,
+  AutoApprovePermissionEngine,
+  type Message,
+  pruneStaleReads,
+  staleReadNotice,
+} from '../src/index.js';
 import { NullProvider } from './fixtures/null-provider.js';
 
 const BIG = 'x'.repeat(10_000);
@@ -116,6 +122,7 @@ describe('Agent — pruning integration', () => {
     });
 
     const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
       provider,
       tools: [readTool, editTool],
       systemPrompt: 'x',

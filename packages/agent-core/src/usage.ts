@@ -26,6 +26,14 @@ export function pricingFor(model: string): ModelPricing {
   return MODEL_PRICING[model] ?? { inputUsdPer1M: 0, outputUsdPer1M: 0 };
 }
 
+/**
+ * Default runaway guard for models without pricing data (custom, Ollama,
+ * vLLM): a USD budget can never fire when cost computes as $0, so a token
+ * ceiling bounds the burn instead. 50M tokens is far beyond any legitimate
+ * single session — it exists to stop infinite loops, not to quota real work.
+ */
+export const DEFAULT_BUDGET_TOKENS = 50_000_000;
+
 export function costFor(
   model: string,
   inputTokens: number,
@@ -51,13 +59,21 @@ export class UsageTracker {
   private totalCostUsd = 0;
   private readonly model: string;
   private readonly budgetUsd: number | undefined;
+  private readonly budgetTokens: number | undefined;
   private readonly onExceed: (() => void) | undefined;
 
   constructor(
-    opts: { model: string; budgetUsd?: number; onExceed?: () => void } = { model: 'unknown' },
+    opts: {
+      model?: string;
+      budgetUsd?: number;
+      /** Total in+out token ceiling; 0 disables. */
+      budgetTokens?: number;
+      onExceed?: () => void;
+    } = {},
   ) {
-    this.model = opts.model;
+    this.model = opts.model ?? 'unknown';
     this.budgetUsd = opts.budgetUsd;
+    this.budgetTokens = opts.budgetTokens;
     this.onExceed = opts.onExceed;
   }
 
@@ -77,10 +93,21 @@ export class UsageTracker {
       creationInputTokens: cacheCreation,
     });
     this.totalCostUsd += cost;
-    if (this.budgetUsd !== undefined && this.totalCostUsd > this.budgetUsd && this.onExceed) {
+    if (this.onExceed && this.exceeded()) {
       this.onExceed();
     }
     return { costUsd: cost, total: this.totalCostUsd };
+  }
+
+  private exceeded(): boolean {
+    if (this.budgetUsd !== undefined && this.totalCostUsd > this.budgetUsd) return true;
+    return this.tokenBudgetExceeded(0, 0);
+  }
+
+  private tokenBudgetExceeded(nextInput: number, nextOutput: number): boolean {
+    if (this.budgetTokens === undefined || this.budgetTokens <= 0) return false;
+    return this.totalInputTokens + this.totalOutputTokens + nextInput + nextOutput >
+      this.budgetTokens;
   }
 
   wouldExceedBudget(
@@ -88,9 +115,11 @@ export class UsageTracker {
     nextOutput: number,
     cache?: { readInputTokens?: number; creationInputTokens?: number },
   ): boolean {
-    if (this.budgetUsd === undefined) return false;
-    const next = this.totalCostUsd + costFor(this.model, nextInput, nextOutput, cache);
-    return next > this.budgetUsd;
+    if (this.budgetUsd !== undefined) {
+      const next = this.totalCostUsd + costFor(this.model, nextInput, nextOutput, cache);
+      if (next > this.budgetUsd) return true;
+    }
+    return this.tokenBudgetExceeded(nextInput, nextOutput);
   }
 
   snapshot(): {

@@ -1,13 +1,8 @@
 import { Agent } from './agent.js';
+import { ReadonlyPermissionEngine } from './permissions.js';
 import type { ModelProvider } from './provider.js';
 import { errorResult, textResult } from './types.js';
-import type {
-  PermissionAction,
-  PermissionDecision,
-  PermissionEngine,
-  PermissionRequestHandler,
-  Tool,
-} from './types.js';
+import type { PermissionEngine, PermissionRequestHandler, Tool } from './types.js';
 
 export const SUBAGENT_SYSTEM_PROMPT = `You are a focused subagent working in an isolated context.
 
@@ -48,19 +43,16 @@ export type RunSubagentOptions = {
   maxTokens?: number;
   permissions?: PermissionEngine;
   onPermissionRequest?: PermissionRequestHandler;
+  /** Parent run's usage tracker, so delegated tokens count against the same
+   *  budget as the parent's. */
+  usage?: import('./usage.js').UsageTracker;
 };
 
 /**
- * Conservative fallback when no permission engine is supplied for a subagent.
- * Subagents operate on an isolated, trusted context and run read-only
- * investigation by default; everything else (shell, writes, network) is denied
+ * Conservative fallback when no permission engine is supplied for a subagent:
+ * the shared read-only engine (reads allowed; shell, writes, network denied)
  * unless the parent explicitly passes an engine in `permissions`.
  */
-class SubagentDefaultPermissionEngine implements PermissionEngine {
-  async check(action: PermissionAction): Promise<PermissionDecision> {
-    return action.kind === 'file_read' ? 'allow' : 'deny';
-  }
-}
 
 export async function runSubagent(opts: RunSubagentOptions): Promise<SubagentResult> {
   const agent = new Agent({
@@ -69,13 +61,14 @@ export async function runSubagent(opts: RunSubagentOptions): Promise<SubagentRes
     systemPrompt: opts.systemPrompt,
     cwd: opts.cwd,
     env: opts.env,
-    permissions: opts.permissions ?? new SubagentDefaultPermissionEngine(),
+    permissions: opts.permissions ?? new ReadonlyPermissionEngine(),
     ...(opts.onPermissionRequest !== undefined
       ? { onPermissionRequest: opts.onPermissionRequest }
       : {}),
     ...(opts.abortSignal !== undefined ? { abortSignal: opts.abortSignal } : {}),
     ...(opts.maxSteps !== undefined ? { maxSteps: opts.maxSteps } : {}),
     ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
+    ...(opts.usage !== undefined ? { usage: opts.usage } : {}),
   });
 
   let text = '';
@@ -142,6 +135,7 @@ export function createSubagentTool(opts: SubagentToolOptions): Tool {
         ...(ctx.onPermissionRequest !== undefined
           ? { onPermissionRequest: ctx.onPermissionRequest }
           : {}),
+        ...(ctx.usage !== undefined ? { usage: ctx.usage } : {}),
         ...(opts.defaultMaxSteps !== undefined ? { maxSteps: opts.defaultMaxSteps } : {}),
         ...(opts.defaultMaxTokens !== undefined ? { maxTokens: opts.defaultMaxTokens } : {}),
       });
@@ -197,6 +191,7 @@ export function createReviewTool(opts: ReviewToolOptions): Tool {
         ...(ctx.onPermissionRequest !== undefined
           ? { onPermissionRequest: ctx.onPermissionRequest }
           : {}),
+        ...(ctx.usage !== undefined ? { usage: ctx.usage } : {}),
       });
       return textResult(formatSubagentResult('review', result));
     },

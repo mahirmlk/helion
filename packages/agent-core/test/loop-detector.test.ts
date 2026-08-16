@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { Agent, LoopDetector, type Tool, callKey } from '../src/index.js';
+import {
+  Agent,
+  AutoApprovePermissionEngine,
+  LoopDetector,
+  type Tool,
+  callKey,
+} from '../src/index.js';
 import { NullProvider } from './fixtures/null-provider.js';
 
 const id = (): string => globalThis.crypto.randomUUID();
@@ -106,6 +112,7 @@ describe('Agent — loop circuit breaker', () => {
     }));
     const provider = new NullProvider({ scripts });
     const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
       provider,
       tools: [FailingToolCall],
       systemPrompt: 'x',
@@ -138,6 +145,7 @@ describe('Agent — loop circuit breaker', () => {
     }));
     const provider = new NullProvider({ scripts });
     const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
       provider,
       tools: [FailingToolCall],
       systemPrompt: 'x',

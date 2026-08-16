@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentEvent } from '../src/events.js';
-import { Agent } from '../src/index.js';
+import { Agent, AutoApprovePermissionEngine } from '../src/index.js';
 import type { Tool, ToolCall } from '../src/types.js';
 import { NullProvider } from './fixtures/null-provider.js';
 
@@ -33,7 +33,12 @@ async function collect(
       { textDeltas: ['all done'], finishReason: 'stop' },
     ],
   });
-  const agent = new Agent({ provider, tools, systemPrompt: 'x' });
+  const agent = new Agent({
+    permissions: new AutoApprovePermissionEngine(),
+    provider,
+    tools,
+    systemPrompt: 'x',
+  });
   const events: AgentEvent[] = [];
   for await (const ev of agent.run([{ role: 'user', content: 'go' }])) {
     events.push(ev);
@@ -43,23 +48,28 @@ async function collect(
 
 describe('Parallel Safe Tool Execution', () => {
   it('runs independent reads concurrently', async () => {
-    const a = asyncTool('read', 150);
-    const b = asyncTool('grep', 150);
+    const a = asyncTool('read', 200);
+    const b = asyncTool('grep', 200);
+    const c = asyncTool('glob', 200);
 
     const start = Date.now();
     await collect(
-      [a, b],
+      [a, b, c],
       [
         { id: '1', name: 'read', arguments: { path: 'a.ts' } },
         { id: '2', name: 'grep', arguments: { pattern: 'foo', path: 'src' } },
+        { id: '3', name: 'glob', arguments: { pattern: '*.ts' } },
       ],
     );
     const wallClock = Date.now() - start;
 
     expect(a.runs()).toBe(1);
     expect(b.runs()).toBe(1);
-    // Two 150ms tools running in parallel finish well under the 300ms serial time.
-    expect(wallClock).toBeLessThan(280);
+    expect(c.runs()).toBe(1);
+    // Three 200ms tools in parallel land near 200-300ms; serial execution
+    // would need ~600ms. The generous cutoff tolerates scheduler jitter on
+    // loaded machines while still proving concurrency.
+    expect(wallClock).toBeLessThan(450);
   });
 
   it('emits tool_result events for every call in a parallel batch', async () => {
