@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import process from 'node:process';
+import { sanitizeChildEnv } from '@helion/shell';
 
 export type HookConfig = {
   'pre-tool-call'?: string;
@@ -80,15 +81,21 @@ function runShell(
   return new Promise((resolve) => {
     const isWin = process.platform === 'win32';
     const shellCmd = isWin ? translateToCmdTokens(cmd) : cmd;
+    // Hook commands come from project config; strip secret-shaped env vars
+    // the way the bash tool does, then layer the HOOK_* data variables on top.
+    const childEnv = {
+      ...sanitizeChildEnv(process.env as Record<string, string | undefined>),
+      ...env,
+    } as Record<string, string>;
     const child = isWin
       ? spawn('cmd.exe', ['/d', '/s', '/c', shellCmd], {
           cwd,
-          env: { ...process.env, ...env } as Record<string, string>,
+          env: childEnv,
           windowsHide: true,
         })
       : spawn('/bin/sh', ['-c', shellCmd], {
           cwd,
-          env: { ...process.env, ...env } as Record<string, string>,
+          env: childEnv,
           detached: true,
         });
 

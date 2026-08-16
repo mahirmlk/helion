@@ -1,4 +1,5 @@
 export { exec, type ShellOptions, type ShellResult } from './exec.js';
+export { isSecretEnvVar, sanitizeChildEnv } from './env.js';
 export {
   buildShellInvocation,
   isLinux,
