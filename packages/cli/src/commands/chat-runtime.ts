@@ -24,7 +24,7 @@ export type ChatFlags = {
   system?: string;
   yolo?: boolean;
   plan?: boolean;
-  providerFactory: (modelHint?: string) => Promise<ModelProvider>;
+  providerFactory: (modelHint?: string) => Promise<ModelProvider | null>;
   tools: Tool[];
   systemPrompt: string;
   sessionId?: string;
@@ -100,7 +100,7 @@ export async function runChat(flags: ChatFlags): Promise<void> {
         await store.create({
           id: sessionId,
           cwd: flags.cwd,
-          model: provider.model,
+          model: provider?.model ?? 'none',
           title: 'Untitled session',
           ...(originalBranch ? { originalBranch } : {}),
           ...(currentBranch ? { currentBranch } : {}),
@@ -123,8 +123,8 @@ export async function runChat(flags: ChatFlags): Promise<void> {
 
   useCliStore.getState().reset({
     sessionId,
-    model: provider.model,
-    providerId: provider.id,
+    model: provider?.model ?? 'none',
+    providerId: provider?.id ?? 'none',
     cwd: flags.cwd,
   });
 

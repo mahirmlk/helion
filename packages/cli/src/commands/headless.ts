@@ -12,7 +12,7 @@ import { StaticPermissionEngine } from '@helion/permissions';
 export type HeadlessOptions = {
   provider: ModelProvider;
   /** Rebuild `provider` for a new model id (used by `switch_model`). */
-  providerFactory?: (modelHint?: string) => Promise<ModelProvider>;
+  providerFactory?: (modelHint?: string) => Promise<ModelProvider | null>;
   tools: Tool[];
   systemPrompt: string;
   cwd: string;
@@ -21,7 +21,7 @@ export type HeadlessOptions = {
   sessionId?: string;
   stdin?: NodeJS.ReadableStream;
   stdout?: NodeJS.WritableStream;
-  stderr?: NodeJS.WritableStream;
+  stderr?: NodeJS.ReadableStream;
   signal?: AbortSignal;
   /**
    * When set, serve the agent over IPC instead of stdio: bind a Unix domain
@@ -228,9 +228,14 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
       }
       if (pendingModel !== null) {
         if (opts.providerFactory) {
-          provider = await opts.providerFactory(pendingModel);
+          const newProvider = await opts.providerFactory(pendingModel);
+          if (newProvider) {
+            provider = newProvider;
+            agent = makeAgent();
+          } else {
+            stderr.write(`# headless: switch_model "${pendingModel}" failed (no provider available)\n`);
+          }
           pendingModel = null;
-          agent = makeAgent();
         } else {
           stderr.write(`# headless: switch_model "${pendingModel}" ignored (no providerFactory)\n`);
           pendingModel = null;

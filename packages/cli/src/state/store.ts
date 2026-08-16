@@ -51,6 +51,21 @@ export type AgentStats = {
   startTime: number;
 };
 
+/** Execution intent: `auto` executes tools, `spec` researches and plans only. */
+export type InteractionMode = 'auto' | 'spec';
+
+/** How much the agent may do without asking: off → approve everything,
+ *  low → file edits + read-only tools, medium → reversible commands,
+ *  high → all commands. */
+export type AutonomyLevel = 'off' | 'low' | 'medium' | 'high';
+
+export const AUTONOMY_ORDER: readonly AutonomyLevel[] = ['off', 'low', 'medium', 'high'];
+
+export type ModelCycleEntry = {
+  model: string;
+  providerId: string;
+};
+
 export type PermissionDecisionLiteral =
   | 'allow'
   | 'deny'
@@ -107,21 +122,40 @@ export type CliState = {
   }> | null;
   /** Whether an approved plan is currently executing its steps. */
   executingPlan: boolean;
-  overlay: 'none' | 'command-palette' | 'search' | 'diff';
+  overlay: 'none' | 'command-palette' | 'search' | 'diff' | 'help' | 'workspace';
+  /** Inline autocomplete mode: null = off, 'slash' = / commands, 'agent' = @ subagents */
+  autocompleteMode: null | 'slash' | 'agent';
   phase: AgentPhase;
   sessionsWidth: number;
   contextWidth: number;
   diffEntries: DiffEntry[];
   bgCount: number;
+  mode: InteractionMode;
+  autonomy: AutonomyLevel;
+  detailedView: boolean;
+  /** Wall-clock ms of the last user submit; anchors the elapsed timer. */
+  lastUserAt: number;
+  /** Models the user can cycle through (from models.yaml router slots). */
+  modelCycle: ModelCycleEntry[];
 
   setInput: (s: string) => void;
   setModel: (model: string, providerId: string) => void;
+  setMode: (mode: InteractionMode) => void;
+  cycleMode: () => InteractionMode;
+  setAutonomy: (level: AutonomyLevel) => void;
+  cycleAutonomy: () => AutonomyLevel;
+  toggleDetailedView: () => void;
+  touchUserActivity: () => void;
+  setModelCycle: (entries: ModelCycleEntry[]) => void;
+  /** Advance to the next cyclable model, updating the badge. Returns the new
+   *  entry, or null when fewer than two models are configured. */
+  cycleModel: () => ModelCycleEntry | null;
   setRunning: (running: boolean) => void;
   setExitReason: (reason: CliState['exitReason']) => void;
   returnHome: () => void;
   setError: (err: string | null) => void;
   setSessionId: (id: string) => void;
-  setThemeId: (id: string) => void;
+  setThemeId: (themeId: string) => void;
   toggleSessions: () => void;
   toggleExplorer: () => void;
   toggleContext: () => void;
@@ -134,6 +168,7 @@ export type CliState = {
   setExecutingPlan: (v: boolean) => void;
   applyPlanStepStatus: (stepId: string, status: 'pending' | 'running' | 'done' | 'error') => void;
   setOverlay: (v: CliState['overlay']) => void;
+  setAutocompleteMode: (v: CliState['autocompleteMode']) => void;
   setPhase: (p: AgentPhase) => void;
   setSessionsWidth: (w: number) => void;
   setContextWidth: (w: number) => void;
@@ -144,6 +179,9 @@ export type CliState = {
   enqueuePermission: (p: PendingPermission) => void;
   resolvePermission: (id: string, decision: PermissionDecisionLiteral) => void;
   pushMessage: (m: DisplayMessage) => void;
+  /** Appends a message to the model-context history (user turns use this;
+   *  assistant and tool messages are appended automatically by applyEvent). */
+  appendHistory: (m: Message) => void;
   applyEvent: (e: AgentEvent) => void;
   reset: (opts: { sessionId: string; model: string; providerId: string; cwd: string }) => void;
   newAssistantId: () => string;
@@ -181,14 +219,45 @@ export const useCliStore = create<CliState>((set, get) => ({
   pendingPlan: null,
   executingPlan: false,
   overlay: 'none',
+  autocompleteMode: null,
   phase: 'idle',
   sessionsWidth: 22,
   contextWidth: 30,
   diffEntries: [],
   bgCount: 0,
+  mode: 'auto',
+  autonomy: 'off',
+  detailedView: false,
+  lastUserAt: 0,
+  modelCycle: [],
 
   setInput: (s) => set({ input: s }),
   setModel: (model, providerId) => set({ model, providerId }),
+  setMode: (mode) => set({ mode }),
+  cycleMode: () => {
+    const next: InteractionMode = get().mode === 'auto' ? 'spec' : 'auto';
+    set({ mode: next });
+    return next;
+  },
+  setAutonomy: (autonomy) => set({ autonomy }),
+  cycleAutonomy: () => {
+    const cur = get().autonomy;
+    const idx = AUTONOMY_ORDER.indexOf(cur);
+    const next = AUTONOMY_ORDER[(idx + 1) % AUTONOMY_ORDER.length]!;
+    set({ autonomy: next });
+    return next;
+  },
+  toggleDetailedView: () => set((s) => ({ detailedView: !s.detailedView })),
+  touchUserActivity: () => set({ lastUserAt: Date.now() }),
+  setModelCycle: (entries) => set({ modelCycle: entries }),
+  cycleModel: () => {
+    const cycle = get().modelCycle;
+    if (cycle.length < 2) return null;
+    const idx = cycle.findIndex((e) => e.model === get().model);
+    const next = cycle[(idx + 1 + cycle.length) % cycle.length]!;
+    set({ model: next.model, providerId: next.providerId });
+    return next;
+  },
   setRunning: (running) => set({ running }),
   setExitReason: (reason) => set({ exitReason: reason }),
   returnHome: () =>
@@ -206,7 +275,7 @@ export const useCliStore = create<CliState>((set, get) => ({
     }),
   setError: (err) => set({ error: err }),
   setSessionId: (id) => set({ sessionId: id }),
-  setThemeId: (id) => set({ themeId: id }),
+  setThemeId: (themeId) => set({ themeId }),
   toggleSessions: () =>
     set((s) => ({ showSessions: !s.showSessions, showExplorer: s.showSessions })),
   toggleExplorer: () => set((s) => ({ showExplorer: !s.showExplorer, showSessions: false })),
@@ -228,6 +297,7 @@ export const useCliStore = create<CliState>((set, get) => ({
       ),
     })),
   setOverlay: (v) => set({ overlay: v }),
+  setAutocompleteMode: (v) => set({ autocompleteMode: v }),
   setPhase: (phase) => set({ phase }),
   setSessionsWidth: (w) => set({ sessionsWidth: clampWidth(w) }),
   setContextWidth: (w) => set({ contextWidth: clampWidth(w) }),
@@ -267,6 +337,8 @@ export const useCliStore = create<CliState>((set, get) => ({
   },
 
   pushMessage: (m) => set({ messages: [...get().messages, m] }),
+
+  appendHistory: (m) => set({ history: [...get().history, m] }),
 
   applyEvent: (e) => {
     switch (e.type) {
@@ -434,7 +506,13 @@ export const useCliStore = create<CliState>((set, get) => ({
         });
         const next = new Map(get().pendingToolCalls);
         next.delete(e.id);
-        set({ pendingToolCalls: next });
+        set({
+          pendingToolCalls: next,
+          history: [
+            ...get().history,
+            { role: 'tool', tool_call_id: e.id, name: e.name, content: e.output },
+          ],
+        });
         break;
       }
       case 'message_end': {
@@ -561,6 +639,7 @@ export const useCliStore = create<CliState>((set, get) => ({
       showContext: false,
       searchQuery: '',
       searchMode: false,
+      autocompleteMode: null,
       phase: 'idle',
       diffEntries: [],
       bgCount: 0,

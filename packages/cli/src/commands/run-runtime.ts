@@ -20,7 +20,7 @@ export type RunFlags = {
   record?: boolean;
   /** Stream output directly to the terminal buffer, bypassing React/Ink. */
   stream?: boolean;
-  providerFactory: (modelHint?: string) => Promise<ModelProvider>;
+  providerFactory: (modelHint?: string) => Promise<ModelProvider | null>;
   tools: Tool[];
   systemPrompt: string;
 };
@@ -28,6 +28,12 @@ export type RunFlags = {
 export async function runRun(flags: RunFlags): Promise<void> {
   const provider = await flags.providerFactory(flags.model);
   const env = process.env as Record<string, string>;
+
+  if (!provider) {
+    process.stderr.write('No provider configured. Run `helion connect` or set ANTHROPIC_API_KEY environment variable.\n');
+    process.exitCode = 1;
+    return;
+  }
 
   if (flags.headless) {
     const code = await runHeadless({
