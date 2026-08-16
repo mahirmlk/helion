@@ -9,13 +9,21 @@ import type { SessionStore } from '@helion/sessions';
 import type { CacheStrategy } from './cache.js';
 import type { AgentEvent } from './events.js';
 import type { LoopDecision, LoopDetector } from './loop-detector.js';
-import { AutoApprovePermissionEngine } from './permissions.js';
-import type { CompletionRequest, CompletionChunk, ModelProvider } from './provider.js';
+import { ReadonlyPermissionEngine } from './permissions.js';
+import {
+  type CompletionChunk,
+  type CompletionRequest,
+  type ModelProvider,
+  ProviderError,
+  isRetryableProviderMessage,
+  isRetryableProviderStatus,
+} from './provider.js';
 import { type SchedulerOptions, executionBatches } from './scheduler.js';
 import { SpeculativeExecutor, isSpeculatable } from './speculative.js';
 import { pruneStaleReads } from './stale-context.js';
 import { limitToolOutput } from './tool-output.js';
 import { selectToolsForTurn } from './tool-select.js';
+import { validateToolArguments } from './tool-validate.js';
 import { errorResult, isErrorToolResult, stringifyToolResult } from './types.js';
 import type {
   Message,
@@ -26,7 +34,7 @@ import type {
   ToolContext,
   ToolResult,
 } from './types.js';
-import { type UsageTracker, costFor } from './usage.js';
+import { DEFAULT_BUDGET_TOKENS, UsageTracker } from './usage.js';
 
 export type AgentOptions = {
   provider: ModelProvider;
@@ -148,7 +156,7 @@ export class Agent {
   protected readonly contextManager: ContextManager | undefined;
   protected readonly summarizer: Compactor | undefined;
   protected readonly sessionStore: SessionStore | undefined;
-  protected readonly usage: UsageTracker | undefined;
+  protected readonly usage: UsageTracker;
   protected readonly budgetExceededHalt: boolean;
   protected readonly cacheStrategy: CacheStrategy | undefined;
   protected readonly scheduler: SchedulerOptions | undefined;
@@ -173,7 +181,9 @@ export class Agent {
     this.maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
     this.maxTokens = options.maxTokens ?? DEFAULT_MAX_TOKENS;
     this.temperature = options.temperature;
-    this.permissions = options.permissions ?? new AutoApprovePermissionEngine();
+    // Fail closed: an embedding that forgets to pass an engine gets read-only
+    // access, not silent auto-approve. Auto-approve must be an explicit opt-in.
+    this.permissions = options.permissions ?? new ReadonlyPermissionEngine();
     this.cwd = options.cwd ?? process.cwd();
     this.env = options.env ?? (process.env as Record<string, string>);
     this.abortSignal = options.abortSignal ?? new AbortController().signal;
@@ -183,7 +193,13 @@ export class Agent {
     this.contextManager = options.contextManager;
     this.summarizer = options.summarizer;
     this.sessionStore = options.sessionStore;
-    this.usage = options.usage;
+    // Default tracker with the runaway token guard, so burn limits exist even
+    // when the embedding never passes a budget (custom/local models compute
+    // $0 cost, so only a token ceiling can bound them).
+    this.usage = options.usage ?? new UsageTracker({
+      model: options.provider.model,
+      budgetTokens: DEFAULT_BUDGET_TOKENS,
+    });
     this.budgetExceededHalt = options.budgetExceededHalt ?? true;
     this.cacheStrategy = options.cacheStrategy;
     this.scheduler = options.scheduler;
@@ -239,6 +255,20 @@ export class Agent {
     if (!tool) {
       const output = `Tool not found: ${call.name}`;
       yield this.toolResult(call, output, true, Date.now() - start);
+      return;
+    }
+
+    // Validate arguments against the tool's JSON Schema before anything else:
+    // garbage input becomes a typed tool error instead of undefined behavior
+    // inside the tool (e.g. a blind cast to {command: string}).
+    const validationError = validateToolArguments(tool, call.arguments);
+    if (validationError !== null) {
+      yield this.toolResult(
+        call,
+        `Invalid arguments for ${call.name}: ${validationError}`,
+        true,
+        Date.now() - start,
+      );
       return;
     }
 
@@ -318,6 +348,7 @@ export class Agent {
       ...(this.onPermissionRequest !== undefined
         ? { onPermissionRequest: this.onPermissionRequest }
         : {}),
+      ...(this.usage !== undefined ? { usage: this.usage } : {}),
     };
 
     let output: ToolResult;
@@ -535,6 +566,21 @@ const isEarlierSummary = (m: Message): boolean =>
 
 export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
   let summary: string | null = null;
+  // Session persistence stays fire-and-forget for latency, but the first
+  // failure must be surfaced — otherwise a broken store silently truncates
+  // every future `resume` of this session.
+  let persistenceWarned = false;
+  const warnPersistenceFailure = (): void => {
+    if (persistenceWarned) return;
+    persistenceWarned = true;
+    process.stderr.write(
+      'helion: warning: session persistence is failing; resumed sessions may be missing recent turns\n',
+    );
+  };
+  const appendToStore = (m: Message): void => {
+    if (!opts.sessionStore) return;
+    void opts.sessionStore.appendMessage(opts.sessionId, m).catch(warnPersistenceFailure);
+  };
   // Project rules lead the system prompt so persistent conventions outrank the
   // generic system message, the repo map, and retrieved snippets.
   const systemPrompt = opts.rules ? `${opts.rules}\n\n${opts.systemPrompt}` : opts.systemPrompt;
@@ -562,7 +608,7 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
       }
     }
     for (const m of opts.initialMessages) {
-      await opts.sessionStore.appendMessage(opts.sessionId, m).catch(() => {});
+      appendToStore(m);
     }
   }
 
@@ -628,7 +674,7 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
     if (opts.sessionStore) {
       void opts.sessionStore
         .appendCompaction(opts.sessionId, { beforeTokens, afterTokens, summary })
-        .catch(() => {});
+        .catch(warnPersistenceFailure);
     }
     return {
       type: 'compaction',
@@ -666,9 +712,7 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
     for (const ev of await flushPendingCompaction()) yield ev;
     const salvage: Message = { role: 'system', content: SALVAGE_MESSAGE };
     history.push(salvage);
-    if (opts.sessionStore) {
-      await opts.sessionStore.appendMessage(opts.sessionId, salvage).catch(() => {});
-    }
+    appendToStore(salvage);
     yield { type: 'session_end', reason: 'aborted' };
   };
 
@@ -767,25 +811,17 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
         };
         void total;
       }
-      if (opts.budgetExceededHalt !== false && opts.usage.snapshot().costUsd > 0) {
-        const nextCost = costFor(opts.provider.model, inTok, outTok, {
-          readInputTokens: cacheRead,
-          creationInputTokens: cacheCreation,
-        });
-        if (opts.usage.wouldExceedBudget(0, 0) && nextCost > 0) {
-          for (const ev of await flushPendingCompaction()) yield ev;
-          yield { type: 'session_end', reason: 'budget_exceeded' };
-          return;
-        }
+      // Budget halt: covers both a USD budget (priced models) and the token
+      // runaway guard (unknown-priced models compute $0 cost forever).
+      if (opts.budgetExceededHalt !== false && opts.usage.wouldExceedBudget(0, 0)) {
+        for (const ev of await flushPendingCompaction()) yield ev;
+        yield { type: 'session_end', reason: 'budget_exceeded' };
+        return;
       }
     }
 
     history.push(result.assistantMessage);
-    if (opts.sessionStore) {
-      await opts.sessionStore
-        .appendMessage(opts.sessionId, result.assistantMessage)
-        .catch(() => {});
-    }
+    appendToStore(result.assistantMessage);
 
     if (result.pendingCalls.length === 0) {
       yield {
@@ -843,9 +879,7 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
       if (warnedIds.size > 0) {
         const admonition: Message = { role: 'system', content: LOOP_WARNING_MESSAGE };
         history.push(admonition);
-        if (opts.sessionStore) {
-          await opts.sessionStore.appendMessage(opts.sessionId, admonition).catch(() => {});
-        }
+        appendToStore(admonition);
       }
 
       const resultFlags = new Map<string, { isError: boolean; errorType: string | undefined }>();
@@ -860,9 +894,7 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
         }
         if (message !== null) {
           history.push(message);
-          if (opts.sessionStore) {
-            await opts.sessionStore.appendMessage(opts.sessionId, message).catch(() => {});
-          }
+          appendToStore(message);
         }
         void callId;
       }
@@ -911,7 +943,9 @@ async function callModel(opts: {
   };
 
   if (opts.cacheStrategy && opts.provider.capabilities.supportsPromptCache) {
-    const cache = await opts.cacheStrategy.annotate(req, (text) => opts.provider.estimateTokens(text));
+    const cache = await opts.cacheStrategy.annotate(req, (text) =>
+      opts.provider.estimateTokens(text),
+    );
     if (cache.breakpoints.length > 0) req.cache = cache;
   }
 
@@ -1072,21 +1106,25 @@ const MAX_PROVIDER_RETRIES = 3;
 const BASE_RETRY_DELAY_MS = 1_000;
 
 function isRetryableProviderError(err: unknown): boolean {
-  if (err instanceof Error) {
-    const msg = err.message.toLowerCase();
-    if (msg.includes('429') || msg.includes('rate') || msg.includes('limit')) return true;
-    if (msg.includes('500') || msg.includes('502') || msg.includes('503')) return true;
-    if (msg.includes('timeout') || msg.includes('etimedout') || msg.includes('econnreset')) return true;
-    if (msg.includes('network') || msg.includes('fetch')) return true;
-  }
-  const status = (err as { status?: number; statusCode?: number })?.status
-    ?? (err as { status?: number; statusCode?: number })?.statusCode;
-  if (status === 429 || status === 500 || status === 502 || status === 503) return true;
-  return false;
+  if (err instanceof Error && isRetryableProviderMessage(err.message)) return true;
+  const status =
+    (err as { status?: number; statusCode?: number })?.status ??
+    (err as { status?: number; statusCode?: number })?.statusCode;
+  return isRetryableProviderStatus(status);
 }
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Abort a provider stream when no chunk has arrived for this long. Idle-based
+ * (not total-duration) on purpose: slow local models legitimately stream for
+ * minutes, but a stalled connection produces no chunks at all. Override with
+ * HELION_STREAM_IDLE_MS (milliseconds).
+ */
+function streamIdleTimeoutMs(): number {
+  return Number(process.env.HELION_STREAM_IDLE_MS) || 120_000;
 }
 
 async function* streamWithRetry(
@@ -1096,16 +1134,66 @@ async function* streamWithRetry(
 ): AsyncIterable<CompletionChunk> {
   let lastError: unknown;
   for (let attempt = 0; attempt <= MAX_PROVIDER_RETRIES; attempt++) {
-    if (abortSignal.aborted) return;
+    // Rethrow on abort rather than returning: callModel distinguishes an
+    // interruption from normal completion by catching the throw — a silent
+    // return here would leak the buffered partial deltas to the consumer.
+    if (abortSignal.aborted) throw new Error('aborted before request');
+    // Idle watchdog: a derived signal so a stalled stream can be cancelled
+    // without touching the user's abort signal, and surfaced as a retryable
+    // `stream idle timeout` instead of a bare fetch abort.
+    const watchdog = new AbortController();
+    let idleTimedOut = false;
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
+    const forwardAbort = () => watchdog.abort();
+    abortSignal.addEventListener('abort', forwardAbort, { once: true });
+    const resetIdle = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        idleTimedOut = true;
+        watchdog.abort();
+      }, streamIdleTimeoutMs());
+      idleTimer.unref?.();
+    };
     try {
-      yield* provider.complete(req);
+      // Providers convert failures into `{type:'error'}` chunks instead of
+      // throwing, so retryable errors must be intercepted here. Retry only
+      // while nothing but `message_start` has been yielded: once content has
+      // reached the consumer, a fresh request would duplicate it.
+      let yieldedContent = false;
+      let retryableError: { message: string; code?: string; retryable?: boolean } | undefined;
+      resetIdle();
+      for await (const chunk of provider.complete({ ...req, signal: watchdog.signal })) {
+        resetIdle();
+        if (chunk.type === 'error' && chunk.error.retryable && !yieldedContent) {
+          retryableError = chunk.error;
+          break;
+        }
+        if (chunk.type !== 'message_start') yieldedContent = true;
+        yield chunk;
+      }
+      if (retryableError) {
+        if (attempt >= MAX_PROVIDER_RETRIES) {
+          yield { type: 'error', error: retryableError };
+          return;
+        }
+        lastError = new ProviderError(retryableError.message, provider.id, retryableError.code);
+        await sleep(BASE_RETRY_DELAY_MS * 2 ** attempt);
+        continue;
+      }
       return;
     } catch (err) {
-      if (abortSignal.aborted) return;
-      lastError = err;
-      if (!isRetryableProviderError(err) || attempt >= MAX_PROVIDER_RETRIES) throw err;
-      const delay = BASE_RETRY_DELAY_MS * Math.pow(2, attempt);
+      if (abortSignal.aborted) throw err;
+      lastError = idleTimedOut
+        ? new ProviderError('stream idle timeout', provider.id, 'idle_timeout')
+        : err;
+      if (!isRetryableProviderError(lastError) || attempt >= MAX_PROVIDER_RETRIES) {
+        throw lastError;
+      }
+      const delay = BASE_RETRY_DELAY_MS * 2 ** attempt;
       await sleep(delay);
+    } finally {
+      if (idleTimer) clearTimeout(idleTimer);
+      abortSignal.removeEventListener('abort', forwardAbort);
     }
   }
   throw lastError;
@@ -1186,6 +1274,7 @@ async function* mergeToolExecutions(entries: ToolExecutionEntry[]): AsyncIterabl
   };
 
   for (const entry of entries) {
+    let producedResult = false;
     const drain = async (): Promise<void> => {
       try {
         // No abort break here: every tool generator now terminates promptly on
@@ -1195,10 +1284,33 @@ async function* mergeToolExecutions(entries: ToolExecutionEntry[]): AsyncIterabl
         while (true) {
           const next = await entry.iter.next();
           if (next.done) break;
+          if (next.value.event.type === 'tool_result') producedResult = true;
           push({ event: next.value.event, message: next.value.message, callId: entry.call.id });
         }
       } catch {
-        // A failing iterator is reported via its own events; never crash the merge.
+        // A failing iterator must never orphan its tool_call: the transcript
+        // requires a tool_result for every call, or Anthropic-class APIs
+        // reject the next request outright.
+        if (!producedResult) {
+          const output = `Error executing ${entry.call.name}: the tool failed before producing a result.`;
+          push({
+            event: {
+              type: 'tool_result',
+              id: entry.call.id,
+              name: entry.call.name,
+              output,
+              is_error: true,
+              duration_ms: 0,
+            },
+            message: {
+              role: 'tool',
+              tool_call_id: entry.call.id,
+              name: entry.call.name,
+              content: output,
+            },
+            callId: entry.call.id,
+          });
+        }
       } finally {
         notifyClosed();
       }
@@ -1240,7 +1352,7 @@ function toolCallToAction(call: ToolCall, cwd: string): import('./types.js').Per
     const task = stringArg(call.arguments, 'task') ?? stringArg(call.arguments, 'target');
     return { kind: 'subagent', tool: call.name, task: task ?? '' };
   }
-  return { kind: 'shell', command: call.name, cwd };
+  return { kind: 'other', tool: call.name };
 }
 
 function stringArg(args: unknown, key: string): string | null {
