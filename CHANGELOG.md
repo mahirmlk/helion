@@ -7,7 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- **P1-006**: Desktop CSP hardened — removed `unsafe-inline` from `script-src`; shell sidecar scope tightened from `"args": true` to validated argument patterns matching the actual CLI flags (`run`, `--headless`, `--cwd`, `--ipc`, `--model`, `--plan`).
+- **P2-004**: Unknown/MCP tools now classified as `kind: 'other'` instead of `kind: 'shell'` — a blanket `bash` allow rule no longer leaks onto MCP tools. Added `other` variant to `PermissionAction` union, `actionToolName`, `actionArgument`, and `CallbackPermissionEngine.keyOf`.
+
+### Fixed
+- **P2-010**: LSP `stdioTransport.close()` now kills the child process tree (`child.kill('SIGTERM')`) to prevent orphaned language servers that ignore stdin-EOF.
+- **P2-013**: `StreamPainter` attaches an `EPIPE` error handler on stdout at construction — `helion run --stream | head` no longer crashes with an unhandled exception in the flush timer.
+- **P2-014**: Removed the `as unknown as RouterConfig` double-cast in `router.ts` — `loadRouterConfig` now returns the typed object directly since it validates every field.
+
+### Changed
+- **ARCHITECTURE.md**: `PermissionAction` type updated to include `subagent` and `other` variants.
+- **improvement.md**: Roadmap updated — Phase 1 complete, Phase 2 mostly complete, Phase 3 partially complete.
+
 ### Added
+- **Provider token-counting split**: `ModelProvider.estimateTokens(text): number` is a synchronous local heuristic (hot-path context budgets, tool-output truncation, cache breakpoints — no `await`). `countTokens?(text): Promise<number>` is an optional async provider-specific method (e.g. Anthropic exact count-tokens API). Providers that only need local estimation implement `estimateTokens` via `createTokenizer(encoding).countWithMargin()`; callers use `estimateTokens` for speed. The `ModelProvider.countTokens` is now optional; all providers update their fixture and test signatures.
 - **Provider token-counting split**: `ModelProvider.estimateTokens(text): number` is a synchronous local heuristic (hot-path context budgets, tool-output truncation, cache breakpoints — no `await`). `countTokens?(text): Promise<number>` is an optional async provider-specific method (e.g. Anthropic exact count-tokens API). Providers that only need local estimation implement `estimateTokens` via `createTokenizer(encoding).countWithMargin()`; callers use `estimateTokens` for speed. The `ModelProvider.countTokens` is now optional; all providers update their fixture and test signatures.
 - **Thinking events**: new `thinking_delta` and `thinking_end` event types in both `AgentEvent` and `CompletionChunk`. The Anthropic provider maps extended-thinking `content_block_start` (thinking) → `thinking_delta`, `content_block_delta` (thinking_delta) → `thinking_delta`, and `content_block_stop` (thinking) → `thinking_end`. The CLI renders `thinking_delta` as `… ` prefixed text in `formatEvent`.
 - **Mode-aware RAG retrieval**: `retrieveByMode({ index, query, mode, ... })` in `@helion/rag` accepts an explicit `RetrievalMode` (`'lexical' | 'semantic' | 'hybrid'`). When semantic/hybrid is requested but no vector index or embedder is available, it degrades to lexical with an `onWarning` callback instead of silently self-degrading. Returns `{ chunks, mode, degraded }` so callers can surface the degrade.

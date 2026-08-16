@@ -275,7 +275,9 @@ export type PermissionAction =
   | { kind: 'file_read'; path: string }
   | { kind: 'file_write'; path: string }
   | { kind: 'shell'; command: string; cwd: string }
-  | { kind: 'network'; url: string };
+  | { kind: 'network'; url: string }
+  | { kind: 'subagent'; tool: string; task: string }
+  | { kind: 'other'; tool: string };
 
 export type PermissionDecision = 'allow' | 'deny' | 'ask';
 export type PermissionScope = 'once' | 'session' | 'always';
