@@ -13,6 +13,9 @@ export async function openNodeDatabase(path: string): Promise<SqliteDatabase> {
   db.exec('PRAGMA journal_mode = WAL;');
   db.exec('PRAGMA synchronous = NORMAL;');
   db.exec('PRAGMA foreign_keys = ON;');
+  // Wait instead of failing fast when another process (daemon + CLI) holds
+  // the write lock.
+  db.exec('PRAGMA busy_timeout = 5000;');
   return adapt(db);
 }
 

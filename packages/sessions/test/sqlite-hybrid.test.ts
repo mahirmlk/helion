@@ -110,6 +110,37 @@ describe('SessionStore — journal buffering', () => {
     expect(loaded?.fileJournal[49]?.path).toBe('a-49.ts');
   });
 
+  it('concurrent appends racing a flush never lose a journal entry', async () => {
+    const rec = await store.create({});
+    const id = rec.metadata.id;
+    const appends = Array.from({ length: 50 }, (_, i) =>
+      store.appendFileSnapshot(id, { path: `race-${i}.ts`, content: `v${i}` }),
+    );
+    // Flushes interleave with the appends; the flush critical section and
+    // the append chain must serialize so no entry is truncated away before
+    // reaching SQLite.
+    const flushes = [store.flushJournal(id), store.flushJournal(id), store.flushJournal(id)];
+    await Promise.all([...appends, ...flushes]);
+    const loaded = await store.load(id);
+    expect(loaded?.fileJournal).toHaveLength(50);
+    const paths = new Set(loaded?.fileJournal.map((e) => e.path));
+    for (let i = 0; i < 50; i++) {
+      expect(paths.has(`race-${i}.ts`)).toBe(true);
+    }
+  });
+
+  it('replaying an untruncated journal is idempotent (INSERT OR IGNORE)', async () => {
+    const rec = await store.create({});
+    const id = rec.metadata.id;
+    await store.appendFileSnapshot(id, { path: 'a.ts', content: 'v1' });
+    await store.flushJournal(id);
+    // A second flush of the same (already-inserted, hypothetically
+    // untruncated) content must not throw on duplicate PKs.
+    await expect(store.flushJournal(id)).resolves.toBe(0);
+    const loaded = await store.load(id);
+    expect(loaded?.fileJournal).toHaveLength(1);
+  });
+
   it('load() flushes the buffered journal first', async () => {
     const rec = await store.create({});
     await store.appendFileSnapshot(rec.metadata.id, { path: 'a.ts', content: 'v1' });
