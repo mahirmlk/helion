@@ -25,10 +25,27 @@ jobs:
         run: bun run typecheck
       - name: Provider isolation
         run: |
-          if (rg -l "from '@anthropic-ai/sdk'|from 'openai'" packages/agent-core/src); then
-            echo "ERROR: agent-core must not import a provider SDK"
+          command -v grep >/dev/null 2>&1 || { echo "::error::grep not found on PATH; provider-isolation guard cannot run"; exit 1; }
+          [ -d packages/agent-core/src ] || { echo "::error::packages/agent-core/src not found; provider-isolation guard cannot run"; exit 1; }
+          targets="packages/agent-core/src"
+          [ -d packages/agent-core/scripts ] && targets="$targets packages/agent-core/scripts"
+          pattern="(from[[:space:]]+|import[[:space:]]+|require[[:space:]]*\([[:space:]]*|import[[:space:]]*\([[:space:]]*)['\"](@anthropic-ai/sdk|openai)(/[^'\"]*)?['\"]"
+          set +e
+          offenders=$(grep -rEl "$pattern" $targets)
+          grep_status=$?
+          set -e
+          if [ "$grep_status" -gt 1 ]; then
+            echo "::error::grep exited with status $grep_status; provider-isolation guard cannot run"
             exit 1
           fi
+          if [ -n "$offenders" ]; then
+            echo "::error::agent-core must not import a provider SDK (@anthropic-ai/sdk or openai). Offending files:"
+            for f in $offenders; do
+              echo "::error::- $f"
+            done
+            exit 1
+          fi
+          echo "Provider isolation OK: no provider SDK imports in packages/agent-core"
 
   desktop:
     name: Desktop lint & test
