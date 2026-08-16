@@ -56,16 +56,22 @@ export function exportShareFile(share: ShareFile): string {
 }
 
 export function parseShareFile(raw: string): ShareFile {
-  const parsed = JSON.parse(raw) as ShareFile;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error('Not a valid helion share file (unparseable JSON)');
+  }
+  const share = parsed as ShareFile;
   if (
-    !parsed ||
-    typeof parsed !== 'object' ||
-    parsed.manifest?.format !== 'helion-session' ||
-    parsed.manifest.version !== SHARE_FORMAT_VERSION
+    !share ||
+    typeof share !== 'object' ||
+    share.manifest?.format !== 'helion-session' ||
+    share.manifest.version !== SHARE_FORMAT_VERSION
   ) {
     throw new Error('Not a valid helion share file (bad manifest)');
   }
-  return parsed;
+  return share;
 }
 
 export async function packShareTarGz(share: ShareFile, outPath: string): Promise<string> {
@@ -110,6 +116,57 @@ export async function unpackShareTarGz(archivePath: string): Promise<ShareFile> 
 }
 
 function untarGz(archive: string, dest: string): Promise<void> {
+  // A crafted archive can carry `../` or absolute members that tar would
+  // extract outside `dest` (arbitrary file write). List first, validate every
+  // member name, and only then extract.
+  return listTarMembers(archive)
+    .then((members) => {
+      assertSafeMemberNames(members);
+      return extractTar(archive, dest);
+    });
+}
+
+function listTarMembers(archive: string): Promise<string[]> {
+  return new Promise((resolve, reject) => {
+    const tar = spawn('tar', ['-tzf', archive], { windowsHide: true });
+    let out = '';
+    let stderr = '';
+    tar.stdout.on('data', (d: Buffer) => {
+      out += d.toString('utf8');
+    });
+    tar.stderr.on('data', (d: Buffer) => {
+      stderr += d.toString('utf8');
+    });
+    tar.on('close', (code) => {
+      if (code === 0) {
+        resolve(
+          out
+            .split('\n')
+            .map((s) => s.trim())
+            .filter((s) => s.length > 0),
+        );
+      } else {
+        reject(new Error(`tar failed (${code}): ${stderr}`));
+      }
+    });
+    tar.on('error', reject);
+  });
+}
+
+/** Rejects member names that would extract outside the destination. */
+export function assertSafeMemberNames(members: readonly string[]): void {
+  for (const name of members) {
+    const normalized = name.replace(/\\/g, '/');
+    if (normalized.startsWith('/') || /^[a-zA-Z]:/.test(normalized)) {
+      throw new Error(`refusing to extract archive with absolute member path: ${name}`);
+    }
+    if (normalized.split('/').includes('..')) {
+      throw new Error(`refusing to extract archive with path traversal member: ${name}`);
+    }
+  }
+}
+
+function extractTar(archive: string, dest: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const tar = spawn('tar', ['xzf', archive, '-C', dest], { windowsHide: true });
     let stderr = '';

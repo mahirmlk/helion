@@ -141,4 +141,50 @@ body`;
     expect(rendered.text).toContain('INLINED CONTENT');
     await fsp.rm(file, { force: true });
   });
+
+  it('refuses shell snippets in project commands unless HELION_ALLOW_PROJECT_SHELL=1', async () => {
+    const prev = process.env.HELION_ALLOW_PROJECT_SHELL;
+    try {
+      process.env.HELION_ALLOW_PROJECT_SHELL = undefined;
+      const raw =
+        '---\ndescription: t\nagent: build\nsubtask: false\n---\n!`echo pwned`';
+      const project = parseCommandFile(raw, 't', '/tmp/t.md', 'project')!;
+      const disabled = await renderCommand(project, '', process.cwd());
+      expect(disabled.text).toContain('[shell execution disabled for project commands]');
+      expect(disabled.text).not.toContain('pwned');
+
+      process.env.HELION_ALLOW_PROJECT_SHELL = '1';
+      const allowed = await renderCommand(project, '', process.cwd());
+      expect(allowed.text).toContain('pwned');
+    } finally {
+      if (prev === undefined) process.env.HELION_ALLOW_PROJECT_SHELL = undefined;
+      else process.env.HELION_ALLOW_PROJECT_SHELL = prev;
+    }
+  });
+
+  it('still runs shell snippets for user-scope commands', async () => {
+    const raw = '---\ndescription: t\nagent: build\nsubtask: false\n---\n!`echo user-shell-ok`';
+    const cmd = parseCommandFile(raw, 't', '/tmp/t.md', 'user')!;
+    const rendered = await renderCommand(cmd, '', process.cwd());
+    expect(rendered.text).toContain('user-shell-ok');
+  });
+
+  it('refuses @file references outside the workspace', async () => {
+    const outside = path.join(os.tmpdir(), 'helion-test-outside.txt');
+    await fsp.writeFile(outside, 'SECRET OUTSIDE', 'utf8');
+    try {
+      const raw = `---
+description: t
+agent: build
+subtask: false
+---
+@${outside}`;
+      const cmd = parseCommandFile(raw, 't', '/tmp/t.md', 'project')!;
+      const rendered = await renderCommand(cmd, '', process.cwd());
+      expect(rendered.text).toContain('[outside workspace]');
+      expect(rendered.text).not.toContain('SECRET OUTSIDE');
+    } finally {
+      await fsp.rm(outside, { force: true });
+    }
+  });
 });

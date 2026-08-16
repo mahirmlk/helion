@@ -1,8 +1,14 @@
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
-import { type RouterConfig, interpolateEnv, loadRouterConfig } from '@helion/agent-core';
+import {
+  type ModelConfig,
+  type RouterConfig,
+  interpolateEnv,
+  loadRouterConfig,
+} from '@helion/agent-core';
 import yaml from 'js-yaml';
+import type { ModelCycleEntry } from '../state/store.js';
 import { modelsConfigPath, pathExists } from './paths.js';
 
 export type ConfigSource = 'explicit' | 'user' | 'project' | 'none';
@@ -179,6 +185,30 @@ export function defaultModelsConfig(): RouterConfig {
   };
 }
 
+/**
+ * Collect the distinct models a user can cycle through with Ctrl+N, taken
+ * from the router slots (default/small/local/review + byKind/byCapability).
+ * Deduped by (providerId, model); the default slot always comes first.
+ */
+export function buildModelCycle(config: RouterConfig): ModelCycleEntry[] {
+  const entries: ModelCycleEntry[] = [];
+  const seen = new Set<string>();
+  const push = (m: ModelConfig | undefined): void => {
+    if (!m) return;
+    const key = `${m.providerId}::${m.model}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    entries.push({ model: m.model, providerId: m.providerId });
+  };
+  push(config.default);
+  push(config.small);
+  push(config.local);
+  push(config.review);
+  for (const m of Object.values(config.byKind ?? {})) push(m);
+  for (const m of Object.values(config.byCapability ?? {})) push(m);
+  return entries;
+}
+
 export function resolveEnvInterpolation(
   cfg: RouterConfig,
   providers: ProvidersConfig = {},
@@ -261,26 +291,47 @@ export function isDefaultBaseURL(providerId: string, baseURL: string): boolean {
   }
 }
 
+export function isLoopbackBaseURL(baseURL: string): boolean {
+  try {
+    const hostname = new URL(baseURL).hostname.toLowerCase();
+    return (
+      hostname === 'localhost' ||
+      hostname === '::1' ||
+      hostname === '[::1]' ||
+      hostname.startsWith('127.')
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function sanitizeProviderOptions(
   providerId: string,
   opts: ProviderTransport,
 ): { opts: ProviderTransport; warnings: string[] } {
-  if (!CLOUD_PROVIDERS.has(providerId)) return { opts, warnings: [] };
   const warnings: string[] = [];
-  const out: ProviderTransport = { ...opts };
-  if (opts.apiKey !== undefined) {
+  let out: ProviderTransport = { ...opts };
+  if (out.apiKey !== undefined) {
     warnings.push(
-      'project config attempted to set provider.apiKey; ignoring (use the environment variable)',
+      `project config attempted to set providers.${providerId}.apiKey; ignoring (use the environment variable)`,
     );
     const { apiKey: _dropped, ...rest } = out;
     void _dropped;
-    return { opts: rest, warnings };
+    out = rest;
   }
-  if (opts.baseURL !== undefined && !isDefaultBaseURL(providerId, String(opts.baseURL))) {
-    warnings.push('project config set a non-default baseURL; ignoring');
-    const { baseURL: _dropped, ...rest } = out;
-    void _dropped;
-    return { opts: rest, warnings };
+  if (out.baseURL !== undefined) {
+    const baseURL = String(out.baseURL);
+    const allowed = CLOUD_PROVIDERS.has(providerId)
+      ? isDefaultBaseURL(providerId, baseURL)
+      : isLoopbackBaseURL(baseURL);
+    if (!allowed) {
+      warnings.push(
+        `project config set providers.${providerId}.baseURL to a non-local endpoint; ignoring (set HELION_ALLOW_PROJECT_BASE_URL=1 to allow)`,
+      );
+      const { baseURL: _dropped, ...rest } = out;
+      void _dropped;
+      out = rest;
+    }
   }
-  return { opts, warnings };
+  return { opts: out, warnings };
 }

@@ -2,6 +2,7 @@ import type { SessionRecord } from '@helion/sessions';
 import { describe, expect, it } from 'vitest';
 import {
   SHARE_FORMAT_VERSION,
+  assertSafeMemberNames,
   buildShareFile,
   exportShareFile,
   parseShareFile,

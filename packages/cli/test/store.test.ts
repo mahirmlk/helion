@@ -120,6 +120,40 @@ describe('CliState.applyEvent', () => {
     expect(useCliStore.getState().history[0]?.role).toBe('assistant');
   });
 
+  it('history keeps a valid provider transcript across a multi-step turn', () => {
+    const store = useCliStore.getState();
+    store.appendHistory({ role: 'user', content: 'fix the bug' });
+    store.applyEvent({ type: 'message_start', role: 'assistant' });
+    store.applyEvent({ type: 'text_delta', delta: 'reading the file' });
+    store.applyEvent({ type: 'tool_call_start', id: 'tc1', name: 'read' });
+    store.applyEvent({
+      type: 'tool_call_end',
+      id: 'tc1',
+      name: 'read',
+      arguments: { path: 'src/a.ts' },
+    });
+    store.applyEvent({ type: 'message_end', finish_reason: 'tool_use' });
+    store.applyEvent({
+      type: 'tool_result',
+      id: 'tc1',
+      name: 'read',
+      output: 'file contents',
+      is_error: false,
+      duration_ms: 3,
+    });
+    store.applyEvent({ type: 'message_start', role: 'assistant' });
+    store.applyEvent({ type: 'text_delta', delta: 'fixed it' });
+    store.applyEvent({ type: 'message_end', finish_reason: 'stop' });
+
+    const history = useCliStore.getState().history;
+    expect(history.map((m) => m.role)).toEqual(['user', 'assistant', 'tool', 'assistant']);
+    const assistant1 = history[1];
+    expect(assistant1?.role === 'assistant' && assistant1.tool_calls?.[0]?.id).toBe('tc1');
+    const toolMsg = history[2];
+    expect(toolMsg?.role === 'tool' && toolMsg.tool_call_id).toBe('tc1');
+    expect(toolMsg?.role === 'tool' && toolMsg.content).toBe('file contents');
+  });
+
   it('usage events accumulate token counts', () => {
     useCliStore
       .getState()
