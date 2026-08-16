@@ -43,6 +43,13 @@ export class StreamPainter {
       opts.rows ?? (this.stdout as { rows?: number }).rows ?? 24,
     );
     this.intervalMs = Math.round(1000 / Math.max(1, opts.fps ?? 60));
+    
+    // Guard against EPIPE when output is piped (e.g. `helion run --stream | head`).
+    // Without this, a broken pipe throws an unhandled exception in the flush timer.
+    this.stdout.on('error', (err: NodeJS.ErrnoException) => {
+      if (err.code === 'EPIPE') return;
+      throw err;
+    });
   }
 
   onEvent(ev: AgentEvent): void {
