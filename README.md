@@ -17,9 +17,9 @@ The name *Helion* reflects what the agent does: it co-authors the story of a cod
 - **Custom commands.** Drop Markdown files into `.helion/commands/` to add slash commands. Frontmatter controls the agent, model, and template; the body supports `$ARGUMENTS`, positional args, `` !`shell` `` injection, and `@file` inlining.
 - **Plan mode.** The agent proposes a plan; you approve before any tool runs. Toggle between plan and build with a single keystroke.
 - **Tool-server protocol.** External tools (GitHub, Postgres, Playwright, Figma, your own server) plug in via the standard Model Context Protocol.
-- **Session journal.** Every file mutation is journaled. Undo, redo, resume, and share sessions as portable files.
+- **Session journal.** File mutations in interactive chat are journaled to the session. Undo, redo, resume, and share sessions as portable files.
 - **Prompt caching.** Stable prefixes (system prompt, tools, conversation) are auto-marked for Anthropic prompt caching — up to 90% cheaper on repeated turns, with cache hit/cost surfaced in the usage meter.
-- **Code retrieval (RAG).** A local, offline retrieval layer chunks the repo and BM25-ranks the most relevant snippets for the current query — no embedding server required.
+- **Code retrieval (RAG).** A local, offline retrieval layer chunks the repo and BM25-ranks the most relevant snippets for the current query — no embedding server required. On by default in chat; disable with `HELION_RAG=0`. The repo symbol map is likewise injected by default; disable with `HELION_REPO_MAP=0`.
 
 
 ---
@@ -95,13 +95,15 @@ for await (const event of agent.run([{ role: 'user', content: 'Refactor src/foo.
 ## Architecture (TL;DR)
 
 ```
-UIs (CLI, Desktop, Server, Gateways)
+UIs (CLI, Desktop — HTTP server & chat gateways planned)
     │ consumes AgentEvent
     ▼
 Headless agent-core (ReAct loop, types, event stream)
     │ depends on
     ▼
 Subsystems: context, tools, permissions, sessions, repo-map, rag, subagents, skills, hooks
+(wired into the CLI: repo-map, RAG snippets, subagents, session journal/undo;
+sandbox policy enforced on shell/file paths — OS-level seatbelt/bwrap still planned)
     │ depends on
     ▼
 Provider layer (Anthropic, OpenAI-compat, Prompted fallback)
@@ -132,7 +134,7 @@ helion/
 │   ├── provider-prompted/  # fallback for weak models
 │   ├── tools/              # tool registry + built-ins
 │   ├── fs/                 # FileStore, edit engine
-│   ├── shell/              # sandboxed shell
+│   ├── shell/              # shell execution (policy-gated)
 │   ├── permissions/        # static + interactive
 │   ├── context/            # context manager, compaction
 │   ├── repo-map/           # codebase index
@@ -147,7 +149,7 @@ helion/
 │   ├── plugins/            # installable bundles
 │   ├── telemetry/          # opt-in only, allowlisted fields
 │   ├── server/             # HTTP + SSE (planned)
-│   ├── security/           # cross-platform sandbox (planned)
+│   ├── security/           # sandbox policy (OS seatbelt/bwrap planned)
 │   └── ui/                 # shared React components (planned)
 ├── apps/
 │   └── desktop/            # Tauri app (planned)
