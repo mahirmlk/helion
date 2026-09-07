@@ -383,3 +383,22 @@ describe('Agent — budget halt', () => {
     expect(end.reason).toBe('completed');
   });
 });
+
+describe('Agent — usage events', () => {
+  it('emits exactly one usage event per turn', async () => {
+    const provider = new NullProvider({
+      scripts: [{ textDeltas: ['hi'], usage: { input_tokens: 100, output_tokens: 20 } }],
+    });
+    const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
+      provider,
+      tools: [],
+      systemPrompt: 'x',
+      usage: new UsageTracker({ model: provider.model, budgetTokens: 1_000 }),
+    });
+    const events = await collect(agent, 'hi');
+    const usage = events.filter((e) => (e as { type: string }).type === 'usage');
+    expect(usage).toHaveLength(1);
+    expect(usage[0]).toMatchObject({ input_tokens: 100, output_tokens: 20 });
+  });
+});

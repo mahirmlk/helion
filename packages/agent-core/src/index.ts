@@ -41,6 +41,8 @@ export {
   isRetryableProviderStatus,
 } from './provider.js';
 
+export { messageOf } from './errors.js';
+
 export {
   CacheStrategy,
   findLastNonSystemIndex,
@@ -91,6 +93,7 @@ export {
   executionBatches,
   toolCategory,
   isSafeToParallelize,
+  normalizePath,
   READ_ONLY_TOOLS,
   WRITE_TOOLS,
   SHELL_TOOLS,
@@ -147,6 +150,7 @@ export {
   ProviderRegistry,
   loadRouterConfig,
   interpolateEnv,
+  MissingEnvVarError,
   type ModelConfig,
   type RouterConfig,
   type AgentTask,

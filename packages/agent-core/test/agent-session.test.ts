@@ -15,6 +15,7 @@ import { ApproxTokenizer, ContextManager, DEFAULT_BUDGET } from '@helion/context
 import { SessionStore } from '@helion/sessions';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AutoApprovePermissionEngine } from '../src/index.js';
+import { EchoTool } from './fixtures/echo-tool.js';
 import { NullProvider } from './fixtures/null-provider.js';
 
 class ScriptedProvider implements ModelProvider {
@@ -188,6 +189,57 @@ describe('Agent — context compaction', () => {
       }
     }
     expect(events.some((e) => e === 'compaction')).toBe(true);
+  });
+
+  it('preserves history when the summarizer fails', async () => {
+    const provider = new NullProvider({
+      scripts: [
+        { toolCalls: [{ id: 'tc_1', name: 'echo', arguments: { text: 'x' } }] },
+        { textDeltas: ['done'] },
+      ],
+    });
+    const failingSummarizer = async (): Promise<string> => {
+      throw new Error('summarizer offline');
+    };
+    const mgr = new ContextManager(new ApproxTokenizer(2), {
+      ...DEFAULT_BUDGET,
+      total: 100,
+    });
+    const events: AgentEvent[] = [];
+    // Snapshot request histories at call time: NullProvider keeps the live
+    // array by reference, so reading lastRequest after the run would also
+    // show messages appended by later turns.
+    const seenRequests: string[][] = [];
+    const origComplete = provider.complete.bind(provider);
+    provider.complete = async function* (req) {
+      seenRequests.push(req.messages.map((m) => m.role));
+      yield* origComplete(req);
+    };
+    const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
+      provider,
+      tools: [EchoTool],
+      systemPrompt: 'sys',
+      sessionStore,
+      sessionId: 'compaction-failure-1',
+      contextManager: mgr,
+      summarizer: failingSummarizer,
+    });
+    for await (const ev of agent.run([{ role: 'user', content: 'a'.repeat(200) }])) {
+      events.push(ev);
+    }
+    // No summary was produced, so no compaction event — and the run completes.
+    expect(events.some((e) => e.type === 'compaction')).toBe(false);
+    expect(events.at(-1)).toMatchObject({ type: 'session_end', reason: 'completed' });
+    // The second model turn must see the FULL history: the pre-truncation
+    // turns re-spliced ahead of the tool messages from the truncated turn.
+    expect(seenRequests).toHaveLength(2);
+    expect(seenRequests[1]).toEqual(['system', 'user', 'assistant', 'tool']);
+    const userMsg = provider.lastRequest?.messages.find((m) => m.role === 'user');
+    expect(userMsg?.content).toBe('a'.repeat(200));
+    // The persisted transcript is complete as well.
+    const loaded = await sessionStore.load('compaction-failure-1');
+    expect(loaded?.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'tool', 'assistant']);
   });
 
   it('does not compact when history fits the budget', async () => {

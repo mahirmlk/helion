@@ -196,10 +196,12 @@ export class Agent {
     // Default tracker with the runaway token guard, so burn limits exist even
     // when the embedding never passes a budget (custom/local models compute
     // $0 cost, so only a token ceiling can bound them).
-    this.usage = options.usage ?? new UsageTracker({
-      model: options.provider.model,
-      budgetTokens: DEFAULT_BUDGET_TOKENS,
-    });
+    this.usage =
+      options.usage ??
+      new UsageTracker({
+        model: options.provider.model,
+        budgetTokens: DEFAULT_BUDGET_TOKENS,
+      });
     this.budgetExceededHalt = options.budgetExceededHalt ?? true;
     this.cacheStrategy = options.cacheStrategy;
     this.scheduler = options.scheduler;
@@ -559,6 +561,11 @@ type PendingCompaction = {
   beforeTokens: number;
   promise: Promise<string | null>;
   result: string | null | undefined;
+  /** Full history before the optimistic truncation — restored if summarization fails. */
+  fallbackHistory: Message[];
+  /** Length of `history` right after truncation; messages pushed beyond this
+   * index arrived while summarization ran and must survive a restore. */
+  keepLength: number;
 };
 
 const isEarlierSummary = (m: Message): boolean =>
@@ -619,6 +626,11 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
   };
 
   let pending: PendingCompaction | undefined;
+  // Step index before which no new compaction may start. Set after a failed
+  // summarization so a broken summarizer doesn't pin every turn to truncated
+  // history: without backoff, the restored (over-budget) history would
+  // re-trigger compaction immediately and the model would never see it.
+  let noCompactBeforeStep = 0;
 
   const buildWindow = async (): Promise<ContextWindow | null> => {
     if (!opts.contextManager) return null;
@@ -684,19 +696,37 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
     };
   };
 
-  const consumePendingCompaction = async (): Promise<AgentEvent[]> => {
+  const restoreAfterFailedCompaction = (done: PendingCompaction, step: number): void => {
+    // Re-splice the pre-truncation turns ahead of anything appended while
+    // summarization was in flight (assistant + tool messages from later
+    // steps live past keepLength). Dropping either side loses context or
+    // orphans tool results, breaking the call/result schema.
+    history = [...done.fallbackHistory, ...history.slice(done.keepLength)];
+    // Back off: retrying immediately would re-truncate the just-restored
+    // history (still over budget) and hide it from the model again.
+    noCompactBeforeStep = step + 5;
+  };
+
+  const consumePendingCompaction = async (step: number): Promise<AgentEvent[]> => {
     if (!pending || pending.result === undefined) return [];
     const done = pending;
     pending = undefined;
-    return done.result ? [await applyCompaction(done.result, done.beforeTokens)] : [];
+    if (done.result) return [await applyCompaction(done.result, done.beforeTokens)];
+    // Summarizer failed — restore the pre-truncation history so no turns are lost.
+    restoreAfterFailedCompaction(done, step);
+    return [];
   };
 
-  const flushPendingCompaction = async (): Promise<AgentEvent[]> => {
+  const flushPendingCompaction = async (
+    step: number = Number.MAX_SAFE_INTEGER,
+  ): Promise<AgentEvent[]> => {
     if (!pending) return [];
     const done = pending;
     pending = undefined;
     const result = await done.promise;
-    return result ? [await applyCompaction(result, done.beforeTokens)] : [];
+    if (result) return [await applyCompaction(result, done.beforeTokens)];
+    restoreAfterFailedCompaction(done, step);
+    return [];
   };
 
   const SALVAGE_MESSAGE =
@@ -723,13 +753,14 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
     }
 
     if (opts.contextManager && opts.summarizer) {
-      for (const ev of await consumePendingCompaction()) yield ev;
+      for (const ev of await consumePendingCompaction(step)) yield ev;
 
-      if (!pending) {
+      if (!pending && step >= noCompactBeforeStep) {
         const win = await buildWindow();
         if (win && opts.contextManager.needsCompaction(win)) {
           if (await shouldCompact(win)) {
             const plan = opts.contextManager.planCompaction(win);
+            const fallbackHistory = history;
             history = plan.keep;
             const promise = opts.contextManager
               .summarizeHierarchy(plan.toSummarize, opts.summarizer, {
@@ -744,6 +775,8 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
               beforeTokens: win.totalTokens,
               promise,
               result: undefined,
+              fallbackHistory,
+              keepLength: plan.keep.length,
             };
             pending = next;
             void promise.then((s) => {
@@ -786,7 +819,7 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
     for (const ev of result.events) yield ev;
 
     if (result.error) {
-      for (const ev of await flushPendingCompaction()) yield ev;
+      for (const ev of await flushPendingCompaction(step)) yield ev;
       yield { type: 'session_end', reason: 'error' };
       return;
     }
@@ -814,7 +847,7 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
       // Budget halt: covers both a USD budget (priced models) and the token
       // runaway guard (unknown-priced models compute $0 cost forever).
       if (opts.budgetExceededHalt !== false && opts.usage.wouldExceedBudget(0, 0)) {
-        for (const ev of await flushPendingCompaction()) yield ev;
+        for (const ev of await flushPendingCompaction(step)) yield ev;
         yield { type: 'session_end', reason: 'budget_exceeded' };
         return;
       }
@@ -828,7 +861,7 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
         type: 'message_end',
         finish_reason: normalizeFinishReason(result.finishReason),
       };
-      for (const ev of await flushPendingCompaction()) yield ev;
+      for (const ev of await flushPendingCompaction(step)) yield ev;
       yield { type: 'session_end', reason: 'completed' };
       return;
     }
@@ -852,7 +885,7 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
         decisions = batch.map((call) => opts.loopDetector!.check(call));
         const stopIndex = decisions.findIndex((d) => d === 'stop');
         if (stopIndex !== -1) {
-          for (const ev of await flushPendingCompaction()) yield ev;
+          for (const ev of await flushPendingCompaction(step)) yield ev;
           yield { type: 'session_end', reason: 'error', message: LOOP_STOP_MESSAGE };
           return;
         }
@@ -860,8 +893,9 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
 
       // Execute independent calls concurrently, merging their event streams.
       // Events are yielded as they arrive (so permission prompts surface
-      // immediately); tool messages are appended in original call order to
-      // keep history deterministic for the next model turn. Calls the loop
+      // immediately); tool messages are buffered and appended in original
+      // call order at batch end to keep history deterministic for the next
+      // model turn (and the prompt-cache prefix stable). Calls the loop
       // detector flagged as repeats are intercepted with a synthetic tool
       // result — that keeps the tool_call -> tool_result schema valid while a
       // system admonition pushes the model to change approach next turn.
@@ -883,6 +917,8 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
       }
 
       const resultFlags = new Map<string, { isError: boolean; errorType: string | undefined }>();
+      const bufferedMessages = new Map<string, Message[]>();
+      const unattributed: Message[] = [];
       for await (const { event, message, callId } of mergeToolExecutions(entries)) {
         yield event;
         if (event.type === 'tool_result') {
@@ -893,10 +929,29 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
           });
         }
         if (message !== null) {
-          history.push(message);
-          appendToStore(message);
+          if (callId) {
+            const bucket = bufferedMessages.get(callId) ?? [];
+            bucket.push(message);
+            bufferedMessages.set(callId, bucket);
+          } else {
+            unattributed.push(message);
+          }
         }
-        void callId;
+      }
+      // Flush buffered tool messages in original call order for determinism.
+      for (const call of batch) {
+        const bucket = bufferedMessages.get(call.id);
+        if (bucket) {
+          for (const m of bucket) {
+            history.push(m);
+            appendToStore(m);
+          }
+        }
+      }
+      // Any messages that could not be attributed (defensive) flush in arrival order.
+      for (const m of unattributed) {
+        history.push(m);
+        appendToStore(m);
       }
 
       // Learn the executed calls into the loop detector and the speculative
@@ -1070,20 +1125,9 @@ async function callModel(opts: {
     finish_reason: finishReason ?? 'stop',
   };
 
-  if (usage) {
-    events.push({
-      type: 'usage',
-      input_tokens: usage.input_tokens,
-      output_tokens: usage.output_tokens,
-      ...(usage.cache_read_input_tokens !== undefined && usage.cache_read_input_tokens > 0
-        ? { cache_read_input_tokens: usage.cache_read_input_tokens }
-        : {}),
-      ...(usage.cache_creation_input_tokens !== undefined && usage.cache_creation_input_tokens > 0
-        ? { cache_creation_input_tokens: usage.cache_creation_input_tokens }
-        : {}),
-      cost_usd: 0,
-    });
-  }
+  // NOTE: usage is returned on the result object only — the run loop emits a
+  // single costed `usage` event per turn. Pushing a second raw usage event
+  // here would double-count tokens in every consumer.
 
   return {
     assistantMessage,

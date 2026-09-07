@@ -51,10 +51,17 @@ export class LoopDetector {
    * breaker signature is `tool_name + canonicalized_args + last error type`, so
    * a repeated call that now fails a *different* way no longer counts against
    * the loop.
+   *
+   * Intercepted calls (`errorType: 'intercepted'`) are recorded under the
+   * *original* failure tag, not a new `...#err:intercepted` signature: the
+   * intercept is a continuation of the same loop, and forking the signature
+   * would reset the occurrence count so the run warns forever instead of
+   * hard-stopping on the third identical call.
    */
   record(call: ToolCall, isError: boolean, errorType?: string): void {
     const base = callKey(call);
-    const tag = isError ? errorType ?? 'error' : undefined;
+    let tag = isError ? (errorType ?? 'error') : undefined;
+    if (tag === 'intercepted') tag = this.lastErrorType.get(base) ?? 'intercepted';
     this.lastErrorType.set(base, tag);
     this.recent.push(tag === undefined ? base : `${base}#err:${tag}`);
     if (this.recent.length > this.windowSize) {
