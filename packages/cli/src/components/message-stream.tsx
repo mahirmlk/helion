@@ -1,11 +1,16 @@
-import { Box, Text, useInput, useStdout } from 'ink';
-import { memo, useMemo, useState } from 'react';
+import { Box, Text, useInput, useStdin, useStdout } from 'ink';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { getKeyBindingRegistry } from '../hooks/use-keybindings.js';
 import { useTheme } from '../hooks/use-theme.js';
 import {
-  computeMessageWindow,
+  INFO_MAX_LINES,
+  type ScrollPosition,
+  countMessagesBelow,
   estimateMessageHeights,
-  maxScrollOffset,
+  movePosition,
+  movePositionByMessage,
   pageScrollRows,
+  windowForPosition,
 } from '../lib/message-window.js';
 import { type DisplayMessage, useCliStore } from '../state/store.js';
 import { Markdown } from './markdown.jsx';
@@ -16,15 +21,24 @@ export type MessageStreamProps = {
   maxVisible?: number;
 };
 
-// Fixed rows consumed around the message list: agent badge + header + input
-// box (with border + margins) + footer.
+// Fixed rows consumed around the message list inside the chat pane (see
+// ChatApp's chatPane layout): AgentBadge 1 + Header 1 + InputBox 1 row with
+// marginTop 1 + marginBottom 1 + Footer 1 = 6.
 const OVERHEAD_ROWS = 6;
 // Render a few extra rows past the viewport so estimation drift never clips
 // the tail of the stream.
 const BUFFER_ROWS = 4;
+// Cap for long info/error text; the height estimator mirrors this value.
+const INFO_CAP_LINES = INFO_MAX_LINES;
+
+// Raw escape sequences some terminals send for Home/End; Ink's useInput
+// reduces both to an empty input string, so they are detected from stdin.
+const HOME_SEQUENCES = ['\u001B[H', '\u001BOH', '\u001B[1~', '\u001B[7~', '\u001B[1;1H'];
+const END_SEQUENCES = ['\u001B[F', '\u001BOF', '\u001B[4~', '\u001B[8~', '\u001B[1;1F'];
 
 export function MessageStream({ maxVisible = 200 }: MessageStreamProps) {
   const messages = useCliStore((s) => s.messages);
+  const expandedToolCalls = useCliStore((s) => s.expandedToolCalls);
   const showSessions = useCliStore((s) => s.showSessions);
   const sessionsWidth = useCliStore((s) => s.sessionsWidth);
   const showContext = useCliStore((s) => s.showContext);
@@ -32,8 +46,12 @@ export function MessageStream({ maxVisible = 200 }: MessageStreamProps) {
   const overlay = useCliStore((s) => s.overlay);
   const pendingPermission = useCliStore((s) => s.pendingPermission);
   const { stdout } = useStdout();
+  const { stdin } = useStdin();
+  const theme = useTheme();
 
-  const [scrollOffset, setScrollOffset] = useState(0);
+  // Tail-following while attached; anchored to the top visible message while
+  // detached so streaming never pushes the reading position out of view.
+  const [position, setPosition] = useState<ScrollPosition>({ mode: 'tail' });
 
   const columns = stdout.columns ?? 80;
   const rows = stdout.rows ?? 40;
@@ -42,36 +60,113 @@ export function MessageStream({ maxVisible = 200 }: MessageStreamProps) {
   const viewportRows = Math.max(8, rows - OVERHEAD_ROWS);
 
   const heights = useMemo(
-    () => estimateMessageHeights(messages, contentWidth),
-    [messages, contentWidth],
-  );
-  const maxScroll = useMemo(() => maxScrollOffset(heights, viewportRows), [heights, viewportRows]);
-  const offset = Math.min(scrollOffset, maxScroll);
-
-  const window = useMemo(
     () =>
-      computeMessageWindow(heights, {
-        scrollOffset: offset,
-        viewportRows,
-        bufferRows: BUFFER_ROWS,
-      }),
-    [heights, offset, viewportRows],
+      estimateMessageHeights(messages, contentWidth, { expandedToolCallIds: expandedToolCalls }),
+    [messages, contentWidth, expandedToolCalls],
   );
+  const window = useMemo(
+    () => windowForPosition(messages, heights, position, viewportRows, BUFFER_ROWS),
+    [messages, heights, position, viewportRows],
+  );
+  const newBelow = useMemo(
+    () => countMessagesBelow(messages, heights, position, viewportRows),
+    [messages, heights, position, viewportRows],
+  );
+  const detached = position.mode === 'anchor';
 
+  const scrollRef = useRef({ messages, heights, viewportRows });
+  scrollRef.current = { messages, heights, viewportRows };
+
+  const scrollBy = (rowsUp: number): void => {
+    setPosition((p) => movePosition(messages, heights, p, rowsUp, viewportRows));
+  };
+  const scrollByMessage = (direction: 'up' | 'down'): void => {
+    setPosition((p) => movePositionByMessage(messages, heights, p, direction, viewportRows));
+  };
+
+  const registry = getKeyBindingRegistry();
   useInput(
-    (_input, key) => {
+    (input, key) => {
+      const action = registry.resolve(input, {
+        ctrl: key.ctrl,
+        meta: key.meta,
+        shift: key.shift,
+        leftArrow: key.leftArrow,
+        rightArrow: key.rightArrow,
+        upArrow: key.upArrow,
+        downArrow: key.downArrow,
+        tab: key.tab,
+        escape: key.escape,
+        pageUp: key.pageUp,
+        pageDown: key.pageDown,
+      });
       const page = pageScrollRows(viewportRows);
-      if (key.pageUp) setScrollOffset((o) => Math.min(maxScroll, o + page));
-      else if (key.pageDown) setScrollOffset((o) => Math.max(0, o - page));
+      switch (action) {
+        case 'scrollPageUp':
+          scrollBy(page);
+          break;
+        case 'scrollPageDown':
+          scrollBy(-page);
+          break;
+        case 'scrollMessageUp':
+          scrollByMessage('up');
+          break;
+        case 'scrollMessageDown':
+          scrollByMessage('down');
+          break;
+        case 'scrollToTop': {
+          const first = scrollRef.current.messages[0];
+          setPosition(
+            first ? { mode: 'anchor', anchorId: first.id, offsetWithin: 0 } : { mode: 'tail' },
+          );
+          break;
+        }
+        case 'scrollToBottom':
+          setPosition({ mode: 'tail' });
+          break;
+      }
     },
     { isActive: overlay === 'none' && !pendingPermission },
   );
+
+  // Home/End arrive at useInput as an indistinguishable empty input, so they
+  // are resolved from the raw stdin sequences instead.
+  useEffect(() => {
+    const onData = (data: string | Buffer): void => {
+      const seq = String(data);
+      const st = useCliStore.getState();
+      if (st.overlay !== 'none' || st.pendingPermission) return;
+      const cur = scrollRef.current;
+      if (HOME_SEQUENCES.some((s) => seq.includes(s))) {
+        const first = cur.messages[0];
+        setPosition(
+          first ? { mode: 'anchor', anchorId: first.id, offsetWithin: 0 } : { mode: 'tail' },
+        );
+      } else if (END_SEQUENCES.some((s) => seq.includes(s))) {
+        setPosition({ mode: 'tail' });
+      }
+    };
+    stdin?.on('data', onData);
+    return () => {
+      stdin?.off('data', onData);
+    };
+  }, [stdin]);
+
+  if (messages.length === 0) {
+    return (
+      <Box flexDirection="column" flexGrow={1} justifyContent="center" alignItems="center">
+        <Text color={theme.dim('')} dimColor>
+          No messages yet
+        </Text>
+      </Box>
+    );
+  }
 
   if (!window) {
     return <Box flexDirection="column" flexGrow={1} />;
   }
 
-  const atTail = offset <= 0;
+  const atTail = !detached;
   const shown = messages.slice(window.first, window.last + 1);
   const capped = shown.slice(-maxVisible);
   const firstShown = window.first + (shown.length - capped.length);
@@ -90,8 +185,25 @@ export function MessageStream({ maxVisible = 200 }: MessageStreamProps) {
       {capped.map((m) => (
         <MessageRow key={m.id} message={m} />
       ))}
+      {detached && newBelow > 0 && (
+        <Box marginLeft={2}>
+          <Text color={theme.accent('')} dimColor>
+            ↓ {newBelow} new · End to jump
+          </Text>
+        </Box>
+      )}
     </Box>
   );
+}
+
+/** Long info/error text is capped to keep the stream (and the height
+ *  estimator, which mirrors this cap) bounded. */
+function capInfoText(text: string): string {
+  const lines = text.split('\n');
+  if (lines.length <= INFO_CAP_LINES) return text;
+  return `${lines.slice(0, INFO_CAP_LINES).join('\n')}\n… (${(
+    lines.length - INFO_CAP_LINES
+  ).toString()} more lines hidden)`;
 }
 
 const MessageRow = memo(function MessageRow({ message }: { message: DisplayMessage }) {
@@ -151,7 +263,7 @@ const MessageRow = memo(function MessageRow({ message }: { message: DisplayMessa
     case 'error':
       return (
         <Box marginLeft={2} marginTop={1}>
-          <Text color="red">error: {message.message}</Text>
+          <Text color="red">error: {capInfoText(message.message)}</Text>
         </Box>
       );
 
@@ -188,7 +300,7 @@ const MessageRow = memo(function MessageRow({ message }: { message: DisplayMessa
       return (
         <Box marginLeft={2} marginTop={1}>
           <Text color="gray" dimColor>
-            {message.text}
+            {capInfoText(message.text)}
           </Text>
         </Box>
       );

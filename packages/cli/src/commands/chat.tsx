@@ -386,7 +386,8 @@ export function ChatApp(opts: ChatAppOptions) {
         setInput(input.slice(0, -1));
         return;
       }
-      if (key.upArrow) {
+      if (key.upArrow && !key.meta) {
+        // Alt+Up scrolls the message stream; bare Up navigates input history.
         const next = historyNav[historyNav.length - 1];
         if (next !== undefined) {
           setInput(next);

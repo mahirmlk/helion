@@ -60,10 +60,13 @@ describe('CliState.applyEvent', () => {
     expect(m?.kind).toBe('assistant-streaming');
   });
 
-  it('text_delta appends to the active assistant message', () => {
+  it('text_delta appends to the active assistant message (batched, flushed per microtask)', async () => {
     useCliStore.getState().applyEvent({ type: 'message_start', role: 'assistant' });
     useCliStore.getState().applyEvent({ type: 'text_delta', delta: 'hello ' });
     useCliStore.getState().applyEvent({ type: 'text_delta', delta: 'world' });
+    // Deltas are batched and flushed once per microtask; only the final
+    // merged state is observable.
+    await new Promise<void>((resolve) => queueMicrotask(resolve));
     const msgs = useCliStore.getState().messages;
     const last = msgs[msgs.length - 1];
     expect(last?.kind).toBe('assistant-streaming');
@@ -198,6 +201,29 @@ describe('CliState.applyEvent', () => {
     };
     useCliStore.getState().applyEvent(ev);
     expect(useCliStore.getState().messages.length).toBe(0);
+  });
+});
+
+describe('CliState.toggleExpandedToolCall', () => {
+  beforeEach(() => {
+    resetStore();
+  });
+
+  it('toggles a tool-call id in the expanded set', () => {
+    const { toggleExpandedToolCall } = useCliStore.getState();
+    toggleExpandedToolCall('tc1');
+    expect(useCliStore.getState().expandedToolCalls.has('tc1')).toBe(true);
+    toggleExpandedToolCall('tc2');
+    expect(useCliStore.getState().expandedToolCalls.has('tc1')).toBe(true);
+    toggleExpandedToolCall('tc1');
+    expect(useCliStore.getState().expandedToolCalls.has('tc1')).toBe(false);
+    expect(useCliStore.getState().expandedToolCalls.has('tc2')).toBe(true);
+  });
+
+  it('clears expansion state on returnHome', () => {
+    useCliStore.getState().toggleExpandedToolCall('tc1');
+    useCliStore.getState().returnHome();
+    expect(useCliStore.getState().expandedToolCalls.size).toBe(0);
   });
 });
 

@@ -18,6 +18,10 @@ export type InkKeyLike = {
   downArrow?: boolean;
   tab?: boolean;
   escape?: boolean;
+  pageUp?: boolean;
+  pageDown?: boolean;
+  home?: boolean;
+  end?: boolean;
 };
 
 export type KeyBindingRegistry = {

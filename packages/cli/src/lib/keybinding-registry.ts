@@ -32,6 +32,12 @@ const DEFAULT_BINDINGS: KeyBinding[] = [
   { key: 'right', modifier: 'meta+shift', action: 'resizeContextLarger' },
   { key: 'left', modifier: 'meta', action: 'previousSession' },
   { key: 'right', modifier: 'meta', action: 'nextSession' },
+  { key: 'pageup', modifier: 'none', action: 'scrollPageUp' },
+  { key: 'pagedown', modifier: 'none', action: 'scrollPageDown' },
+  { key: 'end', modifier: 'none', action: 'scrollToBottom' },
+  { key: 'home', modifier: 'none', action: 'scrollToTop' },
+  { key: 'up', modifier: 'meta', action: 'scrollMessageUp' },
+  { key: 'down', modifier: 'meta', action: 'scrollMessageDown' },
 ];
 
 const ACTION_LABELS: Record<string, string> = {
@@ -58,6 +64,12 @@ const ACTION_LABELS: Record<string, string> = {
   resizeContextLarger: 'Grow context panel',
   previousSession: 'Previous session',
   nextSession: 'Next session',
+  scrollPageUp: 'Scroll messages up',
+  scrollPageDown: 'Scroll messages down',
+  scrollToTop: 'Jump to first message',
+  scrollToBottom: 'Jump to latest message',
+  scrollMessageUp: 'Scroll up one message',
+  scrollMessageDown: 'Scroll down one message',
 };
 
 const KNOWN_ACTIONS: ReadonlySet<string> = new Set(DEFAULT_BINDINGS.map((b) => b.action));
@@ -69,6 +81,10 @@ const KEY_LABELS: Record<string, string> = {
   down: '\u2193',
   tab: 'Tab',
   escape: 'Esc',
+  pageup: 'PgUp',
+  pagedown: 'PgDn',
+  home: 'Home',
+  end: 'End',
 };
 
 export function formatBinding(binding: KeyBinding): string {
@@ -141,6 +157,10 @@ export function createKeyBindingRegistry(): KeyBindingRegistry {
         if (binding.key === 'right' && key.rightArrow) return binding.action;
         if (binding.key === 'up' && key.upArrow) return binding.action;
         if (binding.key === 'down' && key.downArrow) return binding.action;
+        if (binding.key === 'pageup' && key.pageUp) return binding.action;
+        if (binding.key === 'pagedown' && key.pageDown) return binding.action;
+        if (binding.key === 'home' && key.home) return binding.action;
+        if (binding.key === 'end' && key.end) return binding.action;
         if (binding.key === 'tab' && (key.tab ?? false)) return binding.action;
         if (binding.key === 'escape' && isEscape) return binding.action;
         if (input === binding.key) return binding.action;

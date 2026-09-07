@@ -17,13 +17,23 @@ function subscribe(listener: (dtMs: number, nowMs: number) => void): () => void 
   return animationLoop.subscribe(listener);
 }
 
-/** Drive a `Spinner` and return the current glyph. Re-renders at the spinner's fps. */
+/** Drive a `Spinner` and return the current glyph. The AnimationLoop ticks at
+ *  60fps but spinner frames only change at the spinner's fps, so advancing is
+ *  throttled: setFrame fires at most once per frame interval. */
 export function useSpinner(frames: readonly string[] = SPINNER_FRAMES.dots, fps = 12): string {
-  const [frame, setFrame] = useState(() => new Spinner(frames, fps).frame());
+  const [frame, setFrame] = useState(frames[0] ?? '');
   useEffect(() => {
     const spinner = new Spinner(frames, fps);
     setFrame(spinner.frame());
-    return subscribe((dt) => setFrame(spinner.advance(dt)));
+    const frameIntervalMs = 1000 / fps;
+    let sinceLastAdvance = 0;
+    return subscribe((dt) => {
+      sinceLastAdvance += dt;
+      if (sinceLastAdvance < frameIntervalMs) return;
+      const advanced = spinner.advance(sinceLastAdvance);
+      sinceLastAdvance = 0;
+      setFrame(advanced);
+    });
   }, [frames, fps]);
   return frame;
 }
@@ -109,13 +119,18 @@ export function useBlink(periodMs = 1000, onFraction = 0.5): boolean {
   return on;
 }
 
-/** Smooth 0..1..0 oscillation. Map it to opacity/characters for a pulse effect. */
-export function usePulse(periodMs = 1600): number {
-  const [value, setValue] = useState(() => new Pulse(periodMs).value());
+/**
+ * Smooth 0..1..0 oscillation. Map it to opacity/characters for a pulse effect.
+ * Pass `active: false` to park the animation: no loop subscription is held
+ * (zero idle cost) and the value stays at its resting position.
+ */
+export function usePulse(periodMs = 1600, active = true): number {
+  const [value, setValue] = useState(() => (active ? new Pulse(periodMs).value() : 1));
   useEffect(() => {
+    if (!active) return;
     const pulse = new Pulse(periodMs);
     setValue(pulse.value());
     return subscribe((dt) => setValue(pulse.advance(dt)));
-  }, [periodMs]);
-  return value;
+  }, [periodMs, active]);
+  return active ? value : 1;
 }

@@ -12,12 +12,13 @@ export function Footer(): React.ReactElement {
   const planMode = useCliStore((s) => s.planMode);
   const model = useCliStore((s) => s.model);
   const hints = useFooterHints();
-  const pulse = usePulse(1400);
-
   const totalTokens = stats.inputTokens + stats.outputTokens;
   const active = running || planMode;
+  // The pulse only subscribes to the AnimationLoop while a run is active;
+  // when idle the dot is static so the loop can shut down.
+  const pulse = usePulse(1400, active);
   const statusText = running ? 'running' : planMode ? 'planner active' : 'idle';
-  const pulseDot = active ? (PULSE_FRAMES[Math.floor(pulse * PULSE_FRAMES.length)] ?? '●') : ' ';
+  const pulseDot = active ? (PULSE_FRAMES[Math.floor(pulse * PULSE_FRAMES.length)] ?? '●') : '●';
   const statusColor = active ? theme.accent('') : theme.dim('');
 
   return (
