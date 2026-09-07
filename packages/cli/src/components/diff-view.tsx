@@ -6,6 +6,8 @@ import { type DiffEntry, useCliStore } from '../state/store.js';
 
 export type DiffViewProps = {
   entry: DiffEntry;
+  /** When true, Enter toggles expansion (the interactive overlay passes this). */
+  interactive?: boolean;
 };
 
 const CONTEXT = 3;
@@ -21,7 +23,7 @@ function DiffLineRow({ line }: { line: DiffLine }) {
   return <Text>{theme.dim(line.kind === 'context' ? `  ${line.text}` : line.text)}</Text>;
 }
 
-export function DiffView({ entry }: DiffViewProps) {
+export function DiffView({ entry, interactive = false }: DiffViewProps) {
   const theme = useTheme();
   const [expanded, setExpanded] = useState(false);
   const lines = useMemo(
@@ -29,9 +31,12 @@ export function DiffView({ entry }: DiffViewProps) {
     [entry],
   );
 
-  useInput((_input, key) => {
-    if (key.return) setExpanded((v) => !v);
-  });
+  useInput(
+    (_input, key) => {
+      if (key.return) setExpanded((v) => !v);
+    },
+    { isActive: interactive },
+  );
 
   return (
     <Box flexDirection="column">
@@ -51,27 +56,38 @@ export function DiffView({ entry }: DiffViewProps) {
   );
 }
 
+/**
+ * Collapse unchanged regions to `context` lines around each change block.
+ * Each context line is emitted at most once (hunk ranges are clamped against
+ * the previous hunk), and the '⋯' separator only appears when lines were
+ * actually elided between emitted ranges.
+ */
 function trimContext(lines: DiffLine[], context: number): DiffLine[] {
+  if (lines.every((l) => l.kind === 'context')) return lines;
+
   const out: DiffLine[] = [];
+  let lastEnd = 0;
   let i = 0;
   while (i < lines.length) {
-    const cur = lines[i]!;
-    if (cur.kind === 'context') {
-      out.push(cur);
+    if (lines[i]!.kind === 'context') {
       i++;
       continue;
     }
     let j = i;
     while (j < lines.length && lines[j]!.kind !== 'context') j++;
-    const start = Math.max(0, i - context);
+    const start = Math.max(lastEnd, i - context);
     const end = Math.min(lines.length, j + context);
-    for (let k = start; k < end; k++) {
-      out.push(lines[k]!);
+    let k = j;
+    while (k < lines.length && lines[k]!.kind === 'context') k++;
+    const nextStart = k < lines.length ? Math.max(0, k - context) : lines.length;
+    for (let n = start; n < end; n++) {
+      out.push(lines[n]!);
     }
-    i = j;
-    if (i < lines.length) {
+    if (end < nextStart) {
       out.push({ kind: 'context', text: '\u22EE' });
     }
+    lastEnd = end;
+    i = j;
   }
   return out;
 }
@@ -106,7 +122,7 @@ export function DiffOverlay({ onDismiss }: { onDismiss: () => void }) {
         Diffs
       </Text>
       {diffEntries.length === 0 && <Text>{theme.dim('no diffs captured yet')}</Text>}
-      {entry && <DiffView entry={entry} />}
+      {entry && <DiffView entry={entry} interactive />}
       {diffEntries.length > 1 && (
         <Text>
           {theme.dim(`${index + 1}/${diffEntries.length} · j/k navigate · q or esc to close`)}

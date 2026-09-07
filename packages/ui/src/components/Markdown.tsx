@@ -27,7 +27,9 @@ function styleFromProps(p: InlineStyle): CSSProperties {
   if (p.backgroundColor) s.backgroundColor = p.backgroundColor;
   if (p.bold) s.fontWeight = 600;
   if (p.italic) s.fontStyle = 'italic';
-  if (p.underline) s.textDecoration = 'underline';
+  if (p.underline && p.strikethrough) s.textDecoration = 'underline line-through';
+  else if (p.underline) s.textDecoration = 'underline';
+  else if (p.strikethrough) s.textDecoration = 'line-through';
   if (p.dimColor) s.opacity = 0.6;
   return s;
 }

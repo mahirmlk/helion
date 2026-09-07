@@ -23,7 +23,11 @@ export function createThemeRegistry(opts: ThemeRegistryOptions = {}): ThemeRegis
     },
 
     current() {
-      return byId.get(currentId) ?? byId.get(defaultThemeId) ?? [...byId.values()][0]!;
+      const current = byId.get(currentId) ?? byId.get(defaultThemeId) ?? [...byId.values()][0];
+      if (!current) {
+        throw new Error('no themes registered');
+      }
+      return current;
     },
 
     set(id) {

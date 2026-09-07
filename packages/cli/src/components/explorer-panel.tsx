@@ -6,32 +6,39 @@ import { useTheme } from '../hooks/use-theme.js';
 
 type ExplorerEntry = { name: string; fullPath: string; isDirectory: boolean; depth: number };
 
-export type ExplorerPanelProps = { cwd: string; width?: number };
+export type ExplorerPanelProps = { cwd: string; width?: number; interactive?: boolean };
 
 const MAX_ENTRIES = 80;
 
-export function ExplorerPanel({ cwd, width = 28 }: ExplorerPanelProps): React.ReactElement {
+export function ExplorerPanel({
+  cwd,
+  width = 28,
+  interactive = false,
+}: ExplorerPanelProps): React.ReactElement {
   const theme = useTheme();
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [selected, setSelected] = useState(0);
   const entries = useMemo(() => readTree(cwd, expanded), [cwd, expanded]);
   const project = path.basename(cwd) || cwd;
 
-  useInput((_input, key) => {
-    if (key.upArrow) setSelected((index) => Math.max(0, index - 1));
-    if (key.downArrow) setSelected((index) => Math.min(entries.length - 1, index + 1));
-    if (key.return) {
-      const entry = entries[selected];
-      if (entry?.isDirectory) {
-        setExpanded((current) => {
-          const next = new Set(current);
-          if (next.has(entry.fullPath)) next.delete(entry.fullPath);
-          else next.add(entry.fullPath);
-          return next;
-        });
+  useInput(
+    (_input, key) => {
+      if (key.upArrow) setSelected((index) => Math.max(0, index - 1));
+      if (key.downArrow) setSelected((index) => Math.min(entries.length - 1, index + 1));
+      if (key.return) {
+        const entry = entries[selected];
+        if (entry?.isDirectory) {
+          setExpanded((current) => {
+            const next = new Set(current);
+            if (next.has(entry.fullPath)) next.delete(entry.fullPath);
+            else next.add(entry.fullPath);
+            return next;
+          });
+        }
       }
-    }
-  });
+    },
+    { isActive: interactive },
+  );
 
   return (
     <Box

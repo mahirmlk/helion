@@ -22,6 +22,7 @@ import { AgentBadge, type AgentStatus } from '../components/agent-badge.jsx';
 import { CommandPalette, type PaletteItem } from '../components/command-palette.jsx';
 import { ContextPanel } from '../components/context-panel.jsx';
 import { DiffOverlay } from '../components/diff-view.jsx';
+import { ErrorBoundary } from '../components/error-boundary.jsx';
 import { ExplorerPanel } from '../components/explorer-panel.jsx';
 import { Footer } from '../components/footer.jsx';
 import { GlobalSearch } from '../components/global-search.jsx';
@@ -147,6 +148,9 @@ export function ChatApp(opts: ChatAppOptions) {
     cwd: opts.cwd,
     env: opts.env,
   });
+
+  /** AbortController of the CURRENT run (submit or plan execution). */
+  const abortRef = useRef<AbortController | null>(null);
 
   const startedRef = useRef(false);
   useEffect(() => {
@@ -301,7 +305,7 @@ export function ChatApp(opts: ChatAppOptions) {
         void runSlashCommand('undo', '');
         break;
       case 'interrupt':
-        if (running) controller.abort();
+        if (running) abortRef.current?.abort();
         else exit();
         break;
       case 'exit':
@@ -312,98 +316,108 @@ export function ChatApp(opts: ChatAppOptions) {
 
   useKeyBindings(handleKeyBinding);
 
-  useInput((inputChar, key) => {
-    if (pendingPermission) return;
+  useInput(
+    (inputChar, key) => {
+      if (pendingPermission) return;
 
-    const acMode = useCliStore.getState().autocompleteMode;
+      const acMode = useCliStore.getState().autocompleteMode;
 
-    if (acMode) {
-      if (key.escape) {
-        useCliStore.getState().setAutocompleteMode(null);
+      if (acMode) {
+        if (key.escape) {
+          useCliStore.getState().setAutocompleteMode(null);
+          return;
+        }
+        if (key.return) {
+          const selIdx = useCliStore.getState().searchMode ? 0 : 0;
+          if (acMode === 'slash') {
+            const items = COMMANDS.filter((c) =>
+              input.startsWith('/') && input.length > 1 ? c.name.startsWith(input.slice(1)) : true,
+            );
+            const cmd = items[selIdx];
+            if (cmd) {
+              useCliStore.getState().setAutocompleteMode(null);
+              setInput('');
+              void runSlashCommand(cmd.name, '');
+              return;
+            }
+          }
+          if (acMode === 'agent') {
+            const query = input.startsWith('@') ? input.slice(1) : '';
+            const items = subagents.filter((a) => (query ? a.name.startsWith(query) : true));
+            const agent = items[selIdx];
+            if (agent) {
+              useCliStore.getState().setAutocompleteMode(null);
+              setInput('');
+              pushMessage({
+                kind: 'info',
+                id: useCliStore.getState().newId(),
+                text: `@${agent.name} \u2014 ${agent.desc} (${agent.role})`,
+                at: Date.now(),
+              });
+              return;
+            }
+          }
+        }
+        if (key.upArrow || key.downArrow) return;
+        if (key.tab) return;
+      }
+
+      if (key.return) {
+        const text = readInput();
+        if (text.trim().length === 0) return;
+        handleSubmit(text);
         return;
       }
-      if (key.return) {
-        const selIdx = useCliStore.getState().searchMode ? 0 : 0;
-        if (acMode === 'slash') {
-          const items = COMMANDS.filter((c) =>
-            input.startsWith('/') && input.length > 1 ? c.name.startsWith(input.slice(1)) : true,
-          );
-          const cmd = items[selIdx];
-          if (cmd) {
-            useCliStore.getState().setAutocompleteMode(null);
-            setInput('');
-            void runSlashCommand(cmd.name, '');
-            return;
-          }
+      if (key.tab) {
+        const expanded = autocomplete(input);
+        if (expanded !== null) {
+          setInput(expanded);
         }
-        if (acMode === 'agent') {
-          const query = input.startsWith('@') ? input.slice(1) : '';
-          const items = subagents.filter((a) => (query ? a.name.startsWith(query) : true));
-          const agent = items[selIdx];
-          if (agent) {
-            useCliStore.getState().setAutocompleteMode(null);
-            setInput('');
-            pushMessage({
-              kind: 'info',
-              id: useCliStore.getState().newId(),
-              text: `@${agent.name} \u2014 ${agent.desc} (${agent.role})`,
-              at: Date.now(),
-            });
-            return;
-          }
+        return;
+      }
+      if (key.backspace || key.delete) {
+        setInput(input.slice(0, -1));
+        return;
+      }
+      if (key.upArrow) {
+        const next = historyNav[historyNav.length - 1];
+        if (next !== undefined) {
+          setInput(next);
+          setHistoryNav(historyNav.slice(0, -1));
+        }
+        return;
+      }
+      if (key.downArrow) {
+        return;
+      }
+      if (key.ctrl && inputChar === 'c') {
+        if (running) abortRef.current?.abort();
+        else exit();
+        return;
+      }
+      if (key.ctrl && inputChar === 'd') {
+        exit();
+        return;
+      }
+      if (inputChar && !key.ctrl && !key.meta) {
+        const newInput = input + inputChar;
+        setInput(newInput);
+        if (inputChar === '/' && input.length === 0) {
+          useCliStore.getState().setAutocompleteMode('slash');
+        } else if (inputChar === '@' && input.length === 0) {
+          useCliStore.getState().setAutocompleteMode('agent');
         }
       }
-      if (key.upArrow || key.downArrow) return;
-      if (key.tab) return;
-    }
+    },
+    { isActive: overlay === 'none' && !pendingPermission && !showHelp },
+  );
 
-    if (key.return) {
-      const text = readInput();
-      if (text.trim().length === 0) return;
-      handleSubmit(text);
-      return;
-    }
-    if (key.tab) {
-      const expanded = autocomplete(input);
-      if (expanded !== null) {
-        setInput(expanded);
-      }
-      return;
-    }
-    if (key.backspace || key.delete) {
-      setInput(input.slice(0, -1));
-      return;
-    }
-    if (key.upArrow) {
-      const next = historyNav[historyNav.length - 1];
-      if (next !== undefined) {
-        setInput(next);
-        setHistoryNav(historyNav.slice(0, -1));
-      }
-      return;
-    }
-    if (key.downArrow) {
-      return;
-    }
-    if (key.ctrl && inputChar === 'c') {
-      if (running) controller.abort();
-      else exit();
-      return;
-    }
-    if (key.ctrl && inputChar === 'd') {
-      exit();
-      return;
-    }
-    if (inputChar && !key.ctrl && !key.meta) {
-      const newInput = input + inputChar;
-      setInput(newInput);
-      if (inputChar === '/' && input.length === 0) {
-        useCliStore.getState().setAutocompleteMode('slash');
-      } else if (inputChar === '@' && input.length === 0) {
-        useCliStore.getState().setAutocompleteMode('agent');
-      }
-    }
-  });
+  useInput(
+    (_inputChar, key) => {
+      if (key.escape) setOverlay('none');
+    },
+    { isActive: overlay !== 'none' },
+  );
 
   function readInput(): string {
     const v = useCliStore.getState().input;
@@ -480,6 +494,8 @@ export function ChatApp(opts: ChatAppOptions) {
     pushMessage({ kind: 'user', id: useCliStore.getState().newId(), text, at: Date.now() });
     useCliStore.getState().appendHistory(userMsg);
     setRunning(true);
+    const ac = new AbortController();
+    abortRef.current = ac;
     const AgentClass = opts.plan ? PlanAgent : Agent;
     const agent = new AgentClass({
       provider: controller.currentProvider,
@@ -487,6 +503,7 @@ export function ChatApp(opts: ChatAppOptions) {
       systemPrompt: opts.systemPrompt,
       cwd: opts.cwd,
       env: opts.env,
+      abortSignal: ac.signal,
       sessionId,
       ...(opts.sessionStore ? { sessionStore: opts.sessionStore } : {}),
       ...(opts.repoMap ? { repoMap: opts.repoMap } : {}),
@@ -516,6 +533,7 @@ export function ChatApp(opts: ChatAppOptions) {
       const msg = messageOf(err);
       setError(msg);
     } finally {
+      if (abortRef.current === ac) abortRef.current = null;
       setRunning(false);
     }
   }
@@ -539,12 +557,15 @@ export function ChatApp(opts: ChatAppOptions) {
       at: Date.now(),
     });
     setRunning(true);
+    const ac = new AbortController();
+    abortRef.current = ac;
     const executor = new PlanExecutor({
       provider: controller.currentProvider,
       tools: opts.tools,
       systemPrompt: opts.systemPrompt,
       cwd: opts.cwd,
       env: opts.env,
+      abortSignal: ac.signal,
       sessionId,
       ...(opts.sessionStore ? { sessionStore: opts.sessionStore } : {}),
       permissions: new StaticPermissionEngine({}),
@@ -575,6 +596,7 @@ export function ChatApp(opts: ChatAppOptions) {
       const msg = messageOf(err);
       setError(msg);
     } finally {
+      if (abortRef.current === ac) abortRef.current = null;
       setRunning(false);
       useCliStore.getState().setExecutingPlan(false);
     }
@@ -1061,7 +1083,7 @@ export function ChatApp(opts: ChatAppOptions) {
           break;
         }
         case 'stop': {
-          controller.abort();
+          abortRef.current?.abort();
           pushInfo('stop requested — current run aborted');
           break;
         }
@@ -1492,16 +1514,20 @@ export function ChatApp(opts: ChatAppOptions) {
       {!showWelcome && (
         <InputBox
           disabled={running || pendingPermission !== null || pendingPlan !== null || executingPlan}
-          placeholder="Describe the next step\u2026"
+          placeholder="Describe the next step…"
         />
       )}
     </Box>
   );
 
   const layoutProps = {
-    sessions: showSessions ? <SessionsPanel /> : <ExplorerPanel cwd={opts.cwd} />,
+    sessions: showSessions ? (
+      <SessionsPanel width={sessionsWidth} />
+    ) : (
+      <ExplorerPanel cwd={opts.cwd} width={sessionsWidth} />
+    ),
     chat: chatPane,
-    context: <ContextPanel />,
+    context: <ContextPanel width={contextWidth} />,
     footer: <Footer />,
     sessionsState: (showSessions || showExplorer ? 'expanded' : 'collapsed') as
       | 'expanded'
@@ -1511,81 +1537,62 @@ export function ChatApp(opts: ChatAppOptions) {
     contextWidth,
   };
 
+  const renderLayout = (overlayNode?: React.ReactNode): React.ReactElement => (
+    <ErrorBoundary>
+      <ThreePanelLayout {...layoutProps} {...(overlayNode ? { overlay: overlayNode } : {})} />
+    </ErrorBoundary>
+  );
+
   if (overlay === 'command-palette') {
-    return (
-      <ThreePanelLayout
-        {...layoutProps}
-        overlay={
-          <CommandPalette
-            items={paletteItems}
-            onSelect={(item) => item.action()}
-            onDismiss={() => setOverlay('none')}
-          />
-        }
-      />
+    return renderLayout(
+      <CommandPalette
+        items={paletteItems}
+        onSelect={(item) => item.action()}
+        onDismiss={() => setOverlay('none')}
+      />,
     );
   }
 
   if (overlay === 'search') {
-    return (
-      <ThreePanelLayout
-        {...layoutProps}
-        overlay={
-          <GlobalSearch
-            sessions={[]}
-            commands={COMMANDS.map((c) => ({ name: c.name, description: c.description }))}
-            onSelectSession={(id) => {
-              setOverlay('none');
-              void runSlashCommand('resume', id);
-            }}
-            onSelectCommand={(name) => {
-              setOverlay('none');
-              void runSlashCommand(name, '');
-            }}
-            onDismiss={() => setOverlay('none')}
-          />
-        }
-      />
+    return renderLayout(
+      <GlobalSearch
+        sessions={[]}
+        commands={COMMANDS.map((c) => ({ name: c.name, description: c.description }))}
+        onSelectSession={(id) => {
+          setOverlay('none');
+          void runSlashCommand('resume', id);
+        }}
+        onSelectCommand={(name) => {
+          setOverlay('none');
+          void runSlashCommand(name, '');
+        }}
+        onDismiss={() => setOverlay('none')}
+      />,
     );
   }
 
   if (overlay === 'diff') {
-    return (
-      <ThreePanelLayout
-        {...layoutProps}
-        overlay={
-          <DiffOverlay
-            onDismiss={() => {
-              setOverlay('none');
-              clearDiffs();
-            }}
-          />
-        }
-      />
+    return renderLayout(
+      <DiffOverlay
+        onDismiss={() => {
+          setOverlay('none');
+          clearDiffs();
+        }}
+      />,
     );
   }
 
   if (overlay === 'help') {
-    return (
-      <ThreePanelLayout
-        {...layoutProps}
-        overlay={<HelpOverlay onDismiss={() => setOverlay('none')} />}
-      />
-    );
+    return renderLayout(<HelpOverlay onDismiss={() => setOverlay('none')} />);
   }
 
   if (overlay === 'workspace') {
-    return (
-      <ThreePanelLayout
-        {...layoutProps}
-        overlay={<WorkspacePanel onDismiss={() => setOverlay('none')} />}
-      />
-    );
+    return renderLayout(<WorkspacePanel onDismiss={() => setOverlay('none')} />);
   }
 
   return (
     <Box flexDirection="column" flexGrow={1}>
-      <ThreePanelLayout {...layoutProps} />
+      {renderLayout()}
       {autocompleteMode && (
         <InlineAutocomplete
           mode={autocompleteMode}
@@ -1713,14 +1720,13 @@ function Header({
         <Text color="#555555"> · {model}</Text>
         {plan && (
           <Text color="#ef6f2e" bold>
-            {' '}
-            \u00B7 plan
+            {' · plan'}
           </Text>
         )}
       </Text>
       <Text color="#555555">
-        {branch ?? '\u2014'} \u00B7 {sessionId.slice(0, 10)} \u00B7{' '}
-        <ContextMeter usedTokens={contextTokens} model={model} /> \u00B7 {agentCount} agent
+        {branch ?? '—'} · {sessionId.slice(0, 10)} ·{' '}
+        <ContextMeter usedTokens={contextTokens} model={model} /> · {agentCount} agent
         {agentCount === 1 ? '' : 's'}
       </Text>
     </Box>

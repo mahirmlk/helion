@@ -13,37 +13,6 @@ export type DiffViewProps = {
   filename?: string;
 };
 
-function sideBySide(lines: DiffLine[]): { left: DiffLine[]; right: DiffLine[] } {
-  const left: DiffLine[] = [];
-  const right: DiffLine[] = [];
-  let i = 0;
-  while (i < lines.length) {
-    const cur = lines[i]!;
-    if (cur.kind === 'context') {
-      left.push(cur);
-      right.push(cur);
-      i++;
-    } else if (cur.kind === 'del') {
-      const del = cur;
-      const next = lines[i + 1];
-      if (next && next.kind === 'add') {
-        left.push(del);
-        right.push(next);
-        i += 2;
-      } else {
-        left.push(del);
-        right.push({ kind: 'context', text: '' });
-        i++;
-      }
-    } else {
-      left.push({ kind: 'context', text: '' });
-      right.push(cur);
-      i++;
-    }
-  }
-  return { left, right };
-}
-
 const ROW_STYLE: Record<DiffLine['kind'], React.CSSProperties> = {
   context: {},
   add: { background: 'rgba(34, 197, 94, 0.12)' },
@@ -75,36 +44,7 @@ export function DiffView({
 }: DiffViewProps): React.ReactElement {
   const flat = useMemo(() => computeUnifiedDiff(before, after), [before, after]);
 
-  const visible = useMemo(() => {
-    if (context < 0) return flat;
-    const out: DiffLine[] = [];
-    let i = 0;
-    while (i < flat.length) {
-      const cur = flat[i]!;
-      if (cur.kind === 'context') {
-        out.push(cur);
-        i++;
-        continue;
-      }
-      let j = i;
-      while (j < flat.length && flat[j]!.kind !== 'context') j++;
-      const start = Math.max(0, i - context);
-      const end = Math.min(flat.length, j + context);
-      if (start > 0 && out.length > 0 && out[out.length - 1]!.kind === 'context') {
-        out.push({ kind: 'context', text: '\u22EE' });
-      }
-      for (let k = start; k < end; k++) {
-        const ln = flat[k]!;
-        if (ln.kind === 'context' && (k < i || k >= j)) continue;
-        out.push(ln);
-      }
-      i = j;
-      if (i < flat.length) {
-        out.push({ kind: 'context', text: '\u22EE' });
-      }
-    }
-    return out;
-  }, [flat, context]);
+  const visible = useMemo(() => trimContext(flat, context), [flat, context]);
 
   return (
     <div
@@ -120,51 +60,60 @@ export function DiffView({
       {filename ? (
         <div style={{ color: '#9ca3af', fontSize: 12, marginBottom: 6 }}>{filename}</div>
       ) : null}
-      {side === 'unified' ? renderUnified(visible) : renderSideBySide(sideBySide(visible))}
+      {side === 'unified'
+        ? renderColumn(visible, 'unified', 'both')
+        : renderColumn(
+            visible.filter((l) => (side === 'left' ? l.kind !== 'add' : l.kind !== 'del')),
+            side,
+            side === 'left' ? 'old' : 'new',
+          )}
     </div>
   );
 }
 
-function rowKey(prefix: string, l: DiffLine): string {
-  return `${prefix}-${l.oldLine ?? '-'}-${l.newLine ?? '-'}-${l.kind}-${l.text.length}`;
+function trimContext(lines: DiffLine[], context: number): DiffLine[] {
+  if (context < 0) return lines;
+  const keep = new Set<number>();
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i]!.kind === 'context') continue;
+    for (let k = Math.max(0, i - context); k <= Math.min(lines.length - 1, i + context); k++) {
+      keep.add(k);
+    }
+  }
+  const out: DiffLine[] = [];
+  let prev = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (!keep.has(i)) continue;
+    if (prev !== -1 && i > prev + 1) {
+      out.push({ kind: 'context', text: '\u22EE' });
+    }
+    out.push(lines[i]!);
+    prev = i;
+  }
+  return out;
 }
 
-function renderUnified(lines: DiffLine[]): React.ReactElement {
+function rowKey(prefix: string, l: DiffLine, index: number): string {
+  return `${prefix}-${index}-${l.oldLine ?? '-'}-${l.newLine ?? '-'}-${l.kind}-${l.text.length}`;
+}
+
+function renderColumn(
+  lines: DiffLine[],
+  prefix: string,
+  gutter: 'old' | 'new' | 'both',
+): React.ReactElement {
   return (
     <div style={MONO_STYLE}>
-      {lines.map((l) => (
-        <div key={rowKey('u', l)} style={ROW_STYLE[l.kind]}>
-          <span style={GUTTER_STYLE}>{l.oldLine ?? ''}</span>
-          <span style={GUTTER_STYLE}>{l.newLine ?? ''}</span>
+      {lines.map((l, idx) => (
+        <div key={rowKey(prefix, l, idx)} style={ROW_STYLE[l.kind]}>
+          {gutter === 'new' ? null : <span style={GUTTER_STYLE}>{l.oldLine ?? ''}</span>}
+          {gutter === 'old' ? null : <span style={GUTTER_STYLE}>{l.newLine ?? ''}</span>}
           <span style={{ width: 14, display: 'inline-block' }}>
             {l.kind === 'add' ? '+' : l.kind === 'del' ? '-' : ' '}
           </span>
           <span>{l.text || ' '}</span>
         </div>
       ))}
-    </div>
-  );
-}
-
-function renderSideBySide(pair: { left: DiffLine[]; right: DiffLine[] }): React.ReactElement {
-  return (
-    <div style={{ ...MONO_STYLE, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 0 }}>
-      <div>
-        {pair.left.map((l) => (
-          <div key={rowKey('l', l)} style={ROW_STYLE[l.kind]}>
-            <span style={GUTTER_STYLE}>{l.oldLine ?? ''}</span>
-            <span>{l.text || ' '}</span>
-          </div>
-        ))}
-      </div>
-      <div style={{ borderLeft: '1px solid #374151' }}>
-        {pair.right.map((l) => (
-          <div key={rowKey('r', l)} style={ROW_STYLE[l.kind]}>
-            <span style={GUTTER_STYLE}>{l.newLine ?? ''}</span>
-            <span>{l.text || ' '}</span>
-          </div>
-        ))}
-      </div>
     </div>
   );
 }

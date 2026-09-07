@@ -12,28 +12,44 @@ export function formatCost(usd: number): string {
 }
 
 export function formatDuration(ms: number): string {
-  if (ms < 1000) return `${ms}ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
-  const m = Math.floor(ms / 60_000);
-  const s = Math.floor((ms % 60_000) / 1000);
-  return `${m}m ${s}s`;
+  if (!Number.isFinite(ms) || ms <= 0) return '0ms';
+  const totalSeconds = Math.floor(ms / 1000);
+  if (totalSeconds < 1) return `${Math.floor(ms)}ms`;
+  if (totalSeconds < 60) {
+    const tenths = Math.floor(ms / 100) % 10;
+    return `${totalSeconds}.${tenths}s`;
+  }
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  return `${minutes}m ${seconds}s`;
+}
+
+function localDateString(epochMs: number): string {
+  const d = new Date(epochMs);
+  const month = `${d.getMonth() + 1}`.padStart(2, '0');
+  const day = `${d.getDate()}`.padStart(2, '0');
+  return `${d.getFullYear()}-${month}-${day}`;
 }
 
 export function formatRelativeTime(epochMs: number, now: number = Date.now()): string {
+  if (!Number.isFinite(epochMs) || !Number.isFinite(now)) return 'unknown';
   const diff = now - epochMs;
-  if (diff < 0) return 'just now';
+  if (diff < 0) return localDateString(epochMs);
   if (diff < 60_000) return 'just now';
   if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
   if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`;
   if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)}d ago`;
-  const date = new Date(epochMs);
-  return date.toISOString().slice(0, 10);
+  return localDateString(epochMs);
 }
 
 export function truncate(s: string, maxLen: number, suffix = '\u2026'): string {
-  if (s.length <= maxLen) return s;
-  if (maxLen <= suffix.length) return s.slice(0, maxLen);
-  return `${s.slice(0, maxLen - suffix.length)}${suffix}`;
+  const chars = Array.from(s);
+  if (chars.length <= maxLen) return s;
+  if (maxLen <= 0) return '';
+  if (maxLen <= suffix.length) return chars.slice(0, maxLen).join('');
+  return `${chars.slice(0, maxLen - suffix.length).join('')}${suffix}`;
 }
 
 export function indent(s: string, prefix: string): string {
