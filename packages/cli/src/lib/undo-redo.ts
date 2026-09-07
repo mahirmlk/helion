@@ -69,5 +69,3 @@ export async function buildUndoStackFromSession(
   if (!rec) return [];
   return rec.fileJournal.slice(-limit);
 }
-
-void fsp;

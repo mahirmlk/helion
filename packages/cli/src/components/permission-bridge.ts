@@ -17,7 +17,7 @@ function newId(): string {
 export function resolvePermissionViaUI(request: PermissionAction): Promise<PermissionDecision> {
   const store = useCliStore.getState();
   return new Promise<PermissionDecision>((resolve) => {
-    const detail = describeAction(request);
+    const detail = describePermission(request);
     const id = newId();
     store.enqueuePermission({
       id,
@@ -32,7 +32,7 @@ export function resolvePermissionViaUI(request: PermissionAction): Promise<Permi
         {
           kind: 'info',
           id,
-          text: `Permission requested: ${describeAction(request)}`,
+          text: `Permission requested: ${describePermission(request)}`,
           at: Date.now(),
         },
       ],
@@ -40,19 +40,19 @@ export function resolvePermissionViaUI(request: PermissionAction): Promise<Permi
   });
 }
 
-function describeAction(action: PermissionAction): string {
+export function describePermission(action: PermissionAction): string {
   switch (action.kind) {
     case 'file_read':
-      return `Read ${action.path}`;
+      return `read ${action.path}`;
     case 'file_write':
-      return `Write ${action.path}`;
+      return `write ${action.path}`;
     case 'shell':
-      return `Run shell command in ${action.cwd}: ${action.command}`;
+      return `run ${action.command} in ${action.cwd}`;
     case 'network':
-      return `Network request to ${action.url}`;
+      return `fetch ${action.url}`;
     case 'subagent':
-      return `Spawn ${action.tool} subagent for: ${action.task}`;
-    default:
-      return `Permission: ${JSON.stringify(action)}`;
+      return `${action.tool}: ${action.task}`;
+    case 'other':
+      return `use ${action.tool}`;
   }
 }

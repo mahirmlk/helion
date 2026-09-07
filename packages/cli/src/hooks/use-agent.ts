@@ -32,7 +32,6 @@ export function useAgent(options: RunAgentOptions): AgentController {
   const isRunning = useCliStore((s) => s.running);
   const setRunning = useCliStore((s) => s.setRunning);
   const applyEvent = useCliStore((s) => s.applyEvent);
-  const _enqueuePermission = useCliStore((s) => s.enqueuePermission);
 
   useEffect(() => {
     providerRef.current = options.provider;

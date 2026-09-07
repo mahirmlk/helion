@@ -1,3 +1,4 @@
+import { STATUS_ICON, countLines, stringifyArgs } from '@helion/ui';
 import { Box, Text, useInput } from 'ink';
 import { useTheme } from '../hooks/use-theme.js';
 import { formatDuration, indent } from '../lib/format.js';
@@ -9,23 +10,21 @@ export type ToolCallViewProps = {
   call: Extract<DisplayMessage, { kind: 'tool-call' }>;
 };
 
-const STATUS_ICON: Record<'running' | 'done' | 'error', string> = {
-  running: '\u23F3',
-  done: '\u2713',
-  error: '\u2717',
-};
-
 type ToolColorKey = 'read' | 'write' | 'shell' | 'network' | 'tool';
 
 const TOOL_NAMES: Record<string, ToolColorKey> = {
   read: 'read',
   glob: 'read',
   grep: 'read',
+  lsp_diagnostics: 'read',
+  lsp_definition: 'read',
+  lsp_references: 'read',
+  review: 'read',
   write: 'write',
   edit: 'write',
+  update_project_rules: 'write',
   bash: 'shell',
-  shell: 'shell',
-  network: 'network',
+  subagent: 'network',
 };
 
 const EXPANDED_PREVIEW_LINES = EXPANDED_TOOL_LINES;
@@ -109,23 +108,13 @@ export function ToolCallView({ call }: ToolCallViewProps) {
   );
 }
 
-function stringifyArgs(args: unknown): string {
-  if (typeof args === 'string') return args;
-  try {
-    const json = JSON.stringify(args, null, 2);
-    return json ?? '';
-  } catch {
-    return String(args);
-  }
-}
-
 /** Full expanded view, bounded at EXPANDED_PREVIEW_LINES rows per block with
  *  a '… more lines hidden' suffix matching the markdown truncation copy. */
 function expandedPreview(text: string): string {
-  if (text.length === 0) return '';
-  const lines = text.split('\n');
-  if (lines.length <= EXPANDED_PREVIEW_LINES) return indent(text, '');
-  return `${lines.slice(0, EXPANDED_PREVIEW_LINES).join('\n')}\n… (${(
-    lines.length - EXPANDED_PREVIEW_LINES
+  const total = countLines(text);
+  if (total === 0) return '';
+  if (total <= EXPANDED_PREVIEW_LINES) return indent(text, '');
+  return `${text.split('\n').slice(0, EXPANDED_PREVIEW_LINES).join('\n')}\n… (${(
+    total - EXPANDED_PREVIEW_LINES
   ).toString()} more lines hidden)`;
 }

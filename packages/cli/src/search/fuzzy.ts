@@ -15,11 +15,6 @@ export function fuzzyMatch(query: string, target: string): FuzzyResult {
     return { match: true, score: 0, indices };
   }
 
-  if (t.startsWith(q)) {
-    const indices = Array.from({ length: q.length }, (_, i) => i);
-    return { match: true, score: 1, indices };
-  }
-
   const indices: number[] = [];
   let qi = 0;
   let gaps = 0;
