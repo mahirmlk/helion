@@ -37,10 +37,12 @@ export function PermissionModal(): React.ReactElement | null {
     <dialog
       open
       aria-labelledby="permission-title"
+      aria-describedby="permission-reason"
+      className="modal-backdrop"
       style={{
         position: 'fixed',
         inset: 0,
-        background: 'rgb(0 0 0 / 55%)',
+        background: 'transparent',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -48,11 +50,8 @@ export function PermissionModal(): React.ReactElement | null {
       }}
     >
       <div
+        className="permission-card"
         style={{
-          background: 'var(--bg-secondary)',
-          border: '1px solid var(--accent-amber)',
-          borderRadius: 6,
-          padding: 16,
           maxWidth: 520,
           minWidth: 360,
           color: 'var(--text-primary)',
@@ -82,7 +81,15 @@ export function PermissionModal(): React.ReactElement | null {
         >
           {pending.detail}
         </div>
-        <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 16 }}>
+        <div
+          id="permission-reason"
+          style={{
+            fontSize: 12,
+            color: 'var(--text-secondary)',
+            marginBottom: 18,
+            lineHeight: 1.5,
+          }}
+        >
           {pending.reason}
         </div>
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
@@ -92,10 +99,10 @@ export function PermissionModal(): React.ReactElement | null {
             disabled={busy}
             onClick={() => void handle('deny')}
             style={{
-              padding: '6px 12px',
+              padding: '8px 14px',
               background: 'transparent',
               border: '1px solid var(--border-active)',
-              borderRadius: 4,
+              borderRadius: 6,
               color: 'var(--text-primary)',
               cursor: busy ? 'wait' : 'pointer',
             }}
@@ -107,10 +114,10 @@ export function PermissionModal(): React.ReactElement | null {
             disabled={busy}
             onClick={() => void handle('allow')}
             style={{
-              padding: '6px 12px',
-              background: 'var(--accent-emerald)',
+              padding: '8px 16px',
+              background: 'linear-gradient(135deg, var(--accent-emerald), #22c55e)',
               border: '1px solid var(--accent-emerald)',
-              borderRadius: 4,
+              borderRadius: 6,
               color: 'var(--bg-primary)',
               fontWeight: 600,
               cursor: busy ? 'wait' : 'pointer',

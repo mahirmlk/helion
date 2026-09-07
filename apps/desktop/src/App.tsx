@@ -42,6 +42,7 @@ export function App(): React.ReactElement {
 
   return (
     <div
+      className="app-shell"
       style={{
         display: 'flex',
         flexDirection: 'column',
@@ -59,6 +60,7 @@ export function App(): React.ReactElement {
             <Sidebar />
           </Panel>
           <PanelResizeHandle
+            className="subtle-divider"
             style={{
               width: 4,
               background: 'var(--border-subtle)',
@@ -69,6 +71,7 @@ export function App(): React.ReactElement {
             <ChatPane />
           </Panel>
           <PanelResizeHandle
+            className="subtle-divider"
             style={{
               width: 4,
               background: 'var(--border-subtle)',
@@ -104,7 +107,7 @@ function SidecarMissingBanner({ info }: { info: AppInfo | null }): React.ReactEl
         bun run build:sidecar
       </code>{' '}
       and restart the desktop, or set the <code>HELION_SIDECAR_PATH</code> env var.{' '}
-      {info?.sandboxStatus.backend ? `(${info.sandboxStatus.backend} sandbox detected.)` : ''}
+      {info?.sandboxStatus?.backend ? `(${info.sandboxStatus.backend} sandbox detected.)` : ''}
     </div>
   );
 }

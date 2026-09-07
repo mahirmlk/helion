@@ -40,29 +40,36 @@ export function EditorPane(): React.ReactElement {
   if (!cwd) {
     return (
       <div
+        className="empty-state pane"
         style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
           height: '100%',
-          background: '#0b0d12',
-          color: '#6b7280',
+          background: 'transparent',
+          color: 'var(--text-secondary)',
           fontSize: 13,
         }}
       >
-        Open a project to browse files.
+        <div className="empty-state-card">
+          <h2 className="empty-state-title">Browse your project</h2>
+          <p className="empty-state-copy">
+            Open a project folder to inspect files alongside the conversation.
+          </p>
+        </div>
       </div>
     );
   }
 
   return (
-    <div
+    <section
+      className="editor-shell"
       style={{
         display: 'flex',
         height: '100%',
-        background: '#0b0d12',
-        color: '#e5e7eb',
-        borderLeft: '1px solid #374151',
+        background: 'transparent',
+        color: 'var(--text-primary)',
+        borderLeft: 'none',
         overflow: 'hidden',
       }}
     >
@@ -78,11 +85,12 @@ export function EditorPane(): React.ReactElement {
       />
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
         <div
+          className="editor-toolbar"
           style={{
-            padding: '6px 10px',
-            borderBottom: '1px solid #374151',
+            padding: '0 10px',
+            borderBottom: 'none',
             fontSize: 12,
-            color: '#9ca3af',
+            color: 'var(--text-secondary)',
             fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
             display: 'flex',
             alignItems: 'center',
@@ -96,6 +104,8 @@ export function EditorPane(): React.ReactElement {
           </span>
           {openFile ? (
             <>
+              <span className="editor-badge">{languageForPath(openFile.path)}</span>
+              <span className="editor-badge editor-badge-muted">Read only</span>
               <button
                 type="button"
                 onClick={() => {
@@ -103,11 +113,11 @@ export function EditorPane(): React.ReactElement {
                   setDiffMode((m) => !m);
                 }}
                 style={{
-                  background: diffMode ? '#3b82f6' : 'transparent',
-                  color: diffMode ? '#0b0d12' : '#9ca3af',
-                  border: '1px solid #374151',
-                  borderRadius: 3,
-                  padding: '2px 6px',
+                  background: diffMode ? 'var(--accent-blue)' : 'transparent',
+                  color: diffMode ? '#07111f' : 'var(--text-secondary)',
+                  border: '1px solid var(--border-active)',
+                  borderRadius: 5,
+                  padding: '4px 8px',
                   fontSize: 11,
                   cursor: 'pointer',
                 }}
@@ -122,10 +132,10 @@ export function EditorPane(): React.ReactElement {
                 }}
                 style={{
                   background: 'transparent',
-                  color: '#9ca3af',
-                  border: '1px solid #374151',
-                  borderRadius: 3,
-                  padding: '2px 6px',
+                  color: 'var(--text-secondary)',
+                  border: '1px solid var(--border-active)',
+                  borderRadius: 5,
+                  padding: '4px 8px',
                   fontSize: 11,
                   cursor: 'pointer',
                 }}
@@ -136,7 +146,7 @@ export function EditorPane(): React.ReactElement {
           ) : null}
         </div>
         {loadError ? (
-          <div style={{ padding: 8, color: '#ef4444', fontSize: 12 }}>{loadError}</div>
+          <div style={{ padding: 10, color: 'var(--accent-rose)', fontSize: 12 }}>{loadError}</div>
         ) : null}
         <div style={{ flex: 1, minHeight: 0 }}>
           {openFile ? (
@@ -151,12 +161,13 @@ export function EditorPane(): React.ReactElement {
             />
           ) : (
             <div
+              className="empty-state"
               style={{
                 height: '100%',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                color: '#6b7280',
+                color: 'var(--text-tertiary)',
                 fontSize: 12,
               }}
             >
@@ -165,6 +176,6 @@ export function EditorPane(): React.ReactElement {
           )}
         </div>
       </div>
-    </div>
+    </section>
   );
 }
