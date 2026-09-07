@@ -7,6 +7,9 @@ import { unlinkSync } from 'node:fs';
 import { type Server, type Socket, createServer } from 'node:net';
 import { createFrameStream, encodeFrame } from './frame.js';
 
+/** Max pre-connect frames to buffer; oldest are dropped beyond this. */
+export const MAX_BACKLOG_FRAMES = 1000;
+
 export type IpcServerOptions = {
   /** Socket path: `/path/to.sock` on POSIX, `\\.\pipe\name` on Windows. */
   path: string;
@@ -22,6 +25,7 @@ export class IpcServer {
   private client: Socket | null = null;
   /** Frames queued before a client connects (e.g. session_start). */
   private backlog: Buffer[] = [];
+  private backlogDropped = 0;
   private connectHandler = createFrameStream((value) => this.opts.onMessage(value));
 
   constructor(private readonly opts: IpcServerOptions) {
@@ -83,6 +87,12 @@ export class IpcServer {
     if (this.client) {
       this.client.write(frame);
     } else {
+      // Cap the pre-connect backlog so a long session with no subscriber
+      // cannot grow memory without bound — drop oldest first.
+      if (this.backlog.length >= MAX_BACKLOG_FRAMES) {
+        this.backlog.shift();
+        this.backlogDropped += 1;
+      }
       this.backlog.push(frame);
     }
   }

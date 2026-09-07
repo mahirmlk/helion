@@ -2,6 +2,7 @@ import type { JSONSchema, Tool } from '@helion/agent-core';
 import { errorResult, textResult } from '@helion/agent-core';
 import type { EditResult, FileStore } from '@helion/fs';
 import { type GroundingTracker, recordWrite, requiresRead } from '../grounding.js';
+import type { FileWriteHook } from './write.js';
 
 export const EditToolParameters: JSONSchema = {
   type: 'object',
@@ -31,6 +32,12 @@ export type EditToolOptions = {
   /** When set, a successful edit is followed by a diagnostics check; the
    * returned text ('' when clean) is appended to the tool result. */
   diagnostics?: EditDiagnosticsProvider;
+  /**
+   * When set, invoked (best-effort) after a successful edit with the path,
+   * the previous content (`null` when the file did not exist), and the new
+   * content. A throwing hook never fails the edit.
+   */
+  onWrite?: FileWriteHook;
 };
 
 export function formatEditResult(result: EditResult): string {
@@ -54,7 +61,7 @@ export function formatEditResult(result: EditResult): string {
 }
 
 export function createEditTool(fs: FileStore, options: EditToolOptions = {}): Tool {
-  const { grounding, diagnostics } = options;
+  const { grounding, diagnostics, onWrite } = options;
   return {
     name: 'edit',
     description:
@@ -78,6 +85,7 @@ export function createEditTool(fs: FileStore, options: EditToolOptions = {}): To
       };
       const diff = await requiresRead(grounding, fs, path);
       if (diff && grounding) return errorResult(grounding.reason(diff));
+      const prevContent = await fs.read(path).catch(() => null);
       const result = await fs.applyEdit({
         kind: 'replace',
         path,
@@ -85,9 +93,19 @@ export function createEditTool(fs: FileStore, options: EditToolOptions = {}): To
         new: replacement,
         ...(replace_all ? { replace_all: true } : {}),
       });
-      await recordWrite(grounding, fs, path);
       const out = formatEditResult(result);
       if (!result.ok) return errorResult(out);
+      if (onWrite) {
+        try {
+          await onWrite({ path, prevContent, newContent: result.newContent });
+        } catch {
+          // best-effort: journal failures never fail the edit
+        }
+      }
+      // Only a successful edit grounds later writes: recording a failed edit
+      // would let a subsequent write skip the read-before-write gate on bytes
+      // the model never actually saw.
+      await recordWrite(grounding, fs, path);
       if (!diagnostics) return textResult(out);
       try {
         const extra = await diagnostics(path, result.newContent);

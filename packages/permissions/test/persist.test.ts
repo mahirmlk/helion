@@ -140,11 +140,11 @@ describe('PermissionLocalStore — project-origin trust gate (P2-003 regression)
   beforeEach(async () => {
     dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-permissions-'));
     previousOptIn = process.env.HELION_ALLOW_PROJECT_PERMISSIONS;
-    delete process.env.HELION_ALLOW_PROJECT_PERMISSIONS;
+    unsetEnv('HELION_ALLOW_PROJECT_PERMISSIONS');
   });
 
   afterEach(() => {
-    if (previousOptIn === undefined) delete process.env.HELION_ALLOW_PROJECT_PERMISSIONS;
+    if (previousOptIn === undefined) unsetEnv('HELION_ALLOW_PROJECT_PERMISSIONS');
     else process.env.HELION_ALLOW_PROJECT_PERMISSIONS = previousOptIn;
   });
 
@@ -187,3 +187,8 @@ describe('PermissionLocalStore — project-origin trust gate (P2-003 regression)
     expect(await store.load()).toEqual(onDisk);
   });
 });
+
+/** Remove an env var (`delete` is the correct Node API here). */
+function unsetEnv(name: string): void {
+  delete (process.env as Record<string, string | undefined>)[name];
+}

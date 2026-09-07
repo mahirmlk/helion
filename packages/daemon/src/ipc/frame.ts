@@ -11,6 +11,9 @@ import { decode, encode } from '@msgpack/msgpack';
 
 const HEADER_BYTES = 4;
 
+/** Max single frame payload (16 MiB) — larger length claims are protocol errors. */
+export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
+
 export type FrameHandler = (value: unknown) => void;
 
 /** Recursively drop `undefined` so `@msgpack/msgpack` never throws on it. */
@@ -55,9 +58,18 @@ export function createFrameStream(onFrame: FrameHandler): {
   let pending: Buffer = Buffer.alloc(0);
   return {
     push(chunk: Buffer): void {
+      // Guard against a corrupt/huge length prefix pinning memory forever.
+      if (pending.length > MAX_FRAME_BYTES + HEADER_BYTES) {
+        pending = Buffer.alloc(0);
+      }
       pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk]);
       while (pending.length >= HEADER_BYTES) {
         const len = pending.readUInt32BE(0);
+        if (len > MAX_FRAME_BYTES) {
+          // Oversized claim — drop this header and resync rather than buffering forever.
+          pending = pending.subarray(HEADER_BYTES);
+          continue;
+        }
         if (pending.length < HEADER_BYTES + len) break;
         try {
           const value = decode(pending.subarray(HEADER_BYTES, HEADER_BYTES + len));

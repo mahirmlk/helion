@@ -16,10 +16,24 @@ export const WriteToolParameters: JSONSchema = {
 export type WriteToolOptions = {
   /** When set, existin-file writes require a prior read (read-before-write). */
   grounding?: GroundingTracker;
+  /**
+   * When set, invoked (best-effort) after a successful write with the path,
+   * the previous content (`null` when the file did not exist), and the new
+   * content. Used by embeddings to journal file snapshots for undo/audit.
+   * A throwing hook never fails the write.
+   */
+  onWrite?: FileWriteHook;
 };
 
+/** Best-effort post-write notification (shared by the write and edit tools). */
+export type FileWriteHook = (info: {
+  path: string;
+  prevContent: string | null;
+  newContent: string;
+}) => void | Promise<void>;
+
 export function createWriteTool(fs: FileStore, options: WriteToolOptions = {}): Tool {
-  const { grounding } = options;
+  const { grounding, onWrite } = options;
   return {
     name: 'write',
     description:
@@ -33,8 +47,16 @@ export function createWriteTool(fs: FileStore, options: WriteToolOptions = {}): 
       if (diff && grounding) {
         return errorResult(grounding.reason(diff));
       }
+      const prevContent = await fs.read(path).catch(() => null);
       await fs.write(path, content);
       await recordWrite(grounding, fs, path);
+      if (onWrite) {
+        try {
+          await onWrite({ path, prevContent, newContent: content });
+        } catch {
+          // best-effort: journal failures never fail the write
+        }
+      }
       return textResult(`wrote ${path} (${content.length} bytes)`);
     },
   };
