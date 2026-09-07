@@ -8,6 +8,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security
+- **SSRF hardening (`reach`)**: `isBlockedHost` now covers decimal/octal/hex and short-form IPv4 (`127.1`, `2130706433`, `0x7f000001`), IPv6 ULA/link-local, IPv4-mapped IPv6, and CGNAT `100.64.0.0/10`; `runArray` children get a sanitized env. New `reach/test/ssrf.test.ts` (6 tests).
+- **Policy matcher fixes (`security`)**: bare `denyPaths` entries now match everything beneath them (`/etc` covers `/etc/passwd`); UNC (`\\server\share`) and drive-relative (`C:foo`) paths are never treated as in-project; default denies extended with Windows locations; `loadPolicySync` uses `createRequire` (ESM/Bun-safe) and warns on failure instead of silently falling back.
+- **Path jail (`fs`)**: rejects Windows drive-relative paths; `..foo`-style names no longer falsely trip the traversal check (`isEscapeRel`); `@file` inlining in custom commands now uses the real-path jail so workspace symlinks can't inline outside files.
+- **Project plugins trust gate**: `<cwd>/.helion/plugins` loads only with `HELION_ALLOW_PROJECT_PLUGINS=1` (same convention as MCP/commands); user-global plugins unaffected.
+- **Desktop (Tauri)**: session IPC validates ids (`[A-Za-z0-9_-]`, max 128) against path traversal and caps reads at 16 MiB; IPC frame reader enforces the shared 16 MiB cap (matches `packages/daemon/src/ipc/frame.ts`); broken sidecar auto-restart removed (it killed the replacement on drop and severed the writer slot) — abnormal exits now surface an error event instead. `cargo check` clean, `cargo test` 16/16.
+- **Bash tool sandbox gate**: every shell invocation is checked against the sandbox policy (denied binaries/paths rejected before exec).
+
+### Fixed
+- **Edit grounding bypass**: failed edits no longer mark the file as read — a failed edit can't launder grounding for a retry (regression test in `tools/test/grounded-tools.test.ts`).
+- **Compaction data loss**: history truncation is committed only when the summary resolves; on summarizer failure the pre-truncation turns are re-spliced ahead of in-flight tool messages, with a 5-step backoff so a broken summarizer doesn't pin the run to truncated history (regression test in `agent-core/test/agent-session.test.ts`).
+- **Compaction tool-pair split**: `planCompaction` snaps the cut so `tool_call`/`tool_result` pairs never straddle the boundary.
+- **Concurrent-edit race**: the scheduler compares normalized (resolved, case-folded on win32) paths, so `src/A.ts` vs `src/a.ts` no longer run in one batch.
+- **Double usage events**: one `usage` event per turn (the raw `cost_usd: 0` duplicate is gone; regression test in `agent-core/test/agent.test.ts`).
+- **Loop-breaker off-by-one**: intercepted calls record under the original failure tag, so the third identical call hard-stops as documented.
+- **Edit span mapping**: `mapNormalizedSpan` returns `null` (→ `not_found`) instead of clobbering to EOF on unmapped coordinates.
+- **`atomicWrite` orphans**: tmp files cleaned up on rename failure, with one EPERM retry for Windows AV/indexer locks; permission store writes are atomic (tmp+rename).
+- **Daemon IPC bounds**: pre-connect backlog capped at 1000 frames (oldest dropped); frame reader rejects >16 MiB length claims.
+- **Tool messages deterministic**: buffered per batch and flushed in original call order (stable history + prompt-cache prefix).
+- **`helion doctor`**: corrupt `mcp.json` now reports "invalid" instead of "not found".
+- **Share archives**: `assertSafeMemberNames` also rejects empty member names (traversal/absolute/drive-letter checks covered by new tests).
+- **Headless stdio types**: `stderr` option corrected to `WritableStream`; permission-bridge `describeAction` total.
+- **StreamPainter**: tolerates stdout test doubles without `.on`.
+- **Eval runners compile again**: v1–v4 updated to the structured `ToolResult`, required `estimateTokens`, and the discriminated `Message` union; evals are now covered by `tsc -p tsconfig.evals.json` (`bun run typecheck:evals`, enforced in CI).
+
+### Added
+- **Slash commands fully wired**: all 28 previously stubbed commands work — sessions/resume/new/rename/pin/unpin (`SessionMetadata.pinned` + SQLite migration), status/stop/models, context-add/remove/clear/inspect (contents injected into the turn), undo/redo (keybinding included), diff, init, share, workflow run/list/create (user `~/.config/helion/workflows/*.json` supported), plan/review/refactor/test/fix/explain, and workspace-save/list/load (new `workspace` category, real `workspaces.json` storage, Ctrl+W panel applies layouts for real).
+- **Session persistence in chat**: turns persist via `SessionStore`; `helion resume` restores transcripts; file mutations journaled (undo works); custom commands (`.helion/commands/*.md`) dispatch from the default branch.
+- **RAG + repo-map wired**: repo symbol map injected by default (`HELION_REPO_MAP=0` to disable); per-turn BM25 snippets (`HELION_RAG=0` to disable) via new `cli/src/lib/retrieval.ts`.
+- **Project subagents in @-completion**: `.helion/agents/*.json` merged with built-ins.
+- **Tests**: session journal suite, SSRF suite, workspace layout suite, compaction-failure/usage/grounding regression tests, plugin-gate tests.
+- **CI**: exact Bun pin (1.3.14), Windows platform-sensitive job, Linux desktop build + live Linux-deps step, native-addon build step, evals typecheck.
+
+### Changed
+- **SessionStore**: new `pinned` flag (`setPinned`, pinned-first listing, schema v3 with `ALTER TABLE` migration).
+- **Docs**: `commands.md` drops phantom `kanban`/`task`, documents replay/daemon/bg/sessions subcommands; README marks HTTP server/gateways as planned and states RAG/repo-map defaults; `models-yaml.md` documents provider `defaultModel`/`protocol` and `models.review`/`byCapability`; shell completions list all real top-level commands.
+- **Housekeeping**: deleted root `.tmp-*.txt` artifacts; cross-platform `clean` script; `BUILTIN_NAMES` no longer claims a nonexistent `/import`.
+
+### Security
 - **P1-006**: Desktop CSP hardened — removed `unsafe-inline` from `script-src`; shell sidecar scope tightened from `"args": true` to validated argument patterns matching the actual CLI flags (`run`, `--headless`, `--cwd`, `--ipc`, `--model`, `--plan`).
 - **P2-004**: Unknown/MCP tools now classified as `kind: 'other'` instead of `kind: 'shell'` — a blanket `bash` allow rule no longer leaks onto MCP tools. Added `other` variant to `PermissionAction` union, `actionToolName`, `actionArgument`, and `CallbackPermissionEngine.keyOf`.
 

@@ -19,6 +19,8 @@ providers:
     baseURL: https://api.anthropic.com
     toolCalling: native        # native | prompted | none
     organization: ''
+    # defaultModel: claude-sonnet-4-5   # optional per-provider default model
+    # protocol: openai                  # optional transport override
 
   ollama:
     type: openai
@@ -42,6 +44,10 @@ models:
   local:
     providerId: ollama
     model: qwen2.5-coder:7b
+  # review: used for reviewer subagents when present
+  # review:
+  #   providerId: anthropic
+  #   model: claude-haiku-4-5
 
   byKind:
     code:
@@ -53,4 +59,12 @@ models:
     analysis:
       providerId: my-proxy
       model: gpt-5.5
+  # byCapability: pick a model by required capability instead of task kind
+  # byCapability:
+  #   longContext:
+  #     providerId: anthropic
+  #     model: claude-sonnet-4-5
 ```
+
+Failure modes: a missing `models` section falls back to built-in defaults (with a
+stderr warning); an invalid `providers` entry is fatal and names the offending key.
