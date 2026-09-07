@@ -14,7 +14,6 @@ function resetStore() {
     stats: { inputTokens: 0, outputTokens: 0, costUsd: 0, steps: 0, startTime: 0 },
     pendingPermission: null,
     exitReason: null,
-    error: null,
     pendingToolCalls: new Map(),
     permissionQueue: [],
   });
@@ -189,7 +188,6 @@ describe('CliState.applyEvent', () => {
     useCliStore.getState().applyEvent({ type: 'error', error: { message: 'boom' } });
     const m = useCliStore.getState().messages.find((mm) => mm.kind === 'error');
     expect(m).toBeDefined();
-    expect(useCliStore.getState().error).toBe('boom');
   });
 
   it('permission_required is a no-op (handled via enqueuePermission instead)', () => {

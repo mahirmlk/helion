@@ -1,6 +1,7 @@
 import path from 'node:path';
-import { Box, Text } from 'ink';
+import { Box, Text, useStdout } from 'ink';
 import { useEffect, useState } from 'react';
+import { useTheme } from '../hooks/use-theme.js';
 import { formatRelativeTime } from '../lib/format.js';
 import { InputBox } from './input-box.jsx';
 
@@ -8,7 +9,6 @@ export type WelcomeSession = { id: string; title: string; updatedAt: number };
 
 export type WelcomePanelProps = {
   cwd: string;
-  model: string;
   sessionId: string;
   branch?: string;
   toolsCount?: number;
@@ -28,6 +28,10 @@ export const PLACEHOLDERS = [
   'Train an XGBoost model...',
 ] as const;
 
+const MIN_WIDTH = 48;
+const MAX_WIDTH = 84;
+const MAX_SESSIONS = 4;
+
 export function WelcomePanel({
   cwd,
   sessionId,
@@ -38,8 +42,13 @@ export function WelcomePanel({
   disabled = false,
   placeholder,
 }: WelcomePanelProps): React.ReactElement {
+  const theme = useTheme();
+  const { stdout } = useStdout();
   const project = path.basename(cwd) || cwd;
-  const sessions = recentSessions.filter((session) => session.id !== sessionId).slice(0, 4);
+  const panelWidth = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, (stdout.columns ?? MAX_WIDTH) - 4));
+  const sessions = recentSessions.filter((session) => session.id !== sessionId);
+  const shownSessions = sessions.slice(0, MAX_SESSIONS);
+  const hiddenSessions = sessions.length - shownSessions.length;
   const [rotatingPlaceholder, setRotatingPlaceholder] = useState<string>(PLACEHOLDERS[0]);
 
   useEffect(() => {
@@ -57,13 +66,13 @@ export function WelcomePanel({
     <Box flexDirection="column" flexGrow={1} paddingX={3} paddingY={1}>
       <Box flexDirection="column" flexGrow={1} justifyContent="center" alignItems="center">
         <HelionLogo />
-        <Box width={84} marginTop={2}>
+        <Box width={panelWidth} marginTop={2}>
           <InputBox disabled={disabled} welcome placeholder={placeholder ?? rotatingPlaceholder} />
         </Box>
 
-        <Box flexDirection="row" width={84} marginTop={2}>
+        <Box flexDirection="row" width={panelWidth} marginTop={2}>
           <Box flexDirection="column" width={38}>
-            <Text color="#eeeeee" bold>
+            <Text color={theme.textPrimary('')} bold>
               Workspace
             </Text>
             <ContextRow label="Project" value={project} />
@@ -73,48 +82,44 @@ export function WelcomePanel({
             <ContextRow label="Memory" value="Ready" />
           </Box>
           <Box flexDirection="column" flexGrow={1} marginLeft={8}>
-            <Text color="#eeeeee" bold>
+            <Text color={theme.textPrimary('')} bold>
               Sessions
             </Text>
-            {sessions.length > 0 ? (
-              sessions.map((session) => (
-                <Text key={session.id}>
-                  <Text color="#999999">{truncate(session.title, 24)}</Text>
-                  <Text color="#555555"> · {formatRelativeTime(session.updatedAt)}</Text>
-                </Text>
-              ))
+            {shownSessions.length > 0 ? (
+              <>
+                {shownSessions.map((session) => (
+                  <Text key={session.id}>
+                    <Text color={theme.textSecondary('')}>{truncate(session.title, 24)}</Text>
+                    <Text color={theme.textMuted('')}>
+                      {' \u00B7 '}
+                      {formatRelativeTime(session.updatedAt)}
+                    </Text>
+                  </Text>
+                ))}
+                {hiddenSessions > 0 && (
+                  <Text color={theme.textMuted('')}>
+                    {'\u2026and '}
+                    {hiddenSessions}
+                    {' more (use /sessions)'}
+                  </Text>
+                )}
+              </>
             ) : (
-              <Text color="#555555">No previous chats yet</Text>
+              <Text color={theme.textMuted('')}>No previous chats yet</Text>
             )}
           </Box>
-        </Box>
-
-        <Box flexDirection="column" width={84} marginTop={2}>
-          <Text color="#eeeeee" bold>
-            Workspaces
-          </Text>
-          <Box flexDirection="row" marginTop={1}>
-            <Text color="#ef6f2e">{'● '}</Text>
-            <Text color="#eeeeee">{project}</Text>
-          </Box>
-          <Text color="#555555"> Confluence</Text>
-          <Text color="#555555"> Aether</Text>
-          <Text color="#555555"> playground</Text>
         </Box>
       </Box>
     </Box>
   );
 }
 
-function ContextRow({
-  label,
-  value,
-  accent = false,
-}: { label: string; value: string; accent?: boolean }) {
+function ContextRow({ label, value }: { label: string; value: string }) {
+  const theme = useTheme();
   return (
     <Text>
-      <Text color="#555555">{label.padEnd(12)}</Text>
-      {accent ? <Text color="#ef6f2e">{value}</Text> : <Text color="#999999">{value}</Text>}
+      <Text color={theme.textMuted('')}>{label.padEnd(12)}</Text>
+      <Text color={theme.textSecondary('')}>{value}</Text>
     </Text>
   );
 }
@@ -164,12 +169,6 @@ function renderLogoLine(line: string, fg: string, shadow: string): React.ReactEl
       content = '\u2580';
       color = fg;
       backgroundColor = shadow;
-    } else if (char === '~') {
-      content = '\u2580';
-      color = shadow;
-    } else if (char === ',') {
-      content = '\u2584';
-      color = shadow;
     } else {
       content = char;
     }

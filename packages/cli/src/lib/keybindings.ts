@@ -16,6 +16,8 @@ export type InkKeyLike = {
   rightArrow?: boolean;
   upArrow?: boolean;
   downArrow?: boolean;
+  tab?: boolean;
+  escape?: boolean;
 };
 
 export type KeyBindingRegistry = {

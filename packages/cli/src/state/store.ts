@@ -103,15 +103,12 @@ export type CliState = {
   stats: AgentStats;
   pendingPermission: PendingPermission | null;
   exitReason: 'completed' | 'aborted' | 'error' | 'budget_exceeded' | 'max_steps' | 'plan' | null;
-  error: string | null;
   pendingToolCalls: Map<string, { name: string; args: string; resolvedArgs?: unknown }>;
   permissionQueue: PendingPermission[];
   themeId: string;
   showSessions: boolean;
   showExplorer: boolean;
   showContext: boolean;
-  searchQuery: string;
-  searchMode: boolean;
   planMode: boolean;
   /** A proposed plan awaiting the user's approval, or null. */
   pendingPlan: Array<{
@@ -132,7 +129,6 @@ export type CliState = {
   bgCount: number;
   mode: InteractionMode;
   autonomy: AutonomyLevel;
-  detailedView: boolean;
   /** Wall-clock ms of the last user submit; anchors the elapsed timer. */
   lastUserAt: number;
   /** Models the user can cycle through (from models.yaml router slots). */
@@ -144,7 +140,6 @@ export type CliState = {
   cycleMode: () => InteractionMode;
   setAutonomy: (level: AutonomyLevel) => void;
   cycleAutonomy: () => AutonomyLevel;
-  toggleDetailedView: () => void;
   touchUserActivity: () => void;
   setModelCycle: (entries: ModelCycleEntry[]) => void;
   /** Advance to the next cyclable model, updating the badge. Returns the new
@@ -153,14 +148,11 @@ export type CliState = {
   setRunning: (running: boolean) => void;
   setExitReason: (reason: CliState['exitReason']) => void;
   returnHome: () => void;
-  setError: (err: string | null) => void;
   setSessionId: (id: string) => void;
   setThemeId: (themeId: string) => void;
   toggleSessions: () => void;
   toggleExplorer: () => void;
   toggleContext: () => void;
-  setSearchMode: (on: boolean) => void;
-  setSearchQuery: (q: string) => void;
   setPlanMode: (v: boolean) => void;
   setPendingPlan: (
     plan: Array<{ id: string; tool: string; args: unknown; rationale: string }> | null,
@@ -206,15 +198,12 @@ export const useCliStore = create<CliState>((set, get) => ({
   stats: { inputTokens: 0, outputTokens: 0, costUsd: 0, steps: 0, startTime: 0 },
   pendingPermission: null,
   exitReason: null,
-  error: null,
   pendingToolCalls: new Map(),
   permissionQueue: [],
   themeId: 'helion-dark',
   showSessions: false,
   showExplorer: false,
   showContext: false,
-  searchQuery: '',
-  searchMode: false,
   planMode: false,
   pendingPlan: null,
   executingPlan: false,
@@ -227,7 +216,6 @@ export const useCliStore = create<CliState>((set, get) => ({
   bgCount: 0,
   mode: 'auto',
   autonomy: 'off',
-  detailedView: false,
   lastUserAt: 0,
   modelCycle: [],
 
@@ -247,7 +235,6 @@ export const useCliStore = create<CliState>((set, get) => ({
     set({ autonomy: next });
     return next;
   },
-  toggleDetailedView: () => set((s) => ({ detailedView: !s.detailedView })),
   touchUserActivity: () => set({ lastUserAt: Date.now() }),
   setModelCycle: (entries) => set({ modelCycle: entries }),
   cycleModel: () => {
@@ -269,19 +256,14 @@ export const useCliStore = create<CliState>((set, get) => ({
       permissionQueue: [],
       pendingToolCalls: new Map(),
       exitReason: null,
-      error: null,
       phase: 'idle',
       diffEntries: [],
     }),
-  setError: (err) => set({ error: err }),
   setSessionId: (id) => set({ sessionId: id }),
   setThemeId: (themeId) => set({ themeId }),
-  toggleSessions: () =>
-    set((s) => ({ showSessions: !s.showSessions, showExplorer: s.showSessions })),
-  toggleExplorer: () => set((s) => ({ showExplorer: !s.showExplorer, showSessions: false })),
+  toggleSessions: () => set((s) => ({ showSessions: !s.showSessions })),
+  toggleExplorer: () => set((s) => ({ showExplorer: !s.showExplorer })),
   toggleContext: () => set((s) => ({ showContext: !s.showContext })),
-  setSearchMode: (on) => set({ searchMode: on, searchQuery: on ? '' : '' }),
-  setSearchQuery: (q) => set({ searchQuery: q }),
   setPlanMode: (v) => set({ planMode: v }),
   setPendingPlan: (pendingPlan) => set({ pendingPlan }),
   setExecutingPlan: (executingPlan) => set({ executingPlan }),
@@ -601,7 +583,6 @@ export const useCliStore = create<CliState>((set, get) => ({
         break;
       case 'error':
         set({
-          error: e.error.message,
           phase: 'idle',
           messages: [
             ...get().messages,
@@ -631,14 +612,11 @@ export const useCliStore = create<CliState>((set, get) => ({
       stats: { inputTokens: 0, outputTokens: 0, costUsd: 0, steps: 0, startTime: 0 },
       pendingPermission: null,
       exitReason: null,
-      error: null,
       pendingToolCalls: new Map(),
       permissionQueue: [],
       showSessions: false,
       showExplorer: false,
       showContext: false,
-      searchQuery: '',
-      searchMode: false,
       autocompleteMode: null,
       phase: 'idle',
       diffEntries: [],

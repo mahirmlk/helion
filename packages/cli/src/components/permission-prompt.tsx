@@ -1,5 +1,6 @@
 import { Box, Text, useInput } from 'ink';
 import { useEffect, useState } from 'react';
+import { useTheme } from '../hooks/use-theme.js';
 import { useCliStore } from '../state/store.js';
 
 export type PermissionPromptProps = {
@@ -7,6 +8,7 @@ export type PermissionPromptProps = {
 };
 
 export function PermissionPrompt({ onResolved }: PermissionPromptProps) {
+  const theme = useTheme();
   const pending = useCliStore((s) => s.pendingPermission);
   const resolve = useCliStore((s) => s.resolvePermission);
   const [selected, setSelected] = useState<0 | 1 | 2 | 3>(0);
@@ -43,24 +45,24 @@ export function PermissionPrompt({ onResolved }: PermissionPromptProps) {
 
   return (
     <Box flexDirection="column" paddingX={1} marginY={1}>
-      <Text color="#ef6f2e" bold>
+      <Text color={theme.accent('')} bold>
         {'\u26A0'} Permission required
       </Text>
       <Box marginTop={1} flexDirection="column">
         <Text>
-          <Text color="#555555">Tool: </Text>
-          <Text color="#eeeeee" bold>
+          <Text color={theme.textMuted('')}>Tool: </Text>
+          <Text color={theme.textPrimary('')} bold>
             {pending.tool}
           </Text>
         </Text>
         <Text>
-          <Text color="#555555">Action: </Text>
-          <Text color="#eeeeee">{pending.detail}</Text>
+          <Text color={theme.textMuted('')}>Action: </Text>
+          <Text color={theme.textPrimary('')}>{pending.detail}</Text>
         </Text>
         {pending.cwd && (
           <Text>
-            <Text color="#555555">Cwd: </Text>
-            <Text color="#eeeeee">{pending.cwd}</Text>
+            <Text color={theme.textMuted('')}>Cwd: </Text>
+            <Text color={theme.textPrimary('')}>{pending.cwd}</Text>
           </Text>
         )}
       </Box>
@@ -68,22 +70,24 @@ export function PermissionPrompt({ onResolved }: PermissionPromptProps) {
         {options.map((opt, i) => (
           <Text key={opt.key}>
             <Text
-              {...(i === selected ? { color: '#ef6f2e' as const } : { color: '#555555' as const })}
+              {...(i === selected
+                ? { color: theme.accent('') as string }
+                : { color: theme.textMuted('') as string })}
               inverse={i === selected}
             >
               {' '}
               [{opt.key}]{' '}
             </Text>
             {i === selected ? (
-              <Text color="#eeeeee"> {opt.label}</Text>
+              <Text color={theme.textPrimary('')}> {opt.label}</Text>
             ) : (
-              <Text color="#999999"> {opt.label}</Text>
+              <Text color={theme.textSecondary('')}> {opt.label}</Text>
             )}
           </Text>
         ))}
       </Box>
       <Box marginTop={1}>
-        <Text color="#555555" dimColor>
+        <Text color={theme.textMuted('')} dimColor>
           keyboard: y / n / s / a · j/k or ↑/↓ to select · enter to confirm
         </Text>
       </Box>
