@@ -168,6 +168,19 @@ function parseMapConfig(v: unknown): Record<string, ModelConfig> {
   return out;
 }
 
+export class MissingEnvVarError extends Error {
+  readonly varName: string;
+  constructor(varName: string) {
+    super(`Missing env var ${varName} in models.yaml interpolation`);
+    this.name = 'MissingEnvVarError';
+    this.varName = varName;
+  }
+}
+
 export function interpolateEnv(value: string): string {
-  return value.replace(/\$\{env:([A-Z0-9_]+)\}/g, (_, name: string) => process.env[name] ?? '');
+  return value.replace(/\$\{env:([A-Z0-9_]+)\}/g, (_, name: string) => {
+    const v = process.env[name];
+    if (v === undefined) throw new MissingEnvVarError(name);
+    return v;
+  });
 }

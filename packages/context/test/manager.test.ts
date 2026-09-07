@@ -285,6 +285,97 @@ describe('ContextManager — summarizeHierarchy', () => {
   });
 });
 
+describe('ContextManager — planCompaction tool_call/tool_result pairing', () => {
+  const toolHistory: Message[] = [
+    { role: 'user', content: 'u0' },
+    {
+      role: 'assistant',
+      content: 'calling read',
+      tool_calls: [{ id: 'c1', name: 'read', arguments: { path: 'a.ts' } }],
+      finish_reason: 'tool_calls',
+    },
+    { role: 'tool', tool_call_id: 'c1', name: 'read', content: 'file-a' },
+    { role: 'user', content: 'u1' },
+    {
+      role: 'assistant',
+      content: 'calling two tools',
+      tool_calls: [
+        { id: 'c2', name: 'read', arguments: { path: 'b.ts' } },
+        { id: 'c3', name: 'grep', arguments: { pattern: 'x' } },
+      ],
+      finish_reason: 'tool_calls',
+    },
+    { role: 'tool', tool_call_id: 'c2', name: 'read', content: 'file-b' },
+    { role: 'tool', tool_call_id: 'c3', name: 'grep', content: 'hit' },
+    { role: 'assistant', content: 'done', finish_reason: 'stop' },
+  ];
+
+  /** Every tool result must sit on the same side as the call that made it. */
+  function assertPairsIntact(plan: { toSummarize: Message[]; keep: Message[] }): void {
+    const callSide = new Map<string, 'summarize' | 'keep'>();
+    for (const m of plan.toSummarize) {
+      if (m.role === 'assistant' && m.tool_calls) {
+        for (const c of m.tool_calls) callSide.set(c.id, 'summarize');
+      }
+    }
+    for (const m of plan.keep) {
+      if (m.role === 'assistant' && m.tool_calls) {
+        for (const c of m.tool_calls) callSide.set(c.id, 'keep');
+      }
+    }
+    for (const m of plan.toSummarize) {
+      if (m.role === 'tool') {
+        expect(callSide.get(m.tool_call_id)).toBe('summarize');
+      }
+    }
+    for (const m of plan.keep) {
+      if (m.role === 'tool') {
+        expect(callSide.get(m.tool_call_id)).toBe('keep');
+      }
+    }
+  }
+
+  it('keeps a split tool_call/tool_result pair on one side', () => {
+    const mgr = new ContextManager(tokenizer);
+    const win = mgr.build({ system: 'sys', tools: [], history: toolHistory });
+    const plan = mgr.planCompaction(win);
+    // Naive halving (cut at 4) would strand c1's result in keep while its
+    // call is summarized; the boundary must nudge instead.
+    assertPairsIntact(plan);
+    expect(plan.toSummarize.length + plan.keep.length).toBeGreaterThanOrEqual(toolHistory.length);
+  });
+
+  it('never splits a multi-call fan-out across the boundary', () => {
+    const mgr = new ContextManager(tokenizer);
+    // Sweep every possible history length so the halving cut lands in every
+    // position, including inside the c2/c3 fan-out.
+    for (let n = 1; n <= toolHistory.length; n++) {
+      const win = mgr.build({ system: 'sys', tools: [], history: toolHistory.slice(0, n) });
+      assertPairsIntact(mgr.planCompaction(win));
+    }
+  });
+
+  it('still compacts when the whole conversation is one tool exchange', () => {
+    const mgr = new ContextManager(tokenizer);
+    const win = mgr.build({
+      system: 'sys',
+      tools: [],
+      history: [
+        {
+          role: 'assistant',
+          content: 'call',
+          tool_calls: [{ id: 'c9', name: 'read', arguments: {} }],
+          finish_reason: 'tool_calls',
+        },
+        { role: 'tool', tool_call_id: 'c9', name: 'read', content: 'x' },
+      ],
+    });
+    const plan = mgr.planCompaction(win);
+    assertPairsIntact(plan);
+    expect(plan.toSummarize.length).toBeGreaterThan(0);
+  });
+});
+
 describe('budgetForMaxContext', () => {
   it('keeps 5% of the window free by default', () => {
     const budget = budgetForMaxContext(200_000);

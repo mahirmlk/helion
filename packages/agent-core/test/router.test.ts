@@ -196,8 +196,10 @@ describe('interpolateEnv', () => {
     process.env.TEST_VAR = undefined;
   });
 
-  it('replaces missing vars with empty string', () => {
-    expect(interpolateEnv('${env:DEFINITELY_NOT_SET_XYZ}')).toBe('');
+  it('throws MissingEnvVarError for missing vars', () => {
+    expect(() => interpolateEnv('${env:DEFINITELY_NOT_SET_XYZ}')).toThrow(
+      /Missing env var DEFINITELY_NOT_SET_XYZ in models\.yaml interpolation/,
+    );
   });
 
   it('passes through strings without placeholders', () => {

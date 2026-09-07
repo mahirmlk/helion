@@ -186,7 +186,13 @@ export class ContextManager {
     if (conversation.length === 0) {
       return { toSummarize: [], keep: window.history, maxSummaryTokens };
     }
-    const cutPoint = Math.max(1, Math.floor(conversation.length / 2));
+    let cutPoint = Math.max(1, Math.floor(conversation.length / 2));
+    // Never split an assistant tool_calls message from its tool results:
+    // nudge the cut forward past a trailing assistant-with-calls and any
+    // run of tool messages, so each pair lands wholly on one side. A
+    // summarizer that sees a bare tool result (or a call without its
+    // result) invents context the model then treats as fact.
+    cutPoint = adjustCutForToolPairs(conversation, cutPoint);
     return {
       toSummarize: conversation.slice(0, cutPoint),
       keep: [
@@ -323,4 +329,28 @@ function chunkMessages<T>(items: T[], size: number): T[][] {
     chunks.push(items.slice(i, i + size));
   }
   return chunks;
+}
+
+/** True for an assistant turn that issued tool calls. */
+function isToolCallTurn(m: Message): boolean {
+  return m.role === 'assistant' && (m.tool_calls?.length ?? 0) > 0;
+}
+
+/**
+ * Nudge a compaction cut forward so tool_call/tool_result pairs stay
+ * together. If the message just before the cut opened tool calls, or the
+ * message at the cut is a tool result, advance past the whole tool run
+ * (clamped to leave at least the pair boundary — the cut may reach the end,
+ * meaning everything is summarized and `keep` holds only system messages).
+ */
+function adjustCutForToolPairs(conversation: Message[], cut: number): number {
+  let next = Math.min(Math.max(cut, 1), conversation.length);
+  while (next < conversation.length) {
+    const before = conversation[next - 1];
+    const at = conversation[next];
+    if (!before || !at) break;
+    if (isToolCallTurn(before) || at.role === 'tool') next += 1;
+    else break;
+  }
+  return next;
 }

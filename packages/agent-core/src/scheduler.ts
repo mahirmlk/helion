@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { ToolCall } from './types.js';
 
 /**
@@ -100,15 +101,27 @@ export function executionBatches(calls: ToolCall[], opts: SchedulerOptions = {})
   return batches;
 }
 
+/**
+ * Normalizes a tool-call `path` argument for same-file comparison. Resolves
+ * relative segments (`./a.ts` vs `a.ts` vs `sub/../a.ts`) and case-folds on
+ * win32, where the filesystem is case-insensitive (`A.TS` and `a.ts` are the
+ * same file). Without this, two writes to the same file through different
+ * spellings land in one parallel batch and race.
+ */
+export function normalizePath(p: string): string {
+  const resolved = path.resolve(p);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
 function conflict(a: ToolCall, b: ToolCall): boolean {
   const aCat = toolCategory(a.name);
   const bCat = toolCategory(b.name);
   if (aCat === 'read' && bCat === 'read') return false;
   if (aCat === 'write' && bCat === 'write') {
-    return stringArg(a.arguments, 'path') === stringArg(b.arguments, 'path');
+    return samePath(stringArg(a.arguments, 'path'), stringArg(b.arguments, 'path'));
   }
   if ((aCat === 'read' && bCat === 'write') || (aCat === 'write' && bCat === 'read')) {
-    return stringArg(a.arguments, 'path') === stringArg(b.arguments, 'path');
+    return samePath(stringArg(a.arguments, 'path'), stringArg(b.arguments, 'path'));
   }
   // A whitelisted shell command behaves like a read: safe alongside other reads.
   if (aCat === 'shell' && bCat === 'read') return false;
@@ -120,4 +133,9 @@ export function stringArg(args: unknown, key: string): string | null {
   if (typeof args !== 'object' || args === null) return null;
   const v = (args as Record<string, unknown>)[key];
   return typeof v === 'string' ? v : null;
+}
+
+function samePath(a: string | null, b: string | null): boolean {
+  if (a === null || b === null) return a === b;
+  return normalizePath(a) === normalizePath(b);
 }
