@@ -52,5 +52,7 @@ function describeAction(action: PermissionAction): string {
       return `Network request to ${action.url}`;
     case 'subagent':
       return `Spawn ${action.tool} subagent for: ${action.task}`;
+    default:
+      return `Permission: ${JSON.stringify(action)}`;
   }
 }

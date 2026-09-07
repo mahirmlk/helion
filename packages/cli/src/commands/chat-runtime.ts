@@ -1,4 +1,7 @@
+import { promises as fsp } from 'node:fs';
+import path from 'node:path';
 import type { Message, ModelProvider, Tool } from '@helion/agent-core';
+import { isErrorToolResult } from '@helion/agent-core';
 import { type McpEvent, McpRegistry, loadMcpConfig } from '@helion/mcp';
 import { type SessionMetadata, SessionStore } from '@helion/sessions';
 import { render } from 'ink';
@@ -44,11 +47,14 @@ export async function runChat(flags: ChatFlags): Promise<void> {
   let originalBranch: string | undefined;
   let currentBranch: string | undefined;
 
+  // One store for the whole interactive session: resume loads, record
+  // creation, journaling, and the live ChatApp all share it.
+  const store = new SessionStore(projectSessionsDir(flags.cwd));
+  await store.init();
+
   if (flags.resume || flags.fork) {
     const sourceId = flags.fork ?? flags.resume!;
-    const store = new SessionStore(projectSessionsDir(flags.cwd));
     try {
-      await store.init();
       const rec = await store.load(sourceId);
       if (rec) {
         sessionId = flags.fork ? freshId('sess') : rec.metadata.id;
@@ -58,8 +64,8 @@ export async function runChat(flags: ChatFlags): Promise<void> {
         originalBranch = rec.metadata.originalBranch;
         currentBranch = rec.metadata.currentBranch;
       }
-    } finally {
-      await store.close();
+    } catch {
+      // corrupt/unreadable source session — start fresh
     }
   }
 
@@ -88,9 +94,7 @@ export async function runChat(flags: ChatFlags): Promise<void> {
 
   // Persist the session record (needed on new/fork so resume works).
   if (!flags.resume && (currentBranch || originalBranch)) {
-    const store = new SessionStore(projectSessionsDir(flags.cwd));
     try {
-      await store.init();
       const existing = await store.load(sessionId);
       if (existing) {
         if (originalBranch) existing.metadata.originalBranch = originalBranch;
@@ -106,19 +110,16 @@ export async function runChat(flags: ChatFlags): Promise<void> {
           ...(currentBranch ? { currentBranch } : {}),
         });
       }
-    } finally {
-      await store.close();
+    } catch {
+      // persistence is best-effort here; the agent loop warns on failures
     }
   }
 
   let recentSessions: SessionMetadata[] = [];
-  const recentStore = new SessionStore(projectSessionsDir(flags.cwd));
   try {
-    recentSessions = (await recentStore.list()).slice(0, 5);
+    recentSessions = (await store.list()).slice(0, 5);
   } catch {
     recentSessions = [];
-  } finally {
-    await recentStore.close();
   }
 
   useCliStore.getState().reset({
@@ -158,9 +159,16 @@ export async function runChat(flags: ChatFlags): Promise<void> {
       }
     }
     const mcpTools = registry.tools();
-    const allTools = mergeTools(flags.tools, mcpTools);
+    const allTools = withFileJournal(
+      mergeTools(flags.tools, mcpTools),
+      store,
+      sessionId,
+      flags.cwd,
+    );
     const env = process.env as Record<string, string>;
     const rules = await loadProjectRules(flags.cwd);
+    const { repoMapFor, retrieveSnippets } = await import('../lib/retrieval.js');
+    const repoMap = await repoMapFor(flags.cwd);
 
     const { waitUntilExit } = render(
       React.createElement(ChatApp, {
@@ -174,6 +182,9 @@ export async function runChat(flags: ChatFlags): Promise<void> {
         ...(currentBranch ? { branch: currentBranch } : {}),
         recentSessions,
         ...(flags.plan !== undefined ? { plan: flags.plan } : {}),
+        sessionStore: store,
+        ...(repoMap ? { repoMap } : {}),
+        retrieveSnippets: (query: string) => retrieveSnippets(flags.cwd, query),
         mcpSummariesProvider: () => summarizeRegistry(registry),
         onExit: async (reason) => {
           if (flags.yolo) return;
@@ -187,6 +198,7 @@ export async function runChat(flags: ChatFlags): Promise<void> {
     await waitUntilExit();
   } finally {
     await registry.stopAll();
+    await store.close();
   }
 }
 
@@ -216,4 +228,43 @@ function mergeTools(builtin: Tool[], mcp: Tool[]): Tool[] {
     out.push(t);
   }
   return out;
+}
+
+/**
+ * Journal every successful `write`/`edit` so the session file-journal is
+ * actually populated (undo/redo and audit depend on it). Records the
+ * pre-write bytes, so `/undo` restores them. Best-effort: journal failures
+ * never fail the tool call.
+ */
+function withFileJournal(
+  tools: Tool[],
+  store: SessionStore,
+  sessionId: string,
+  cwd: string,
+): Tool[] {
+  return tools.map((t) => {
+    if (t.name !== 'write' && t.name !== 'edit') return t;
+    const inner = t.execute;
+    return {
+      ...t,
+      execute: async (args, ctx) => {
+        const p = (args as { path?: unknown } | null)?.path;
+        let prev: string | null = null;
+        if (typeof p === 'string') {
+          try {
+            prev = await fsp.readFile(path.resolve(cwd, p), 'utf8');
+          } catch {
+            prev = null;
+          }
+        }
+        const result = await inner(args, ctx);
+        if (!isErrorToolResult(result) && typeof p === 'string') {
+          void store
+            .appendFileSnapshot(sessionId, { path: p, content: prev ?? '' })
+            .catch(() => {});
+        }
+        return result;
+      },
+    };
+  });
 }

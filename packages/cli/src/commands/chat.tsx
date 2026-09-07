@@ -8,13 +8,16 @@ import {
   PlanExecutor,
   type PlanStep,
   type Tool,
+  messageOf,
 } from '@helion/agent-core';
 import { StaticPermissionEngine } from '@helion/permissions';
+import type { SessionStore } from '@helion/sessions';
+import { loadSubagents } from '@helion/subagents';
 import { Box, Text, useApp, useInput } from 'ink';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { type DoctorReport, formatReport, runDoctor } from '../commands/doctor.js';
 import { type McpSummary, formatMcpList } from '../commands/mcp.js';
-import { COMMANDS, autocomplete, findCommand, helpText, parseCommand } from '../commands/slash.js';
+import { COMMANDS, autocomplete, findCommand, parseCommand } from '../commands/slash.js';
 import { AgentBadge, type AgentStatus } from '../components/agent-badge.jsx';
 import { CommandPalette, type PaletteItem } from '../components/command-palette.jsx';
 import { ContextPanel } from '../components/context-panel.jsx';
@@ -22,6 +25,7 @@ import { DiffOverlay } from '../components/diff-view.jsx';
 import { ExplorerPanel } from '../components/explorer-panel.jsx';
 import { Footer } from '../components/footer.jsx';
 import { GlobalSearch } from '../components/global-search.jsx';
+import { HelpOverlay } from '../components/help-overlay.jsx';
 import { InputBox } from '../components/input-box.jsx';
 import { ThreePanelLayout } from '../components/layout.jsx';
 import { MessageStream } from '../components/message-stream.jsx';
@@ -29,21 +33,21 @@ import { PermissionPrompt } from '../components/permission-prompt.jsx';
 import { PlanPrompt } from '../components/plan-prompt.jsx';
 import { SessionsPanel } from '../components/sessions-panel.jsx';
 import { WelcomePanel, type WelcomePanelProps } from '../components/welcome-panel.jsx';
-import { HelpOverlay } from '../components/help-overlay.jsx';
 import { WorkspacePanel } from '../components/workspace-panel.jsx';
 import { useAgent } from '../hooks/use-agent.js';
 import { initKeyBindings, useKeyBindings } from '../hooks/use-keybindings.js';
 
 import { formatTokens } from '../lib/format.js';
-import { getContextWindow } from '../lib/model-context.js';
 import { gitCommit, gitDiff, gitLog, gitStatus } from '../lib/git.js';
 import { loadLayout, saveLayout } from '../lib/layout.js';
+import { getContextWindow } from '../lib/model-context.js';
 import { createRelatedFilesProvider } from '../lib/related-files.js';
+import type { UndoRedoState } from '../lib/undo-redo.js';
 import { animationLoop, renderCore } from '../render/runtime.js';
 import { useCliStore } from '../state/store.js';
 import { applyTheme, saveTheme, themeRegistry } from '../theme.js';
 
-const SUBAGENTS = [
+const BUILT_IN_SUBAGENTS = [
   { name: 'augur', role: 'Read-only', desc: 'Debug investigator' },
   { name: 'critic', role: 'Read-only', desc: 'PR reviewer' },
   { name: 'aegis', role: 'Read-only', desc: 'Security auditor' },
@@ -54,6 +58,13 @@ const SUBAGENTS = [
   { name: 'cartographer', role: 'Full', desc: 'Architect' },
   { name: 'herald', role: 'Full', desc: 'DevOps' },
 ] as const;
+
+type SubagentEntry = { name: string; role: string; desc: string };
+const SUBAGENTS: SubagentEntry[] = [...BUILT_IN_SUBAGENTS];
+
+/** Undo/redo stacks live at module level: one interactive session per process. */
+let undoState: UndoRedoState | null = null;
+let undoSessionId = '';
 
 export type ChatAppOptions = {
   initialMessages: Message[];
@@ -72,6 +83,12 @@ export type ChatAppOptions = {
   ) => void;
   doctorFn?: () => Promise<DoctorReport>;
   mcpSummariesProvider?: () => McpSummary[];
+  /** When set, turns are persisted and `resume` restores transcripts. */
+  sessionStore?: SessionStore;
+  /** Pre-built repo map injected into the agent context. */
+  repoMap?: string;
+  /** Local retrieval hook: returns rendered snippets for a query, or null. */
+  retrieveSnippets?: (query: string) => Promise<string | null>;
 };
 
 export function ChatApp(opts: ChatAppOptions) {
@@ -108,8 +125,10 @@ export function ChatApp(opts: ChatAppOptions) {
   const [historyNav, setHistoryNav] = useState<string[]>([]);
   const [showHelp, setShowHelp] = useState(false);
   const [doctorOutput, setDoctorOutput] = useState<string | null>(null);
+  const [contextFiles, setContextFiles] = useState<string[]>([]);
+  const [subagents, setSubagents] = useState<SubagentEntry[]>([...SUBAGENTS]);
   const autocompleteMode = useCliStore((s) => s.autocompleteMode);
-  const autocompleteSelectedIdx = useCliStore((s) => s.searchMode ? 0 : 0);
+  const autocompleteSelectedIdx = useCliStore((s) => (s.searchMode ? 0 : 0));
   const _startTime = useMemo(() => Date.now(), []);
 
   useEffect(() => {
@@ -139,7 +158,25 @@ export function ChatApp(opts: ChatAppOptions) {
       useCliStore.getState().setSessionsWidth(cfg.sessionsWidth);
       useCliStore.getState().setContextWidth(cfg.contextWidth);
     });
-  }, [controller, opts.initialMessages]);
+    // Merge project-defined subagents (.helion/agents/*.json) into @-completion.
+    void loadSubagents(opts.cwd)
+      .then((reg) => {
+        const known = new Set(SUBAGENTS.map((a) => a.name));
+        const extra: SubagentEntry[] = [];
+        for (const name of reg.names()) {
+          if (!known.has(name)) {
+            extra.push({ name, role: 'Project', desc: reg.get(name)?.description ?? '' });
+          }
+        }
+        if (extra.length > 0) {
+          for (const e of extra) {
+            if (!SUBAGENTS.some((a) => a.name === e.name)) SUBAGENTS.push(e);
+          }
+          setSubagents([...SUBAGENTS]);
+        }
+      })
+      .catch(() => {});
+  }, [controller, opts.initialMessages, opts.cwd]);
 
   useEffect(() => {
     void saveLayout({ sessionsWidth, contextWidth });
@@ -162,15 +199,24 @@ export function ChatApp(opts: ChatAppOptions) {
     if (pendingPermission) return;
     switch (action) {
       case 'commandPalette':
-        if (overlay !== 'none') { setOverlay('none'); break; }
+        if (overlay !== 'none') {
+          setOverlay('none');
+          break;
+        }
         setOverlay('command-palette');
         break;
       case 'globalSearch':
-        if (overlay !== 'none') { setOverlay('none'); break; }
+        if (overlay !== 'none') {
+          setOverlay('none');
+          break;
+        }
         setOverlay('search');
         break;
       case 'showDiff':
-        if (overlay !== 'none') { setOverlay('none'); break; }
+        if (overlay !== 'none') {
+          setOverlay('none');
+          break;
+        }
         setOverlay('diff');
         break;
       case 'resizeSessionsSmaller':
@@ -252,12 +298,7 @@ export function ChatApp(opts: ChatAppOptions) {
         exit();
         break;
       case 'undo':
-        pushMessage({
-          kind: 'info',
-          id: useCliStore.getState().newId(),
-          text: 'undo requested \u2014 use /undo to undo the last file edit',
-          at: Date.now(),
-        });
+        void runSlashCommand('undo', '');
         break;
       case 'interrupt':
         if (running) controller.abort();
@@ -285,9 +326,7 @@ export function ChatApp(opts: ChatAppOptions) {
         const selIdx = useCliStore.getState().searchMode ? 0 : 0;
         if (acMode === 'slash') {
           const items = COMMANDS.filter((c) =>
-            input.startsWith('/') && input.length > 1
-              ? c.name.startsWith(input.slice(1))
-              : true,
+            input.startsWith('/') && input.length > 1 ? c.name.startsWith(input.slice(1)) : true,
           );
           const cmd = items[selIdx];
           if (cmd) {
@@ -299,9 +338,7 @@ export function ChatApp(opts: ChatAppOptions) {
         }
         if (acMode === 'agent') {
           const query = input.startsWith('@') ? input.slice(1) : '';
-          const items = SUBAGENTS.filter((a) =>
-            query ? a.name.startsWith(query) : true,
-          );
+          const items = subagents.filter((a) => (query ? a.name.startsWith(query) : true));
           const agent = items[selIdx];
           if (agent) {
             useCliStore.getState().setAutocompleteMode(null);
@@ -374,6 +411,53 @@ export function ChatApp(opts: ChatAppOptions) {
     return v;
   }
 
+  const pushInfo = (text: string): void => {
+    pushMessage({ kind: 'info', id: useCliStore.getState().newId(), text, at: Date.now() });
+  };
+  const pushError = (message: string): void => {
+    pushMessage({ kind: 'error', id: useCliStore.getState().newId(), message, at: Date.now() });
+  };
+
+  /** Inline `contextFiles` contents into the outgoing user message (best-effort). */
+  const withContextFiles = async (text: string): Promise<string> => {
+    const blocks: string[] = [];
+    if (contextFiles.length > 0) {
+      const { promises: fsp } = await import('node:fs');
+      const { default: path } = await import('node:path');
+      for (const rel of contextFiles) {
+        try {
+          const content = await fsp.readFile(path.resolve(opts.cwd, rel), 'utf8');
+          blocks.push(`<context_file path="${rel}">\n${content}\n</context_file>`);
+        } catch {
+          blocks.push(`<context_file path="${rel}" error="unreadable"/>`);
+        }
+      }
+    }
+    if (opts.retrieveSnippets) {
+      try {
+        const snippets = await opts.retrieveSnippets(text);
+        if (snippets) blocks.push(`<retrieved_snippets>\n${snippets}\n</retrieved_snippets>`);
+      } catch {
+        // retrieval never breaks a turn
+      }
+    }
+    return blocks.length > 0 ? `${text}\n\n${blocks.join('\n')}` : text;
+  };
+
+  /** Open the project session store, run `fn`, and close it. */
+  const withStore = async <T,>(fn: (store: SessionStore) => Promise<T>): Promise<T> => {
+    if (opts.sessionStore) return fn(opts.sessionStore);
+    const sessions = await import('@helion/sessions');
+    const { projectSessionsDir } = await import('../lib/paths.js');
+    const store = new sessions.SessionStore(projectSessionsDir(opts.cwd));
+    try {
+      await store.init();
+      return await fn(store);
+    } finally {
+      await store.close();
+    }
+  };
+
   async function handleSubmit(text: string): Promise<void> {
     setHistoryNav([text, ...historyNav]);
     const parsed = parseCommand(text);
@@ -386,12 +470,13 @@ export function ChatApp(opts: ChatAppOptions) {
       pushMessage({
         kind: 'error',
         id: useCliStore.getState().newId(),
-        message: 'No provider configured. Run `helion connect` or set ANTHROPIC_API_KEY environment variable.',
+        message:
+          'No provider configured. Run `helion connect` or set ANTHROPIC_API_KEY environment variable.',
         at: Date.now(),
       });
       return;
     }
-    const userMsg: Message = { role: 'user', content: text };
+    const userMsg: Message = { role: 'user', content: await withContextFiles(text) };
     pushMessage({ kind: 'user', id: useCliStore.getState().newId(), text, at: Date.now() });
     useCliStore.getState().appendHistory(userMsg);
     setRunning(true);
@@ -402,6 +487,9 @@ export function ChatApp(opts: ChatAppOptions) {
       systemPrompt: opts.systemPrompt,
       cwd: opts.cwd,
       env: opts.env,
+      sessionId,
+      ...(opts.sessionStore ? { sessionStore: opts.sessionStore } : {}),
+      ...(opts.repoMap ? { repoMap: opts.repoMap } : {}),
       permissions: new StaticPermissionEngine({}),
       relatedFilesProvider: createRelatedFilesProvider(() => ({
         history: [...history],
@@ -425,7 +513,7 @@ export function ChatApp(opts: ChatAppOptions) {
         applyEvent(ev);
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = messageOf(err);
       setError(msg);
     } finally {
       setRunning(false);
@@ -438,7 +526,8 @@ export function ChatApp(opts: ChatAppOptions) {
       pushMessage({
         kind: 'error',
         id: useCliStore.getState().newId(),
-        message: 'No provider configured. Run `helion connect` or set ANTHROPIC_API_KEY environment variable.',
+        message:
+          'No provider configured. Run `helion connect` or set ANTHROPIC_API_KEY environment variable.',
         at: Date.now(),
       });
       return;
@@ -456,6 +545,8 @@ export function ChatApp(opts: ChatAppOptions) {
       systemPrompt: opts.systemPrompt,
       cwd: opts.cwd,
       env: opts.env,
+      sessionId,
+      ...(opts.sessionStore ? { sessionStore: opts.sessionStore } : {}),
       permissions: new StaticPermissionEngine({}),
       onPermissionRequest: (request: PermissionAction) =>
         new Promise<'allow' | 'deny' | 'allow_session' | 'allow_always' | 'deny_always'>(
@@ -481,7 +572,7 @@ export function ChatApp(opts: ChatAppOptions) {
         at: Date.now(),
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = messageOf(err);
       setError(msg);
     } finally {
       setRunning(false);
@@ -714,7 +805,7 @@ export function ChatApp(opts: ChatAppOptions) {
           pushMessage({
             kind: 'error',
             id: useCliStore.getState().newId(),
-            message: `/bg failed: ${err instanceof Error ? err.message : String(err)}`,
+            message: `/bg failed: ${messageOf(err)}`,
             at: Date.now(),
           });
         }
@@ -742,7 +833,7 @@ export function ChatApp(opts: ChatAppOptions) {
           pushMessage({
             kind: 'error',
             id: useCliStore.getState().newId(),
-            message: `/bg-list failed: ${err instanceof Error ? err.message : String(err)}`,
+            message: `/bg-list failed: ${messageOf(err)}`,
             at: Date.now(),
           });
         }
@@ -782,7 +873,7 @@ export function ChatApp(opts: ChatAppOptions) {
           pushMessage({
             kind: 'error',
             id: useCliStore.getState().newId(),
-            message: `/attach failed: ${err instanceof Error ? err.message : String(err)}`,
+            message: `/attach failed: ${messageOf(err)}`,
             at: Date.now(),
           });
         }
@@ -792,13 +883,497 @@ export function ChatApp(opts: ChatAppOptions) {
       case 'quit':
         exit();
         return;
-      default:
-        pushMessage({
-          kind: 'info',
-          id: useCliStore.getState().newId(),
-          text: `/${cmd.name} ${args} (no UI handler \u2014 use a subcommand)`,
-          at: Date.now(),
-        });
+      case 'resume':
+      case 'sessions':
+      case 'new':
+      case 'rename':
+      case 'pin':
+      case 'unpin':
+      case 'init':
+      case 'share':
+      case 'models':
+      case 'stop':
+      case 'status':
+      case 'context-add':
+      case 'context-remove':
+      case 'context-clear':
+      case 'context-inspect':
+      case 'undo':
+      case 'redo':
+      case 'diff':
+      case 'workspace-save':
+      case 'workspace-list':
+      case 'workspace-load':
+      case 'workflow':
+      case 'plan':
+      case 'review':
+      case 'refactor':
+      case 'test':
+      case 'fix':
+      case 'explain':
+        await runExtendedCommand(cmd.name, args);
+        break;
+      default: {
+        // Custom commands (.helion/commands/*.md) take precedence over the
+        // unknown-command error so user/project commands actually run.
+        const { loadCustomCommands, renderCommand } = await import('../lib/commands-loader.js');
+        const loaded = await loadCustomCommands({ cwd: opts.cwd });
+        const custom = loaded.commands.get(cmd.name);
+        if (custom) {
+          const rendered = await renderCommand(custom, args, opts.cwd);
+          await handleSubmit(rendered.text);
+          break;
+        }
+        pushError(`unknown command: /${name} (try /help)`);
+      }
+    }
+  }
+
+  const workflowDepth = useRef(0);
+
+  /** Handlers for the session/context/edit/workflow command surface. */
+  async function runExtendedCommand(cmdName: string, cmdArgs: string): Promise<void> {
+    const st = useCliStore.getState();
+    try {
+      switch (cmdName) {
+        case 'sessions': {
+          const list = await withStore((s) => s.list());
+          if (list.length === 0) {
+            pushInfo('no past sessions');
+            break;
+          }
+          const lines = list.slice(0, 20).map((m) => {
+            const pin = m.pinned ? '[pinned] ' : '  ';
+            const when = new Date(m.updatedAt).toLocaleString();
+            const cur = m.id === sessionId ? ' (current)' : '';
+            return `${pin}${m.id}  ${m.title}  [${m.model}]  ${when}${cur}`;
+          });
+          pushInfo(`sessions:\n${lines.join('\n')}`);
+          break;
+        }
+        case 'resume': {
+          const id = cmdArgs.trim();
+          if (!id) {
+            pushError('/resume requires a session id, e.g. /resume sess_xxxx');
+            break;
+          }
+          const rec = await withStore((s) => s.load(id));
+          if (!rec) {
+            pushError(`no session found: ${id}`);
+            break;
+          }
+          st.reset({
+            sessionId: rec.metadata.id,
+            model: st.model,
+            providerId: st.providerId,
+            cwd: opts.cwd,
+          });
+          for (const m of rec.messages) {
+            if (m.role === 'system') continue;
+            st.appendHistory(m);
+          }
+          pushInfo(`resumed ${rec.metadata.id} (${rec.messages.length} messages)`);
+          break;
+        }
+        case 'new': {
+          const fresh = `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+          undoState = null;
+          undoSessionId = '';
+          st.reset({ sessionId: fresh, model: st.model, providerId: st.providerId, cwd: opts.cwd });
+          pushInfo(`started new session ${fresh}`);
+          break;
+        }
+        case 'rename': {
+          const title = cmdArgs.trim();
+          if (!title) {
+            pushError('/rename requires a title, e.g. /rename "auth refactor"');
+            break;
+          }
+          await withStore(async (s) => {
+            const rec = await s.load(sessionId);
+            if (rec) {
+              rec.metadata.title = title;
+              await s.save(rec);
+            } else {
+              await s.create({ id: sessionId, cwd: opts.cwd, model: st.model, title });
+            }
+          });
+          pushInfo(`renamed session to "${title}"`);
+          break;
+        }
+        case 'pin':
+        case 'unpin': {
+          const pinned = cmdName === 'pin';
+          await withStore((s) => s.setPinned(sessionId, pinned));
+          pushInfo(pinned ? 'session pinned' : 'session unpinned');
+          break;
+        }
+        case 'init': {
+          const { promises: fsp } = await import('node:fs');
+          const { default: path } = await import('node:path');
+          const dir = path.join(opts.cwd, '.helion');
+          await fsp.mkdir(path.join(dir, 'commands'), { recursive: true });
+          const agentsFile = path.join(dir, 'AGENTS.md');
+          let created = false;
+          try {
+            await fsp.access(agentsFile);
+          } catch {
+            await fsp.writeFile(
+              agentsFile,
+              '# Project conventions\n\n<!-- Add persistent conventions for Helion here. -->\n',
+              'utf8',
+            );
+            created = true;
+          }
+          pushInfo(
+            created
+              ? `initialized ${agentsFile} (+ .helion/commands/ for custom slash commands)`
+              : `${agentsFile} already exists — nothing changed`,
+          );
+          break;
+        }
+        case 'share': {
+          const rec = await withStore((s) => s.load(sessionId));
+          if (!rec) {
+            pushError('nothing to share yet — no persisted session');
+            break;
+          }
+          const { buildShareFile, packShareTarGz } = await import('../lib/session-share.js');
+          const { default: path } = await import('node:path');
+          const share = buildShareFile(rec, '0.1.0');
+          const outPath = path.join(opts.cwd, `${sessionId}.tar.gz`);
+          await packShareTarGz(share, outPath);
+          pushInfo(`exported session to ${outPath}`);
+          break;
+        }
+        case 'models': {
+          const { loadModelsConfig, buildModelCycle } = await import('../lib/models-config.js');
+          const loaded = await loadModelsConfig();
+          const cycle = buildModelCycle(loaded.config);
+          if (cycle.length === 0) {
+            pushInfo(`no models configured (${loaded.source})`);
+            break;
+          }
+          const lines = cycle.map((e, i) => `  ${i === 0 ? '*' : ' '} ${e.model}`);
+          pushInfo(
+            `models (${loaded.source}${loaded.path ? `: ${loaded.path}` : ''}):\n${lines.join('\n')}`,
+          );
+          break;
+        }
+        case 'stop': {
+          controller.abort();
+          pushInfo('stop requested — current run aborted');
+          break;
+        }
+        case 'status': {
+          pushInfo(
+            `session: ${sessionId}\nmodel: ${st.model} (${st.providerId})\n` +
+              `state: ${running ? 'running' : 'idle'}  turns: ${history.length}  ` +
+              `context files: ${contextFiles.length}  bg tasks: ${st.bgCount}`,
+          );
+          break;
+        }
+        case 'context-add': {
+          const rel = cmdArgs.trim();
+          if (!rel) {
+            pushError('/context-add requires a path, e.g. /context-add src/index.ts');
+            break;
+          }
+          const { promises: fsp } = await import('node:fs');
+          const { default: path } = await import('node:path');
+          const abs = path.resolve(opts.cwd, rel);
+          const within = path.relative(opts.cwd, abs);
+          if (within.startsWith('..') || path.isAbsolute(within)) {
+            pushError('path is outside the workspace');
+            break;
+          }
+          try {
+            await fsp.access(abs);
+          } catch {
+            pushError(`file not found: ${rel}`);
+            break;
+          }
+          if (!contextFiles.includes(rel)) setContextFiles([...contextFiles, rel]);
+          pushInfo(`added to context: ${rel}`);
+          break;
+        }
+        case 'context-remove': {
+          const rel = cmdArgs.trim();
+          setContextFiles(contextFiles.filter((f) => f !== rel));
+          pushInfo(`removed from context: ${rel}`);
+          break;
+        }
+        case 'context-clear': {
+          setContextFiles([]);
+          pushInfo('context files cleared');
+          break;
+        }
+        case 'context-inspect': {
+          if (contextFiles.length === 0) {
+            pushInfo('no context files (use /context-add <path>)');
+            break;
+          }
+          const { promises: fsp } = await import('node:fs');
+          const { default: path } = await import('node:path');
+          const rows: string[] = [];
+          let totalChars = 0;
+          for (const rel of contextFiles) {
+            try {
+              const content = await fsp.readFile(path.resolve(opts.cwd, rel), 'utf8');
+              totalChars += content.length;
+              rows.push(`  ${rel}  (~${Math.ceil(content.length / 4)} tokens)`);
+            } catch {
+              rows.push(`  ${rel}  (unreadable)`);
+            }
+          }
+          const window = getContextWindow(st.model);
+          rows.push(`total ~${Math.ceil(totalChars / 4)} tokens of ${window} window`);
+          pushInfo(`context files:\n${rows.join('\n')}`);
+          break;
+        }
+        case 'undo':
+        case 'redo': {
+          const { undo, redo, buildUndoStackFromSession, newUndoRedoState } = await import(
+            '../lib/undo-redo.js'
+          );
+          if (!undoState || undoSessionId !== sessionId) {
+            undoState = newUndoRedoState();
+            undoSessionId = sessionId;
+            const entries = await withStore((s) => buildUndoStackFromSession(s, sessionId)).catch(
+              (): Array<{ seq: number; path: string; content: string; recordedAt: number }> => [],
+            );
+            for (const e of entries) undoState.undoStack.push(e);
+          }
+          const res =
+            cmdName === 'undo' ? await undo(undoState, opts.cwd) : await redo(undoState, opts.cwd);
+          if (res.restored) pushInfo(`${cmdName}: restored ${res.restored.path}`);
+          else pushError(`${cmdName} failed: ${res.reason ?? 'nothing to apply'}`);
+          break;
+        }
+        case 'diff': {
+          const target = cmdArgs.trim();
+          if (!target) {
+            const entries = await withStore((s) => s.load(sessionId))
+              .then((rec) => rec?.fileJournal ?? [])
+              .catch(() => []);
+            const last = entries[entries.length - 1];
+            const res = last ? await gitDiff(opts.cwd, last.path) : await gitDiff(opts.cwd);
+            pushInfo(res.stdout.trim() || '(no changes)');
+          } else {
+            const res = await gitDiff(opts.cwd, target);
+            pushInfo(res.stdout.trim() || '(no changes)');
+          }
+          break;
+        }
+        case 'workspace-save':
+        case 'workspace-list':
+        case 'workspace-load': {
+          const { loadWorkspaces, saveWorkspace, loadWorkspace } = await import('../lib/layout.js');
+          if (cmdName === 'workspace-list') {
+            const all = await loadWorkspaces();
+            pushInfo(
+              all.length === 0
+                ? 'no saved workspaces (use /workspace-save <name>)'
+                : `workspaces:\n${all.map((w) => `  ${w.name}  ${w.sessionsWidth}x${w.contextWidth}`).join('\n')}`,
+            );
+            break;
+          }
+          if (cmdName === 'workspace-save') {
+            const wsName = cmdArgs.trim() || 'default';
+            const entry = await saveWorkspace(wsName, {
+              sessionsWidth: st.sessionsWidth,
+              contextWidth: st.contextWidth,
+            });
+            pushInfo(
+              `saved workspace "${entry.name}" (${entry.sessionsWidth}x${entry.contextWidth})`,
+            );
+            break;
+          }
+          const key = cmdArgs.trim();
+          if (!key) {
+            pushError('/workspace-load requires a name, e.g. /workspace-load default');
+            break;
+          }
+          const ws = await loadWorkspace(key);
+          if (!ws) {
+            pushError(`unknown workspace: ${key} (try /workspace-list)`);
+            break;
+          }
+          st.setSessionsWidth(ws.sessionsWidth);
+          st.setContextWidth(ws.contextWidth);
+          pushInfo(`loaded workspace "${ws.name}" (${ws.sessionsWidth}x${ws.contextWidth})`);
+          break;
+        }
+        case 'workflow': {
+          const [sub, wfName, ...rest] = cmdArgs.split(/\s+/).filter(Boolean);
+          const { BUILT_IN_WORKFLOWS, resolveWorkflowTemplate } = await import('./workflow.js');
+          const userWorkflows = await loadUserWorkflows();
+          const all = [...BUILT_IN_WORKFLOWS, ...userWorkflows];
+          if (!sub || sub === 'list') {
+            const lines = all.map((w) => `  ${w.name} — ${w.description}`);
+            pushInfo(`workflows:\n${lines.join('\n') || '(none)'}`);
+            break;
+          }
+          if (sub === 'create') {
+            const fp = await scaffoldUserWorkflow((wfName ?? '').trim() || 'my-workflow');
+            pushInfo(`created workflow template: ${fp}`);
+            break;
+          }
+          if (sub === 'run') {
+            if (!wfName) {
+              pushError('/workflow run requires a name, e.g. /workflow run review-pr');
+              break;
+            }
+            const wf = all.find((w) => w.name === wfName);
+            if (!wf) {
+              pushError(`unknown workflow: ${wfName} (try /workflow list)`);
+              break;
+            }
+            await runWorkflowSteps(wf, rest.join(' '), resolveWorkflowTemplate);
+            break;
+          }
+          pushError('/workflow usage: /workflow <run|list|create> [name]');
+          break;
+        }
+        case 'plan':
+        case 'review':
+        case 'refactor':
+        case 'test':
+        case 'fix':
+        case 'explain': {
+          const target = cmdArgs.trim() || 'the current changes';
+          if (cmdName === 'review') {
+            const res = await gitDiff(opts.cwd);
+            const snippet = res.stdout.trim().slice(0, 4000);
+            pushInfo(snippet ? `diff under review:\n${snippet}` : '(no changes to review)');
+            await handleSubmit(
+              'Review the diff above for bugs, style issues, and security concerns. Be specific with file:line references.',
+            );
+            break;
+          }
+          const prompts: Record<string, string> = {
+            plan: `Create a step-by-step implementation plan for: ${target}. Present the plan and wait for approval before making any changes.`,
+            refactor: `Analyze ${target} and suggest refactoring opportunities (readability, performance, maintainability), then implement them one at a time and run the relevant tests.`,
+            test: `Write comprehensive tests for ${target}, matching the repo's existing test conventions. Cover happy paths and edge cases.`,
+            fix: `Diagnose and fix the following bug: ${target}. First reproduce or locate it, explain the root cause, then implement the minimal fix with a regression test.`,
+            explain: `Explain ${target} in detail: purpose, architecture, key functions, edge cases, and how it fits into the larger codebase.`,
+          };
+          await handleSubmit(prompts[cmdName] ?? target);
+          break;
+        }
+        default:
+          pushError(`unknown command: /${cmdName} (try /help)`);
+      }
+    } catch (err) {
+      pushError(`/${cmdName} failed: ${messageOf(err)}`);
+    }
+  }
+
+  /** Load user workflows from ~/.config/helion/workflows/*.json (best-effort). */
+  async function loadUserWorkflows(): Promise<
+    Array<{
+      name: string;
+      description: string;
+      steps: Array<{ action: 'command' | 'prompt'; value: string }>;
+    }>
+  > {
+    try {
+      const { promises: fsp } = await import('node:fs');
+      const { default: path } = await import('node:path');
+      const { defaultConfigDir } = await import('../lib/paths.js');
+      const dir = path.join(defaultConfigDir(), 'workflows');
+      const files = await fsp.readdir(dir).catch(() => []);
+      const out: Array<{
+        name: string;
+        description: string;
+        steps: Array<{ action: 'command' | 'prompt'; value: string }>;
+      }> = [];
+      for (const f of files) {
+        if (!f.endsWith('.json')) continue;
+        try {
+          const raw = await fsp.readFile(path.join(dir, f), 'utf8');
+          const parsed = JSON.parse(raw) as {
+            name?: string;
+            description?: string;
+            steps?: Array<{ action?: string; value?: string }>;
+          };
+          if (typeof parsed.name !== 'string' || !Array.isArray(parsed.steps)) continue;
+          out.push({
+            name: parsed.name,
+            description: typeof parsed.description === 'string' ? parsed.description : '',
+            steps: parsed.steps
+              .filter(
+                (s) =>
+                  (s.action === 'command' || s.action === 'prompt') && typeof s.value === 'string',
+              )
+              .map((s) => ({ action: s.action as 'command' | 'prompt', value: s.value as string })),
+          });
+        } catch {
+          // skip malformed workflow files
+        }
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  async function scaffoldUserWorkflow(newName: string): Promise<string> {
+    const { promises: fsp } = await import('node:fs');
+    const { default: path } = await import('node:path');
+    const { defaultConfigDir } = await import('../lib/paths.js');
+    const dir = path.join(defaultConfigDir(), 'workflows');
+    await fsp.mkdir(dir, { recursive: true });
+    const safe = newName.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 64) || 'my-workflow';
+    const fp = path.join(dir, `${safe}.json`);
+    const template = {
+      name: safe,
+      description: 'Describe what this workflow does',
+      steps: [
+        { action: 'prompt', value: 'Do the first thing for {{target}}' },
+        { action: 'command', value: '/git-diff' },
+      ],
+    };
+    await fsp.writeFile(fp, `${JSON.stringify(template, null, 2)}\n`, 'utf8');
+    return fp;
+  }
+
+  async function runWorkflowSteps(
+    wf: { name: string; steps: Array<{ action: string; value: string }> },
+    target: string,
+    resolve: (value: string, target?: string) => string,
+  ): Promise<void> {
+    if (workflowDepth.current >= 3) {
+      pushError('workflow nesting too deep — refusing to recurse');
+      return;
+    }
+    workflowDepth.current += 1;
+    try {
+      pushInfo(`running workflow: ${wf.name} (${wf.steps.length} steps)`);
+      for (const step of wf.steps) {
+        const value = resolve(step.value, target || undefined);
+        if (step.action === 'command') {
+          const body = value.trim().replace(/^\//, '');
+          const space = body.search(/\s/);
+          const stepName = space === -1 ? body : body.slice(0, space);
+          const stepArgs = space === -1 ? '' : body.slice(space + 1).trim();
+          if (stepName === 'workflow') {
+            pushError('workflows cannot nest /workflow — skipping step');
+            continue;
+          }
+          const found = findCommand(stepName);
+          if (!found) {
+            pushError(`workflow step references unknown command: /${stepName} — skipping`);
+            continue;
+          }
+          await runSlashCommand(found.name, stepArgs);
+        } else {
+          await handleSubmit(value);
+        }
+        if (running) break;
+      }
+    } finally {
+      workflowDepth.current -= 1;
     }
   }
 
@@ -891,9 +1466,7 @@ export function ChatApp(opts: ChatAppOptions) {
           <MessageStream />
         </>
       )}
-      {showHelp && (
-        <HelpOverlay onDismiss={() => setShowHelp(false)} />
-      )}
+      {showHelp && <HelpOverlay onDismiss={() => setShowHelp(false)} />}
       {doctorOutput && (
         <Box flexDirection="column" paddingX={1} marginY={1}>
           <Text color="#eeeeee" bold>
@@ -930,7 +1503,9 @@ export function ChatApp(opts: ChatAppOptions) {
     chat: chatPane,
     context: <ContextPanel />,
     footer: <Footer />,
-    sessionsState: (showSessions || showExplorer ? 'expanded' : 'collapsed') as 'expanded' | 'collapsed',
+    sessionsState: (showSessions || showExplorer ? 'expanded' : 'collapsed') as
+      | 'expanded'
+      | 'collapsed',
     contextState: (showContext ? 'expanded' : 'collapsed') as 'expanded' | 'collapsed',
     sessionsWidth,
     contextWidth,
@@ -1016,11 +1591,6 @@ export function ChatApp(opts: ChatAppOptions) {
           mode={autocompleteMode}
           input={input}
           selectedIdx={autocompleteSelectedIdx}
-          onSelect={(value) => {
-            setInput(value);
-            useCliStore.getState().setAutocompleteMode(null);
-          }}
-          onDismiss={() => useCliStore.getState().setAutocompleteMode(null)}
         />
       )}
     </Box>
@@ -1037,7 +1607,9 @@ function ContextMeter({
   const contextWindow = getContextWindow(model);
   return (
     <Text>
-      <Text color="#999999">{formatTokens(usedTokens)} / {formatTokens(contextWindow)} tok</Text>
+      <Text color="#999999">
+        {formatTokens(usedTokens)} / {formatTokens(contextWindow)} tok
+      </Text>
     </Text>
   );
 }
@@ -1059,57 +1631,52 @@ const InlineAutocomplete = memo(function InlineAutocomplete({
   mode,
   input,
   selectedIdx,
-  onSelect,
-  onDismiss,
 }: {
   mode: 'slash' | 'agent';
   input: string;
   selectedIdx: number;
-  onSelect: (value: string) => void;
-  onDismiss: () => void;
 }): React.ReactElement | null {
-  const items = useMemo(() => {
+  const items = useMemo<Array<{ name: string; desc: string; cat: string }>>(() => {
     if (mode === 'slash') {
       const query = input.startsWith('/') ? input.slice(1) : '';
-      return COMMANDS.filter((c) =>
-        query ? c.name.startsWith(query) : true,
-      ).slice(0, 12);
+      return COMMANDS.filter((c) => (query ? c.name.startsWith(query) : true))
+        .slice(0, 12)
+        .map((c) => ({ name: c.name, desc: c.description, cat: 'Commands' }));
     }
     const query = input.startsWith('@') ? input.slice(1) : '';
-    return SUBAGENTS.filter((a) =>
-      query ? a.name.startsWith(query) : true,
-    ).slice(0, 12);
+    return SUBAGENTS.filter((a) => (query ? a.name.startsWith(query) : true))
+      .slice(0, 12)
+      .map((a) => ({ name: a.name, desc: a.desc, cat: a.role }));
   }, [mode, input]);
 
   if (items.length === 0) return null;
 
   const categories = new Map<string, typeof items>();
   for (const item of items) {
-    const cat = mode === 'slash' ? 'Commands' : item.role;
-    const list = categories.get(cat) ?? [];
+    const list = categories.get(item.cat) ?? [];
     list.push(item);
-    categories.set(cat, list);
+    categories.set(item.cat, list);
   }
 
   return (
     <Box flexDirection="column" paddingX={1}>
       {[...categories.entries()].map(([cat, catItems]) => (
         <Box key={cat} flexDirection="column">
-          <Text color="#555555" dimColor> [{cat}]</Text>
-          {catItems.map((item, i) => {
+          <Text color="#555555" dimColor>
+            {' '}
+            [{cat}]
+          </Text>
+          {catItems.map((item) => {
             const globalIdx = items.indexOf(item);
             const selected = globalIdx === selectedIdx;
-            const name = 'name' in item ? item.name : item;
-            const desc = 'desc' in item ? item.desc : ('description' in item ? item.description : '');
             return (
-              <Box key={name} paddingLeft={1}>
-                <Text color={selected ? '#ef6f2e' : '#999999'}>
-                  {selected ? '\u25B8 ' : '  '}
-                </Text>
+              <Box key={item.name} paddingLeft={1}>
+                <Text color={selected ? '#ef6f2e' : '#999999'}>{selected ? '\u25B8 ' : '  '}</Text>
                 <Text color={selected ? '#eeeeee' : '#999999'}>
-                  {mode === 'slash' ? '/' : '@'}{name}
+                  {mode === 'slash' ? '/' : '@'}
+                  {item.name}
                 </Text>
-                <Text color="#555555"> {desc}</Text>
+                <Text color="#555555"> {item.desc}</Text>
               </Box>
             );
           })}
@@ -1146,13 +1713,15 @@ function Header({
         <Text color="#555555"> · {model}</Text>
         {plan && (
           <Text color="#ef6f2e" bold>
-            {' '}\u00B7 plan
+            {' '}
+            \u00B7 plan
           </Text>
         )}
       </Text>
       <Text color="#555555">
         {branch ?? '\u2014'} \u00B7 {sessionId.slice(0, 10)} \u00B7{' '}
-        <ContextMeter usedTokens={contextTokens} model={model} /> \u00B7 {agentCount} agent{agentCount === 1 ? '' : 's'}
+        <ContextMeter usedTokens={contextTokens} model={model} /> \u00B7 {agentCount} agent
+        {agentCount === 1 ? '' : 's'}
       </Text>
     </Box>
   );
