@@ -1,7 +1,7 @@
 import { Box, Text, useInput } from 'ink';
-import { useState } from 'react';
 import { useTheme } from '../hooks/use-theme.js';
 import { formatDuration, indent } from '../lib/format.js';
+import { EXPANDED_TOOL_LINES } from '../lib/message-window.js';
 import { type DisplayMessage, useCliStore } from '../state/store.js';
 import { Spinner } from './spinner.jsx';
 
@@ -28,12 +28,13 @@ const TOOL_NAMES: Record<string, ToolColorKey> = {
   network: 'network',
 };
 
-const ARGS_PREVIEW_LINES = 3;
-const RESULT_PREVIEW_LINES = 10;
+const EXPANDED_PREVIEW_LINES = EXPANDED_TOOL_LINES;
 
 export function ToolCallView({ call }: ToolCallViewProps) {
   const theme = useTheme();
-  const [expanded, setExpanded] = useState(false);
+  // Expansion lives in the store so it survives virtualization and scroll.
+  const expanded = useCliStore((s) => s.expandedToolCalls.has(call.id));
+  const toggleExpandedToolCall = useCliStore((s) => s.toggleExpandedToolCall);
   const isLatestTool = useCliStore((s) => {
     for (let i = s.messages.length - 1; i >= 0; i--) {
       const message = s.messages[i];
@@ -46,7 +47,7 @@ export function ToolCallView({ call }: ToolCallViewProps) {
 
   useInput(
     (_input, key) => {
-      if (key.return) setExpanded((v) => !v);
+      if (key.return) toggleExpandedToolCall(call.id);
     },
     { isActive: isLatestTool && inputEmpty && !overlayOpen },
   );
@@ -84,15 +85,13 @@ export function ToolCallView({ call }: ToolCallViewProps) {
         {expanded ? (
           <>
             <Text color={theme.dim('')} dimColor>
-              {previewLines(argsText, ARGS_PREVIEW_LINES, true)}
+              {expandedPreview(argsText)}
             </Text>
             {call.output !== undefined &&
               (call.status === 'error' ? (
-                <Text color={theme.error('')}>
-                  {previewLines(resultText, RESULT_PREVIEW_LINES, true)}
-                </Text>
+                <Text color={theme.error('')}>{expandedPreview(resultText)}</Text>
               ) : (
-                <Text>{previewLines(resultText, RESULT_PREVIEW_LINES, true)}</Text>
+                <Text>{expandedPreview(resultText)}</Text>
               ))}
           </>
         ) : (
@@ -120,11 +119,13 @@ function stringifyArgs(args: unknown): string {
   }
 }
 
-function previewLines(text: string, max: number, expanded: boolean): string {
-  if (expanded) return indent(text, '');
+/** Full expanded view, bounded at EXPANDED_PREVIEW_LINES rows per block with
+ *  a '… more lines hidden' suffix matching the markdown truncation copy. */
+function expandedPreview(text: string): string {
   if (text.length === 0) return '';
   const lines = text.split('\n');
-  if (lines.length <= max) return text;
-  const visible = lines.slice(0, max);
-  return visible.join('\n');
+  if (lines.length <= EXPANDED_PREVIEW_LINES) return indent(text, '');
+  return `${lines.slice(0, EXPANDED_PREVIEW_LINES).join('\n')}\n… (${(
+    lines.length - EXPANDED_PREVIEW_LINES
+  ).toString()} more lines hidden)`;
 }

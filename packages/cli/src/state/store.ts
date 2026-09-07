@@ -133,6 +133,8 @@ export type CliState = {
   lastUserAt: number;
   /** Models the user can cycle through (from models.yaml router slots). */
   modelCycle: ModelCycleEntry[];
+  /** Tool-call message ids the user has expanded (persists across virtualization). */
+  expandedToolCalls: Set<string>;
 
   setInput: (s: string) => void;
   setModel: (model: string, providerId: string) => void;
@@ -178,6 +180,7 @@ export type CliState = {
   reset: (opts: { sessionId: string; model: string; providerId: string; cwd: string }) => void;
   newAssistantId: () => string;
   newId: () => string;
+  toggleExpandedToolCall: (id: string) => void;
 };
 
 let counter = 0;
@@ -218,6 +221,7 @@ export const useCliStore = create<CliState>((set, get) => ({
   autonomy: 'off',
   lastUserAt: 0,
   modelCycle: [],
+  expandedToolCalls: new Set<string>(),
 
   setInput: (s) => set({ input: s }),
   setModel: (model, providerId) => set({ model, providerId }),
@@ -258,6 +262,7 @@ export const useCliStore = create<CliState>((set, get) => ({
       exitReason: null,
       phase: 'idle',
       diffEntries: [],
+      expandedToolCalls: new Set<string>(),
     }),
   setSessionId: (id) => set({ sessionId: id }),
   setThemeId: (themeId) => set({ themeId }),
@@ -323,6 +328,7 @@ export const useCliStore = create<CliState>((set, get) => ({
   appendHistory: (m) => set({ history: [...get().history, m] }),
 
   applyEvent: (e) => {
+    if (e.type !== 'text_delta') flushTextDeltas();
     switch (e.type) {
       case 'session_start':
         set({
@@ -350,19 +356,22 @@ export const useCliStore = create<CliState>((set, get) => ({
         break;
       case 'text_delta': {
         const msgs = get().messages;
+        let targetId: string | null = null;
         for (let i = msgs.length - 1; i >= 0; i--) {
           const m = msgs[i]!;
           if (m.kind === 'assistant-streaming') {
-            const targetId = m.id;
-            const next = msgs.map((mm): DisplayMessage => {
-              if (mm.id !== targetId) return mm;
-              if (mm.kind !== 'assistant-streaming') return mm;
-              return { ...mm, text: mm.text + e.delta };
-            });
-            set({ messages: next });
+            targetId = m.id;
             break;
           }
         }
+        if (!targetId) break;
+        if (pendingDelta && pendingDelta.id !== targetId) flushTextDeltas();
+        if (pendingDelta && pendingDelta.id === targetId) {
+          pendingDelta.text += e.delta;
+        } else {
+          pendingDelta = { id: targetId, text: e.delta };
+        }
+        scheduleDeltaFlush();
         break;
       }
       case 'thinking_delta': {
@@ -625,7 +634,52 @@ export const useCliStore = create<CliState>((set, get) => ({
 
   newAssistantId: () => makeId('asst'),
   newId: () => makeId('msg'),
+  toggleExpandedToolCall: (id) =>
+    set((s) => {
+      const next = new Set(s.expandedToolCalls);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return { expandedToolCalls: next };
+    }),
 }));
+
+// ---------------------------------------------------------------------------
+// text_delta batching
+//
+// A streaming turn emits one text_delta per token; applying each immediately
+// rebuilds the full messages array per token (O(total) per token). Deltas are
+// accumulated in `pendingDelta` and flushed once per microtask so React sees
+// at most one messages update per tick. Any other event flushes the buffer
+// first so message ordering is preserved.
+// ---------------------------------------------------------------------------
+
+let pendingDelta: { id: string; text: string } | null = null;
+let deltaFlushQueued = false;
+
+function flushTextDeltas(): void {
+  const pending = pendingDelta;
+  if (!pending) return;
+  pendingDelta = null;
+  deltaFlushQueued = false;
+  useCliStore.setState((s) => ({
+    messages: s.messages.map((m) =>
+      m.kind === 'assistant-streaming' && m.id === pending.id
+        ? { ...m, text: m.text + pending.text }
+        : m,
+    ),
+  }));
+}
+
+function scheduleDeltaFlush(): void {
+  if (deltaFlushQueued) return;
+  deltaFlushQueued = true;
+  queueMicrotask(() => {
+    flushTextDeltas();
+  });
+}
 
 function tryParseJson(s: string): unknown | undefined {
   if (s.trim().length === 0) return undefined;

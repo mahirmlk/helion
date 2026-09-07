@@ -1,6 +1,7 @@
 import { render } from '@helion/native';
-import { renderMarkdown } from '@helion/ui';
+import { type InlineToken, renderMarkdown } from '@helion/ui';
 import { Box, Text } from 'ink';
+import { useMemo } from 'react';
 
 const { RenderCache, fnv1a } = render;
 
@@ -12,37 +13,90 @@ export type MarkdownProps = {
 
 export { renderMarkdown, summarizeForDisplay } from '@helion/ui';
 
-// Streaming re-renders the same growing text many times per second; the LRU
-// cache reuses parsed token trees so unchanged blocks cost nothing.
-const mdCache = new RenderCache<InlineToken[][]>(512);
+// Completed markdown blocks are parsed once and cached (LRU); only the
+// streaming tail block is re-parsed per delta, so a growing message costs
+// O(tail) per frame instead of O(text). The key is the block's content hash:
+// rendered tokens depend only on the block content, so hash collisions are
+// harmless in practice.
+const blockCache = new RenderCache<InlineToken[][]>(512);
+
+const FENCE_RE = /^\s*(?:```|~~~)/;
+
+/** Split markdown into top-level blocks on blank lines (outside fenced code).
+ *  Exported for tests. */
+export function splitMarkdownBlocks(text: string): string[] {
+  const blocks: string[] = [];
+  let current: string[] = [];
+  let inFence = false;
+  for (const line of text.split('\n')) {
+    if (FENCE_RE.test(line)) inFence = !inFence;
+    if (!inFence && line.trim().length === 0 && current.length > 0) {
+      blocks.push(current.join('\n'));
+      current = [];
+      continue;
+    }
+    current.push(line);
+  }
+  const tail = current.join('\n');
+  if (tail.length > 0) blocks.push(tail);
+  return blocks;
+}
+
+function cachedBlockLines(block: string): InlineToken[][] {
+  return blockCache.getOrCompute(`md:${String(fnv1a(block))}`, () => renderMarkdown(block));
+}
 
 export function Markdown({ text, streaming, maxLines }: MarkdownProps) {
-  const lines = mdCache.getOrCompute(String(fnv1a(text)), () => renderMarkdown(text));
-  const truncated = typeof maxLines === 'number' && lines.length > maxLines;
-  const visible = truncated ? lines.slice(0, maxLines) : lines;
+  const blocks = useMemo(() => splitMarkdownBlocks(text), [text]);
+  const rendered = useMemo(() => {
+    return blocks.map((block, i) => {
+      const isTail = streaming === true && i === blocks.length - 1;
+      return { lines: isTail ? renderMarkdown(block) : cachedBlockLines(block) };
+    });
+  }, [blocks, streaming]);
+
+  const totalLines = rendered.reduce((n, r) => n + r.lines.length, 0);
+  const truncated = typeof maxLines === 'number' && totalLines > maxLines;
+  let budget = truncated ? (maxLines ?? 0) : Number.POSITIVE_INFINITY;
+
+  const visibleLines: Array<{ key: string; tokens: InlineToken[] }> = [];
+  for (let i = 0; i < rendered.length && budget > 0; i++) {
+    const lines = rendered[i]!.lines;
+    const take = lines.length <= budget ? lines.length : budget;
+    for (let j = 0; j < take; j++) {
+      visibleLines.push({ key: `b${i}l${j}`, tokens: lines[j]! });
+      budget -= 1;
+    }
+    // Blank separator between blocks, mirroring marked's 'space' token.
+    if (i < rendered.length - 1 && budget > 0) {
+      visibleLines.push({ key: `b${i}sep`, tokens: [] });
+      budget -= 1;
+    }
+  }
 
   return (
     <Box flexDirection="column">
-      {visible.map((line, i) => (
-        <MarkdownLine key={`line-${i}-${line.length}`} tokens={line} />
+      {visibleLines.map((line) => (
+        <MarkdownLine key={line.key} tokens={line.tokens} />
       ))}
       {streaming && <Text color="gray">…</Text>}
       {truncated && (
         <Text color="gray" dimColor>
-          … ({(lines.length - (maxLines ?? 0)).toString()} more lines hidden)
+          … ({(totalLines - (maxLines ?? 0)).toString()} more lines hidden)
         </Text>
       )}
     </Box>
   );
 }
 
-import type { InlineToken } from '@helion/ui';
-
 function MarkdownLine({ tokens }: { tokens: InlineToken[] }) {
+  // Token order is fixed by the parsed markdown block, so the index is a
+  // stable reconciliation identity.
+  const keyed = tokens.map((tok, i) => ({ id: `t-${i}`, tok }));
   return (
     <Text>
-      {tokens.map((tok, i) => (
-        <Text key={`tok-${i}-${tok.text.length}`} {...tok.props}>
+      {keyed.map(({ id, tok }) => (
+        <Text key={id} {...tok.props}>
           {tok.text}
         </Text>
       ))}

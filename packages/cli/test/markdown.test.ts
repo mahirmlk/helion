@@ -1,5 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { renderMarkdown } from '../src/components/markdown.jsx';
+import { renderMarkdown, splitMarkdownBlocks } from '../src/components/markdown.jsx';
+
+describe('splitMarkdownBlocks', () => {
+  it('splits on blank lines outside fenced code', () => {
+    const blocks = splitMarkdownBlocks('# Title\n\ntext\n\n- a\n- b');
+    expect(blocks).toEqual(['# Title', 'text', '- a\n- b']);
+  });
+
+  it('keeps fenced code blocks containing blank lines intact', () => {
+    const blocks = splitMarkdownBlocks('before\n\n```js\nlet a = 1;\n\nlet b = 2;\n```\n\nafter');
+    expect(blocks).toEqual(['before', '```js\nlet a = 1;\n\nlet b = 2;\n```', 'after']);
+  });
+
+  it('returns no blocks for empty input', () => {
+    expect(splitMarkdownBlocks('')).toEqual([]);
+    expect(splitMarkdownBlocks('one block')).toEqual(['one block']);
+  });
+});
 
 describe('renderMarkdown', () => {
   it('returns empty for empty input', () => {
