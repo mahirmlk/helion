@@ -1,45 +1,51 @@
 import { Box, Text, useInput } from 'ink';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTheme } from '../hooks/use-theme.js';
+import { DEFAULT_LAYOUT, type WorkspaceLayout, loadWorkspaces } from '../lib/layout.js';
 import { useCliStore } from '../state/store.js';
 
 export type WorkspacePanelProps = {
   onDismiss: () => void;
 };
 
-type Workspace = {
-  id: string;
-  name: string;
-  sessionsWidth: number;
-  contextWidth: number;
-  createdAt: number;
+const BUILT_IN_DEFAULT: WorkspaceLayout = {
+  id: 'default',
+  name: 'Default',
+  sessionsWidth: DEFAULT_LAYOUT.sessionsWidth,
+  contextWidth: DEFAULT_LAYOUT.contextWidth,
+  createdAt: 0,
 };
-
-const MOCK_WORKSPACES: Workspace[] = [
-  { id: 'default', name: 'Default', sessionsWidth: 22, contextWidth: 30, createdAt: Date.now() - 86400000 },
-  { id: 'wide-sessions', name: 'Wide Sessions', sessionsWidth: 35, contextWidth: 25, createdAt: Date.now() - 172800000 },
-  { id: 'minimal', name: 'Minimal', sessionsWidth: 18, contextWidth: 22, createdAt: Date.now() - 259200000 },
-];
 
 export function WorkspacePanel({ onDismiss }: WorkspacePanelProps): React.ReactElement {
   const theme = useTheme();
   const [selectedIdx, setSelectedIdx] = useState(0);
+  const [workspaces, setWorkspaces] = useState<WorkspaceLayout[]>([BUILT_IN_DEFAULT]);
   const sessionsWidth = useCliStore((s) => s.sessionsWidth);
   const contextWidth = useCliStore((s) => s.contextWidth);
 
-  useInput((input, key) => {
+  useEffect(() => {
+    void loadWorkspaces().then((saved) => {
+      if (saved.length > 0) setWorkspaces([BUILT_IN_DEFAULT, ...saved]);
+    });
+  }, []);
+
+  useInput((_input, key) => {
     if (key.escape) {
       onDismiss();
       return;
     }
     if (key.upArrow) {
-      setSelectedIdx((i) => (i > 0 ? i - 1 : MOCK_WORKSPACES.length - 1));
+      setSelectedIdx((i) => (i > 0 ? i - 1 : workspaces.length - 1));
     }
     if (key.downArrow) {
-      setSelectedIdx((i) => (i < MOCK_WORKSPACES.length - 1 ? i + 1 : 0));
+      setSelectedIdx((i) => (i < workspaces.length - 1 ? i + 1 : 0));
     }
     if (key.return) {
-      // TODO: Apply workspace layout
+      const ws = workspaces[selectedIdx];
+      if (ws) {
+        useCliStore.getState().setSessionsWidth(ws.sessionsWidth);
+        useCliStore.getState().setContextWidth(ws.contextWidth);
+      }
       onDismiss();
     }
   });
@@ -59,7 +65,7 @@ export function WorkspacePanel({ onDismiss }: WorkspacePanelProps): React.ReactE
       </Box>
 
       <Box flexDirection="column" gap={1}>
-        {MOCK_WORKSPACES.map((ws, i) => (
+        {workspaces.map((ws, i) => (
           <WorkspaceRow
             key={ws.id}
             workspace={ws}
@@ -85,7 +91,7 @@ function WorkspaceRow({
   active,
   theme,
 }: {
-  workspace: Workspace;
+  workspace: WorkspaceLayout;
   selected: boolean;
   active: boolean;
   theme: ReturnType<typeof useTheme>;

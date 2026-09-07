@@ -42,6 +42,21 @@ export type ProviderConfig = {
 
 export type ProvidersConfig = Record<string, ProviderConfig>;
 
+/**
+ * Typed error for malformed `providers` (or root) sections in models.yaml.
+ * Unlike a missing `models` section — which is non-fatal (see
+ * {@link validateFullConfig}) — an invalid `providers` shape is always fatal
+ * because silently dropping provider credentials/endpoints would misroute
+ * requests. Callers should let this propagate to the CLI entry point, which
+ * prints the message and exits non-zero.
+ */
+export class ModelsConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ModelsConfigError';
+  }
+}
+
 const VALID_TYPES = new Set<ProviderConfig['type']>(['anthropic', 'openai', 'custom']);
 const VALID_TOOL_CALLING = new Set<NonNullable<ProviderConfig['toolCalling']>>([
   'native',
@@ -101,17 +116,28 @@ export function classifyConfigSource(
   return 'explicit';
 }
 
+/**
+ * Failure-mode contract for models.yaml validation:
+ * - Missing `models` section → non-fatal: warn on stderr and return `null`
+ *   so the caller falls back to built-in defaults. A providers-only file is
+ *   most likely a user mistake, hence the warning.
+ * - Invalid `providers` shape → fatal: throw {@link ModelsConfigError} with a
+ *   message naming the offending key. Never silently ignore provider entries.
+ */
 export function validateFullConfig(raw: unknown): {
   config: RouterConfig;
   providers: ProvidersConfig;
 } | null {
   if (raw === null || raw === undefined) return null;
   if (typeof raw !== 'object') {
-    throw new Error('models.yaml root must be an object');
+    throw new ModelsConfigError('models.yaml root must be an object');
   }
   const root = raw as Record<string, unknown>;
   const models = root.models;
-  if (models === undefined) return null;
+  if (models === undefined) {
+    console.warn('helion: models.yaml has no "models" section — using built-in defaults');
+    return null;
+  }
   const config = loadRouterConfig({ models });
   const providers = root.providers ? parseProviders(root.providers) : {};
   return { config, providers };
@@ -119,32 +145,35 @@ export function validateFullConfig(raw: unknown): {
 
 function parseProviders(raw: unknown): ProvidersConfig {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-    throw new Error('providers must be an object map');
+    throw new ModelsConfigError('models.yaml: providers must be an object map of id to config');
   }
   const out: ProvidersConfig = {};
   for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-      throw new Error(`providers.${id} must be an object`);
+      throw new ModelsConfigError(`models.yaml: providers.${id} must be an object`);
     }
     const v = value as Record<string, unknown>;
     const type = v.type;
     if (typeof type !== 'string' || !VALID_TYPES.has(type as ProviderConfig['type'])) {
-      throw new Error(`providers.${id}.type must be one of: ${[...VALID_TYPES].join(', ')}`);
+      throw new ModelsConfigError(
+        `models.yaml: providers.${id}.type must be one of: ${[...VALID_TYPES].join(', ')}`,
+      );
     }
     const config: ProviderConfig = { type: type as ProviderConfig['type'] };
     if (v.apiKey !== undefined) {
-      if (typeof v.apiKey !== 'string') throw new Error(`providers.${id}.apiKey must be a string`);
+      if (typeof v.apiKey !== 'string')
+        throw new ModelsConfigError(`models.yaml: providers.${id}.apiKey must be a string`);
       config.apiKey = v.apiKey;
     }
     if (v.baseURL !== undefined) {
       if (typeof v.baseURL !== 'string') {
-        throw new Error(`providers.${id}.baseURL must be a string`);
+        throw new ModelsConfigError(`models.yaml: providers.${id}.baseURL must be a string`);
       }
       config.baseURL = v.baseURL;
     }
     if (v.defaultModel !== undefined) {
       if (typeof v.defaultModel !== 'string') {
-        throw new Error(`providers.${id}.defaultModel must be a string`);
+        throw new ModelsConfigError(`models.yaml: providers.${id}.defaultModel must be a string`);
       }
       config.defaultModel = v.defaultModel;
     }
@@ -153,21 +182,21 @@ function parseProviders(raw: unknown): ProvidersConfig {
         typeof v.toolCalling !== 'string' ||
         !VALID_TOOL_CALLING.has(v.toolCalling as NonNullable<ProviderConfig['toolCalling']>)
       ) {
-        throw new Error(
-          `providers.${id}.toolCalling must be one of: ${[...VALID_TOOL_CALLING].join(', ')}`,
+        throw new ModelsConfigError(
+          `models.yaml: providers.${id}.toolCalling must be one of: ${[...VALID_TOOL_CALLING].join(', ')}`,
         );
       }
       config.toolCalling = v.toolCalling as NonNullable<ProviderConfig['toolCalling']>;
     }
     if (v.protocol !== undefined) {
       if (typeof v.protocol !== 'string') {
-        throw new Error(`providers.${id}.protocol must be a string`);
+        throw new ModelsConfigError(`models.yaml: providers.${id}.protocol must be a string`);
       }
       config.protocol = v.protocol as 'openai';
     }
     if (v.organization !== undefined) {
       if (typeof v.organization !== 'string') {
-        throw new Error(`providers.${id}.organization must be a string`);
+        throw new ModelsConfigError(`models.yaml: providers.${id}.organization must be a string`);
       }
       config.organization = v.organization;
     }
@@ -209,6 +238,13 @@ export function buildModelCycle(config: RouterConfig): ModelCycleEntry[] {
   return entries;
 }
 
+/**
+ * Resolve `${env:VAR}` placeholders in the router config and provider entries.
+ * Throws {@link MissingEnvVarError} (from `@helion/agent-core`) on the first
+ * unresolved variable — callers must not swallow it: the CLI entry point
+ * (`bin/helion.ts` `main().catch`) prints the message and exits non-zero so a
+ * typo'd env name fails fast instead of authenticating with an empty string.
+ */
 export function resolveEnvInterpolation(
   cfg: RouterConfig,
   providers: ProvidersConfig = {},

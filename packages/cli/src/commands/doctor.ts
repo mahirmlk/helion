@@ -154,9 +154,17 @@ async function checkSessions(dataDir: string | undefined, cwd: string): Promise<
 async function checkMcpConfig(cwd: string): Promise<CheckResult> {
   const candidates = [path.join(cwd, 'mcp.json'), path.join(cwd, '.helion', 'mcp.json')];
   for (const p of candidates) {
+    let raw: string;
     try {
-      await fsp.access(p);
-      const raw = await fsp.readFile(p, 'utf8');
+      raw = await fsp.readFile(p, 'utf8');
+    } catch (err) {
+      const e = err as NodeJS.ErrnoException;
+      if (e.code !== 'ENOENT') {
+        return { name: 'mcp', status: 'fail', message: p, details: [e.message] };
+      }
+      continue;
+    }
+    try {
       const parsed = JSON.parse(raw) as { servers?: unknown };
       const count =
         parsed.servers && typeof parsed.servers === 'object'
@@ -167,7 +175,10 @@ async function checkMcpConfig(cwd: string): Promise<CheckResult> {
         status: 'pass',
         message: `${p} (${count} server${count === 1 ? '' : 's'})`,
       };
-    } catch {}
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      return { name: 'mcp', status: 'fail', message: `${p} is invalid: ${detail}` };
+    }
   }
   return {
     name: 'mcp',

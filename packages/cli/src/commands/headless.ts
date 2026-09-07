@@ -21,7 +21,7 @@ export type HeadlessOptions = {
   sessionId?: string;
   stdin?: NodeJS.ReadableStream;
   stdout?: NodeJS.WritableStream;
-  stderr?: NodeJS.ReadableStream;
+  stderr?: NodeJS.WritableStream;
   signal?: AbortSignal;
   /**
    * When set, serve the agent over IPC instead of stdio: bind a Unix domain
@@ -233,7 +233,9 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
             provider = newProvider;
             agent = makeAgent();
           } else {
-            stderr.write(`# headless: switch_model "${pendingModel}" failed (no provider available)\n`);
+            stderr.write(
+              `# headless: switch_model "${pendingModel}" failed (no provider available)\n`,
+            );
           }
           pendingModel = null;
         } else {
