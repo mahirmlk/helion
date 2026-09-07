@@ -47,6 +47,23 @@ describe('formatDuration', () => {
   it('renders minute+second breakdown', () => {
     expect(formatDuration(75_000)).toBe('1m 15s');
   });
+  it('floors seconds so the s→m boundary does not round across the label', () => {
+    // 59_999ms must not display as '60.0s'
+    expect(formatDuration(59_999)).toBe('59.9s');
+    expect(formatDuration(60_000)).toBe('1m 0s');
+    expect(formatDuration(61_000)).toBe('1m 1s');
+  });
+  it('renders hours for durations of an hour or more', () => {
+    expect(formatDuration(3_600_000)).toBe('1h 0m');
+    expect(formatDuration(5_400_000)).toBe('1h 30m');
+    expect(formatDuration(7_385_000)).toBe('2h 3m');
+  });
+  it('clamps non-finite and negative inputs to 0ms', () => {
+    // Chosen: clamp to '0ms' rather than rendering a signed/NaN raw value.
+    expect(formatDuration(-5)).toBe('0ms');
+    expect(formatDuration(Number.NaN)).toBe('0ms');
+    expect(formatDuration(Number.POSITIVE_INFINITY)).toBe('0ms');
+  });
 });
 
 describe('formatRelativeTime', () => {
@@ -66,6 +83,31 @@ describe('formatRelativeTime', () => {
   it('renders ISO date for old timestamps', () => {
     expect(formatRelativeTime(now - 30 * 86_400_000, now)).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
+  it('uses the LOCAL calendar date for old timestamps', () => {
+    const base = new Date(2022, 5, 20, 1, 15);
+    const epoch = base.getTime();
+    const old = epoch - 90 * 86_400_000;
+    const d = new Date(old);
+    const expected = `${d.getFullYear()}-${`${d.getMonth() + 1}`.padStart(2, '0')}-${`${d.getDate()}`.padStart(2, '0')}`;
+    expect(formatRelativeTime(old, epoch)).toBe(expected);
+    // When the local date differs from the UTC date, a toISOString-based
+    // implementation would return the wrong day — assert that cannot happen.
+    const utcDate = d.toISOString().slice(0, 10);
+    if (utcDate !== expected) {
+      expect(formatRelativeTime(old, epoch)).not.toBe(utcDate);
+    }
+  });
+  it('returns the absolute date for future timestamps', () => {
+    const base = new Date(2022, 5, 20, 12, 0);
+    expect(formatRelativeTime(base.getTime() + 5 * 60_000, base.getTime())).toMatch(
+      /^\d{4}-\d{2}-\d{2}$/,
+    );
+  });
+  it('returns "unknown" for non-finite input', () => {
+    expect(formatRelativeTime(Number.NaN, now)).toBe('unknown');
+    expect(formatRelativeTime(now, Number.NaN)).toBe('unknown');
+    expect(formatRelativeTime(Number.POSITIVE_INFINITY, now)).toBe('unknown');
+  });
 });
 
 describe('truncate', () => {
@@ -78,6 +120,22 @@ describe('truncate', () => {
   it('truncates with custom suffix', () => {
     expect(truncate('hello world', 9, '...')).toBe('hello ...');
   });
+  it('never produces lone surrogates from astral characters', () => {
+    const out = truncate('\u{1F44D}\u{1F44D}\u{1F44D}', 2);
+    // Round-tripping through code points proves no half-cut surrogate pair.
+    expect(Array.from(out).join('')).toBe(out);
+    expect(out).toBe('\u{1F44D}\u2026');
+  });
+  it('counts code points, not UTF-16 units', () => {
+    expect(truncate('\u{1F44D}'.repeat(5), 4)).toBe('\u{1F44D}\u{1F44D}\u{1F44D}\u2026');
+  });
+  it('returns empty string for maxLen 0', () => {
+    expect(truncate('abc', 0)).toBe('');
+  });
+  it('drops the suffix when maxLen does not fit it, only when truncating', () => {
+    expect(truncate('abcdef', 2, '...')).toBe('ab');
+    expect(truncate('ab', 2, '...')).toBe('ab');
+  });
 });
 
 describe('indent', () => {
@@ -86,5 +144,13 @@ describe('indent', () => {
   });
   it('preserves empty lines', () => {
     expect(indent('a\n\nb', '> ')).toBe('> a\n\n> b');
+  });
+  it('treats CRLF content line-wise (CR stays at the end of each line)', () => {
+    // Locked semantics: indent splits on \n only; \r is kept as part of the
+    // line content, not treated as a line separator.
+    expect(indent('a\r\nb\r\n', '  ')).toBe('  a\r\n  b\r\n');
+  });
+  it('prefixes whitespace-only lines because they are non-empty', () => {
+    expect(indent('a\n   \nb', '> ')).toBe('> a\n>    \n> b');
   });
 });

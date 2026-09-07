@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DiffView } from '../src/components/DiffView.js';
 import { Markdown } from '../src/components/Markdown.js';
 
@@ -43,16 +43,57 @@ describe('DiffView', () => {
     expect(container.textContent).toContain('-');
   });
 
-  it('renders side-by-side layout with two columns', () => {
-    const before = 'a\nb\nc\nd';
-    const after = 'a\nB\nc\nE';
+  it('renders the left side only when side="left"', () => {
+    const before = 'a\nb';
+    const after = 'a\nB';
     const { container } = render(
-      <DiffView before={before} after={after} side="side-by-side" context={-1} />,
+      <DiffView before={before} after={after} side="left" context={-1} />,
     );
-    const gridDivs = Array.from(container.querySelectorAll('div')).filter((el) => {
-      const style = (el as HTMLElement).getAttribute('style') ?? '';
-      return style.includes('grid-template-columns');
-    });
-    expect(gridDivs.length).toBeGreaterThan(0);
+    const text = container.textContent ?? '';
+    expect(text).toContain('b');
+    expect(text).not.toContain('B');
+    expect(text).toContain('-');
+    expect(text).not.toContain('+');
+  });
+
+  it('renders the right side only when side="right"', () => {
+    const before = 'a\nb';
+    const after = 'a\nB';
+    const { container } = render(
+      <DiffView before={before} after={after} side="right" context={-1} />,
+    );
+    const text = container.textContent ?? '';
+    expect(text).toContain('B');
+    expect(text).not.toContain('b');
+  });
+
+  it('produces no duplicate React keys across separators and rows', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    // Three change regions separated by long context stretches → two separators.
+    const before = ['A', 'm1', 'm2', 'm3', 'B', 'n1', 'n2', 'n3', 'C'].join('\n');
+    const after = ['A2', 'm1', 'm2', 'm3', 'B2', 'n1', 'n2', 'n3', 'C2'].join('\n');
+    const { container } = render(<DiffView before={before} after={after} context={0} />);
+    expect((container.textContent ?? '').split('\u22EE').length - 1).toBe(2);
+    const warnings = errorSpy.mock.calls.map((c) => c.join(' '));
+    const dup = warnings.find((w) => w.includes('same key'));
+    expect(dup).toBeUndefined();
+    errorSpy.mockRestore();
+  });
+
+  it('does not emit a separator when nothing was elided', () => {
+    const before = 'X\nf1\nf2\nf3\nf4\nf5';
+    const after = 'Y\nf1\nf2\nf3\nf4\nf5';
+    const { container } = render(<DiffView before={before} after={after} context={2} />);
+    const text = container.textContent ?? '';
+    expect(text).not.toContain('\u22EE');
+    expect(text).toContain('Y');
+  });
+
+  it('emits a separator when context was actually elided', () => {
+    const before = 'X\nmid1\nmid2\nmid3\nmid4\nY';
+    const after = 'X2\nmid1\nmid2\nmid3\nmid4\nY2';
+    const { container } = render(<DiffView before={before} after={after} context={1} />);
+    const text = container.textContent ?? '';
+    expect(text).toContain('\u22EE');
   });
 });

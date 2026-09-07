@@ -41,12 +41,14 @@ export function ToolCallView({ call }: ToolCallViewProps) {
     }
     return false;
   });
+  const inputEmpty = useCliStore((s) => s.input.length === 0);
+  const overlayOpen = useCliStore((s) => s.overlay !== 'none');
 
   useInput(
     (_input, key) => {
       if (key.return) setExpanded((v) => !v);
     },
-    { isActive: isLatestTool },
+    { isActive: isLatestTool && inputEmpty && !overlayOpen },
   );
 
   const colorKey = TOOL_NAMES[call.name] ?? 'tool';
@@ -111,7 +113,8 @@ export function ToolCallView({ call }: ToolCallViewProps) {
 function stringifyArgs(args: unknown): string {
   if (typeof args === 'string') return args;
   try {
-    return JSON.stringify(args, null, 2);
+    const json = JSON.stringify(args, null, 2);
+    return json ?? '';
   } catch {
     return String(args);
   }

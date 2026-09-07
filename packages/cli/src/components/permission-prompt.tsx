@@ -11,21 +11,26 @@ export function PermissionPrompt({ onResolved }: PermissionPromptProps) {
   const resolve = useCliStore((s) => s.resolvePermission);
   const [selected, setSelected] = useState<0 | 1 | 2 | 3>(0);
 
-  useInput((input) => {
+  useInput((raw, key) => {
     if (!pending) return;
-    const key = input.toLowerCase();
-    if (key === 'y') return resolveDecision(0);
-    if (key === 'n') return resolveDecision(1);
-    if (key === 's') return resolveDecision(2);
-    if (key === 'a') return resolveDecision(3);
-    if (key === 'j' || input === '\u001b[B') setSelected((s) => ((s + 1) % 4) as 0 | 1 | 2 | 3);
-    if (key === 'k' || input === '\u001b[A') setSelected((s) => ((s + 3) % 4) as 0 | 1 | 2 | 3);
-    if (input === '\r' || input === '\n') return resolveDecision(selected);
+    const keyChar = raw.toLowerCase();
+    if (keyChar === 'y') return resolveDecision(0);
+    if (keyChar === 'n') return resolveDecision(1);
+    if (keyChar === 's') return resolveDecision(2);
+    if (keyChar === 'a') return resolveDecision(3);
+    if (keyChar === 'j' || key.downArrow) setSelected((s) => ((s + 1) % 4) as 0 | 1 | 2 | 3);
+    if (keyChar === 'k' || key.upArrow) setSelected((s) => ((s + 3) % 4) as 0 | 1 | 2 | 3);
+    if (key.return || raw === '\r' || raw === '\n') return resolveDecision(selected);
   });
 
   useEffect(() => {
     if (!pending && onResolved) onResolved();
   }, [pending, onResolved]);
+
+  const pendingId = pending?.id;
+  useEffect(() => {
+    if (pendingId !== undefined) setSelected(0);
+  }, [pendingId]);
 
   if (!pending) return null;
 
@@ -79,7 +84,7 @@ export function PermissionPrompt({ onResolved }: PermissionPromptProps) {
       </Box>
       <Box marginTop={1}>
         <Text color="#555555" dimColor>
-          keyboard: y / n / s / a \u00B7 j/k or \u2191/\u2193 to select \u00B7 enter to confirm
+          keyboard: y / n / s / a · j/k or ↑/↓ to select · enter to confirm
         </Text>
       </Box>
     </Box>

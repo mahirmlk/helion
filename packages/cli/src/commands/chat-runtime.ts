@@ -188,8 +188,21 @@ export async function runChat(flags: ChatFlags): Promise<void> {
         mcpSummariesProvider: () => summarizeRegistry(registry),
         onExit: async (reason) => {
           if (flags.yolo) return;
-          if (reason === 'error' || reason === 'aborted') {
-            process.exitCode = reason === 'error' ? 1 : 130;
+          switch (reason) {
+            case 'error':
+              process.exitCode = 1;
+              break;
+            case 'aborted':
+              process.exitCode = 130;
+              break;
+            case 'budget_exceeded':
+              process.exitCode = 2;
+              break;
+            case 'max_steps':
+              process.exitCode = 3;
+              break;
+            default:
+              process.exitCode = 0;
           }
         },
       }),

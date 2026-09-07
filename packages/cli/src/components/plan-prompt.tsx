@@ -12,14 +12,14 @@ export function PlanPrompt({ onApprove, onReject }: PlanPromptProps) {
   const pendingPlan = useCliStore((s) => s.pendingPlan);
   const [selected, setSelected] = useState<0 | 1>(0);
 
-  useInput((input) => {
+  useInput((raw, key) => {
     if (!pendingPlan) return;
-    const key = input.toLowerCase();
-    if (key === 'y') return approve();
-    if (key === 'n') return reject();
-    if (input === '\u001b[B') setSelected(1);
-    if (input === '\u001b[A') setSelected(0);
-    if (input === '\r' || input === '\n') {
+    const keyChar = raw.toLowerCase();
+    if (keyChar === 'y') return approve();
+    if (keyChar === 'n') return reject();
+    if (keyChar === 'j' || key.downArrow) setSelected(1);
+    if (keyChar === 'k' || key.upArrow) setSelected(0);
+    if (key.return || raw === '\r' || raw === '\n') {
       if (selected === 0) return approve();
       return reject();
     }
@@ -36,7 +36,7 @@ export function PlanPrompt({ onApprove, onReject }: PlanPromptProps) {
   return (
     <Box flexDirection="column" paddingX={1} marginY={1}>
       <Text color="#ef6f2e" bold>
-        Plan ready \u2014 approve to execute
+        Plan ready — approve to execute
       </Text>
       <Box marginTop={1} flexDirection="column">
         {pendingPlan.map((step, i) => (
@@ -71,8 +71,7 @@ export function PlanPrompt({ onApprove, onReject }: PlanPromptProps) {
       </Box>
       <Box marginTop={1}>
         <Text color="#555555" dimColor>
-          keyboard: y = approve \u00B7 n = reject \u00B7 \u2191/\u2193 to select \u00B7 enter to
-          confirm
+          keyboard: y = approve · n = reject · ↑/↓ to select · enter to confirm
         </Text>
       </Box>
     </Box>

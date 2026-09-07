@@ -31,6 +31,15 @@ export type CliTheme = {
   accent: (s: string) => string;
   accentSecondary: (s: string) => string;
   border: (s: string) => string;
+  panelBg: (s: string) => string;
+  panelBorder: (s: string) => string;
+  panelHighlight: (s: string) => string;
+  footerBg: (s: string) => string;
+  footerFg: (s: string) => string;
+  footerAccent: (s: string) => string;
+  textPrimary: (s: string) => string;
+  textSecondary: (s: string) => string;
+  textMuted: (s: string) => string;
   userTag: string;
   assistantTag: string;
   toolTag: string;
@@ -58,6 +67,15 @@ export function toCliTheme(theme: HelionTheme): CliTheme {
     accent: PC_MAP[c.accent],
     accentSecondary: PC_MAP[c.accentSecondary],
     border: PC_MAP[c.border],
+    panelBg: PC_MAP[c.panelBg],
+    panelBorder: PC_MAP[c.panelBorder],
+    panelHighlight: PC_MAP[c.panelHighlight],
+    footerBg: PC_MAP[c.footerBg],
+    footerFg: PC_MAP[c.footerFg],
+    footerAccent: PC_MAP[c.footerAccent],
+    textPrimary: PC_MAP[c.textPrimary],
+    textSecondary: PC_MAP[c.textSecondary],
+    textMuted: PC_MAP[c.textMuted],
     userTag: theme.tags.userTag,
     assistantTag: theme.tags.assistantTag,
     toolTag: theme.tags.toolTag,
