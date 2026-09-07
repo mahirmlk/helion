@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  charWidth,
-  countLines,
-  measureWidth,
-  truncate,
-  wrapText,
-} from '../src/render/unicode.js';
+import { charWidth, countLines, measureWidth, truncate, wrapText } from '../src/render/unicode.js';
 
 describe('unicode widths', () => {
   it('measures narrow glyphs as 1', () => {
@@ -50,8 +44,8 @@ describe('truncation', () => {
   it('drops a wide glyph that would straddle the boundary', () => {
     expect(truncate('你好', 2)).toBe('你');
   });
-});
 
-function measure(text: string): number {
-  return measureWidth(text);
-}
+  it('measures display width', () => {
+    expect(measureWidth('hello')).toBe(5);
+  });
+});

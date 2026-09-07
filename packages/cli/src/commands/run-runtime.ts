@@ -30,7 +30,9 @@ export async function runRun(flags: RunFlags): Promise<void> {
   const env = process.env as Record<string, string>;
 
   if (!provider) {
-    process.stderr.write('No provider configured. Run `helion connect` or set ANTHROPIC_API_KEY environment variable.\n');
+    process.stderr.write(
+      'No provider configured. Run `helion connect` or set ANTHROPIC_API_KEY environment variable.\n',
+    );
     process.exitCode = 1;
     return;
   }

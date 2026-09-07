@@ -5,8 +5,8 @@ import {
   blackboxDark,
   createThemeRegistry,
   dracula,
-  nord,
   helionDark,
+  nord,
   toCliTheme,
   tokyoNight,
 } from '@helion/ui';

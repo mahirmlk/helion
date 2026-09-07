@@ -3,8 +3,8 @@ import {
   blackboxDark,
   createThemeRegistry,
   dracula,
-  nord,
   helionDark,
+  nord,
   toCliTheme,
   tokyoNight,
 } from '../src/theme.js';

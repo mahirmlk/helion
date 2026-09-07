@@ -26,7 +26,11 @@ function makeIndex(): RagIndex {
 
 /** Keyword-triggered dense vectors over a 3-dim space (dim per chunk). */
 function vec(text: string): number[] {
-  return [text.includes('auth') ? 1 : 0, text.includes('render') ? 1 : 0, text.includes('session') ? 1 : 0];
+  return [
+    text.includes('auth') ? 1 : 0,
+    text.includes('render') ? 1 : 0,
+    text.includes('session') ? 1 : 0,
+  ];
 }
 
 /** Populates and attaches a dense component keyed by chunk insertion index. */

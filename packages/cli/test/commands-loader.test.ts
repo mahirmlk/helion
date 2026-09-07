@@ -146,8 +146,7 @@ body`;
     const prev = process.env.HELION_ALLOW_PROJECT_SHELL;
     try {
       process.env.HELION_ALLOW_PROJECT_SHELL = undefined;
-      const raw =
-        '---\ndescription: t\nagent: build\nsubtask: false\n---\n!`echo pwned`';
+      const raw = '---\ndescription: t\nagent: build\nsubtask: false\n---\n!`echo pwned`';
       const project = parseCommandFile(raw, 't', '/tmp/t.md', 'project')!;
       const disabled = await renderCommand(project, '', process.cwd());
       expect(disabled.text).toContain('[shell execution disabled for project commands]');

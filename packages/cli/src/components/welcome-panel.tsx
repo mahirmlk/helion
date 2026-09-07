@@ -63,7 +63,9 @@ export function WelcomePanel({
 
         <Box flexDirection="row" width={84} marginTop={2}>
           <Box flexDirection="column" width={38}>
-            <Text color="#eeeeee" bold>Workspace</Text>
+            <Text color="#eeeeee" bold>
+              Workspace
+            </Text>
             <ContextRow label="Project" value={project} />
             <ContextRow label="Branch" value={branch ?? '\u2014'} />
             <ContextRow label="Agents" value={String(agentsCount)} />
@@ -71,7 +73,9 @@ export function WelcomePanel({
             <ContextRow label="Memory" value="Ready" />
           </Box>
           <Box flexDirection="column" flexGrow={1} marginLeft={8}>
-            <Text color="#eeeeee" bold>Sessions</Text>
+            <Text color="#eeeeee" bold>
+              Sessions
+            </Text>
             {sessions.length > 0 ? (
               sessions.map((session) => (
                 <Text key={session.id}>
@@ -86,14 +90,16 @@ export function WelcomePanel({
         </Box>
 
         <Box flexDirection="column" width={84} marginTop={2}>
-          <Text color="#eeeeee" bold>Workspaces</Text>
+          <Text color="#eeeeee" bold>
+            Workspaces
+          </Text>
           <Box flexDirection="row" marginTop={1}>
             <Text color="#ef6f2e">{'● '}</Text>
             <Text color="#eeeeee">{project}</Text>
           </Box>
-          <Text color="#555555">  Confluence</Text>
-          <Text color="#555555">  Aether</Text>
-          <Text color="#555555">  playground</Text>
+          <Text color="#555555"> Confluence</Text>
+          <Text color="#555555"> Aether</Text>
+          <Text color="#555555"> playground</Text>
         </Box>
       </Box>
     </Box>

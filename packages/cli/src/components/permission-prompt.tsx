@@ -44,7 +44,9 @@ export function PermissionPrompt({ onResolved }: PermissionPromptProps) {
       <Box marginTop={1} flexDirection="column">
         <Text>
           <Text color="#555555">Tool: </Text>
-          <Text color="#eeeeee" bold>{pending.tool}</Text>
+          <Text color="#eeeeee" bold>
+            {pending.tool}
+          </Text>
         </Text>
         <Text>
           <Text color="#555555">Action: </Text>
@@ -67,7 +69,11 @@ export function PermissionPrompt({ onResolved }: PermissionPromptProps) {
               {' '}
               [{opt.key}]{' '}
             </Text>
-            {i === selected ? <Text color="#eeeeee"> {opt.label}</Text> : <Text color="#999999"> {opt.label}</Text>}
+            {i === selected ? (
+              <Text color="#eeeeee"> {opt.label}</Text>
+            ) : (
+              <Text color="#999999"> {opt.label}</Text>
+            )}
           </Text>
         ))}
       </Box>

@@ -38,7 +38,7 @@ export class RenderCache<T> {
     if (this.map.size >= this.cap && !this.map.has(key)) {
       // Evict the least-recently-touched entry.
       let oldestKey: string | undefined;
-      let oldestTouch = Infinity;
+      let oldestTouch = Number.POSITIVE_INFINITY;
       for (const [k, e] of this.map) {
         if (e.touched < oldestTouch) {
           oldestTouch = e.touched;

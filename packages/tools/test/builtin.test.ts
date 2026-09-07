@@ -3,8 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   AutoApprovePermissionEngine,
-  stringifyToolResult,
   type ToolContext,
+  stringifyToolResult,
 } from '@helion/agent-core';
 import { FileStore } from '@helion/fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';

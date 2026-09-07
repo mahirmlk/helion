@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { formatMcpToolResult, formatToolName, mcpToolToHelion, toToolResult } from '../src/adapter.js';
+import {
+  formatMcpToolResult,
+  formatToolName,
+  mcpToolToHelion,
+  toToolResult,
+} from '../src/adapter.js';
 import type { McpClient } from '../src/client.js';
 import type { McpToolDescriptor, McpToolResult } from '../src/types.js';
 
