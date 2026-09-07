@@ -3,7 +3,7 @@
 // Tauri app expects to spawn it.
 //
 // Output:
-//   apps/desktop/src-tauri/bin/helion[.exe]
+//   apps/desktop/src-tauri/bin/helion-<target-triple>[.exe]
 //
 // Honors:
 //   HELION_SIDECAR_DIR  override the destination directory
@@ -43,7 +43,11 @@ const repoRoot = resolve(import.meta.dirname, '..');
 const cliEntry = join(repoRoot, 'packages', 'cli', 'src', 'bin', 'helion.ts');
 const outDir =
   process.env.HELION_SIDECAR_DIR ?? join(repoRoot, 'apps', 'desktop', 'src-tauri', 'bin');
-const outName = platform === 'win32' ? 'helion.exe' : 'helion';
+const bunTarget = targetTriple || defaultTarget();
+const tauriTargetTriple = targetTripleForBunTarget(bunTarget);
+const isWindowsTarget = tauriTargetTriple.endsWith('-windows-msvc');
+const executableExtension = isWindowsTarget ? '.exe' : '';
+const outName = `helion-${tauriTargetTriple}${executableExtension}`;
 const outPath = process.env.HELION_SIDECAR_OUT ?? join(outDir, outName);
 
 if (!skipBun) {
@@ -52,12 +56,15 @@ if (!skipBun) {
     process.exit(1);
   }
   mkdirSync(outDir, { recursive: true });
-  const tmpOut = join(outDir, `.${outName}.tmp-${process.pid}-${Date.now()}`);
+  const tmpOut = join(
+    outDir,
+    `.helion-${tauriTargetTriple}.tmp-${process.pid}-${Date.now()}${executableExtension}`,
+  );
   const bunArgs = [
     'build',
     '--compile',
     '--target',
-    targetTriple || defaultTarget(),
+    bunTarget,
     '--external',
     'react-devtools-core',
     cliEntry,
@@ -119,6 +126,24 @@ function defaultTarget() {
       return 'bun-windows-x64';
     default:
       return 'bun-linux-x64';
+  }
+}
+
+function targetTripleForBunTarget(bunTarget) {
+  switch (bunTarget) {
+    case 'bun-darwin-arm64':
+      return 'aarch64-apple-darwin';
+    case 'bun-darwin-x64':
+      return 'x86_64-apple-darwin';
+    case 'bun-linux-arm64':
+      return 'aarch64-unknown-linux-gnu';
+    case 'bun-linux-x64':
+      return 'x86_64-unknown-linux-gnu';
+    case 'bun-windows-x64':
+      return 'x86_64-pc-windows-msvc';
+    default:
+      console.error(`unsupported Bun compile target: ${bunTarget}`);
+      process.exit(2);
   }
 }
 

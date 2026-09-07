@@ -65,10 +65,7 @@ pub async fn connect(path: &str, attempts: u32, delay: Duration) -> io::Result<C
         {
             use tokio::net::windows::named_pipe::ClientOptions;
             match ClientOptions::new().open(path) {
-                Ok(mut client) => match client.connect().await {
-                    Ok(()) => return Ok(client),
-                    Err(e) => last = Some(e),
-                },
+                Ok(client) => return Ok(client),
                 Err(e) => last = Some(e),
             }
         }
@@ -147,7 +144,7 @@ fn rmp_value_to_json(value: rmpv::Value) -> JsonValue {
 fn rmp_key_to_string(key: rmpv::Value) -> String {
     use rmpv::Value::*;
     match key {
-        String(s) => s.into_str().map(str::to_string).unwrap_or_default(),
+        String(s) => s.into_str().unwrap_or_default(),
         Integer(i) => match (i.as_i64(), i.as_u64()) {
             (Some(v), _) => v.to_string(),
             (None, Some(v)) => v.to_string(),

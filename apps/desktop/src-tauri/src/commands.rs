@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppInfo {
     pub name: &'static str,
     pub version: &'static str,
@@ -28,4 +29,21 @@ pub fn get_app_info() -> AppInfo {
 #[tauri::command]
 pub fn get_sandbox_status() -> crate::sandbox::SandboxStatus {
     crate::sandbox::collect_status()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::get_app_info;
+
+    #[test]
+    fn app_info_serializes_for_frontend_bridge() {
+        let value = serde_json::to_value(get_app_info()).expect("app info should serialize");
+        assert!(value.get("rustVersion").is_some());
+        let sandbox = value
+            .get("sandboxStatus")
+            .expect("sandbox status should use camelCase");
+        assert!(sandbox.get("allowNetwork").is_some());
+        assert!(sandbox.get("policyPath").is_some());
+        assert!(sandbox.get("policyLoaded").is_some());
+    }
 }
