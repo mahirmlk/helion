@@ -6,11 +6,17 @@
 
 import { AnimationClock, Spinner } from './animation.js';
 import { RenderCache } from './cache.js';
-import { type RenderCore, type SpinnerDef } from './core.js';
-import { type SpringOptions, type TweenOptions, Spring, Tween, ease } from './motion.js';
+import type { RenderCore } from './core.js';
+import { Spring, type SpringOptions, Tween, type TweenOptions, ease } from './motion.js';
 import { PerformanceMonitor } from './perf.js';
-import { type SchedulerMode, FrameScheduler } from './scheduler.js';
-import { type Cell, type CellPatch, diffCells as diffCellsImpl, DoubleBuffer, Screen } from './screen.js';
+import { FrameScheduler, type SchedulerMode } from './scheduler.js';
+import {
+  type Cell,
+  type CellPatch,
+  DoubleBuffer,
+  Screen,
+  diffCells as diffCellsImpl,
+} from './screen.js';
 import { detectTerminal } from './terminal.js';
 import { countLines, measureWidth, truncate, wrapText } from './unicode.js';
 

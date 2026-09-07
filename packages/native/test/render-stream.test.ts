@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  renderPatches,
-  StreamBuffer,
-  basic,
-  rgb,
-} from '../src/render/index.js';
+import { StreamBuffer, basic, renderPatches, rgb } from '../src/render/index.js';
 
 describe('StreamBuffer', () => {
   it('writes text at the cursor and reports dirty rows', () => {
@@ -69,7 +64,14 @@ describe('StreamBuffer', () => {
 describe('renderPatches', () => {
   it('emits cursor moves and styled text', () => {
     const ansi = renderPatches([
-      { row: 2, col: 3, cells: [{ text: 'x', style: {} }, { text: 'y', style: {} }] },
+      {
+        row: 2,
+        col: 3,
+        cells: [
+          { text: 'x', style: {} },
+          { text: 'y', style: {} },
+        ],
+      },
     ]);
     expect(ansi).toContain('\u001b[3;4H');
     expect(ansi).toContain('xy');

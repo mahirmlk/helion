@@ -17,7 +17,7 @@ export const FRAME_INTERVALS_MS: Record<SchedulerMode, number> = {
   idle: 1000 / 10,
   streaming: 1000 / 30,
   animation: 1000 / 60,
-  none: Infinity,
+  none: Number.POSITIVE_INFINITY,
 };
 
 /**
@@ -75,7 +75,7 @@ export class FrameScheduler {
   shouldRender(dtMs: number): boolean {
     if (dtMs <= 0) return false;
     const interval = this.intervalMs();
-    if (interval === Infinity) return false;
+    if (interval === Number.POSITIVE_INFINITY) return false;
     this.accumulatorMs += dtMs;
     if (this.accumulatorMs >= interval) {
       // Coalesce: consume whole intervals, counting each as a dropped frame
@@ -112,7 +112,7 @@ export class FrameScheduler {
       intervalMs: this.intervalMs(),
       frames: this.frameCount,
       dropped: this.dropped,
-      fps: this.intervalMs() === Infinity ? 0 : 1000 / this.intervalMs(),
+      fps: this.intervalMs() === Number.POSITIVE_INFINITY ? 0 : 1000 / this.intervalMs(),
       dirtyRows: this.dirtyRows,
       renderTimeMs: this.renderTimeMs,
     };

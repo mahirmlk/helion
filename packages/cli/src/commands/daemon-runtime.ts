@@ -32,7 +32,9 @@ export async function runDaemonServe(flags: DaemonFlags, deps: DaemonRuntimeDeps
   const dataDir = resolveDataDir(flags);
   const provider = await deps.providerFactory();
   if (!provider) {
-    process.stderr.write('No provider configured. Run `helion connect` or set ANTHROPIC_API_KEY environment variable.\n');
+    process.stderr.write(
+      'No provider configured. Run `helion connect` or set ANTHROPIC_API_KEY environment variable.\n',
+    );
     process.exitCode = 1;
     return;
   }

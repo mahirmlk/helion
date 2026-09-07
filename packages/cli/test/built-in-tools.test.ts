@@ -115,10 +115,7 @@ describe('built-in tool execute (smoke)', () => {
     await read.execute({ path: 'src.ts' }, makeCtx());
     const t = findTool(tools, 'edit');
     const out = stringifyToolResult(
-      await t.execute(
-        { path: 'src.ts', old: 'const a = 1;', new: 'const a = 42;' },
-        makeCtx(),
-      ),
+      await t.execute({ path: 'src.ts', old: 'const a = 1;', new: 'const a = 42;' }, makeCtx()),
     );
     expect(out).toContain('edited');
     const onDisk = await fsp.readFile(target, 'utf8');

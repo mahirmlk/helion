@@ -42,7 +42,9 @@ export function PlanPrompt({ onApprove, onReject }: PlanPromptProps) {
         {pendingPlan.map((step, i) => (
           <Text key={step.id}>
             <Text color="#555555">{String(i + 1).padStart(2, ' ')}.</Text>{' '}
-            <Text color="#eeeeee" bold>{step.tool}</Text>{' '}
+            <Text color="#eeeeee" bold>
+              {step.tool}
+            </Text>{' '}
             <Text color="#555555" dimColor>
               {step.rationale}
             </Text>
@@ -59,13 +61,18 @@ export function PlanPrompt({ onApprove, onReject }: PlanPromptProps) {
               {' '}
               [{i === 0 ? 'y' : 'n'}]{' '}
             </Text>
-            {i === selected ? <Text color="#eeeeee"> {opt.label}</Text> : <Text color="#999999"> {opt.label}</Text>}
+            {i === selected ? (
+              <Text color="#eeeeee"> {opt.label}</Text>
+            ) : (
+              <Text color="#999999"> {opt.label}</Text>
+            )}
           </Text>
         ))}
       </Box>
       <Box marginTop={1}>
         <Text color="#555555" dimColor>
-          keyboard: y = approve \u00B7 n = reject \u00B7 \u2191/\u2193 to select \u00B7 enter to confirm
+          keyboard: y = approve \u00B7 n = reject \u00B7 \u2191/\u2193 to select \u00B7 enter to
+          confirm
         </Text>
       </Box>
     </Box>

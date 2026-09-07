@@ -2,19 +2,19 @@
 // TypeScript fallback (`./ts-render.ts`) satisfies the same interface, so
 // callers never depend on which backend is loaded.
 
-import { AnimationClock, SPINNER_FRAMES, Spinner, Blink, Pulse, Typewriter } from './animation.js';
-import { RenderCache } from './cache.js';
+import { AnimationClock, SPINNER_FRAMES, type Spinner } from './animation.js';
+import type { RenderCache } from './cache.js';
 import {
   type EasingName,
+  type Spring,
   type SpringOptions,
+  type Tween,
   type TweenOptions,
-  Spring,
-  Tween,
   ease,
 } from './motion.js';
-import { PerformanceMonitor } from './perf.js';
-import { type SchedulerMode, FrameScheduler } from './scheduler.js';
-import { type Cell, type CellPatch, type Screen, DoubleBuffer } from './screen.js';
+import type { PerformanceMonitor } from './perf.js';
+import type { FrameScheduler, SchedulerMode } from './scheduler.js';
+import type { Cell, CellPatch, DoubleBuffer, Screen } from './screen.js';
 import { type TerminalInfo, detectTerminal } from './terminal.js';
 import { countLines, measureWidth, truncate, wrapText } from './unicode.js';
 

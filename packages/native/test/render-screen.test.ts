@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BLANK_CELL, DoubleBuffer, diffCells, makeCell, Screen } from '../src/render/screen.js';
+import { BLANK_CELL, DoubleBuffer, Screen, diffCells, makeCell } from '../src/render/screen.js';
 import { rgb } from '../src/render/style.js';
 
 describe('Screen', () => {

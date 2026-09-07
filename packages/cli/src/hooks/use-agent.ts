@@ -51,7 +51,8 @@ export function useAgent(options: RunAgentOptions): AgentController {
 
     if (!providerRef.current) {
       if (initialMessages.length > 0) {
-        const msg = 'No provider configured. Run `helion connect` or set ANTHROPIC_API_KEY environment variable.';
+        const msg =
+          'No provider configured. Run `helion connect` or set ANTHROPIC_API_KEY environment variable.';
         setError(msg);
         applyEvent({ type: 'error', error: { message: msg } });
       }

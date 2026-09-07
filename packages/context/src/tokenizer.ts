@@ -9,9 +9,7 @@ export interface Tokenizer {
  * same token-counting logic as the provider boundary.
  */
 export class ProviderTokenizer implements Tokenizer {
-  constructor(
-    private readonly provider: { estimateTokens(text: string): number },
-  ) {}
+  constructor(private readonly provider: { estimateTokens(text: string): number }) {}
 
   count(text: string): number {
     return this.provider.estimateTokens(text);

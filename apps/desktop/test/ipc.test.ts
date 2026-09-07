@@ -15,16 +15,16 @@ vi.mock('@tauri-apps/api/event', () => ({
 
 import {
   grantPermission,
+  isCompaction,
   isError,
   isPermissionRequired,
+  isPlanProposed,
   isSessionEnd,
   isTextDelta,
   isToolCallEnd,
   isToolCallStart,
   isToolResult,
   isUsage,
-  isCompaction,
-  isPlanProposed,
   ping,
   sendUserMessage,
   startSession,

@@ -106,8 +106,9 @@ export class UsageTracker {
 
   private tokenBudgetExceeded(nextInput: number, nextOutput: number): boolean {
     if (this.budgetTokens === undefined || this.budgetTokens <= 0) return false;
-    return this.totalInputTokens + this.totalOutputTokens + nextInput + nextOutput >
-      this.budgetTokens;
+    return (
+      this.totalInputTokens + this.totalOutputTokens + nextInput + nextOutput > this.budgetTokens
+    );
   }
 
   wouldExceedBudget(

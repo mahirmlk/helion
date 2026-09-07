@@ -20,12 +20,12 @@ const MODEL_CONTEXT_WINDOWS: Record<string, number> = {
   'gpt-4-turbo-2024-04-09': 128_000,
   'gpt-4': 8_192,
   'gpt-4-32k': 32_768,
-  'o1': 200_000,
+  o1: 200_000,
   'o1-2024-12-17': 200_000,
   'o1-mini': 128_000,
   'o1-mini-2024-09-12': 128_000,
   'o1-pro': 200_000,
-  'o3': 200_000,
+  o3: 200_000,
   'o3-mini': 200_000,
   'o3-mini-2025-01-31': 200_000,
   'o4-mini': 200_000,
@@ -62,7 +62,7 @@ const MODEL_CONTEXT_WINDOWS: Record<string, number> = {
   'llama-3.1-70b': 131_072,
   'llama-3.1-405b': 131_072,
   'mistral-large': 128_000,
-  'codestral': 32_768,
+  codestral: 32_768,
 };
 
 const DEFAULT_CONTEXT_WINDOW = 200_000;

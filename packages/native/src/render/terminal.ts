@@ -27,9 +27,7 @@ export type TerminalInfo = {
   capabilities: TerminalCapabilities;
 };
 
-export function detectTerminal(
-  env: Readonly<Record<string, string | undefined>>,
-): TerminalInfo {
+export function detectTerminal(env: Readonly<Record<string, string | undefined>>): TerminalInfo {
   const program = env.TERM_PROGRAM ?? '';
   const term = env.TERM ?? '';
   const colorterm = env.COLORTERM ?? '';

@@ -44,7 +44,7 @@ const AUTONOMY_LEVELS: { level: string; desc: string }[] = [
 function ShortcutRow({ shortcut }: { shortcut: Shortcut }): React.ReactElement {
   return (
     <Box>
-      <Text color="#555555">  {shortcut.key.padEnd(22)}</Text>
+      <Text color="#555555"> {shortcut.key.padEnd(22)}</Text>
       <Text color="#999999">{shortcut.action}</Text>
     </Box>
   );
@@ -79,19 +79,17 @@ export function HelpOverlay({ onDismiss }: HelpOverlayProps): React.ReactElement
               <Text color={l.level === autonomy ? '#ef6f2e' : '#555555'}>
                 {l.level === autonomy ? '● ' : '○ '}
               </Text>
-              <Text color={l.level === autonomy ? '#eeeeee' : '#999999'}>
-                {l.level.padEnd(10)}
-              </Text>
+              <Text color={l.level === autonomy ? '#eeeeee' : '#999999'}>{l.level.padEnd(10)}</Text>
               <Text color="#555555">{l.desc}</Text>
             </Box>
           ))}
           <Box marginTop={1}>
-            <Text color="#555555">  Ctrl+L to cycle</Text>
+            <Text color="#555555"> Ctrl+L to cycle</Text>
           </Box>
         </Section>
         <Section title="Tips" marginTop={1}>
           <Box>
-            <Text color="#555555">  </Text>
+            <Text color="#555555"> </Text>
             <Text color="#999999">Type </Text>
             <Text color="#eeeeee">/</Text>
             <Text color="#999999"> for commands, </Text>
@@ -99,7 +97,7 @@ export function HelpOverlay({ onDismiss }: HelpOverlayProps): React.ReactElement
             <Text color="#999999"> for agents</Text>
           </Box>
           <Box>
-            <Text color="#555555">  </Text>
+            <Text color="#555555"> </Text>
             <Text color="#999999">Press </Text>
             <Text color="#eeeeee">?</Text>
             <Text color="#999999"> to toggle this help</Text>
