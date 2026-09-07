@@ -32,9 +32,7 @@ export function Sidebar(): React.ReactElement {
           setSessionsError(null);
         }
       } catch (err) {
-        if (!cancelled) {
-          setSessionsError(err instanceof Error ? err.message : String(err));
-        }
+        if (!cancelled) setSessionsError(err instanceof Error ? err.message : String(err));
       }
     })();
     return () => {
@@ -51,84 +49,90 @@ export function Sidebar(): React.ReactElement {
         multiple: false,
         title: 'Select a project folder',
       });
-      if (typeof selected === 'string' && selected.length > 0) {
-        await startSession(selected);
-      }
+      if (typeof selected === 'string' && selected.length > 0) await startSession(selected);
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      useAppStore.setState({ error: message });
+      useAppStore.setState({ error: err instanceof Error ? err.message : String(err) });
     } finally {
       setPickerBusy(false);
     }
   }
 
   return (
-    <div
+    <aside
+      className="sidebar"
       style={{
-        width: 240,
-        background: '#0b0d12',
-        color: '#e5e7eb',
-        borderRight: '1px solid #374151',
+        height: '100%',
         display: 'flex',
         flexDirection: 'column',
         fontSize: 12,
         overflow: 'hidden',
       }}
     >
-      <div
-        style={{
-          padding: '10px 12px',
-          borderBottom: '1px solid #374151',
-          fontWeight: 600,
-          color: '#9ca3af',
-          textTransform: 'uppercase',
-          letterSpacing: 0.5,
-          fontSize: 11,
-        }}
-      >
-        Workspace
+      <div style={{ padding: '14px 14px 12px', borderBottom: '1px solid var(--border-subtle)' }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            color: 'var(--text-primary)',
+            fontWeight: 700,
+            letterSpacing: '0.02em',
+          }}
+        >
+          <span
+            style={{
+              width: 8,
+              height: 8,
+              borderRadius: '50%',
+              background: 'var(--accent-blue)',
+              boxShadow: '0 0 14px rgb(96 165 250 / 65%)',
+            }}
+          />
+          Workspace
+        </div>
+        <div style={{ marginTop: 4, color: 'var(--text-tertiary)', fontSize: 11 }}>
+          Projects and sessions
+        </div>
       </div>
-      <div style={{ padding: 8, borderBottom: '1px solid #374151' }}>
+      <div style={{ padding: 12, borderBottom: '1px solid var(--border-subtle)' }}>
         <button
           type="button"
           onClick={() => void pickFolder()}
           disabled={pickerBusy}
-          style={{
-            width: '100%',
-            padding: '8px 10px',
-            background: '#3b82f6',
-            color: '#0b0d12',
-            border: 'none',
-            borderRadius: 4,
-            fontWeight: 600,
-            cursor: pickerBusy ? 'wait' : 'pointer',
-            fontSize: 12,
-          }}
+          className="primary-button"
+          style={{ width: '100%', padding: '9px 11px', fontSize: 12 }}
         >
-          {pickerBusy ? 'Selecting\u2026' : '+ Open project folder'}
+          {pickerBusy ? 'Selecting…' : '+ Open project folder'}
         </button>
         {cwd ? (
           <div
+            title={cwd}
             style={{
-              marginTop: 6,
-              fontFamily: 'ui-monospace, monospace',
-              fontSize: 11,
-              color: '#9ca3af',
+              marginTop: 8,
               overflow: 'hidden',
               textOverflow: 'ellipsis',
               whiteSpace: 'nowrap',
+              color: 'var(--text-tertiary)',
+              fontFamily: 'var(--font-mono)',
+              fontSize: 10,
             }}
-            title={cwd}
           >
-            cwd: {cwd}
+            {cwd}
           </div>
         ) : null}
       </div>
       <SectionHeader>Recent projects</SectionHeader>
-      <div style={{ flex: '0 0 auto', maxHeight: 140, overflow: 'auto' }}>
+      <div style={{ flex: '0 0 auto', maxHeight: 150, overflow: 'auto', padding: '0 8px' }}>
         {projects.length === 0 ? (
-          <div style={{ color: '#6b7280', padding: '4px 8px', fontSize: 11, fontStyle: 'italic' }}>
-            (none yet)
+          <div
+            style={{
+              color: 'var(--text-tertiary)',
+              padding: '4px 6px 10px',
+              fontSize: 11,
+              fontStyle: 'italic',
+            }}
+          >
+            No projects yet
           </div>
         ) : (
           projects.map((p) => (
@@ -136,24 +140,24 @@ export function Sidebar(): React.ReactElement {
               key={p.path}
               type="button"
               onClick={() => void startSession(p.path)}
+              className={`sidebar-project ${p.path === cwd ? 'sidebar-project-active' : ''}`}
               style={{
                 display: 'block',
                 width: '100%',
+                marginBottom: 3,
+                padding: '7px 8px',
                 textAlign: 'left',
-                padding: '4px 8px',
-                background: p.path === cwd ? 'rgba(59, 130, 246, 0.15)' : 'transparent',
-                border: 'none',
-                color: p.path === cwd ? '#3b82f6' : '#e5e7eb',
+                background: 'transparent',
+                fontFamily: 'var(--font-mono)',
+                fontSize: 11,
                 cursor: 'pointer',
-                fontFamily: 'ui-monospace, monospace',
-                fontSize: 12,
               }}
               title={p.path}
             >
               <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 {p.name}
               </div>
-              <div style={{ fontSize: 10, color: '#6b7280' }}>
+              <div style={{ marginTop: 2, color: 'var(--text-tertiary)', fontSize: 10 }}>
                 {p.sessionCount} session{p.sessionCount === 1 ? '' : 's'}
               </div>
             </button>
@@ -161,36 +165,68 @@ export function Sidebar(): React.ReactElement {
         )}
       </div>
       <SectionHeader>Sessions</SectionHeader>
-      <div style={{ flex: 1, overflow: 'auto', paddingBottom: 8 }}>
+      <div style={{ flex: 1, overflow: 'auto', padding: '0 8px 10px' }}>
         {sessionsError ? (
-          <div style={{ color: '#ef4444', padding: '4px 8px', fontSize: 11 }}>{sessionsError}</div>
+          <div style={{ color: 'var(--accent-rose)', padding: '6px', fontSize: 11 }}>
+            {sessionsError}
+          </div>
         ) : null}
         {!cwd ? (
-          <div style={{ color: '#6b7280', padding: '4px 8px', fontSize: 11, fontStyle: 'italic' }}>
+          <div
+            style={{
+              color: 'var(--text-tertiary)',
+              padding: '6px',
+              fontSize: 11,
+              fontStyle: 'italic',
+            }}
+          >
             Open a project to see sessions.
           </div>
         ) : sessions.length === 0 ? (
-          <div style={{ color: '#6b7280', padding: '4px 8px', fontSize: 11, fontStyle: 'italic' }}>
-            (no sessions yet)
+          <div
+            style={{
+              color: 'var(--text-tertiary)',
+              padding: '6px',
+              fontSize: 11,
+              fontStyle: 'italic',
+            }}
+          >
+            No sessions yet
           </div>
         ) : (
           sessions.map((s) => (
             <div
               key={s.id}
               style={{
-                padding: '6px 8px',
-                borderBottom: '1px solid #11131a',
-                color: '#cbd5e1',
+                padding: '8px 6px',
+                borderBottom: '1px solid var(--border-subtle)',
+                color: 'var(--text-secondary)',
                 fontSize: 11,
-                fontFamily: 'ui-monospace, monospace',
+                fontFamily: 'var(--font-mono)',
               }}
               title={`model: ${s.model}\ncwd: ${s.cwd}\ncreated: ${new Date(s.createdAt).toISOString()}`}
             >
-              <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              <div
+                style={{
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                  color: 'var(--text-primary)',
+                }}
+              >
                 {s.title || basename(s.id)}
               </div>
-              <div style={{ fontSize: 10, color: '#6b7280' }}>
-                {new Date(s.updatedAt).toLocaleString()} {'\u00b7'} {s.model}
+              <div
+                style={{
+                  marginTop: 3,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                  color: 'var(--text-tertiary)',
+                  fontSize: 10,
+                }}
+              >
+                {new Date(s.updatedAt).toLocaleString()} · {s.model}
               </div>
             </div>
           ))
@@ -198,34 +234,22 @@ export function Sidebar(): React.ReactElement {
       </div>
       {error ? (
         <div
+          role="alert"
           style={{
-            padding: 6,
-            borderTop: '1px solid #374151',
-            background: 'rgba(239, 68, 68, 0.1)',
-            color: '#fca5a5',
+            padding: 10,
+            borderTop: '1px solid var(--border-subtle)',
+            background: 'rgb(251 113 133 / 9%)',
+            color: '#fda4af',
             fontSize: 11,
           }}
         >
           {error}
         </div>
       ) : null}
-    </div>
+    </aside>
   );
 }
 
 function SectionHeader({ children }: { children: React.ReactNode }): React.ReactElement {
-  return (
-    <div
-      style={{
-        padding: '8px 12px 4px 12px',
-        color: '#6b7280',
-        textTransform: 'uppercase',
-        letterSpacing: 0.5,
-        fontSize: 10,
-        borderTop: '1px solid #11131a',
-      }}
-    >
-      {children}
-    </div>
-  );
+  return <div className="sidebar-section">{children}</div>;
 }

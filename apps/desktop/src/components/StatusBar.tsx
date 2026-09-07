@@ -4,9 +4,9 @@ import { type AppInfo, getAppInfo } from '../state/ipc.js';
 import { useAppStore } from '../state/store.js';
 
 const STATUS_COLORS: Record<'idle' | 'running' | 'error', string> = {
-  idle: '#6b7280',
-  running: '#22c55e',
-  error: '#ef4444',
+  idle: 'var(--text-tertiary)',
+  running: 'var(--accent-emerald)',
+  error: 'var(--accent-rose)',
 };
 
 export function StatusBar(): React.ReactElement {
@@ -43,21 +43,7 @@ export function StatusBar(): React.ReactElement {
   const color = STATUS_COLORS[status];
 
   return (
-    <div
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 16,
-        padding: '6px 12px',
-        borderTop: '1px solid #374151',
-        background: '#0b0d12',
-        color: '#9ca3af',
-        fontSize: 12,
-        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-        minHeight: 28,
-        flexWrap: 'wrap',
-      }}
-    >
+    <div className="status-bar">
       <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
         <span
           style={{
@@ -70,9 +56,13 @@ export function StatusBar(): React.ReactElement {
         />
         <span style={{ color }}>{status}</span>
       </span>
-      <span>model: {model ?? '\u2014'}</span>
-      <span>session: {id ?? '\u2014'}</span>
-      <span style={{ color: '#6b7280' }} title={cwd}>
+      <span className="status-bar-item">model: {model ?? '\u2014'}</span>
+      <span className="status-bar-item">session: {id ?? '\u2014'}</span>
+      <span
+        className="status-bar-item"
+        style={{ color: 'var(--text-tertiary)', maxWidth: 260 }}
+        title={cwd}
+      >
         cwd: {cwd || '\u2014'}
       </span>
       {lastUsage ? (
@@ -84,13 +74,13 @@ export function StatusBar(): React.ReactElement {
       {lastUsage && lastUsage.costUsd > 0 ? (
         <span>cost: ${lastUsage.costUsd.toFixed(4)}</span>
       ) : null}
-      <span style={{ marginLeft: 'auto' }}>
+      <span className="status-bar-item" style={{ marginLeft: 'auto' }}>
         {`helion v${appInfo?.version ?? '\u2014'}`}
         {' \u00b7 '}
-        {appInfo?.sandboxStatus.backend ?? 'unknown'}
+        {appInfo?.sandboxStatus?.backend ?? 'unknown'}
         {lastUsage ? ` \u00b7 last update: ${formatRelativeTime(now - 1000, now)}` : ''}
       </span>
-      {error ? <span style={{ color: '#ef4444' }}>error: {error}</span> : null}
+      {error ? <span style={{ color: 'var(--accent-rose)' }}>error: {error}</span> : null}
     </div>
   );
 }

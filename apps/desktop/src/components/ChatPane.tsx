@@ -6,6 +6,7 @@ export function ChatPane(): React.ReactElement {
   const messages = useAppStore((s) => s.messages);
   const running = useAppStore((s) => s.running);
   const error = useAppStore((s) => s.error);
+  const cwd = useAppStore((s) => s.cwd);
   const sendUserMessage = useAppStore((s) => s.sendUserMessage);
   const stopSession = useAppStore((s) => s.stopSession);
   const [draft, setDraft] = useState('');
@@ -18,7 +19,8 @@ export function ChatPane(): React.ReactElement {
   };
 
   return (
-    <div
+    <section
+      className="pane"
       style={{
         display: 'flex',
         flexDirection: 'column',
@@ -28,18 +30,30 @@ export function ChatPane(): React.ReactElement {
         overflow: 'hidden',
       }}
     >
-      <div
-        style={{
-          padding: '8px 12px',
-          borderBottom: '1px solid var(--border-subtle)',
-          fontSize: 13,
-          fontWeight: 600,
-          color: 'var(--text-secondary)',
-        }}
-      >
-        Chat
+      <div className="pane-header">
+        <span className="pane-header-title">Chat</span>
+        <span style={{ color: 'var(--text-tertiary)', fontSize: 11 }}>
+          {running ? 'Working' : cwd ? 'Ready' : 'No project'}
+        </span>
+        <span
+          aria-hidden="true"
+          className={running ? 'status-dot-running' : undefined}
+          style={{
+            width: 6,
+            height: 6,
+            marginLeft: 'auto',
+            borderRadius: '50%',
+            background: running
+              ? 'var(--accent-amber)'
+              : cwd
+                ? 'var(--accent-emerald)'
+                : 'var(--text-tertiary)',
+            boxShadow: running ? '0 0 12px rgb(251 191 36 / 70%)' : undefined,
+          }}
+        />
       </div>
       <div
+        className="chat-scroll"
         style={{
           flex: 1,
           overflow: 'auto',
@@ -50,8 +64,40 @@ export function ChatPane(): React.ReactElement {
         }}
       >
         {messages.length === 0 ? (
-          <div style={{ color: 'var(--text-secondary)', fontSize: 13 }}>
-            Send a message to start. The agent runs in headless mode and streams events back here.
+          <div className="empty-state">
+            <div className="empty-state-card">
+              <div
+                style={{
+                  color: 'var(--accent-blue)',
+                  fontSize: 11,
+                  fontWeight: 700,
+                  letterSpacing: '0.12em',
+                  textTransform: 'uppercase',
+                }}
+              >
+                Helion workspace
+              </div>
+              <h2 className="empty-state-title">A calm place to build</h2>
+              <p className="empty-state-copy">
+                {cwd
+                  ? 'Ask Helion to inspect files, explain code, or make a change.'
+                  : 'Open a project folder from the sidebar to start a session.'}
+              </p>
+              {cwd ? (
+                <div className="suggestion-list" aria-label="Suggested prompts">
+                  {['Explain this repo', 'Find a bug', 'Summarize changes'].map((prompt) => (
+                    <button
+                      key={prompt}
+                      type="button"
+                      className="suggestion-chip"
+                      onClick={() => setDraft(prompt)}
+                    >
+                      {prompt}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
           </div>
         ) : null}
         {messages.map((m) => (
@@ -63,13 +109,7 @@ export function ChatPane(): React.ReactElement {
           </div>
         ) : null}
       </div>
-      <div
-        style={{
-          borderTop: '1px solid var(--border-subtle)',
-          padding: '12px 12px 10px',
-          background: 'var(--bg-secondary)',
-        }}
-      >
+      <div className="composer">
         <label htmlFor="chat-composer" style={visuallyHidden}>
           Message Helion
         </label>
@@ -86,16 +126,10 @@ export function ChatPane(): React.ReactElement {
           placeholder={running ? 'agent is running…' : 'Ask Helion anything…'}
           aria-describedby="chat-composer-hint"
           rows={1}
-          disabled={running}
+          disabled={running || !cwd}
           style={{
             width: '100%',
-            minHeight: 36,
             maxHeight: 120,
-            padding: '8px 10px',
-            background: 'var(--bg-tertiary)',
-            color: 'var(--text-primary)',
-            border: '1px solid var(--border-active)',
-            borderRadius: 6,
             fontFamily: 'var(--font-mono)',
             fontSize: 13,
             lineHeight: 1.4,
@@ -110,7 +144,7 @@ export function ChatPane(): React.ReactElement {
             aria-live="polite"
             style={{ marginLeft: 'auto', color: 'var(--text-secondary)', fontSize: 11 }}
           >
-            {running ? 'Agent is working…' : `${draft.length}/4000`}
+            {!cwd ? 'Open a project first' : running ? 'Agent is working…' : `${draft.length}/4000`}
           </span>
           {running ? (
             <button
@@ -134,7 +168,7 @@ export function ChatPane(): React.ReactElement {
             <button
               type="button"
               onClick={onSend}
-              disabled={draft.trim().length === 0}
+              disabled={draft.trim().length === 0 || !cwd}
               aria-label="Send message"
               style={{
                 width: 32,
@@ -143,11 +177,13 @@ export function ChatPane(): React.ReactElement {
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                background: draft.trim().length === 0 ? 'var(--bg-tertiary)' : 'var(--accent-blue)',
-                color: draft.trim().length === 0 ? 'var(--text-tertiary)' : 'var(--bg-primary)',
+                background:
+                  draft.trim().length === 0 || !cwd ? 'var(--bg-tertiary)' : 'var(--accent-blue)',
+                color:
+                  draft.trim().length === 0 || !cwd ? 'var(--text-tertiary)' : 'var(--bg-primary)',
                 border: 'none',
                 borderRadius: '50%',
-                cursor: draft.trim().length === 0 ? 'not-allowed' : 'pointer',
+                cursor: draft.trim().length === 0 || !cwd ? 'not-allowed' : 'pointer',
               }}
             >
               <SendIcon />
@@ -155,7 +191,7 @@ export function ChatPane(): React.ReactElement {
           )}
         </div>
       </div>
-    </div>
+    </section>
   );
 }
 
@@ -175,16 +211,8 @@ function MessageRow(props: {
   };
   const p = palette[m.role] ?? palette.info!;
   return (
-    <div style={{ padding: '6px 10px', borderRadius: 4, background: p.bg, fontSize: 13 }}>
-      <div
-        style={{
-          fontSize: 11,
-          color: 'var(--text-tertiary)',
-          marginBottom: 2,
-          textTransform: 'uppercase',
-          letterSpacing: 0.5,
-        }}
-      >
+    <div className={`message-row message-row-${m.role}`} style={{ background: p.bg, fontSize: 13 }}>
+      <div className="message-label">
         {p.label}
         {m.streaming ? ' …' : ''}
       </div>

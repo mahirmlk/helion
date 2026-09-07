@@ -26,7 +26,7 @@ function TreeNode(props: TreeNodeProps): React.ReactElement {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (state !== 'expanded') return;
+    if (state !== 'loading') return;
     let cancelled = false;
     (async () => {
       try {
@@ -34,10 +34,12 @@ function TreeNode(props: TreeNodeProps): React.ReactElement {
         if (!cancelled) {
           setChildren(entries);
           setError(null);
+          setState('expanded');
         }
       } catch (err) {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : String(err));
+          setState('expanded');
         }
       }
     })();
@@ -48,60 +50,62 @@ function TreeNode(props: TreeNodeProps): React.ReactElement {
 
   const isSelected = selectedPath === rel;
 
-  if (state === 'loading') {
-    return (
-      <div style={{ paddingLeft: depth * 12 + 16, color: '#9ca3af', fontSize: 12 }}>loading...</div>
-    );
-  }
-
   return (
     <div>
       <button
         type="button"
         onClick={() => {
-          if (state === 'collapsed') setState('expanded');
-          else if (state === 'expanded') {
-            onSelect?.(rel);
-            setState('collapsed');
-          } else {
-            onSelect?.(rel);
-          }
+          setState((current) => (current === 'expanded' ? 'collapsed' : 'loading'));
         }}
-        onDoubleClick={() => setState(state === 'collapsed' ? 'expanded' : 'collapsed')}
+        className="tree-item"
         style={{
           display: 'block',
           width: '100%',
           textAlign: 'left',
           padding: '2px 6px 2px 6px',
           paddingLeft: depth * 12 + 6,
-          background: isSelected ? 'rgba(59, 130, 246, 0.15)' : 'transparent',
-          border: 'none',
-          color: isSelected ? '#3b82f6' : '#e5e7eb',
+          background: 'transparent',
+          border: '1px solid transparent',
+          color: isSelected ? 'var(--text-accent)' : 'var(--text-secondary)',
           cursor: 'pointer',
           fontFamily: 'ui-monospace, monospace',
           fontSize: 12,
         }}
       >
         {state === 'expanded' ? '\u25BE' : '\u25B8'} {name}
+        {state === 'loading' ? (
+          <span style={{ marginLeft: 6, color: 'var(--text-tertiary)' }}>loading…</span>
+        ) : null}
       </button>
       {state === 'expanded' ? (
         error ? (
-          <div style={{ paddingLeft: depth * 12 + 24, color: '#ef4444', fontSize: 11 }}>
+          <div style={{ paddingLeft: depth * 12 + 24, color: 'var(--accent-rose)', fontSize: 11 }}>
             {error}
           </div>
         ) : (
           <div>
-            {children.map((c) => (
-              <TreeNode
-                key={c.path}
-                root={root}
-                parentPath={rel}
-                name={c.name}
-                depth={depth + 1}
-                onSelect={onSelect}
-                selectedPath={selectedPath}
-              />
-            ))}
+            {children.map((c) =>
+              c.kind === 'Directory' ? (
+                <TreeNode
+                  key={c.path}
+                  root={root}
+                  parentPath={rel}
+                  name={c.name}
+                  depth={depth + 1}
+                  onSelect={onSelect}
+                  selectedPath={selectedPath}
+                />
+              ) : (
+                <FileLeaf
+                  key={c.path}
+                  rel={`${rel}/${c.name}`}
+                  name={c.name}
+                  depth={depth + 1}
+                  onSelect={onSelect}
+                  selectedPath={selectedPath}
+                />
+              ),
+            )}
           </div>
         )
       ) : null}
@@ -121,15 +125,16 @@ function FileLeaf(props: {
     <button
       type="button"
       onClick={() => props.onSelect?.(props.rel)}
+      className={`tree-item ${isSelected ? 'tree-item-selected' : ''}`}
       style={{
         display: 'block',
         width: '100%',
         textAlign: 'left',
         padding: '2px 6px 2px 6px',
         paddingLeft: props.depth * 12 + 18,
-        background: isSelected ? 'rgba(59, 130, 246, 0.15)' : 'transparent',
-        border: 'none',
-        color: isSelected ? '#3b82f6' : '#cbd5e1',
+        background: 'transparent',
+        border: '1px solid transparent',
+        color: isSelected ? 'var(--text-accent)' : 'var(--text-secondary)',
         cursor: 'pointer',
         fontFamily: 'ui-monospace, monospace',
         fontSize: 12,
@@ -160,14 +165,18 @@ export function FileTree(props: FileTreeProps): React.ReactElement {
   }, [refresh]);
 
   return (
-    <div data-testid="file-tree" style={{ width: 220, fontSize: 12, overflow: 'auto' }}>
+    <div
+      data-testid="file-tree"
+      className="file-tree"
+      style={{ width: 220, fontSize: 12, overflow: 'auto' }}
+    >
       <div
         style={{
           display: 'flex',
           alignItems: 'center',
           padding: '6px 8px',
-          borderBottom: '1px solid #374151',
-          color: '#9ca3af',
+          borderBottom: '1px solid var(--border-subtle)',
+          color: 'var(--text-secondary)',
           fontSize: 10,
           textTransform: 'uppercase',
           letterSpacing: 0.5,
@@ -177,10 +186,12 @@ export function FileTree(props: FileTreeProps): React.ReactElement {
         <button
           type="button"
           onClick={() => void refresh()}
+          className="ghost-button"
+          aria-label="Refresh files"
           style={{
             background: 'transparent',
-            border: '1px solid #374151',
-            color: '#9ca3af',
+            border: '1px solid var(--border-active)',
+            color: 'var(--text-secondary)',
             borderRadius: 3,
             padding: '2px 6px',
             cursor: 'pointer',
