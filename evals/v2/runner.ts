@@ -4,7 +4,12 @@ import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
-import { AutoApprovePermissionEngine, type ToolContext } from '@helion/agent-core';
+import {
+  AutoApprovePermissionEngine,
+  type ToolContext,
+  isErrorToolResult,
+  stringifyToolResult,
+} from '@helion/agent-core';
 import type {
   CompletionChunk,
   CompletionRequest,
@@ -96,6 +101,10 @@ class LocalModelSimulator implements ModelProvider {
   async countTokens(_text: string): Promise<number> {
     return 0;
   }
+
+  estimateTokens(_text: string): number {
+    return 0;
+  }
 }
 
 async function main(): Promise<void> {
@@ -174,8 +183,8 @@ async function runCase(
         if (ev.type === 'text_delta') {
           outputs.push(ev.text);
         }
-        if (ev.type === 'tool_result' && ev.is_error) {
-          lastToolError = ev.output;
+        if (ev.type === 'error') {
+          lastToolError = ev.error.message;
         }
       }
       const lastEvent = events[events.length - 1];
@@ -201,7 +210,8 @@ async function runCase(
         }
         try {
           const out = await tool.execute(tc.arguments, ctx);
-          outputs.push(out);
+          outputs.push(stringifyToolResult(out));
+          if (isErrorToolResult(out)) lastToolError = stringifyToolResult(out);
         } catch (err) {
           lastToolError = err instanceof Error ? err.message : String(err);
           break;

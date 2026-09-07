@@ -83,6 +83,10 @@ class StubProvider implements ModelProvider {
   async countTokens(_t: string): Promise<number> {
     return 0;
   }
+
+  estimateTokens(_t: string): number {
+    return 0;
+  }
 }
 
 class FakeMcpClient implements Pick<McpClient, 'callTool'> {
@@ -121,6 +125,14 @@ class FakeMcpClient implements Pick<McpClient, 'callTool'> {
     }
     return { content: [{ type: 'text', text: `unknown tool: ${name}` }], isError: true };
   }
+}
+
+/** Build a schema-valid prefill message from loose YAML `{role, content}` data. */
+function toPrefillMessage(role: string, content: string): Message {
+  if (role === 'assistant') return { role: 'assistant', content, finish_reason: 'stop' };
+  if (role === 'system') return { role: 'system', content };
+  if (role === 'tool') return { role: 'tool', tool_call_id: '', name: '', content };
+  return { role: 'user', content };
 }
 
 function buildMcpTools(workdir: string): Tool[] {
@@ -202,7 +214,7 @@ async function runCase(
       if (c.prefill_messages) {
         await sessionStore.appendMany(
           c.resume_session_id,
-          c.prefill_messages.map((m) => ({ role: m.role as Message['role'], content: m.content })),
+          c.prefill_messages.map((m): Message => toPrefillMessage(m.role, m.content)),
         );
       }
     }
@@ -232,12 +244,10 @@ async function runCase(
     }
 
     if (c.expect_in_session) {
+      const needle: string = c.expect_in_session;
       const loaded = await sessionStore.load(c.session_id);
       const matches = loaded?.messages.some(
-        (m) =>
-          'content' in m &&
-          typeof m.content === 'string' &&
-          m.content.includes(c.expect_in_session),
+        (m) => typeof m.content === 'string' && m.content.includes(needle),
       );
       if (!matches) {
         return {

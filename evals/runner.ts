@@ -4,7 +4,11 @@ import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
-import { AutoApprovePermissionEngine, type ToolContext } from '@helion/agent-core';
+import {
+  AutoApprovePermissionEngine,
+  type ToolContext,
+  stringifyToolResult,
+} from '@helion/agent-core';
 import { FileStore } from '@helion/fs';
 import { StaticPermissionEngine } from '@helion/permissions';
 import { createBuiltinTools } from '@helion/tools';
@@ -149,7 +153,7 @@ async function runCase(
           };
         }
         const out = await tool.execute(action.args, ctx);
-        outputs.push(out);
+        outputs.push(stringifyToolResult(out));
       } catch (err) {
         return {
           status: 'fail',
