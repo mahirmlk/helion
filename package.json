@@ -15,6 +15,7 @@
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
+    "typecheck:evals": "tsc --noEmit -p tsconfig.evals.json",
     "test": "bunx vitest run",
     "test:watch": "vitest",
     "test:live": "vitest run --live",
@@ -33,7 +34,7 @@
     "bench:cold-start": "node scripts/bench-cold-start.mjs",
     "build:sidecar": "node scripts/build-sidecar.mjs",
     "build:sidecar:all": "node scripts/build-sidecar.mjs --target bun-darwin-arm64 && node scripts/build-sidecar.mjs --target bun-darwin-x64 && node scripts/build-sidecar.mjs --target bun-linux-x64 && node scripts/build-sidecar.mjs --target bun-linux-arm64 && node scripts/build-sidecar.mjs --target bun-windows-x64",
-    "clean": "rm -rf dist .tsbuildinfo packages/*/dist packages/*/.tsbuildinfo"
+    "clean": "node -e \"import('node:fs').then((fs) => { const targets = ['dist', '.tsbuildinfo']; if (fs.existsSync('packages')) { for (const d of fs.readdirSync('packages')) { targets.push('packages/' + d + '/dist', 'packages/' + d + '/.tsbuildinfo'); } } for (const p of targets) { fs.rmSync(p, { recursive: true, force: true }); } })\""
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",

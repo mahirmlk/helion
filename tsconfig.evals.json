@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["evals/**/*.ts", "packages/*/src/**/*"],
+  "exclude": [
+    "node_modules",
+    "dist",
+    "**/*.test.ts",
+    "**/test/**",
+    "**/scripts/**",
+    "apps/**/src-tauri/**"
+  ]
+}
