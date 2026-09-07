@@ -3,8 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   AutoApprovePermissionEngine,
-  stringifyToolResult,
   type ToolContext,
+  stringifyToolResult,
 } from '@helion/agent-core';
 import { FileStore, GroundingTracker } from '@helion/fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -112,6 +112,36 @@ describe('grounded: edit', () => {
       ?.execute({ path: 'e.ts', old: 'v = 2', new: 'v = 3' }, ctx());
     expect(stringifyToolResult(out!)).toContain('re-read');
     expect(await fs.read('e.ts')).toBe('const v = 2;');
+  });
+
+  it('a failed edit does not refresh grounding (TOCTOU race stays gated)', async () => {
+    // Simulates: gate stat sees T1 (grounded) → disk moves to T2 mid-edit →
+    // applyEdit fails on the new bytes. The tracker must keep T1 so the next
+    // attempt is `stale` (must re-read), not silently grounded on unseen bytes.
+    const T1 = 1_000;
+    const T2 = 2_000;
+    grounding.recordRead('race.ts', T1);
+    let stats = 0;
+    const fakeFs = {
+      exists: async () => true,
+      stat: async () => {
+        stats += 1;
+        return { mtimeMs: stats === 1 ? T1 : T2 };
+      },
+      read: async () => 'new-bytes',
+      applyEdit: async () => ({
+        ok: false as const,
+        path: 'race.ts',
+        error: 'not_found' as const,
+        details: 'no match',
+      }),
+    };
+    const { createEditTool } = await import('../src/builtin/edit.js');
+    const tool = createEditTool(fakeFs as unknown as FileStore, { grounding });
+    const out = await tool.execute({ path: 'race.ts', old: 'x', new: 'y' }, ctx());
+    expect(stringifyToolResult(out)).toContain('no match');
+    expect(grounding.tracked('race.ts')?.mtimeMs).toBe(T1);
+    expect(grounding.statusFor('race.ts', T2).kind).toBe('stale');
   });
 });
 

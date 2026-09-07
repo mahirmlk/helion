@@ -62,7 +62,16 @@ export class PermissionLocalStore {
   async save(decisions: PersistedDecision[]): Promise<void> {
     await fsp.mkdir(path.dirname(this.filePath), { recursive: true });
     const out: PermissionLocalFile = { decisions };
-    await fsp.writeFile(this.filePath, JSON.stringify(out, null, 2), 'utf8');
+    // Tmp + rename so a crash mid-write never leaves a truncated JSON file
+    // that would fail to parse (and wipe the user's decisions) on next load.
+    const tmp = `${this.filePath}.helion-tmp-${process.pid}-${Date.now().toString(36)}`;
+    await fsp.writeFile(tmp, JSON.stringify(out, null, 2), 'utf8');
+    try {
+      await fsp.rename(tmp, this.filePath);
+    } catch (err) {
+      await fsp.unlink(tmp).catch(() => {});
+      throw err;
+    }
   }
 }
 

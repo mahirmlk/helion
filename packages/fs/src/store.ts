@@ -14,9 +14,18 @@ export type FileStat = {
 };
 
 export class FileStore {
+  /**
+   * Concurrency note: this store performs no per-file locking — concurrent
+   * writes to the same path are last-writer-wins at the `rename` step (each
+   * write itself is atomic, so readers never see a torn file). Same-file
+   * parallelism is prevented one layer up by the agent scheduler
+   * (`executionBatches` keeps conflicting paths in separate sequential
+   * batches, comparing normalized paths). Direct `FileStore` users with their
+   * own concurrency must serialize same-path writes themselves.
+   */
   constructor(
     public readonly root: string,
-    public readonly ignore: IgnoreMatcher,
+    public ignore: IgnoreMatcher,
     public readonly options: { followSymlinks: boolean } = { followSymlinks: false },
   ) {}
 
@@ -31,7 +40,7 @@ export class FileStore {
     const matcher = await IgnoreMatcher.fromProject(this.root);
     matcher.add(defaultIgnoreRules());
     if (extraIgnores.length > 0) matcher.add(extraIgnores);
-    (this as { ignore: IgnoreMatcher }).ignore = matcher;
+    this.ignore = matcher;
   }
 
   resolve(requested: string): string {
@@ -165,5 +174,26 @@ async function atomicWrite(abs: string, content: string): Promise<void> {
   } finally {
     await handle.close();
   }
-  await fsp.rename(tmp, abs);
+  try {
+    await fsp.rename(tmp, abs);
+  } catch (err) {
+    // Windows AV/indexers briefly lock new files: retry once on EPERM before
+    // giving up, and never leave the orphan tmp behind on any failure.
+    if ((err as NodeJS.ErrnoException).code === 'EPERM') {
+      await sleep(50);
+      try {
+        await fsp.rename(tmp, abs);
+        return;
+      } catch (retryErr) {
+        await fsp.unlink(tmp).catch(() => {});
+        throw retryErr;
+      }
+    }
+    await fsp.unlink(tmp).catch(() => {});
+    throw err;
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }

@@ -242,11 +242,11 @@ describe('InteractivePermissionEngine — project-scope store trust gate (P2-003
   beforeEach(async () => {
     dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-interactive-'));
     previousOptIn = process.env.HELION_ALLOW_PROJECT_PERMISSIONS;
-    delete process.env.HELION_ALLOW_PROJECT_PERMISSIONS;
+    unsetEnv('HELION_ALLOW_PROJECT_PERMISSIONS');
   });
 
   afterEach(() => {
-    if (previousOptIn === undefined) delete process.env.HELION_ALLOW_PROJECT_PERMISSIONS;
+    if (previousOptIn === undefined) unsetEnv('HELION_ALLOW_PROJECT_PERMISSIONS');
     else process.env.HELION_ALLOW_PROJECT_PERMISSIONS = previousOptIn;
   });
 
@@ -305,3 +305,8 @@ describe('InteractivePermissionEngine — project-scope store trust gate (P2-003
     expect(await optedIn.check(shell('pwd'))).toBe('allow');
   });
 });
+
+/** Remove an env var (`delete` is the correct Node API here). */
+function unsetEnv(name: string): void {
+  delete (process.env as Record<string, string | undefined>)[name];
+}

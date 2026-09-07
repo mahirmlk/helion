@@ -12,6 +12,8 @@ export type SessionMetadata = {
   originalBranch?: string;
   /** Git branch the session is currently on (the working branch). */
   currentBranch?: string;
+  /** Pinned sessions sort first in `/sessions` and survive pruning. */
+  pinned?: boolean;
 };
 
 export type SessionRecord = {

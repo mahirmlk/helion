@@ -8,6 +8,7 @@ import {
 } from '@helion/agent-core';
 import { SessionStore } from '@helion/sessions';
 import type { DaemonStdinLine } from './protocol.js';
+import { messageOf } from './protocol.js';
 
 export type RunnerDeps = {
   provider: ModelProvider;
@@ -140,10 +141,6 @@ export class SessionRunner {
       this.abort = null;
     }
   }
-}
-
-function messageOf(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
 
 class Wakeup {

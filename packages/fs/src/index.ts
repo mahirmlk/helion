@@ -18,6 +18,7 @@ export {
   PathEscapeError,
   isWithin,
   normalizeRelative,
+  resolveReal,
   resolveWithin,
 } from './path-jail.js';
 export { SpeculativeVfs, type VfsChange } from './speculative-vfs.js';

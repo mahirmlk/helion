@@ -204,6 +204,7 @@ function findSingular(
 
   const normStart = normHay.indexOf(normNeedle);
   const span = mapNormalizedSpan(haystack, normHay, normStart, normNeedle.length);
+  if (span === null) return null;
   return { occurrences: 1, span };
 }
 
@@ -213,13 +214,19 @@ function findSingular(
  * character or byte-run (whitespace runs collapse to a single space; a
  * normalized space also maps to the run start). Newlines are never touched, so
  * line structure is preserved.
+ *
+ * Returns `null` when the normalized coordinates do not map back onto the
+ * original (e.g. a normalization tier that deletes characters outright, or a
+ * match running past the mapped region). Callers treat `null` as "no fuzzy
+ * match" and fall through to a `not_found` error — never as a span anchored
+ * at 0 or EOF, which would silently clobber the wrong bytes.
  */
 function mapNormalizedSpan(
   original: string,
   normalized: string,
   normStart: number,
   normLength: number,
-): Span {
+): Span | null {
   // Walk both strings in lock-step computing each normalized index -> original index.
   const origIndexByNorm = new Map<number, number>();
   let oi = 0;
@@ -238,15 +245,13 @@ function mapNormalizedSpan(
     ni += 1;
   }
 
-  const start = origIndexByNorm.get(normStart) ?? 0;
+  const start = origIndexByNorm.get(normStart);
+  if (start === undefined) return null;
   const afterEnd = origIndexByNorm.get(normStart + normLength);
-  const end =
-    afterEnd !== undefined
-      ? afterEnd
-      : normalized.length < original.length
-        ? original.length
-        : original.length;
-  return { start, end };
+  if (afterEnd !== undefined) return { start, end: afterEnd };
+  // A match running exactly to the end of the normalized string maps to EOF.
+  if (normStart + normLength >= normalized.length) return { start, end: original.length };
+  return null;
 }
 
 function replaceSpan(haystack: string, span: Span, replacement: string): string {

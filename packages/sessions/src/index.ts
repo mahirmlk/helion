@@ -45,7 +45,7 @@ export type SessionStoreOptions = {
   journalFlushIntervalMs?: number;
 };
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 const DEFAULT_FLUSH_THRESHOLD = 50;
 const DEFAULT_FLUSH_INTERVAL_MS = 100;
@@ -66,7 +66,8 @@ const CREATE_SQL = `
     updated_at INTEGER NOT NULL,
     summary TEXT,
     original_branch TEXT,
-    current_branch TEXT
+    current_branch TEXT,
+    pinned INTEGER NOT NULL DEFAULT 0
   );
 
   CREATE TABLE IF NOT EXISTS messages (
@@ -150,11 +151,20 @@ export class SessionStore {
     await fsp.mkdir(this.dir, { recursive: true });
     const db = await openDatabase(path.join(this.dir, 'helion.db'));
     db.exec(CREATE_SQL);
+    // v3 migration: existing databases lack the pinned column.
+    try {
+      const cols = db.prepare('PRAGMA table_info(sessions)').all() as Array<{ name: string }>;
+      if (!cols.some((c) => c.name === 'pinned')) {
+        db.exec('ALTER TABLE sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0');
+      }
+    } catch {
+      // best-effort: fresh DBs already have the column via CREATE_SQL
+    }
     this.db = db;
     this.stmt = {
       upsertSession: db.prepare(
-        `INSERT INTO sessions (id, title, cwd, model, created_at, updated_at, summary, original_branch, current_branch)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO sessions (id, title, cwd, model, created_at, updated_at, summary, original_branch, current_branch, pinned)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            title = excluded.title,
            cwd = excluded.cwd,
@@ -162,7 +172,8 @@ export class SessionStore {
            updated_at = excluded.updated_at,
            summary = COALESCE(excluded.summary, sessions.summary),
            original_branch = COALESCE(excluded.original_branch, sessions.original_branch),
-           current_branch = COALESCE(excluded.current_branch, sessions.current_branch)`,
+           current_branch = COALESCE(excluded.current_branch, sessions.current_branch),
+           pinned = excluded.pinned`,
       ),
       updateSummary: db.prepare('UPDATE sessions SET summary = ? WHERE id = ?'),
       touchSession: db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?'),
@@ -261,6 +272,7 @@ export class SessionStore {
       null,
       metadata.originalBranch ?? null,
       metadata.currentBranch ?? null,
+      metadata.pinned ? 1 : 0,
     );
     return { metadata, messages: [], fileJournal: [], compactionEvents: [] };
   }
@@ -281,6 +293,7 @@ export class SessionStore {
       summary,
       metadata.originalBranch ?? null,
       metadata.currentBranch ?? null,
+      metadata.pinned ? 1 : 0,
     );
     db.exec('BEGIN');
     try {
@@ -334,7 +347,27 @@ export class SessionStore {
     await this.flushAllJournals().catch(() => {});
     const rows = db.prepare('SELECT * FROM sessions').all();
     const out = rows.map(rowToMetadata);
-    return out.sort((a, b) => b.updatedAt - a.updatedAt);
+    return out.sort((a, b) => {
+      const pin = Number(b.pinned ?? false) - Number(a.pinned ?? false);
+      if (pin !== 0) return pin;
+      return b.updatedAt - a.updatedAt;
+    });
+  }
+
+  /** Set or clear the pinned flag without rewriting messages/journal. */
+  async setPinned(id: string, pinned: boolean): Promise<boolean> {
+    await this.init();
+    const { db } = this.requireDb();
+    try {
+      db.prepare('UPDATE sessions SET pinned = ?, updated_at = ? WHERE id = ?').run(
+        pinned ? 1 : 0,
+        Date.now(),
+        id,
+      );
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async delete(id: string): Promise<boolean> {
@@ -771,6 +804,7 @@ function rowToMetadata(row: SqliteRow): SessionMetadata {
   if (row.summary != null) metadata.summary = String(row.summary);
   if (row.original_branch != null) metadata.originalBranch = String(row.original_branch);
   if (row.current_branch != null) metadata.currentBranch = String(row.current_branch);
+  if (row.pinned != null) metadata.pinned = Number(row.pinned) === 1;
   return metadata;
 }
 
