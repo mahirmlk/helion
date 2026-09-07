@@ -1,6 +1,10 @@
 export {
   defaultPolicy,
+  evaluateBinary,
+  evaluateNetwork,
+  evaluatePath,
   loadPolicy,
+  matchesPattern,
   parsePolicyToml,
   policyFromEnv,
   type Policy,

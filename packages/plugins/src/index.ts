@@ -22,6 +22,8 @@ export type Plugin = {
   rootPath: string;
 };
 
+let warnedProjectPlugins = false;
+
 export async function loadPlugin(rootPath: string): Promise<Plugin | null> {
   const file = path.join(rootPath, 'plugin.json');
   try {
@@ -43,7 +45,18 @@ export async function discoverPlugins(
   const cwd = opts.cwd ?? process.cwd();
   const configDir = opts.configDir ?? path.join(os.homedir(), '.config', 'helion');
   const out: Plugin[] = [];
-  for (const dir of [path.join(configDir, 'plugins'), path.join(cwd, '.helion', 'plugins')]) {
+  // Project-supplied plugins are code from a cloned repo — disabled by
+  // default (same convention as HELION_ALLOW_PROJECT_MCP).
+  const allowProjectPlugins = process.env.HELION_ALLOW_PROJECT_PLUGINS === '1';
+  const projectDir = path.join(cwd, '.helion', 'plugins');
+  if (!allowProjectPlugins && (await fileExists(projectDir)) && !warnedProjectPlugins) {
+    warnedProjectPlugins = true;
+    console.warn(
+      'project plugins are disabled by default; set HELION_ALLOW_PROJECT_PLUGINS=1 to enable plugins from <cwd>/.helion/plugins',
+    );
+  }
+  const dirs = [path.join(configDir, 'plugins'), ...(allowProjectPlugins ? [projectDir] : [])];
+  for (const dir of dirs) {
     if (!(await fileExists(dir))) continue;
     const entries = await fsp.readdir(dir, { withFileTypes: true });
     for (const e of entries) {

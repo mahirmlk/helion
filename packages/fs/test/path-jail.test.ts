@@ -52,6 +52,17 @@ describe('resolveWithin', () => {
     const r = resolveWithin('src//index.ts', ROOT);
     expect(r).toBe(path.resolve(ROOT, 'src/index.ts'));
   });
+
+  it('rejects Windows drive-relative paths', () => {
+    expect(() => resolveWithin('C:foo', ROOT)).toThrow(PathEscapeError);
+    expect(() => resolveWithin('c:..\\secret', ROOT)).toThrow(PathEscapeError);
+  });
+
+  it('allows files whose names merely start with ".."', () => {
+    const r = resolveWithin('..foo', ROOT);
+    expect(r).toBe(path.resolve(ROOT, '..foo'));
+    expect(isWithin(r, ROOT)).toBe(true);
+  });
 });
 
 describe('isWithin', () => {

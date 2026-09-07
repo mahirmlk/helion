@@ -33,7 +33,7 @@ pub type WriteHalf = tokio::io::WriteHalf<tokio::net::UnixStream>;
 #[cfg(windows)]
 pub type WriteHalf = tokio::io::WriteHalf<tokio::net::windows::named_pipe::NamedPipeClient>;
 
-pub const MAX_FRAME: usize = 64 * 1024 * 1024;
+pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 
 /// A socket path the sidecar will bind and we will connect to.
 pub fn default_socket_path() -> String {
@@ -100,10 +100,10 @@ pub fn decode_frame(buffer: &[u8]) -> io::Result<JsonValue> {
         ));
     }
     let len = u32::from_be_bytes([buffer[0], buffer[1], buffer[2], buffer[3]]) as usize;
-    if len == 0 || buffer.len() < 4 + len {
+    if len == 0 || len > MAX_FRAME || buffer.len() < 4 + len {
         return Err(io::Error::new(
-            io::ErrorKind::UnexpectedEof,
-            "frame payload truncated",
+            io::ErrorKind::InvalidData,
+            "frame payload truncated or oversized",
         ));
     }
     rmp_to_json(&buffer[4..4 + len])
@@ -179,6 +179,15 @@ where
             if len == 0 {
                 buf.drain(..4);
                 continue;
+            }
+            // A corrupt or malicious length prefix must not pin memory: drop
+            // the connection instead of buffering up to 4 GiB. Matches the
+            // 16 MiB cap in packages/daemon/src/ipc/frame.ts.
+            if len > MAX_FRAME {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("frame too large: {len} bytes"),
+                ));
             }
             if buf.len() < 4 + len {
                 break;

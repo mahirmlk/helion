@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
+import { resolveReal } from '@helion/fs';
 import { sanitizeChildEnv } from '@helion/shell';
 import { load } from 'js-yaml';
 import { defaultConfigDir, pathExists } from './paths.js';
@@ -83,7 +84,6 @@ const BUILTIN_NAMES = new Set([
   'diff',
   'init',
   'share',
-  'import',
 ]);
 
 export function parseCommandFile(
@@ -192,7 +192,8 @@ export async function renderCommand(
     // Project-supplied markdown must not execute shell during rendering by
     // default — that is pre-prompt RCE from a cloned repo. Opt in explicitly
     // (same convention as HELION_ALLOW_PROJECT_MCP).
-    const allowProjectShell = cmd.source === 'user' || process.env.HELION_ALLOW_PROJECT_SHELL === '1';
+    const allowProjectShell =
+      cmd.source === 'user' || process.env.HELION_ALLOW_PROJECT_SHELL === '1';
     for (const m of shellMatches) {
       if (!allowProjectShell) {
         text = text.replace(m[0], '[shell execution disabled for project commands]');
@@ -206,12 +207,13 @@ export async function renderCommand(
   const fileMatches = [...text.matchAll(/(^|\s)@([^\s]+)/g)];
   for (const m of fileMatches) {
     const rel = m[2] ?? '';
-    const fp = path.resolve(cwd, rel);
-    // Jail: an @file reference may only inline files inside the workspace —
-    // otherwise a command file could pull `.env` or `~/.ssh/id_rsa` straight
-    // into the prompt.
-    const inside = path.relative(cwd, fp);
-    if (inside.startsWith('..') || path.isAbsolute(inside)) {
+    // Real-path jail: resolve symlinks and reject anything outside the
+    // workspace — a lexical check alone lets an in-workspace symlink pull
+    // `.env` or `~/.ssh/id_rsa` straight into the prompt.
+    let fp: string;
+    try {
+      fp = await resolveReal(rel, cwd, { allowAbsolute: true });
+    } catch {
       text = text.replace(m[0], `${m[1] ?? ''}@${rel} [outside workspace]`);
       continue;
     }
