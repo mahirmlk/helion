@@ -9,6 +9,8 @@ function resetStore() {
     cwd: '.',
     running: false,
     input: '',
+    cursorPos: 0,
+    autocompleteSelectedIdx: 0,
     messages: [],
     history: [],
     stats: { inputTokens: 0, outputTokens: 0, costUsd: 0, steps: 0, startTime: 0 },
@@ -18,6 +20,50 @@ function resetStore() {
     permissionQueue: [],
   });
 }
+
+describe('CliState input + cursor', () => {
+  beforeEach(() => {
+    resetStore();
+  });
+
+  it('setInput defaults the cursor to the end of the line (code points)', () => {
+    useCliStore.getState().setInput('ab👍');
+    expect(useCliStore.getState().input).toBe('ab👍');
+    expect(useCliStore.getState().cursorPos).toBe(3);
+  });
+
+  it('setInput with an explicit cursor position clamps it', () => {
+    useCliStore.getState().setInput('hello', 2);
+    expect(useCliStore.getState().cursorPos).toBe(2);
+    useCliStore.getState().setInput('hello', 99);
+    expect(useCliStore.getState().cursorPos).toBe(5);
+  });
+
+  it('setInput resets the autocomplete selection', () => {
+    useCliStore.setState({ autocompleteSelectedIdx: 3 });
+    useCliStore.getState().setInput('/gi');
+    expect(useCliStore.getState().autocompleteSelectedIdx).toBe(0);
+  });
+
+  it('setCursor clamps to the current input length', () => {
+    useCliStore.getState().setInput('abc');
+    useCliStore.getState().setCursor(1);
+    expect(useCliStore.getState().cursorPos).toBe(1);
+    useCliStore.getState().setCursor(99);
+    expect(useCliStore.getState().cursorPos).toBe(3);
+    useCliStore.getState().setCursor(-1);
+    expect(useCliStore.getState().cursorPos).toBe(0);
+  });
+
+  it('returnHome clears input, cursor, and autocomplete selection', () => {
+    useCliStore.getState().setInput('draft');
+    useCliStore.setState({ autocompleteSelectedIdx: 2 });
+    useCliStore.getState().returnHome();
+    expect(useCliStore.getState().input).toBe('');
+    expect(useCliStore.getState().cursorPos).toBe(0);
+    expect(useCliStore.getState().autocompleteSelectedIdx).toBe(0);
+  });
+});
 
 describe('CliState.applyEvent', () => {
   beforeEach(() => {

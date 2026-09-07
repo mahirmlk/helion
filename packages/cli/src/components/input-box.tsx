@@ -17,6 +17,14 @@ export function InputBox({
 }: InputBoxProps) {
   const theme = useTheme();
   const input = useCliStore((s) => s.input);
+  const cursorPos = useCliStore((s) => s.cursorPos);
+  const chars = Array.from(input);
+  const cursor = Math.min(Math.max(cursorPos, 0), chars.length);
+  const before = chars.slice(0, cursor).join('');
+  const atCursor = cursor < chars.length ? chars[cursor]! : '';
+  const after = cursor < chars.length ? chars.slice(cursor + 1).join('') : '';
+  const showCursorCell = !disabled && showCursor;
+
   return (
     <Box
       paddingX={welcome ? 1 : 0}
@@ -34,12 +42,23 @@ export function InputBox({
             {placeholder}
           </Text>
         ) : (
-          <Text color={theme.textMuted('')}>/ commands · @ agents · # context</Text>
+          <Text color={theme.textMuted('')}>{'/ commands · @ agents & files'}</Text>
         )
       ) : (
-        <Text color={theme.textPrimary('')}>{input}</Text>
+        <Text color={theme.textPrimary('')}>
+          {before}
+          {atCursor ? (
+            <Text
+              color={theme.textPrimary('')}
+              {...(showCursorCell ? { backgroundColor: theme.accent('') } : {})}
+            >
+              {atCursor}
+            </Text>
+          ) : null}
+          {after}
+        </Text>
       )}
-      {!disabled && showCursor && <Text color={theme.accent('')}>{'\u2588'}</Text>}
+      {showCursorCell && !atCursor && <Text color={theme.accent('')}>{'\u2588'}</Text>}
       {disabled && <Text color={theme.textMuted('')}> [working]</Text>}
     </Box>
   );

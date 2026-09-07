@@ -109,6 +109,10 @@ export type CliState = {
   showSessions: boolean;
   showExplorer: boolean;
   showContext: boolean;
+  /** Cursor position in the input line, indexed in code points (not UTF-16 units). */
+  cursorPos: number;
+  /** Highlighted row of the inline autocomplete menu (clamped to item count). */
+  autocompleteSelectedIdx: number;
   planMode: boolean;
   /** A proposed plan awaiting the user's approval, or null. */
   pendingPlan: Array<{
@@ -136,7 +140,10 @@ export type CliState = {
   /** Tool-call message ids the user has expanded (persists across virtualization). */
   expandedToolCalls: Set<string>;
 
-  setInput: (s: string) => void;
+  setInput: (s: string, cursor?: number) => void;
+  /** Move the input cursor (code point index, clamped to the input length). */
+  setCursor: (pos: number) => void;
+  setAutocompleteSelectedIdx: (idx: number) => void;
   setModel: (model: string, providerId: string) => void;
   setMode: (mode: InteractionMode) => void;
   cycleMode: () => InteractionMode;
@@ -196,6 +203,8 @@ export const useCliStore = create<CliState>((set, get) => ({
   cwd: process.cwd(),
   running: false,
   input: '',
+  cursorPos: 0,
+  autocompleteSelectedIdx: 0,
   messages: [],
   history: [],
   stats: { inputTokens: 0, outputTokens: 0, costUsd: 0, steps: 0, startTime: 0 },
@@ -223,7 +232,15 @@ export const useCliStore = create<CliState>((set, get) => ({
   modelCycle: [],
   expandedToolCalls: new Set<string>(),
 
-  setInput: (s) => set({ input: s }),
+  setInput: (s, cursor) =>
+    set({
+      input: s,
+      cursorPos: clampCursor(s, cursor ?? codePointLength(s)),
+      // Any input change invalidates the highlighted autocomplete row.
+      autocompleteSelectedIdx: 0,
+    }),
+  setCursor: (pos) => set({ cursorPos: clampCursor(get().input, pos) }),
+  setAutocompleteSelectedIdx: (autocompleteSelectedIdx) => set({ autocompleteSelectedIdx }),
   setModel: (model, providerId) => set({ model, providerId }),
   setMode: (mode) => set({ mode }),
   cycleMode: () => {
@@ -255,6 +272,9 @@ export const useCliStore = create<CliState>((set, get) => ({
     set({
       running: false,
       input: '',
+      cursorPos: 0,
+      autocompleteMode: null,
+      autocompleteSelectedIdx: 0,
       messages: [],
       pendingPermission: null,
       permissionQueue: [],
@@ -616,6 +636,8 @@ export const useCliStore = create<CliState>((set, get) => ({
       cwd: opts.cwd,
       running: false,
       input: '',
+      cursorPos: 0,
+      autocompleteSelectedIdx: 0,
       messages: [],
       history: [],
       stats: { inputTokens: 0, outputTokens: 0, costUsd: 0, steps: 0, startTime: 0 },
@@ -645,6 +667,155 @@ export const useCliStore = create<CliState>((set, get) => ({
       return { expandedToolCalls: next };
     }),
 }));
+
+// ---------------------------------------------------------------------------
+// Input line editing helpers
+//
+// The TUI edits the input line at a code-point cursor. All helpers are pure
+// and surrogate-safe: they operate on the array of code points (`Array.from`),
+// so cursor indexes never split emoji or astral-plane characters.
+// ---------------------------------------------------------------------------
+
+/** One applied edit: the new line text plus the resulting cursor position. */
+export type InputEdit = { text: string; cursor: number };
+
+const isSpace = (ch: string): boolean => /\s/.test(ch);
+
+export function codePointLength(s: string): number {
+  return [...s].length;
+}
+
+export function clampCursor(s: string, cursor: number): number {
+  return Math.max(0, Math.min([...s].length, Math.round(cursor)));
+}
+
+export function insertAt(text: string, cursor: number, insert: string): InputEdit {
+  const chars = [...text];
+  const pos = clampCursor(text, cursor);
+  return {
+    text: [...chars.slice(0, pos), insert, ...chars.slice(pos)].join(''),
+    cursor: pos + codePointLength(insert),
+  };
+}
+
+export function deleteBackward(text: string, cursor: number, count = 1): InputEdit {
+  const chars = [...text];
+  const pos = clampCursor(text, cursor);
+  const start = Math.max(0, pos - Math.max(1, count));
+  return {
+    text: [...chars.slice(0, start), ...chars.slice(pos)].join(''),
+    cursor: start,
+  };
+}
+
+export function deleteForward(text: string, cursor: number, count = 1): InputEdit {
+  const chars = [...text];
+  const pos = clampCursor(text, cursor);
+  const end = Math.min(chars.length, pos + Math.max(1, count));
+  return {
+    text: [...chars.slice(0, pos), ...chars.slice(end)].join(''),
+    cursor: pos,
+  };
+}
+
+/** Index of the start of the word before the cursor (skips trailing spaces). */
+export function wordStartBefore(text: string, cursor: number): number {
+  const chars = [...text];
+  let i = clampCursor(text, cursor);
+  while (i > 0 && isSpace(chars[i - 1]!)) i--;
+  while (i > 0 && !isSpace(chars[i - 1]!)) i--;
+  return i;
+}
+
+/** Index just past the end of the word after the cursor (skips leading spaces). */
+export function wordEndAfter(text: string, cursor: number): number {
+  const chars = [...text];
+  let i = clampCursor(text, cursor);
+  while (i < chars.length && isSpace(chars[i]!)) i++;
+  while (i < chars.length && !isSpace(chars[i]!)) i++;
+  return i;
+}
+
+export function deleteWordBefore(text: string, cursor: number): InputEdit {
+  const chars = [...text];
+  const pos = clampCursor(text, cursor);
+  const start = wordStartBefore(text, pos);
+  return {
+    text: [...chars.slice(0, start), ...chars.slice(pos)].join(''),
+    cursor: start,
+  };
+}
+
+export function deleteWordAfter(text: string, cursor: number): InputEdit {
+  const chars = [...text];
+  const pos = clampCursor(text, cursor);
+  const end = wordEndAfter(text, pos);
+  return {
+    text: [...chars.slice(0, pos), ...chars.slice(end)].join(''),
+    cursor: pos,
+  };
+}
+
+const ESC = String.fromCharCode(27);
+const CSI_RE = new RegExp(`${ESC}\\[[\\d;?]*[A-Za-z~]`, 'g');
+const OSC_RE = new RegExp(`${ESC}\\][^\\u0007${ESC}]*(?:\\u0007|${ESC}\\\\)`, 'g');
+const ESC_RE = new RegExp(`${ESC}[@-Z\\\\-_]`, 'g');
+
+/**
+ * Sanitize a pasted chunk for the single-line input box:
+ * strip ANSI escape sequences (including bracketed-paste markers), turn
+ * newlines into spaces and tabs into two spaces, and drop remaining C0
+ * control characters. Surrogate-safe (iterates code points).
+ */
+export function sanitizePaste(raw: string): string {
+  const stripped = raw.replace(CSI_RE, '').replace(OSC_RE, '').replace(ESC_RE, '');
+  let out = '';
+  for (const ch of stripped) {
+    if (ch === '\n' || ch === '\r') {
+      out += ' ';
+      continue;
+    }
+    if (ch === '\t') {
+      out += '  ';
+      continue;
+    }
+    const cp = ch.codePointAt(0) ?? 0;
+    if (cp < 32 || cp === 127) continue;
+    out += ch;
+  }
+  return out;
+}
+
+/** Input history navigation state (in-session only, not persisted). */
+export type HistoryNav = {
+  /** Submitted inputs, newest first. */
+  list: readonly string[];
+  /** Position in `list` while navigating, or null when at the draft line. */
+  idx: number | null;
+  /** In-progress input saved when navigation starts. */
+  draft: string;
+};
+
+/** Step to an older entry, saving the current draft on the first step. */
+export function historyUp(nav: HistoryNav, current: string): HistoryNav & { value: string } {
+  if (nav.list.length === 0) return { ...nav, value: current };
+  const idx = nav.idx === null ? 0 : Math.min(nav.idx + 1, nav.list.length - 1);
+  return {
+    list: nav.list,
+    idx,
+    draft: nav.idx === null ? current : nav.draft,
+    value: nav.list[idx] ?? '',
+  };
+}
+
+/** Step to a newer entry; past the newest, restore the saved draft. */
+export function historyDown(nav: HistoryNav): HistoryNav & { value: string } {
+  if (nav.idx === null) return { ...nav, value: nav.draft };
+  if (nav.idx === 0) {
+    return { list: nav.list, idx: null, draft: nav.draft, value: nav.draft };
+  }
+  return { ...nav, idx: nav.idx - 1, value: nav.list[nav.idx - 1] ?? '' };
+}
 
 // ---------------------------------------------------------------------------
 // text_delta batching

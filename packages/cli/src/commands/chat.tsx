@@ -1,3 +1,4 @@
+import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import {
   Agent,
@@ -38,6 +39,7 @@ import { WorkspacePanel } from '../components/workspace-panel.jsx';
 import { useAgent } from '../hooks/use-agent.js';
 import { initKeyBindings, useKeyBindings } from '../hooks/use-keybindings.js';
 import { useTheme } from '../hooks/use-theme.js';
+import type { InkKeyLike } from '../lib/keybindings.js';
 
 import { formatTokens } from '../lib/format.js';
 import { gitCommit, gitDiff, gitLog, gitStatus } from '../lib/git.js';
@@ -46,7 +48,21 @@ import { getContextWindow } from '../lib/model-context.js';
 import { createRelatedFilesProvider } from '../lib/related-files.js';
 import type { UndoRedoState } from '../lib/undo-redo.js';
 import { animationLoop, renderCore } from '../render/runtime.js';
-import { useCliStore } from '../state/store.js';
+import {
+  type HistoryNav,
+  clampCursor,
+  deleteBackward,
+  deleteForward,
+  deleteWordAfter,
+  deleteWordBefore,
+  historyDown,
+  historyUp,
+  insertAt,
+  sanitizePaste,
+  useCliStore,
+  wordEndAfter,
+  wordStartBefore,
+} from '../state/store.js';
 import { applyTheme, saveTheme, themeRegistry } from '../theme.js';
 
 const BUILT_IN_SUBAGENTS = [
@@ -69,6 +85,87 @@ let undoState: UndoRedoState | null = null;
 let undoSessionId = '';
 
 const TERMINAL_BG = '#161616';
+
+// ---------------------------------------------------------------------------
+// Inline autocomplete candidates
+//
+// Slash mode filters built-in commands by the text after '/'. Agent mode
+// prefers subagent names, then offers file-path completions from the working
+// directory (top-level directory walk per path segment, hidden files skipped,
+// results capped) so `@src/` or `@README` complete real paths.
+// ---------------------------------------------------------------------------
+
+type AcItem = { name: string; desc: string; cat: string; kind: 'slash' | 'agent' | 'file' };
+
+const MAX_AC_ITEMS = 14;
+const MAX_AGENT_ITEMS = 10;
+const MAX_FILE_ITEMS = 10;
+
+function fileCandidates(query: string, cwd: string): string[] {
+  if (query.length === 0 || query.includes('..') || path.isAbsolute(query)) return [];
+  const sep = query.lastIndexOf('/');
+  const dirPart = sep === -1 ? '' : query.slice(0, sep + 1);
+  const prefix = sep === -1 ? query : query.slice(sep + 1);
+  if (prefix.includes('/')) return [];
+  const rootAbs = path.resolve(cwd);
+  const dirAbs = path.resolve(rootAbs, dirPart);
+  const relBase = path.relative(rootAbs, dirAbs);
+  if (relBase.startsWith('..') || path.isAbsolute(relBase)) return [];
+  let entries: Array<{ name: string; dir: boolean }>;
+  try {
+    entries = readdirSync(dirAbs, { withFileTypes: true })
+      .map((e) => ({ name: e.name, dir: e.isDirectory() }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  } catch {
+    return [];
+  }
+  const out: string[] = [];
+  for (const e of entries) {
+    if (e.name.startsWith('.') && !prefix.startsWith('.')) continue;
+    const rel = `${dirPart}${e.name}${e.dir ? '/' : ''}`;
+    if (!rel.startsWith(`${dirPart}${prefix}`)) continue;
+    out.push(rel);
+    if (out.length >= MAX_FILE_ITEMS) break;
+  }
+  return out;
+}
+
+let acCacheKey = '\u0000';
+let acCacheItems: AcItem[] = [];
+
+/** Candidates for the current autocomplete query; cached per query keystroke. */
+function acCandidates(
+  mode: 'slash' | 'agent',
+  input: string,
+  agents: readonly SubagentEntry[],
+  cwd: string,
+): AcItem[] {
+  const query = mode === 'slash' ? input.slice(1) : (/^@(\S*)/.exec(input)?.[1] ?? '');
+  const cacheKey = `${mode}\u0000${query}\u0000${agents.length}\u0000${cwd}`;
+  if (cacheKey === acCacheKey) return acCacheItems;
+  let items: AcItem[];
+  if (mode === 'slash') {
+    const prefix = query.toLowerCase();
+    items = COMMANDS.filter((c) => c.name.startsWith(prefix))
+      .slice(0, MAX_AC_ITEMS)
+      .map((c) => ({ name: c.name, desc: c.description, cat: 'Commands', kind: 'slash' as const }));
+  } else {
+    items = [];
+    for (const a of agents) {
+      if (items.length >= MAX_AGENT_ITEMS) break;
+      if (a.name.startsWith(query)) {
+        items.push({ name: a.name, desc: a.desc, cat: a.role, kind: 'agent' });
+      }
+    }
+    for (const f of fileCandidates(query, cwd)) {
+      if (items.length >= MAX_AC_ITEMS) break;
+      items.push({ name: f, desc: 'file path', cat: 'Files', kind: 'file' });
+    }
+  }
+  acCacheKey = cacheKey;
+  acCacheItems = items;
+  return items;
+}
 
 export type ChatAppOptions = {
   initialMessages: Message[];
@@ -99,7 +196,6 @@ export function ChatApp(opts: ChatAppOptions) {
   const { exit } = useApp();
   const theme = useTheme();
   const input = useCliStore((s) => s.input);
-  const setInput = useCliStore((s) => s.setInput);
   const running = useCliStore((s) => s.running);
   const history = useCliStore((s) => s.history);
   const pendingPermission = useCliStore((s) => s.pendingPermission);
@@ -126,11 +222,12 @@ export function ChatApp(opts: ChatAppOptions) {
   const sessionsWidth = useCliStore((s) => s.sessionsWidth);
   const contextWidth = useCliStore((s) => s.contextWidth);
   const clearDiffs = useCliStore((s) => s.clearDiffs);
-  const [historyNav, setHistoryNav] = useState<string[]>([]);
+  const [historyNav, setHistoryNav] = useState<HistoryNav>({ list: [], idx: null, draft: '' });
   const [doctorOutput, setDoctorOutput] = useState<string | null>(null);
   const [contextFiles, setContextFiles] = useState<string[]>([]);
   const [subagents, setSubagents] = useState<SubagentEntry[]>([...SUBAGENTS]);
   const autocompleteMode = useCliStore((s) => s.autocompleteMode);
+  const autocompleteSelectedIdx = useCliStore((s) => s.autocompleteSelectedIdx);
   const _startTime = useMemo(() => Date.now(), []);
 
   useEffect(() => {
@@ -323,93 +420,182 @@ export function ChatApp(opts: ChatAppOptions) {
 
   useKeyBindings(handleKeyBinding);
 
+  /** Keep the autocomplete menu consistent with the current line: open for
+   *  a leading `/` or `@` token (position 0 only, mid-text is out of scope),
+   *  close when the trigger is deleted or the token ends with whitespace. */
+  const syncAutocomplete = (text: string): void => {
+    const st = useCliStore.getState();
+    const want: 'slash' | 'agent' | null =
+      text.startsWith('/') && !/\s/.test(text)
+        ? 'slash'
+        : text.startsWith('@') && !/\s/.test(text.slice(1))
+          ? 'agent'
+          : null;
+    if (st.autocompleteMode !== want) {
+      st.setAutocompleteMode(want);
+      if (want === null) st.setAutocompleteSelectedIdx(0);
+    }
+  };
+
+  /** Complete the highlighted menu item in place, preserving the rest of the
+   *  line (e.g. `/git` → `/git-diff ` keeps already-typed arguments). */
+  const acceptAutocomplete = (item: AcItem): void => {
+    const st = useCliStore.getState();
+    const text = st.input;
+    if (item.kind === 'slash') {
+      const body = text.slice(1);
+      const space = body.search(/\s/);
+      const rest = space === -1 ? '' : body.slice(space + 1);
+      st.setInput(rest.length > 0 ? `/${item.name} ${rest}` : `/${item.name} `);
+    } else {
+      const token =
+        item.kind === 'file' && item.name.includes(' ')
+          ? `"${item.name}"`
+          : item.kind === 'file'
+            ? item.name
+            : `${item.name} `;
+      st.setInput(text.replace(/^@\S*/, `@${token}`));
+    }
+    syncAutocomplete(useCliStore.getState().input);
+  };
+
   useInput(
-    (inputChar, key) => {
+    (chunk, key) => {
       if (pendingPermission) return;
+      const st = useCliStore.getState();
+      const text = st.input;
+      const cursor = st.cursorPos;
+      const acMode = st.autocompleteMode;
+      // Ink's exported Key type omits home/end; the keybinding layer's
+      // InkKeyLike covers them.
+      const k: InkKeyLike = key;
+      const special =
+        key.return ||
+        key.escape ||
+        key.tab ||
+        key.backspace ||
+        key.delete ||
+        key.upArrow ||
+        key.downArrow ||
+        key.leftArrow ||
+        key.rightArrow ||
+        key.pageUp ||
+        key.pageDown ||
+        k.home === true ||
+        k.end === true;
 
-      const acMode = useCliStore.getState().autocompleteMode;
-
-      if (acMode) {
-        if (key.escape) {
-          useCliStore.getState().setAutocompleteMode(null);
-          return;
+      // Paste arrives as one multi-char chunk: sanitize (strip ANSI/bracketed
+      // paste markers, newlines → space, tabs → two spaces) and insert at the
+      // cursor in a single store update.
+      if (chunk.length > 1 && !special && !key.ctrl && !key.meta) {
+        const clean = sanitizePaste(chunk);
+        if (clean.length > 0) {
+          const edit = insertAt(text, cursor, clean);
+          syncAutocomplete(edit.text);
+          if (historyNav.idx !== null) setHistoryNav({ ...historyNav, idx: null });
+          st.setInput(edit.text, edit.cursor);
         }
-        if (key.return) {
-          const selIdx = 0;
-          if (acMode === 'slash') {
-            const items = COMMANDS.filter((c) =>
-              input.startsWith('/') && input.length > 1 ? c.name.startsWith(input.slice(1)) : true,
-            );
-            const cmd = items[selIdx];
-            if (cmd) {
-              useCliStore.getState().setAutocompleteMode(null);
-              setInput('');
-              void runSlashCommand(cmd.name, '');
-              return;
-            }
-          }
-          if (acMode === 'agent') {
-            const query = input.startsWith('@') ? input.slice(1) : '';
-            const items = subagents.filter((a) => (query ? a.name.startsWith(query) : true));
-            const agent = items[selIdx];
-            if (agent) {
-              useCliStore.getState().setAutocompleteMode(null);
-              setInput('');
-              pushMessage({
-                kind: 'info',
-                id: useCliStore.getState().newId(),
-                text: `@${agent.name} \u2014 ${agent.desc} (${agent.role})`,
-                at: Date.now(),
-              });
-              return;
-            }
-          }
-        }
-        if (key.upArrow || key.downArrow) return;
-        if (key.tab) return;
+        return;
       }
 
+      const items = acMode ? acCandidates(acMode, text, subagents, opts.cwd) : [];
+
+      if (acMode && items.length > 0 && (key.upArrow || key.downArrow)) {
+        const delta = key.upArrow ? -1 : 1;
+        st.setAutocompleteSelectedIdx(
+          (st.autocompleteSelectedIdx + delta + items.length) % items.length,
+        );
+        return;
+      }
+      if (acMode && key.escape) {
+        st.setAutocompleteMode(null);
+        st.setAutocompleteSelectedIdx(0);
+        return;
+      }
+      if (acMode && items.length > 0 && (key.return || key.tab)) {
+        acceptAutocomplete(items[Math.min(st.autocompleteSelectedIdx, items.length - 1)]!);
+        return;
+      }
+      if (acMode && key.tab) return;
+
       if (key.return) {
-        const text = readInput();
-        if (text.trim().length === 0) return;
-        handleSubmit(text);
+        const value = readInput();
+        if (value.trim().length === 0) return;
+        handleSubmit(value);
         return;
       }
       if (key.tab) {
-        const expanded = autocomplete(input);
-        if (expanded !== null) {
-          setInput(expanded);
-        }
+        const expanded = autocomplete(text);
+        if (expanded !== null) st.setInput(expanded);
         return;
       }
-      if (key.backspace || key.delete) {
-        setInput(input.slice(0, -1));
+      if (key.meta && key.backspace) {
+        const edit = deleteWordBefore(text, cursor);
+        syncAutocomplete(edit.text);
+        st.setInput(edit.text, edit.cursor);
         return;
       }
-      if (key.upArrow && !key.meta) {
-        // Alt+Up scrolls the message stream; bare Up navigates input history.
-        const next = historyNav[historyNav.length - 1];
-        if (next !== undefined) {
-          setInput(next);
-          setHistoryNav(historyNav.slice(0, -1));
-        }
+      if (key.backspace) {
+        const edit = deleteBackward(text, cursor, 1);
+        syncAutocomplete(edit.text);
+        if (historyNav.idx !== null) setHistoryNav({ ...historyNav, idx: null });
+        st.setInput(edit.text, edit.cursor);
         return;
       }
-      if (key.downArrow) {
+      if (key.delete) {
+        const edit = deleteForward(text, cursor, 1);
+        if (historyNav.idx !== null) setHistoryNav({ ...historyNav, idx: null });
+        st.setInput(edit.text, edit.cursor);
         return;
       }
-      if (inputChar === '?' && input.length === 0 && !key.ctrl && !key.meta) {
+      if (key.leftArrow || key.rightArrow) {
+        // Ctrl/Alt/Shift+arrow chords belong to the keybinding registry
+        // (panel resize, session switch); bare arrows move the cursor.
+        if (key.ctrl || key.meta || key.shift) return;
+        st.setCursor(clampCursor(text, key.leftArrow ? cursor - 1 : cursor + 1));
+        return;
+      }
+      if (key.upArrow && !key.meta && !key.ctrl) {
+        // Alt+Up scrolls the message stream; bare Up walks input history.
+        const next = historyUp(historyNav, text);
+        setHistoryNav({ list: next.list, idx: next.idx, draft: next.draft });
+        st.setInput(next.value);
+        return;
+      }
+      if (key.downArrow && !key.meta && !key.ctrl) {
+        const next = historyDown(historyNav);
+        setHistoryNav({ list: next.list, idx: next.idx, draft: next.draft });
+        st.setInput(next.value);
+        return;
+      }
+      // Text-editing chords. Ctrl+E/B/F/K/U/W are bound to panel actions in
+      // the keybinding registry, so only unbound chords are used here.
+      if (key.ctrl && chunk === 'a') {
+        st.setCursor(0);
+        return;
+      }
+      if (key.meta && chunk === 'b') {
+        st.setCursor(wordStartBefore(text, cursor));
+        return;
+      }
+      if (key.meta && chunk === 'f') {
+        st.setCursor(wordEndAfter(text, cursor));
+        return;
+      }
+      if (key.meta && chunk === 'd') {
+        const edit = deleteWordAfter(text, cursor);
+        st.setInput(edit.text, edit.cursor);
+        return;
+      }
+      if (chunk === '?' && text.length === 0 && !key.ctrl && !key.meta) {
         setOverlay('help');
         return;
       }
-      if (inputChar && !key.ctrl && !key.meta) {
-        const newInput = input + inputChar;
-        setInput(newInput);
-        if (inputChar === '/' && input.length === 0) {
-          useCliStore.getState().setAutocompleteMode('slash');
-        } else if (inputChar === '@' && input.length === 0) {
-          useCliStore.getState().setAutocompleteMode('agent');
-        }
+      if (chunk && !special && !key.ctrl && !key.meta) {
+        const edit = insertAt(text, cursor, chunk);
+        syncAutocomplete(edit.text);
+        if (historyNav.idx !== null) setHistoryNav({ ...historyNav, idx: null });
+        st.setInput(edit.text, edit.cursor);
       }
     },
     { isActive: overlay === 'none' && !pendingPermission },
@@ -476,7 +662,7 @@ export function ChatApp(opts: ChatAppOptions) {
   };
 
   async function handleSubmit(text: string): Promise<void> {
-    setHistoryNav([text, ...historyNav]);
+    setHistoryNav({ list: [text, ...historyNav.list], idx: null, draft: '' });
     const parsed = parseCommand(text);
     if (parsed) {
       await runSlashCommand(parsed.name, parsed.args);
@@ -606,6 +792,26 @@ export function ChatApp(opts: ChatAppOptions) {
   async function runSlashCommand(name: string, args: string): Promise<void> {
     const cmd = findCommand(name);
     if (!cmd) {
+      // Not a built-in: try custom commands (.helion/commands/*.md and user
+      // config). Lookup is case-insensitive so /Deploy matches deploy.md;
+      // commands-loader keys keep the filename case, hence the scan.
+      const { loadCustomCommands, renderCommand } = await import('../lib/commands-loader.js');
+      const loaded = await loadCustomCommands({ cwd: opts.cwd });
+      const lower = name.toLowerCase();
+      let custom = loaded.commands.get(lower);
+      if (!custom) {
+        for (const [key, value] of loaded.commands.entries()) {
+          if (key.toLowerCase() === lower) {
+            custom = value;
+            break;
+          }
+        }
+      }
+      if (custom) {
+        const rendered = await renderCommand(custom, args, opts.cwd);
+        await handleSubmit(rendered.text);
+        return;
+      }
       pushMessage({
         kind: 'error',
         id: useCliStore.getState().newId(),
@@ -936,19 +1142,8 @@ export function ChatApp(opts: ChatAppOptions) {
       case 'explain':
         await runExtendedCommand(cmd.name, args);
         break;
-      default: {
-        // Custom commands (.helion/commands/*.md) take precedence over the
-        // unknown-command error so user/project commands actually run.
-        const { loadCustomCommands, renderCommand } = await import('../lib/commands-loader.js');
-        const loaded = await loadCustomCommands({ cwd: opts.cwd });
-        const custom = loaded.commands.get(cmd.name);
-        if (custom) {
-          const rendered = await renderCommand(custom, args, opts.cwd);
-          await handleSubmit(rendered.text);
-          break;
-        }
-        pushError(`unknown command: /${name} (try /help)`);
-      }
+      default:
+        pushError(`unknown command: /${cmd.name} (try /help)`);
     }
   }
 
@@ -1597,7 +1792,10 @@ export function ChatApp(opts: ChatAppOptions) {
     <Box flexDirection="column" flexGrow={1}>
       {renderLayout()}
       {autocompleteMode && (
-        <InlineAutocomplete mode={autocompleteMode} input={input} selectedIdx={0} />
+        <InlineAutocomplete
+          items={acCandidates(autocompleteMode, input, subagents, opts.cwd)}
+          selectedIdx={autocompleteSelectedIdx}
+        />
       )}
     </Box>
   );
@@ -1652,31 +1850,17 @@ function autonomyDescription(level: 'off' | 'low' | 'medium' | 'high'): string {
 }
 
 const InlineAutocomplete = memo(function InlineAutocomplete({
-  mode,
-  input,
+  items,
   selectedIdx,
 }: {
-  mode: 'slash' | 'agent';
-  input: string;
+  items: AcItem[];
   selectedIdx: number;
 }): React.ReactElement | null {
   const theme = useTheme();
-  const items = useMemo<Array<{ name: string; desc: string; cat: string }>>(() => {
-    if (mode === 'slash') {
-      const query = input.startsWith('/') ? input.slice(1) : '';
-      return COMMANDS.filter((c) => (query ? c.name.startsWith(query) : true))
-        .slice(0, 12)
-        .map((c) => ({ name: c.name, desc: c.description, cat: 'Commands' }));
-    }
-    const query = input.startsWith('@') ? input.slice(1) : '';
-    return SUBAGENTS.filter((a) => (query ? a.name.startsWith(query) : true))
-      .slice(0, 12)
-      .map((a) => ({ name: a.name, desc: a.desc, cat: a.role }));
-  }, [mode, input]);
-
   if (items.length === 0) return null;
+  const idx = Math.min(Math.max(selectedIdx, 0), items.length - 1);
 
-  const categories = new Map<string, typeof items>();
+  const categories = new Map<string, AcItem[]>();
   for (const item of items) {
     const list = categories.get(item.cat) ?? [];
     list.push(item);
@@ -1693,14 +1877,14 @@ const InlineAutocomplete = memo(function InlineAutocomplete({
           </Text>
           {catItems.map((item) => {
             const globalIdx = items.indexOf(item);
-            const selected = globalIdx === selectedIdx;
+            const selected = globalIdx === idx;
             return (
               <Box key={item.name} paddingLeft={1}>
                 <Text color={selected ? theme.accent('') : theme.textSecondary('')}>
                   {selected ? '\u25B8 ' : '  '}
                 </Text>
                 <Text color={selected ? theme.textPrimary('') : theme.textSecondary('')}>
-                  {mode === 'slash' ? '/' : '@'}
+                  {item.kind === 'slash' ? '/' : '@'}
                   {item.name}
                 </Text>
                 <Text color={theme.textMuted('')}> {item.desc}</Text>
