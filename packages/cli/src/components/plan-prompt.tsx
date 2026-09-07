@@ -1,6 +1,7 @@
 import type { PlanStep } from '@helion/agent-core';
 import { Box, Text, useInput } from 'ink';
 import { useEffect, useState } from 'react';
+import { useTheme } from '../hooks/use-theme.js';
 import { useCliStore } from '../state/store.js';
 
 export type PlanPromptProps = {
@@ -9,6 +10,7 @@ export type PlanPromptProps = {
 };
 
 export function PlanPrompt({ onApprove, onReject }: PlanPromptProps) {
+  const theme = useTheme();
   const pendingPlan = useCliStore((s) => s.pendingPlan);
   const [selected, setSelected] = useState<0 | 1>(0);
 
@@ -35,17 +37,17 @@ export function PlanPrompt({ onApprove, onReject }: PlanPromptProps) {
 
   return (
     <Box flexDirection="column" paddingX={1} marginY={1}>
-      <Text color="#ef6f2e" bold>
+      <Text color={theme.accent('')} bold>
         Plan ready — approve to execute
       </Text>
       <Box marginTop={1} flexDirection="column">
         {pendingPlan.map((step, i) => (
           <Text key={step.id}>
-            <Text color="#555555">{String(i + 1).padStart(2, ' ')}.</Text>{' '}
-            <Text color="#eeeeee" bold>
+            <Text color={theme.textMuted('')}>{String(i + 1).padStart(2, ' ')}</Text>{' '}
+            <Text color={theme.textPrimary('')} bold>
               {step.tool}
             </Text>{' '}
-            <Text color="#555555" dimColor>
+            <Text color={theme.textMuted('')} dimColor>
               {step.rationale}
             </Text>
           </Text>
@@ -55,22 +57,24 @@ export function PlanPrompt({ onApprove, onReject }: PlanPromptProps) {
         {options.map((opt, i) => (
           <Text key={opt.label}>
             <Text
-              {...(i === selected ? { color: '#ef6f2e' as const } : { color: '#555555' as const })}
+              {...(i === selected
+                ? { color: theme.accent('') as string }
+                : { color: theme.textMuted('') as string })}
               inverse={i === selected}
             >
               {' '}
               [{i === 0 ? 'y' : 'n'}]{' '}
             </Text>
             {i === selected ? (
-              <Text color="#eeeeee"> {opt.label}</Text>
+              <Text color={theme.textPrimary('')}> {opt.label}</Text>
             ) : (
-              <Text color="#999999"> {opt.label}</Text>
+              <Text color={theme.textSecondary('')}> {opt.label}</Text>
             )}
           </Text>
         ))}
       </Box>
       <Box marginTop={1}>
-        <Text color="#555555" dimColor>
+        <Text color={theme.textMuted('')} dimColor>
           keyboard: y = approve · n = reject · ↑/↓ to select · enter to confirm
         </Text>
       </Box>

@@ -17,7 +17,6 @@ function reset() {
     stats: { inputTokens: 0, outputTokens: 0, costUsd: 0, steps: 0, startTime: 0 },
     pendingPermission: null,
     exitReason: null,
-    error: null,
     pendingToolCalls: new Map(),
     permissionQueue: [],
   });

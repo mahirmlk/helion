@@ -8,7 +8,6 @@ describe('<WelcomePanel />', () => {
     const { lastFrame } = render(
       React.createElement(WelcomePanel, {
         cwd: '/workspace/helion',
-        model: 'claude-sonnet',
         sessionId: 'sess_1234567890',
       }),
     );

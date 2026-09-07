@@ -3,6 +3,7 @@ import { useCallback } from 'react';
 import {
   ACTION_LABELS,
   createKeyBindingRegistry,
+  formatBinding,
   loadKeyBindings,
 } from '../lib/keybinding-registry.js';
 import type { KeyBindingRegistry } from '../lib/keybindings.js';
@@ -21,7 +22,7 @@ export async function initKeyBindings(): Promise<void> {
   await loadKeyBindings(getKeyBindingRegistry());
 }
 
-export { ACTION_LABELS };
+export { ACTION_LABELS, formatBinding };
 
 type ActionHandler = (action: string) => void;
 
@@ -39,6 +40,8 @@ export function useKeyBindings(onAction: ActionHandler) {
         rightArrow: key.rightArrow,
         upArrow: key.upArrow,
         downArrow: key.downArrow,
+        tab: key.tab,
+        escape: key.escape,
       });
       if (action) {
         onAction(action);
@@ -52,10 +55,17 @@ export function useKeyBindings(onAction: ActionHandler) {
 
 export function useFooterHints(): string[] {
   const showExplorer = useCliStore((s) => s.showExplorer);
-  const searchMode = useCliStore((s) => s.searchMode);
+  const overlay = useCliStore((s) => s.overlay);
+  const bindings = getKeyBindingRegistry().bindings();
 
-  const hints: string[] = ['Ctrl+P Commands', 'Ctrl+K Search', 'Ctrl+W Workspace'];
-  if (!showExplorer) hints.push('Ctrl+E Explorer');
-  if (searchMode) hints.push('Esc Close');
+  const hint = (action: string): string => {
+    const binding = bindings.find((b) => b.action === action);
+    const name = ACTION_LABELS[action] ?? action;
+    return binding ? `${formatBinding(binding)} ${name}` : name;
+  };
+
+  const hints: string[] = [hint('commandPalette'), hint('globalSearch'), hint('switchWorkspace')];
+  if (!showExplorer) hints.push(hint('toggleExplorer'));
+  if (overlay !== 'none') hints.push('Esc Close');
   return hints;
 }

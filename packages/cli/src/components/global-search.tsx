@@ -1,13 +1,22 @@
+import { formatRelativeTime } from '@helion/ui';
 import { Box, Text, useInput } from 'ink';
 import { useCallback, useMemo, useState } from 'react';
+import { useTheme } from '../hooks/use-theme.js';
 import { type SearchResult, fuzzyMatch, rankResults } from '../search/fuzzy.js';
 
 type Props = {
-  sessions: Array<{ id: string; title: string; updatedAt: number }>;
+  sessions: readonly { id: string; title: string; updatedAt: number }[];
   commands: Array<{ name: string; description: string }>;
   onSelectSession: (id: string) => void;
   onSelectCommand: (name: string) => void;
   onDismiss: () => void;
+};
+
+const VISIBLE_RESULTS = 15;
+
+const TYPE_ICON: Record<string, string> = {
+  session: '\u{1F4C4}',
+  command: '\u276F',
 };
 
 export function GlobalSearch({
@@ -17,6 +26,7 @@ export function GlobalSearch({
   onSelectCommand,
   onDismiss,
 }: Props): React.ReactElement {
+  const theme = useTheme();
   const [query, setQuery] = useState('');
   const [selectedIdx, setSelectedIdx] = useState(0);
 
@@ -90,42 +100,42 @@ export function GlobalSearch({
     ),
   );
 
-  const TYPE_ICON: Record<string, string> = {
-    session: '\u{1F4C4}',
-    command: '\u276F',
-    file: '\u{1F4C1}',
-    prompt: '\u{1F4DD}',
-    action: '\u26A1',
-  };
+  const windowStart = Math.max(
+    0,
+    Math.min(selectedIdx - (VISIBLE_RESULTS - 1), Math.max(0, results.length - VISIBLE_RESULTS)),
+  );
+  const visibleResults = results.slice(windowStart, windowStart + VISIBLE_RESULTS);
 
   return (
     <Box flexDirection="column" paddingX={1} marginY={1}>
       <Box marginBottom={1}>
-        <Text color="#eeeeee" bold>
+        <Text color={theme.textPrimary('')} bold>
           {'\u256D'} Global Search {'\u256F'}
         </Text>
-        <Text color="#555555"> \u2014 sessions, commands</Text>
+        <Text color={theme.textMuted('')}> {'\u2014'} sessions, commands</Text>
       </Box>
       <Box marginBottom={1}>
-        <Text color="#eeeeee">{'\u276F '}</Text>
-        <Text color="#eeeeee">{query}</Text>
-        <Text color="#ef6f2e">{'\u258C'}</Text>
+        <Text color={theme.textPrimary('')}>{'\u276F '}</Text>
+        <Text color={theme.textPrimary('')}>{query}</Text>
+        <Text color={theme.accent('')}>{'\u258C'}</Text>
       </Box>
       {results.length === 0 ? (
-        <Text color="#555555"> no matches</Text>
+        <Text color={theme.textMuted('')}> no matches</Text>
       ) : (
         <Box flexDirection="column">
-          {results.slice(0, 15).map((r, i) => {
-            const selected = i === selectedIdx;
+          {visibleResults.map((r, i) => {
+            const selected = windowStart + i === selectedIdx;
             return (
               <Box key={r.id} paddingLeft={1}>
-                <Text color={selected ? '#ef6f2e' : '#555555'}>{selected ? '\u25B8 ' : '  '}</Text>
-                <Text color={selected ? '#eeeeee' : '#999999'}>
+                <Text color={selected ? theme.accent('') : theme.textMuted('')}>
+                  {selected ? '\u25B8 ' : '  '}
+                </Text>
+                <Text color={selected ? theme.textPrimary('') : theme.textSecondary('')}>
                   {TYPE_ICON[r.type] ?? '?'} {r.label}
                 </Text>
-                <Text color="#555555" dimColor>
-                  {' \u2014 '}
-                  {r.detail}
+                <Text color={theme.textMuted('')} dimColor>
+                  {' '}
+                  {'\u2014'} {r.detail}
                 </Text>
               </Box>
             );
@@ -133,19 +143,11 @@ export function GlobalSearch({
         </Box>
       )}
       <Box marginTop={1}>
-        <Text color="#555555" dimColor>
+        <Text color={theme.textMuted('')} dimColor>
           {' '}
-          \u2191\u2193 navigate \u00B7 enter select \u00B7 esc dismiss
+          {'\u2191\u2193 navigate \u00B7 enter select \u00B7 esc dismiss'}
         </Text>
       </Box>
     </Box>
   );
-}
-
-function formatRelativeTime(ts: number): string {
-  const diff = Date.now() - ts;
-  if (diff < 60_000) return 'just now';
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`;
-  return `${Math.floor(diff / 86_400_000)}d ago`;
 }

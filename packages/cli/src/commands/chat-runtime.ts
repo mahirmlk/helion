@@ -206,6 +206,7 @@ export async function runChat(flags: ChatFlags): Promise<void> {
           }
         },
       }),
+      { exitOnCtrlC: false },
     );
 
     await waitUntilExit();

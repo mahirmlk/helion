@@ -11,50 +11,77 @@ import { defaultConfigDir } from './paths.js';
 const DEFAULT_BINDINGS: KeyBinding[] = [
   { key: 'p', modifier: 'ctrl', action: 'commandPalette' },
   { key: 'k', modifier: 'ctrl', action: 'globalSearch' },
+  { key: 'f', modifier: 'ctrl', action: 'searchConversation' },
   { key: 'g', modifier: 'ctrl', action: 'showDiff' },
+  { key: 'w', modifier: 'ctrl', action: 'switchWorkspace' },
   { key: 'n', modifier: 'ctrl', action: 'cycleModel' },
+  { key: 'm', modifier: 'ctrl', action: 'switchModel' },
   { key: 'b', modifier: 'ctrl', action: 'toggleSessions' },
   { key: 'e', modifier: 'ctrl', action: 'toggleExplorer' },
+  { key: 't', modifier: 'ctrl', action: 'toggleContext' },
   { key: 'l', modifier: 'ctrl', action: 'cycleAutonomy' },
-  { key: 'm', modifier: 'ctrl', action: 'switchModel' },
-  { key: 'f', modifier: 'ctrl', action: 'searchConversation' },
-  { key: 'w', modifier: 'ctrl', action: 'switchWorkspace' },
-  { key: 'o', modifier: 'ctrl', action: 'toggleDetailedView' },
+  { key: 'u', modifier: 'ctrl', action: 'clearScreen' },
+  { key: 'z', modifier: 'ctrl', action: 'undo' },
   { key: 'c', modifier: 'ctrl', action: 'interrupt' },
   { key: 'd', modifier: 'ctrl', action: 'exit' },
-  { key: 'z', modifier: 'ctrl', action: 'undo' },
+  { key: 'n', modifier: 'ctrl+shift', action: 'newSession' },
   { key: 'tab', modifier: 'shift', action: 'cycleMode' },
   { key: 'left', modifier: 'ctrl+shift', action: 'resizeSessionsSmaller' },
   { key: 'right', modifier: 'ctrl+shift', action: 'resizeSessionsLarger' },
   { key: 'left', modifier: 'meta+shift', action: 'resizeContextSmaller' },
   { key: 'right', modifier: 'meta+shift', action: 'resizeContextLarger' },
-  { key: 'p', modifier: 'meta', action: 'previousSession' },
-  { key: 'n', modifier: 'meta', action: 'nextSession' },
+  { key: 'left', modifier: 'meta', action: 'previousSession' },
+  { key: 'right', modifier: 'meta', action: 'nextSession' },
 ];
 
 const ACTION_LABELS: Record<string, string> = {
-  commandPalette: 'Ctrl+P Command Palette',
-  globalSearch: 'Ctrl+K Global Search',
-  showDiff: 'Ctrl+G Show Diff',
-  cycleModel: 'Ctrl+N Cycle Model',
-  toggleSessions: 'Ctrl+B Toggle Sessions',
-  toggleExplorer: 'Ctrl+E Toggle Explorer',
-  cycleAutonomy: 'Ctrl+L Cycle Autonomy',
-  switchModel: 'Ctrl+M Switch Model',
-  searchConversation: 'Ctrl+F Search Conversation',
-  switchWorkspace: 'Ctrl+W Switch Workspace',
-  toggleDetailedView: 'Ctrl+O Toggle Detailed View',
-  interrupt: 'Ctrl+C Interrupt',
-  exit: 'Ctrl+D Exit',
-  undo: 'Ctrl+Z Undo',
-  cycleMode: 'Shift+Tab Cycle Mode',
-  resizeSessionsSmaller: 'Ctrl+Shift+\u2190 Shrink Sessions',
-  resizeSessionsLarger: 'Ctrl+Shift+\u2192 Grow Sessions',
-  resizeContextSmaller: 'Alt+Shift+\u2190 Shrink Context',
-  resizeContextLarger: 'Alt+Shift+\u2192 Grow Context',
-  previousSession: 'Alt+\u2190 Previous Session',
-  nextSession: 'Alt+\u2192 Next Session',
+  commandPalette: 'Command palette',
+  globalSearch: 'Global search',
+  searchConversation: 'Search conversation',
+  showDiff: 'Show diff',
+  switchWorkspace: 'Switch workspace',
+  cycleModel: 'Cycle model',
+  switchModel: 'Switch model',
+  toggleSessions: 'Toggle sessions panel',
+  toggleExplorer: 'Toggle explorer panel',
+  toggleContext: 'Toggle context panel',
+  cycleAutonomy: 'Cycle autonomy level',
+  clearScreen: 'Clear screen',
+  newSession: 'New session',
+  undo: 'Undo last file change',
+  interrupt: 'Interrupt run / exit',
+  exit: 'Exit',
+  cycleMode: 'Cycle auto/spec mode',
+  resizeSessionsSmaller: 'Shrink sessions panel',
+  resizeSessionsLarger: 'Grow sessions panel',
+  resizeContextSmaller: 'Shrink context panel',
+  resizeContextLarger: 'Grow context panel',
+  previousSession: 'Previous session',
+  nextSession: 'Next session',
 };
+
+const KNOWN_ACTIONS: ReadonlySet<string> = new Set(DEFAULT_BINDINGS.map((b) => b.action));
+
+const KEY_LABELS: Record<string, string> = {
+  left: '\u2190',
+  right: '\u2192',
+  up: '\u2191',
+  down: '\u2193',
+  tab: 'Tab',
+  escape: 'Esc',
+};
+
+export function formatBinding(binding: KeyBinding): string {
+  const modifier = binding.modifier ?? 'none';
+  const parts: string[] = [];
+  if (modifier.includes('ctrl')) parts.push('Ctrl');
+  if (modifier.includes('meta') || modifier.includes('alt')) parts.push('Alt');
+  if (modifier.includes('shift')) parts.push('Shift');
+  const key =
+    KEY_LABELS[binding.key] ?? (binding.key.length === 1 ? binding.key.toUpperCase() : binding.key);
+  parts.push(key);
+  return parts.join('+');
+}
 
 export function keybindingsConfigPath(): string {
   return path.join(defaultConfigDir(), 'keybindings.json');
@@ -62,19 +89,34 @@ export function keybindingsConfigPath(): string {
 
 export function createKeyBindingRegistry(): KeyBindingRegistry {
   let overrides: KeyBindingOverrides = {};
+  let cachedBindings: KeyBinding[] | null = null;
+  const warnedCollisions = new Set<string>();
 
   function buildBindings(): KeyBinding[] {
-    const result: KeyBinding[] = [];
-    for (const base of DEFAULT_BINDINGS) {
+    if (cachedBindings) return cachedBindings;
+    cachedBindings = DEFAULT_BINDINGS.map((base) => {
       const override = overrides[base.action];
-      if (override) {
-        const parsed = parseOverride(override);
-        result.push({ ...base, key: parsed.key, modifier: parsed.modifier });
-      } else {
-        result.push({ ...base });
+      if (!override) return { ...base };
+      const parsed = parseOverride(override);
+      return { ...base, key: parsed.key, modifier: parsed.modifier };
+    });
+    return cachedBindings;
+  }
+
+  function warnCollisions(): void {
+    const seen = new Map<string, string>();
+    for (const binding of buildBindings()) {
+      const chord = `${binding.modifier ?? 'none'}+${binding.key}`;
+      const owner = seen.get(chord);
+      if (!owner) {
+        seen.set(chord, binding.action);
+      } else if (owner !== binding.action && !warnedCollisions.has(chord)) {
+        warnedCollisions.add(chord);
+        console.warn(
+          `[keybindings] ${formatBinding(binding)} is bound to both "${owner}" and "${binding.action}"; only "${owner}" fires`,
+        );
       }
     }
-    return result;
   }
 
   const registry: KeyBindingRegistry = {
@@ -84,18 +126,23 @@ export function createKeyBindingRegistry(): KeyBindingRegistry {
 
     resolve(input, key) {
       const active = buildBindings();
+      const isEscape = key.escape === true;
+      const ctrlPressed = key.ctrl ?? false;
+      // Ink reports meta=true for bare Escape; Escape chords are modifier-free.
+      const metaPressed = (key.meta ?? false) && !isEscape;
+      const shiftPressed = key.shift ?? false;
       for (const binding of active) {
         const mods = binding.modifier ?? 'none';
-        const wantsCtrl = mods.includes('ctrl');
+        if (mods.includes('ctrl') !== ctrlPressed) continue;
         const wantsMeta = mods.includes('meta') || mods.includes('alt');
-        const wantsShift = mods.includes('shift');
-        if (wantsCtrl !== (key.ctrl ?? false)) continue;
-        if (wantsMeta !== (key.meta ?? false)) continue;
-        if (wantsShift !== (key.shift ?? false)) continue;
+        if (wantsMeta !== metaPressed) continue;
+        if (mods.includes('shift') !== shiftPressed) continue;
         if (binding.key === 'left' && key.leftArrow) return binding.action;
         if (binding.key === 'right' && key.rightArrow) return binding.action;
         if (binding.key === 'up' && key.upArrow) return binding.action;
         if (binding.key === 'down' && key.downArrow) return binding.action;
+        if (binding.key === 'tab' && (key.tab ?? false)) return binding.action;
+        if (binding.key === 'escape' && isEscape) return binding.action;
         if (input === binding.key) return binding.action;
       }
       return null;
@@ -103,10 +150,13 @@ export function createKeyBindingRegistry(): KeyBindingRegistry {
 
     override(action, key, modifier = 'none') {
       overrides[action] = modifier === 'none' ? key : `${modifier}+${key}`;
+      cachedBindings = null;
+      warnCollisions();
     },
 
     reset() {
       overrides = {};
+      cachedBindings = null;
     },
 
     export() {
@@ -128,12 +178,15 @@ function parseOverride(value: string): { key: string; modifier: Modifier } {
 export async function loadKeyBindings(registry: KeyBindingRegistry): Promise<void> {
   try {
     const raw = await fsp.readFile(keybindingsConfigPath(), 'utf-8');
-    const config = JSON.parse(raw) as Record<string, string>;
+    const config = JSON.parse(raw) as Record<string, unknown>;
     for (const [action, key] of Object.entries(config)) {
-      if (typeof key === 'string') {
-        const parsed = parseOverride(key);
-        registry.override(action, parsed.key, parsed.modifier);
+      if (typeof key !== 'string') continue;
+      if (!KNOWN_ACTIONS.has(action)) {
+        console.warn(`[keybindings] unknown action "${action}" in keybindings.json \u2014 ignored`);
+        continue;
       }
+      const parsed = parseOverride(key);
+      registry.override(action, parsed.key, parsed.modifier);
     }
   } catch {
     // missing or corrupt config; use defaults
@@ -148,4 +201,4 @@ export async function saveKeyBindings(registry: KeyBindingRegistry): Promise<voi
   await fsp.writeFile(keybindingsConfigPath(), JSON.stringify(overrides, null, 2), 'utf-8');
 }
 
-export { ACTION_LABELS };
+export { ACTION_LABELS, KNOWN_ACTIONS };
