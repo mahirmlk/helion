@@ -31,6 +31,7 @@ import { HelpOverlay } from '../components/help-overlay.jsx';
 import { InputBox } from '../components/input-box.jsx';
 import { ThreePanelLayout } from '../components/layout.jsx';
 import { MessageStream } from '../components/message-stream.jsx';
+import { describePermission } from '../components/permission-bridge.js';
 import { PermissionPrompt } from '../components/permission-prompt.jsx';
 import { PlanPrompt } from '../components/plan-prompt.jsx';
 import { SessionsPanel } from '../components/sessions-panel.jsx';
@@ -1817,23 +1818,6 @@ function ContextMeter({
       </Text>
     </Text>
   );
-}
-
-function describePermission(request: PermissionAction): string {
-  switch (request.kind) {
-    case 'file_read':
-      return `read ${request.path}`;
-    case 'file_write':
-      return `write ${request.path}`;
-    case 'shell':
-      return `run ${request.command}`;
-    case 'network':
-      return `fetch ${request.url}`;
-    case 'subagent':
-      return `${request.tool}: ${request.task}`;
-    case 'other':
-      return `use ${request.tool}`;
-  }
 }
 
 function autonomyDescription(level: 'off' | 'low' | 'medium' | 'high'): string {

@@ -1,3 +1,4 @@
+import { truncate } from '@helion/ui';
 import { Box, Text } from 'ink';
 import { useTheme } from '../hooks/use-theme.js';
 import { useCliStore } from '../state/store.js';
@@ -65,6 +66,3 @@ function SessionRow({
   );
 }
 
-function truncate(value: string, max: number): string {
-  return value.length > max ? `${value.slice(0, max - 1)}\u2026` : value;
-}

@@ -15,7 +15,6 @@ export type {
   ThemeRegistryOptions,
   CliTheme,
 } from './theme.js';
-export { tokens, type Tokens } from './tokens.js';
 export {
   formatTokens,
   formatCost,

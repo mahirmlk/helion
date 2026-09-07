@@ -2,7 +2,7 @@ import path from 'node:path';
 import { Box, Text, useStdout } from 'ink';
 import { useEffect, useState } from 'react';
 import { useTheme } from '../hooks/use-theme.js';
-import { formatRelativeTime } from '../lib/format.js';
+import { formatRelativeTime, truncate } from '../lib/format.js';
 import { InputBox } from './input-box.jsx';
 
 export type WelcomeSession = { id: string; title: string; updatedAt: number };
@@ -203,8 +203,4 @@ function HelionLogo(): React.ReactElement {
       ))}
     </Box>
   );
-}
-
-function truncate(value: string, max: number): string {
-  return value.length > max ? `${value.slice(0, max - 1)}\u2026` : value;
 }

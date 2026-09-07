@@ -78,7 +78,6 @@ export { Markdown } from './components/markdown.jsx';
 export { MessageStream } from './components/message-stream.jsx';
 export { ToolCallView } from './components/tool-call.jsx';
 export { PermissionPrompt } from './components/permission-prompt.jsx';
-export { StatusBar } from './components/status-bar.jsx';
 export { InputBox, readInputValue, clearInputValue } from './components/input-box.jsx';
 export { ChatApp } from './commands/chat.jsx';
 export { useAgent, type AgentController, type RunAgentOptions } from './hooks/use-agent.js';
