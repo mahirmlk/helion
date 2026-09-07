@@ -1,5 +1,6 @@
 import type { JSONSchema, Tool } from '@helion/agent-core';
-import { textResult } from '@helion/agent-core';
+import { errorResult, textResult } from '@helion/agent-core';
+import { type Policy, evaluateBinary, evaluatePath, policyFromEnv } from '@helion/security';
 import { type ShellResult, exec } from '@helion/shell';
 import { extractDiagnostics, formatDiagnosticsBlock } from './bash-diagnostics.js';
 
@@ -27,10 +28,64 @@ export const BashToolParameters: JSONSchema = {
 export type BashToolOptions = {
   defaultTimeoutMs?: number;
   defaultMaxOutputBytes?: number;
+  /**
+   * Explicit sandbox policy. When omitted, the policy is resolved per call
+   * from the environment via `policyFromEnv()` so env changes (and tests)
+   * take effect without rebuilding the tool.
+   */
+  policy?: Policy;
 };
 
 const clampInt = (value: number, min: number, max: number): number =>
   Math.min(max, Math.max(min, Math.round(value)));
+
+/**
+ * Soft sandbox gate for shell commands (no OS-level seatbelt/bwrap — the
+ * permission engine remains the primary control). Returns a denial message
+ * when the policy denies the invoked binary or an absolute path literal in
+ * the command; `ask`/allow decisions proceed to the permission flow.
+ */
+function checkSandboxPolicy(policy: Policy, command: string): string | null {
+  const bin = firstBinary(command);
+  if (bin && evaluateBinary(policy, bin) === 'deny') {
+    return `Denied by policy: binary '${bin}' is not allowed`;
+  }
+  for (const token of absolutePathTokens(command)) {
+    if (evaluatePath(policy, token, 'write') === 'deny') {
+      return `Denied by policy: path '${token}' is not allowed`;
+    }
+  }
+  return null;
+}
+
+/** First shell word, skipping `VAR=x` assignments and surrounding quotes. */
+function firstBinary(command: string): string | null {
+  const tokens = command.trim().split(/\s+/).filter(Boolean);
+  for (const raw of tokens) {
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(raw)) continue;
+    const base = raw
+      .replace(/^['"]+|['"]+$/g, '')
+      .split('/')
+      .pop()!
+      .split('\\')
+      .pop()!
+      .replace(/\.exe$/i, '');
+    return base.length > 0 ? base : null;
+  }
+  return null;
+}
+
+/** Whitespace-separated tokens that look like absolute paths. */
+function absolutePathTokens(command: string): string[] {
+  const out: string[] = [];
+  for (const raw of command.split(/\s+/)) {
+    const token = raw.replace(/^['"]+|['"]+$/g, '').replace(/[;,()]+$/g, '');
+    if (token.startsWith('/') || /^[A-Za-z]:[\\/]/.test(token)) {
+      out.push(token);
+    }
+  }
+  return out;
+}
 
 export function createBashTool(options: BashToolOptions = {}): Tool {
   const defaultTimeout = clampInt(options.defaultTimeoutMs ?? 30_000, 1_000, 600_000);
@@ -47,6 +102,8 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
         timeout_ms?: number;
         max_output_bytes?: number;
       };
+      const denial = checkSandboxPolicy(options.policy ?? policyFromEnv(), command);
+      if (denial) return errorResult(denial);
       const result: ShellResult = await exec(command, {
         cwd: ctx.cwd,
         env: ctx.env,

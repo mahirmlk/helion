@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use tokio::io::AsyncReadExt;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionMetadata {
@@ -87,16 +86,36 @@ fn hash_cwd(cwd: &str) -> String {
 }
 
 async fn read_session(path: &Path) -> Result<SessionFile, String> {
-    let mut file = tokio::fs::File::open(path)
+    use tokio::io::AsyncReadExt as _;
+    // Cap single reads so a corrupt/huge session file can't OOM the host.
+    const MAX_SESSION_BYTES: u64 = 16 * 1024 * 1024;
+    let file = tokio::fs::File::open(path)
         .await
         .map_err(|e| format!("open({}): {e}", path.display()))?;
     let mut buf = Vec::new();
-    file.read_to_end(&mut buf)
+    file.take(MAX_SESSION_BYTES)
+        .read_to_end(&mut buf)
         .await
         .map_err(|e| format!("read({}): {e}", path.display()))?;
     let parsed: SessionFile = serde_json::from_slice(&buf)
         .map_err(|e| format!("parse({}): {e}", path.display()))?;
     Ok(parsed)
+}
+
+/// Session ids are `sess_<base36>_<rand>` (plus legacy alphanumerics):
+/// anything else — `..`, `/`, `\`, absolute paths — is rejected so a
+/// hostile id can never escape the sessions directory.
+fn session_path(dir: &Path, id: &str) -> Result<PathBuf, String> {
+    if id.is_empty() || id.len() > 128 {
+        return Err("invalid session id".to_string());
+    }
+    let ok = id
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if !ok {
+        return Err("invalid session id".to_string());
+    }
+    Ok(dir.join(format!("{id}.json")))
 }
 
 #[tauri::command]
@@ -129,7 +148,7 @@ pub async fn list_sessions(cwd: String) -> Result<Vec<SessionMetadata>, String> 
 #[tauri::command]
 pub async fn get_session(cwd: String, id: String) -> Result<Option<SessionFile>, String> {
     for dir in session_dirs(&cwd) {
-        let candidate = dir.join(format!("{id}.json"));
+        let candidate = session_path(&dir, &id)?;
         if let Ok(rec) = read_session(&candidate).await {
             return Ok(Some(rec));
         }
@@ -141,7 +160,7 @@ pub async fn get_session(cwd: String, id: String) -> Result<Option<SessionFile>,
 pub async fn delete_session(cwd: String, id: String) -> Result<bool, String> {
     let mut removed = false;
     for dir in session_dirs(&cwd) {
-        let candidate = dir.join(format!("{id}.json"));
+        let candidate = session_path(&dir, &id)?;
         if tokio::fs::remove_file(&candidate).await.is_ok() {
             removed = true;
         }
@@ -193,5 +212,18 @@ mod tests {
         let list = list_sessions(cwd_str).await.unwrap();
         assert!(list.iter().any(|m| m.id == "sess_1"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn session_path_rejects_traversal() {
+        let dir = Path::new("/tmp/helion-sessions");
+        assert!(session_path(dir, "sess_abc123").is_ok());
+        assert!(session_path(dir, "bg_001-x").is_ok());
+        assert!(session_path(dir, "../secret").is_err());
+        assert!(session_path(dir, "..\\secret").is_err());
+        assert!(session_path(dir, "/etc/passwd").is_err());
+        assert!(session_path(dir, "a/b").is_err());
+        assert!(session_path(dir, "").is_err());
+        assert!(session_path(dir, "sess_1.json").is_err());
     }
 }

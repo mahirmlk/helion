@@ -47,4 +47,18 @@ describe('session share', () => {
   it('rejects a malformed share file', () => {
     expect(() => parseShareFile('{"manifest":{}}')).toThrow(/manifest/);
   });
+
+  it('accepts safe tar members', () => {
+    expect(() =>
+      assertSafeMemberNames(['session.json', 'journal/1.json', './x.json']),
+    ).not.toThrow();
+  });
+
+  it('rejects traversal, absolute, and drive-letter members', () => {
+    expect(() => assertSafeMemberNames(['../evil.json'])).toThrow();
+    expect(() => assertSafeMemberNames(['a/../../evil.json'])).toThrow();
+    expect(() => assertSafeMemberNames(['/etc/passwd'])).toThrow();
+    expect(() => assertSafeMemberNames(['C:\\evil.json'])).toThrow();
+    expect(() => assertSafeMemberNames([''])).toThrow();
+  });
 });

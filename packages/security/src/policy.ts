@@ -1,3 +1,7 @@
+import { createRequire } from 'node:module';
+
+const nodeRequire = createRequire(import.meta.url);
+
 export type SandboxBackend =
   | 'macos-seatbelt'
   | 'linux-bubblewrap'
@@ -71,7 +75,18 @@ export function defaultPolicy(): Policy {
     allowOutsideReads: false,
     allowBinaries: ['node', 'python', 'python3', 'git', 'cargo', 'npm', 'npx', 'bun', 'bash', 'sh'],
     denyBinaries: ['sudo', 'doas', 'su', 'mount', 'umount', 'fdisk', 'dd'],
-    denyPaths: ['/etc', '/var', '/usr', '/System', '/Library', '/private', '/boot'],
+    denyPaths: [
+      '/etc',
+      '/var',
+      '/usr',
+      '/System',
+      '/Library',
+      '/private',
+      '/boot',
+      'C:\\Windows',
+      'C:\\Program Files',
+      'C:\\ProgramData',
+    ],
     allowReadPaths: [],
     allowWritePaths: ['.'],
     default: 'ask',
@@ -170,10 +185,14 @@ export function loadPolicy(filePath: string): Promise<Policy> {
 
 function loadPolicySync(filePath: string, fallback: Policy): Policy {
   try {
-    const fs = require('node:fs') as typeof import('node:fs');
+    // createRequire (not a bare require) so this stays loadable under ESM/Bun.
+    const fs = nodeRequire('node:fs') as typeof import('node:fs');
     const raw = fs.readFileSync(filePath, 'utf8');
     return parsePolicyToml(raw);
-  } catch {
+  } catch (err) {
+    console.warn(
+      `[helion] failed to load policy file ${filePath}: ${(err as Error)?.message ?? String(err)}; using built-in defaults`,
+    );
     return fallback;
   }
 }
@@ -181,7 +200,11 @@ function loadPolicySync(filePath: string, fallback: Policy): Policy {
 export function matchesPattern(pattern: string, target: string): boolean {
   if (pattern === target) return true;
   if (pattern === '.') {
-    return !target.startsWith('/') && !/^[A-Za-z]:[\\/]/.test(target);
+    // UNC paths (\\server\share) and any drive-qualified path — absolute
+    // (C:\...) or drive-relative (C:...) — are never in-project.
+    if (target.startsWith('/') || target.startsWith('\\')) return false;
+    if (/^[A-Za-z]:/.test(target)) return false;
+    return true;
   }
   if (pattern.endsWith('/*')) {
     return target.startsWith(pattern.slice(0, -1));
@@ -191,6 +214,16 @@ export function matchesPattern(pattern: string, target: string): boolean {
       `^${pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`,
     );
     return re.test(target);
+  }
+  // Bare entries (no wildcards) match the path itself and anything beneath
+  // it: '/etc' covers '/etc/passwd' (but not '/etc2').
+  if (target.startsWith(`${pattern}/`) || target.startsWith(`${pattern}\\`)) return true;
+  if (/^[A-Za-z]:[\\/]/.test(pattern) || pattern.includes('\\')) {
+    // Windows paths are case-insensitive and accept both separators.
+    const norm = (s: string): string => s.replace(/\//g, '\\').toLowerCase();
+    const p = norm(pattern);
+    const t = norm(target);
+    if (t === p || t.startsWith(`${p}\\`)) return true;
   }
   return false;
 }

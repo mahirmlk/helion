@@ -28,19 +28,11 @@ pub struct SidecarHandle {
     pub writer: Arc<tokio::sync::Mutex<Option<ipc::WriteHalf>>>,
 }
 
-const MAX_RESTARTS: u32 = 5;
-const BASE_RESTART_DELAY_MS: u64 = 1_000;
-const MAX_RESTART_DELAY_MS: u64 = 30_000;
-
 pub async fn spawn(app: &tauri::AppHandle, cfg: SidecarConfig) -> Result<SidecarHandle, String> {
-    spawn_inner(app.clone(), cfg, true).await
+    spawn_inner(app.clone(), cfg).await
 }
 
-async fn spawn_inner(
-    app: tauri::AppHandle,
-    cfg: SidecarConfig,
-    allow_restart: bool,
-) -> Result<SidecarHandle, String> {
+async fn spawn_inner(app: tauri::AppHandle, cfg: SidecarConfig) -> Result<SidecarHandle, String> {
     let cwd = PathBuf::from(&cfg.cwd);
     if !cwd.exists() {
         return Err(format!("cwd does not exist: {}", cwd.display()));
@@ -83,17 +75,9 @@ async fn spawn_inner(
         Arc::new(tokio::sync::Mutex::new(None));
     let writer_slot_for_handle = writer_slot.clone();
 
-    let cfg_for_restart = if allow_restart {
-        Some(cfg.clone())
-    } else {
-        None
-    };
-    let app_for_restart = app.clone();
-
     let _ = std::thread::spawn(move || {
         async_runtime::block_on(async move {
             let mut stdout_buf: Vec<String> = Vec::new();
-            let mut restart_count: u32 = 0;
             let mut socket_ok = false;
             let mut socket_failed = false;
 
@@ -156,50 +140,32 @@ async fn spawn_inner(
                                 let _ = app_clone.emit("agent://event:raw", line);
                             }
                         }
+                        // NOTE: no auto-restart here. A previous revision tried
+                        // to re-spawn via a recursive spawn_inner and then
+                        // dropped the new child handle (which kills the
+                        // replacement on drop) while clearing our writer slot —
+                        // leaving a dead sidecar and dead IPC. Surface the exit
+                        // and let the UI offer an explicit reconnect instead.
+                        let clean = payload.code == Some(0) || payload.code == Some(130);
+                        if !clean {
+                            let _ = app_clone.emit(
+                                "agent://event",
+                                serde_json::json!({
+                                    "type": "error",
+                                    "error": {
+                                        "message": format!(
+                                            "sidecar exited unexpectedly (code {:?}); reconnect to start a new session",
+                                            payload.code,
+                                        ),
+                                    },
+                                }),
+                            );
+                        }
                         let _ = app_clone.emit(
                             "agent://event",
                             serde_json::json!({ "type": "session_end", "reason": "aborted" }),
                         );
-
-                        // --- Auto-restart ---
-                        if let Some(ref restart_cfg) = cfg_for_restart {
-                            let is_clean = payload.code == Some(0) || payload.code == Some(130);
-                            if is_clean || restart_count >= MAX_RESTARTS {
-                                break;
-                            }
-                            restart_count += 1;
-                            let delay = std::cmp::min(
-                                BASE_RESTART_DELAY_MS * 2u64.pow(restart_count - 1),
-                                MAX_RESTART_DELAY_MS,
-                            );
-                            tracing::info!(
-                                target: "sidecar",
-                                "auto-restarting in {delay}ms (attempt {restart_count}/{MAX_RESTARTS})"
-                            );
-                            tokio::time::sleep(tokio::time::Duration::from_millis(delay)).await;
-
-                            // Reset for re-spawn
-                            socket_ok = false;
-                            socket_failed = false;
-                            stdout_buf.clear();
-
-                            match spawn_inner(app_for_restart.clone(), restart_cfg.clone(), false)
-                                .await
-                            {
-                                Ok(new_handle) => {
-                                    *writer_slot.lock().await = None;
-                                    // The new sidecar's events are handled by its own tasks.
-                                    // We only need the child handle for cleanup.
-                                    drop(new_handle.child);
-                                }
-                                Err(e) => {
-                                    tracing::error!(target: "sidecar", "restart failed: {e}");
-                                    break;
-                                }
-                            }
-                        } else {
-                            break;
-                        }
+                        break;
                     }
                     Some(_) => {}
                     None => break,

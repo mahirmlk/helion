@@ -23,6 +23,16 @@ export class InvalidPathError extends Error {
   }
 }
 
+/**
+ * True when a `path.relative` result escapes its base: exactly `..`, a `..`
+ * segment, or an absolute path. A bare `startsWith('..')` is wrong — it
+ * rejects legitimate names like `..foo` whose relative form also starts
+ * with two dots but never leaves the root.
+ */
+function isEscapeRel(rel: string): boolean {
+  return rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
+}
+
 export function resolveWithin(requested: string, root: string, opts: ResolveOptions = {}): string {
   if (typeof requested !== 'string') {
     throw new InvalidPathError('path must be a string');
@@ -39,12 +49,20 @@ export function resolveWithin(requested: string, root: string, opts: ResolveOpti
     throw new PathEscapeError(requested, rootReal);
   }
 
+  // Windows drive-relative paths (C:foo) are neither absolute nor rooted —
+  // reject outright instead of resolving them against the project root.
+  if (/^[A-Za-z]:[^\\/]/.test(requested)) {
+    throw new PathEscapeError(requested, rootReal);
+  }
+
   const joined = isAbsolute ? path.resolve(requested) : path.resolve(rootAbs, requested);
 
   const normalized = path.normalize(joined);
   const rel = path.relative(rootReal, normalized);
 
-  if (rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))) {
+  // Match '..' as a full path segment — a file literally named '..foo'
+  // must not be treated as a traversal.
+  if (rel === '' || !isEscapeRel(rel)) {
     return normalized;
   }
 
@@ -122,7 +140,7 @@ export function isWithin(child: string, parent: string): boolean {
   const childAbs = path.resolve(child);
   const rel = path.relative(parentAbs, childAbs);
   if (rel === '') return true;
-  if (rel.startsWith('..')) return false;
+  if (rel === '..' || rel.startsWith(`..${path.sep}`)) return false;
   if (path.isAbsolute(rel)) return false;
   return true;
 }

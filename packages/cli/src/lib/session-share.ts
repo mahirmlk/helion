@@ -119,11 +119,10 @@ function untarGz(archive: string, dest: string): Promise<void> {
   // A crafted archive can carry `../` or absolute members that tar would
   // extract outside `dest` (arbitrary file write). List first, validate every
   // member name, and only then extract.
-  return listTarMembers(archive)
-    .then((members) => {
-      assertSafeMemberNames(members);
-      return extractTar(archive, dest);
-    });
+  return listTarMembers(archive).then((members) => {
+    assertSafeMemberNames(members);
+    return extractTar(archive, dest);
+  });
 }
 
 function listTarMembers(archive: string): Promise<string[]> {
@@ -157,6 +156,9 @@ function listTarMembers(archive: string): Promise<string[]> {
 export function assertSafeMemberNames(members: readonly string[]): void {
   for (const name of members) {
     const normalized = name.replace(/\\/g, '/');
+    if (normalized.length === 0) {
+      throw new Error('refusing to extract archive with empty member name');
+    }
     if (normalized.startsWith('/') || /^[a-zA-Z]:/.test(normalized)) {
       throw new Error(`refusing to extract archive with absolute member path: ${name}`);
     }
