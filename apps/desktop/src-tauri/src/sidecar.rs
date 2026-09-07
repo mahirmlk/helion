@@ -1,6 +1,4 @@
 use std::path::PathBuf;
-use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -35,11 +33,11 @@ const BASE_RESTART_DELAY_MS: u64 = 1_000;
 const MAX_RESTART_DELAY_MS: u64 = 30_000;
 
 pub async fn spawn(app: &tauri::AppHandle, cfg: SidecarConfig) -> Result<SidecarHandle, String> {
-    spawn_inner(app, cfg, true).await
+    spawn_inner(app.clone(), cfg, true).await
 }
 
 async fn spawn_inner(
-    app: &tauri::AppHandle,
+    app: tauri::AppHandle,
     cfg: SidecarConfig,
     allow_restart: bool,
 ) -> Result<SidecarHandle, String> {
@@ -76,11 +74,6 @@ async fn spawn_inner(
     for (k, v) in &cfg.env {
         command = command.env(k, v);
     }
-    command = command
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .stdin(Stdio::piped());
-
     let (mut rx, child) = command
         .spawn()
         .map_err(|e| format!("sidecar spawn failed: {e}"))?;
@@ -90,118 +83,129 @@ async fn spawn_inner(
         Arc::new(tokio::sync::Mutex::new(None));
     let writer_slot_for_handle = writer_slot.clone();
 
-    let cfg_for_restart = if allow_restart { Some(cfg.clone()) } else { None };
+    let cfg_for_restart = if allow_restart {
+        Some(cfg.clone())
+    } else {
+        None
+    };
     let app_for_restart = app.clone();
 
-    let _ = async_runtime::spawn(async move {
-        let mut stdout_buf: Vec<String> = Vec::new();
-        let mut restart_count: u32 = 0;
-        let mut socket_ok = false;
-        let mut socket_failed = false;
+    let _ = std::thread::spawn(move || {
+        async_runtime::block_on(async move {
+            let mut stdout_buf: Vec<String> = Vec::new();
+            let mut restart_count: u32 = 0;
+            let mut socket_ok = false;
+            let mut socket_failed = false;
 
-        loop {
-            // --- IPC connect (only on first iteration or after restart) ---
-            if !socket_ok && !socket_failed {
-                match ipc::connect(&socket_path, 100, std::time::Duration::from_millis(50)).await {
-                    Ok(conn) => {
-                        let (reader, mut writer) = tokio::io::split(conn);
-                        *writer_slot.lock().await = Some(writer);
-                        socket_ok = true;
-                        tracing::info!(target: "sidecar", "ipc socket connected: {socket_path}");
-                        let app_events = app_clone.clone();
-                        let _ = async_runtime::spawn(async move {
-                            let _ = ipc::pump_frames(reader, |value| {
-                                let _ = app_events.emit("agent://event", value);
-                            })
-                            .await;
-                        });
-                    }
-                    Err(e) => {
-                        socket_failed = true;
-                        tracing::warn!(target: "sidecar", "ipc connect failed: {e}; falling back to stdio");
+            loop {
+                // --- IPC connect (only on first iteration or after restart) ---
+                if !socket_ok && !socket_failed {
+                    match ipc::connect(&socket_path, 100, std::time::Duration::from_millis(50))
+                        .await
+                    {
+                        Ok(conn) => {
+                            let (reader, writer) = tokio::io::split(conn);
+                            *writer_slot.lock().await = Some(writer);
+                            socket_ok = true;
+                            tracing::info!(target: "sidecar", "ipc socket connected: {socket_path}");
+                            let app_events = app_clone.clone();
+                            let _ = async_runtime::spawn(async move {
+                                let _ = ipc::pump_frames(reader, |value| {
+                                    let _ = app_events.emit("agent://event", value);
+                                })
+                                .await;
+                            });
+                        }
+                        Err(e) => {
+                            socket_failed = true;
+                            tracing::warn!(target: "sidecar", "ipc connect failed: {e}; falling back to stdio");
+                        }
                     }
                 }
-            }
 
-            // --- Process events ---
-            match rx.recv().await {
-                Some(CommandEvent::Stdout(bytes)) => {
-                    let text = String::from_utf8_lossy(&bytes).into_owned();
-                    if socket_ok {
-                        continue;
+                // --- Process events ---
+                match rx.recv().await {
+                    Some(CommandEvent::Stdout(bytes)) => {
+                        let text = String::from_utf8_lossy(&bytes).into_owned();
+                        if socket_ok {
+                            continue;
+                        }
+                        if socket_failed {
+                            for line in text.lines().map(|l| l.to_string()) {
+                                let trimmed = line.trim_end_matches('\r');
+                                if !trimmed.is_empty() {
+                                    let _ = app_clone.emit(
+                                        "agent://event",
+                                        serde_json::from_str(trimmed)
+                                            .unwrap_or(serde_json::json!(trimmed)),
+                                    );
+                                }
+                            }
+                        } else {
+                            stdout_buf.push(text);
+                        }
                     }
-                    if socket_failed {
-                        for line in text.lines().map(|l| l.to_string()) {
-                            let trimmed = line.trim_end_matches('\r');
-                            if !trimmed.is_empty() {
-                                let _ = app_clone.emit(
-                                    "agent://event",
-                                    serde_json::from_str(trimmed)
-                                        .unwrap_or(serde_json::json!(trimmed)),
-                                );
+                    Some(CommandEvent::Stderr(bytes)) => {
+                        let line = String::from_utf8_lossy(&bytes).to_string();
+                        tracing::warn!(target: "sidecar.stderr", "{}", line.trim_end());
+                    }
+                    Some(CommandEvent::Terminated(payload)) => {
+                        tracing::info!(target: "sidecar", "terminated code={:?}", payload.code);
+                        if socket_failed {
+                            for line in stdout_buf.drain(..) {
+                                let _ = app_clone.emit("agent://event:raw", line);
                             }
                         }
-                    } else {
-                        stdout_buf.push(text);
-                    }
-                }
-                Some(CommandEvent::Stderr(bytes)) => {
-                    let line = String::from_utf8_lossy(&bytes).to_string();
-                    tracing::warn!(target: "sidecar.stderr", "{}", line.trim_end());
-                }
-                Some(CommandEvent::Terminated(payload)) => {
-                    tracing::info!(target: "sidecar", "terminated code={:?}", payload.code);
-                    if socket_failed {
-                        for line in stdout_buf.drain(..) {
-                            let _ = app_clone.emit("agent://event:raw", line);
-                        }
-                    }
-                    let _ = app_clone.emit(
-                        "agent://event",
-                        serde_json::json!({ "type": "session_end", "reason": "aborted" }),
-                    );
-
-                    // --- Auto-restart ---
-                    if let Some(ref restart_cfg) = cfg_for_restart {
-                        let is_clean = payload.code == Some(0) || payload.code == Some(130);
-                        if is_clean || restart_count >= MAX_RESTARTS {
-                            break;
-                        }
-                        restart_count += 1;
-                        let delay = std::cmp::min(
-                            BASE_RESTART_DELAY_MS * 2u64.pow(restart_count - 1),
-                            MAX_RESTART_DELAY_MS,
+                        let _ = app_clone.emit(
+                            "agent://event",
+                            serde_json::json!({ "type": "session_end", "reason": "aborted" }),
                         );
-                        tracing::info!(
-                            target: "sidecar",
-                            "auto-restarting in {delay}ms (attempt {restart_count}/{MAX_RESTARTS})"
-                        );
-                        tokio::time::sleep(tokio::time::Duration::from_millis(delay)).await;
 
-                        // Reset for re-spawn
-                        socket_ok = false;
-                        socket_failed = false;
-                        stdout_buf.clear();
-
-                        match spawn_inner(&app_for_restart, restart_cfg.clone(), false).await {
-                            Ok(new_handle) => {
-                                *writer_slot.lock().await = None;
-                                // The new sidecar's events are handled by its own tasks.
-                                // We only need the child handle for cleanup.
-                                drop(new_handle.child);
-                            }
-                            Err(e) => {
-                                tracing::error!(target: "sidecar", "restart failed: {e}");
+                        // --- Auto-restart ---
+                        if let Some(ref restart_cfg) = cfg_for_restart {
+                            let is_clean = payload.code == Some(0) || payload.code == Some(130);
+                            if is_clean || restart_count >= MAX_RESTARTS {
                                 break;
                             }
+                            restart_count += 1;
+                            let delay = std::cmp::min(
+                                BASE_RESTART_DELAY_MS * 2u64.pow(restart_count - 1),
+                                MAX_RESTART_DELAY_MS,
+                            );
+                            tracing::info!(
+                                target: "sidecar",
+                                "auto-restarting in {delay}ms (attempt {restart_count}/{MAX_RESTARTS})"
+                            );
+                            tokio::time::sleep(tokio::time::Duration::from_millis(delay)).await;
+
+                            // Reset for re-spawn
+                            socket_ok = false;
+                            socket_failed = false;
+                            stdout_buf.clear();
+
+                            match spawn_inner(app_for_restart.clone(), restart_cfg.clone(), false)
+                                .await
+                            {
+                                Ok(new_handle) => {
+                                    *writer_slot.lock().await = None;
+                                    // The new sidecar's events are handled by its own tasks.
+                                    // We only need the child handle for cleanup.
+                                    drop(new_handle.child);
+                                }
+                                Err(e) => {
+                                    tracing::error!(target: "sidecar", "restart failed: {e}");
+                                    break;
+                                }
+                            }
+                        } else {
+                            break;
                         }
-                    } else {
-                        break;
                     }
+                    Some(_) => {}
+                    None => break,
                 }
-                None => break,
             }
-        }
+        });
     });
 
     Ok(SidecarHandle {

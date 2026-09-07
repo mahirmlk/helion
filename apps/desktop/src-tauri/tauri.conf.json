@@ -41,35 +41,13 @@
     "category": "DeveloperTool",
     "shortDescription": "Helion: dual-interface AI agent harness",
     "longDescription": "Helion Desktop is a Tauri-2 shell over the Helion headless agent core. Three-pane UI: file tree / Monaco editor on the left, chat in the middle, and a status bar at the bottom.",
-    "resources": [
-      "bin/helion",
-      "bin/helion.exe"
-    ],
     "externalBin": [
       "bin/helion"
     ]
   },
   "plugins": {
     "shell": {
-      "open": false,
-      "scope": [
-        {
-          "name": "helion",
-          "cmd": "helion",
-          "args": [
-            "run",
-            "--headless",
-            "--cwd",
-            { "validator": "\\S+" },
-            "--ipc",
-            { "validator": "\\S+" },
-            "--model",
-            { "validator": "\\S+" },
-            "--plan"
-          ],
-          "sidecar": true
-        }
-      ]
+      "open": false
     }
   }
 }

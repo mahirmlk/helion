@@ -144,6 +144,7 @@ pub fn build_windows_job_object_command(cmd: &[String]) -> Vec<String> {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SandboxStatus {
     pub backend: SandboxBackend,
     pub allow_network: bool,

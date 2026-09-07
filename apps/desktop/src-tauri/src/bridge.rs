@@ -96,6 +96,7 @@ pub async fn start_session(
 
     let session_id = format!("sess_{}", std::process::id());
 
+    let model = req.model.clone().unwrap_or_else(|| "default".to_string());
     let cfg = SidecarConfig {
         cwd: req.cwd.clone(),
         env: req.env,
@@ -103,7 +104,6 @@ pub async fn start_session(
         plan: req.plan,
     };
     let handle = sidecar::spawn(&app, cfg).await?;
-    let model = req.model.clone().unwrap_or_else(|| "default".to_string());
 
     let mut slot = state.child.lock().await;
     if let Some(old) = slot.take() {
@@ -218,12 +218,30 @@ fn sidecar_binary_candidates() -> Vec<PathBuf> {
     out
 }
 
-fn sidecar_filename() -> &'static str {
-    if cfg!(target_os = "windows") {
-        "helion.exe"
+fn sidecar_filename() -> String {
+    let target = option_env!("TAURI_ENV_TARGET_TRIPLE").unwrap_or(
+        if cfg!(all(target_arch = "x86_64", target_os = "windows")) {
+            "x86_64-pc-windows-msvc"
+        } else if cfg!(all(target_arch = "aarch64", target_os = "windows")) {
+            "aarch64-pc-windows-msvc"
+        } else if cfg!(all(target_arch = "x86_64", target_os = "macos")) {
+            "x86_64-apple-darwin"
+        } else if cfg!(all(target_arch = "aarch64", target_os = "macos")) {
+            "aarch64-apple-darwin"
+        } else if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+            "x86_64-unknown-linux-gnu"
+        } else if cfg!(all(target_arch = "aarch64", target_os = "linux")) {
+            "aarch64-unknown-linux-gnu"
+        } else {
+            "unknown"
+        },
+    );
+    let extension = if cfg!(target_os = "windows") {
+        ".exe"
     } else {
-        "helion"
-    }
+        ""
+    };
+    format!("helion-{target}{extension}")
 }
 
 pub fn assert_sidecar_present() -> Result<PathBuf, String> {
