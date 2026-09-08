@@ -1,4 +1,16 @@
 import type { AgentEvent, Tool } from '@helion/agent-core';
+import type { ArtifactsState } from './slices/artifacts.js';
+import type { ChatState } from './slices/chat.js';
+import type { ComposerState } from './slices/composer.js';
+import type { EditorState } from './slices/editor.js';
+import type { FilesState } from './slices/files.js';
+import type { NavigationState } from './slices/navigation.js';
+import type { NotificationsState } from './slices/notifications.js';
+import type { OverlaysState } from './slices/overlays.js';
+import type { SettingsState } from './slices/settings.js';
+import type { TasksState } from './slices/tasks.js';
+import type { TerminalState } from './slices/terminal.js';
+import type { WorkspaceState } from './slices/workspace.js';
 
 export type ChatMessageRole =
   | 'user'
@@ -20,23 +32,16 @@ export type ChatMessage = {
   createdAt: number;
 };
 
-export type SessionState = {
-  id: string | null;
-  model: string | null;
-  cwd: string;
-  messages: ChatMessage[];
-  running: boolean;
-  error: string | null;
-  pendingPermission: PendingPermission | null;
-  lastUsage: UsageSnapshot | null;
-};
-
 export type PendingPermission = {
   requestId: string;
   tool: string;
   detail: string;
   reason: string;
   receivedAt: number;
+  command?: string | undefined;
+  cwd?: string | undefined;
+  path?: string | undefined;
+  destructive?: boolean | undefined;
 };
 
 export type UsageSnapshot = {
@@ -59,17 +64,15 @@ export type SidebarProject = {
   lastOpenedAt: number;
 };
 
-export type AppStore = SessionState & {
-  tools: Tool[];
-  projects: SidebarProject[];
-  openFile: OpenFile | null;
-  applyEvent(ev: AgentEvent): void;
-  startSession(cwd: string, model?: string): Promise<void>;
-  stopSession(): Promise<void>;
-  sendUserMessage(text: string): Promise<void>;
-  resolveCurrentPermission(decision: 'allow' | 'deny'): Promise<void>;
-  switchToModel(model: string): Promise<void>;
-  setOpenFile(file: OpenFile | null): void;
-  refreshSessions(): Promise<void>;
-  reset(): void;
-};
+export type AppStore = ChatState &
+  WorkspaceState &
+  NavigationState &
+  ComposerState &
+  FilesState &
+  EditorState &
+  TerminalState &
+  ArtifactsState &
+  TasksState &
+  SettingsState &
+  OverlaysState &
+  NotificationsState;
