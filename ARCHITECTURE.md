@@ -698,13 +698,13 @@ Dependency-free and offline by default — the lexical path (sparse token vector
 
 ### 7.1 CLI (`packages/cli`)
 
-Built on **Ink** (React for CLI). Components live in `packages/ui/src/` and are wrapped in Ink-specific components in `packages/cli/src/components/`.
+Built on **Ink** (React for CLI). Pure renderers (markdown, diff, format, themes) live in `packages/ui/src/` (consumed by both the CLI and the Desktop); the Ink components themselves live in `packages/cli/src/components/`.
 
 **Streaming strategy:**
-- Agent events flow through a Zustand store
-- `MessageStream` consumes the store and renders incremental markdown
-- Frame-bounded rendering via `useEffect` + React's batching (target: 16ms redraw cap)
-- Completed code blocks are frozen in `useRef` to avoid re-render
+- Agent events flow through a Zustand store; consecutive `text_delta`s are coalesced and flushed once per microtask so React sees at most one message-array update per tick (tool/status events stay immediate)
+- `MessageStream` consumes the store, renders markdown per block, and keeps an anchor-based scroll position: when the user scrolls away from the tail, incoming messages never move the viewport; an indicator offers jump-to-bottom
+- Completed markdown blocks are parsed once and served from an LRU cache keyed by block text; only the streaming tail block re-parses per delta
+- `PageUp`/`PageDown`/`Home`/`End`/`Alt+↑/↓` scroll through the registry-bound scroll actions
 
 **Direct-buffer streaming (`--stream`, hot path):** a second, React-free output path
 for when rendering throughput matters more than interactivity. `StreamPainter`
@@ -731,11 +731,13 @@ singleton (`packages/cli/src/render/runtime.ts`) plus React hooks
 dirty rows and cache hit-rate.
 
 **Key components:**
-- `App` — root, dispatches subcommand
-- `Sidebar` — session list
-- `ChatPane` — message stream + input
-- `PermissionPrompt` — modal overlay for `permission_required` events
-- `StatusBar` — model name, token count, cost, session id
+- `ThreePanelLayout` — left explorer/sessions panel, chat pane, right context panel, footer, centered overlay slot
+- `MessageStream` — virtualized, anchor-scrolled transcript (windowing math in `lib/message-window.ts`)
+- `InputBox` — store-backed single-line input with code-point cursor editing, paste sanitization, and `/`·`@` autocomplete
+- `ToolCallView` — expandable tool-call rows (expansion persisted in the store, output capped)
+- `PermissionPrompt` / `PlanPrompt` — modal permission decisions and plan approval (promise-bridged through the store)
+- `CommandPalette` / `GlobalSearch` / `HelpOverlay` / `DiffOverlay` / `WorkspacePanel` — overlays; help and footer hints are generated from the keybinding registry (user overrides in `keybindings.json` show through)
+- `Footer` — model, token count, cost, pulsing status; idle state holds no animation-loop subscription
 
 ### 7.2 Desktop (`apps/desktop`)
 
@@ -757,14 +759,14 @@ Built on **Tauri 2** with React + Vite frontend. Three-pane layout:
 
 ### 7.3 Shared UI (`packages/ui`)
 
-All cross-UI components live here. They render to plain DOM (not Ink primitives) and are styled with CSS modules. The CLI wraps them in Ink, the Desktop uses them directly.
+Pure, UI-framework-agnostic modules live here; both front-ends consume them:
 
-Components:
-- `MessageStream`
-- `ToolCallView`
-- `PermissionPrompt`
-- `Markdown` (with `shiki` highlighting)
-- `DiffView` (uses Monaco's `DiffEditor` in web, custom in CLI)
+- `theme/` — five built-in themes (`HelionTheme`: 23 color roles, tags, spinner frames) with a registry and `toCliTheme()` adapter exposing every role to the CLI
+- `render/markdown.ts` — `marked`-based markdown → styled inline tokens (links, tables, task lists, nested lists, strikethrough)
+- `render/diff.ts` — LCS line diff with an O(m·n) bail-out for huge inputs and no-newline-at-EOF handling
+- `render/format.ts` — `formatTokens`/`formatCost`/`formatDuration`/`formatRelativeTime`/`truncate` (code-point safe)
+- `render/tool-display.ts` — status icons and tool display-kind mapping
+- `components/` — React-DOM components used by the Desktop (`Markdown`, `DiffView`, `ThinkingBlock`, `PlanProgress`, `GhostEditPreview`)
 
 ---
 
