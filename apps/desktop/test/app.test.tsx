@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -38,8 +38,11 @@ vi.mock('@monaco-editor/react', () => ({
 }));
 
 import { App } from '../src/App.js';
+import { ToastProvider } from '../src/ui/index.js';
+import { useAppStore } from '../src/state/store.js';
 
 beforeEach(() => {
+  window.localStorage.clear();
   invokeMock.mockReset();
   listenMock.mockReset();
   listenMock.mockResolvedValue(() => undefined);
@@ -95,5 +98,45 @@ describe('App', () => {
     expect(screen.getByRole('dialog', { name: 'Quick settings' })).toBeDefined();
     fireEvent.click(screen.getByLabelText('Close settings'));
     expect(screen.queryByRole('dialog', { name: 'Quick settings' })).toBeNull();
+  });
+
+  it('toggles the context sidebar with Ctrl+B', async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(document.querySelector('.context-sidebar')).not.toBeNull();
+    });
+    fireEvent.keyDown(window, { key: 'b', ctrlKey: true });
+    expect(document.querySelector('.context-sidebar')).toBeNull();
+    fireEvent.keyDown(window, { key: 'b', ctrlKey: true });
+    expect(document.querySelector('.context-sidebar')).not.toBeNull();
+  });
+
+  it('renders a toast through the app-level ToastProvider composition', async () => {
+    render(
+      <ToastProvider>
+        <App />
+      </ToastProvider>,
+    );
+    await waitFor(() => {
+      expect(screen.getByText('Chat')).toBeDefined();
+    });
+    expect(document.querySelector('.hl-toast')).toBeNull();
+
+    act(() => {
+      useAppStore.setState({
+        pendingPermission: {
+          requestId: 'req-toast-1',
+          tool: 'write_file',
+          detail: 'detail',
+          reason: 'reason',
+          receivedAt: Date.now(),
+        },
+      });
+    });
+
+    await waitFor(() => {
+      expect(document.querySelector('.hl-toast')).not.toBeNull();
+    });
+    expect(screen.getByText('Agent needs permission')).toBeDefined();
   });
 });

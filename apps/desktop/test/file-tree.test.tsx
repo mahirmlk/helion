@@ -8,7 +8,7 @@ vi.mock('../src/state/ipc.js', () => ({
   listDir: (...args: unknown[]) => listDirMock(...args),
 }));
 
-import { FileTree } from '../src/components/FileTree.js';
+import { FileTree } from '../src/components/files/FileTree.js';
 
 describe('FileTree', () => {
   beforeEach(() => {
