@@ -1,0 +1,71 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+body {
+  font-family: var(--font-ui);
+  font-size: var(--text-secondary-body);
+  line-height: 1.5;
+  color: var(--hl-text);
+  background: var(--hl-bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  touch-action: manipulation;
+  transition:
+    background-color var(--duration-select) var(--ease-out),
+    border-color var(--duration-select) var(--ease-out),
+    color var(--duration-select) var(--ease-out),
+    opacity var(--duration-select) var(--ease-out);
+}
+
+:where(button, input, textarea, select, [tabindex]:not([tabindex='-1'])):focus-visible {
+  outline: 2px solid var(--hl-accent);
+  outline-offset: 2px;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+code {
+  font-family: var(--font-mono);
+  font-size: var(--text-metadata);
+}
+
+::selection {
+  background: var(--hl-accent-soft);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
