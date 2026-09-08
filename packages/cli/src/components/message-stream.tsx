@@ -134,6 +134,10 @@ export function MessageStream({ maxVisible = 200 }: MessageStreamProps) {
   useEffect(() => {
     const onData = (data: string | Buffer): void => {
       const seq = String(data);
+      // Multi-byte chunks are pastes (or terminal reports), not key presses;
+      // Home/End sequences are at most 6 bytes. Skip pastes so a bracketed
+      // paste containing `\u001B[H` doesn't scroll the transcript.
+      if (seq.length > 8) return;
       const st = useCliStore.getState();
       if (st.overlay !== 'none' || st.pendingPermission) return;
       const cur = scrollRef.current;

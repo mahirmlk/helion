@@ -43,12 +43,13 @@ export function ToolCallView({ call }: ToolCallViewProps) {
   });
   const inputEmpty = useCliStore((s) => s.input.length === 0);
   const overlayOpen = useCliStore((s) => s.overlay !== 'none');
+  const modalPending = useCliStore((s) => s.pendingPermission !== null || s.pendingPlan !== null);
 
   useInput(
     (_input, key) => {
       if (key.return) toggleExpandedToolCall(call.id);
     },
-    { isActive: isLatestTool && inputEmpty && !overlayOpen },
+    { isActive: isLatestTool && inputEmpty && !overlayOpen && !modalPending },
   );
 
   const colorKey = TOOL_NAMES[call.name] ?? 'tool';

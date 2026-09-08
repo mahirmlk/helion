@@ -345,11 +345,6 @@ export function countMessagesBelow(
   return count;
 }
 
-export function maxScrollOffset(heights: number[], viewportRows: number): number {
-  const total = heights.reduce((a, b) => a + b, 0);
-  return Math.max(0, total - viewportRows);
-}
-
 export function pageScrollRows(viewportRows: number): number {
   return Math.max(5, viewportRows - 2);
 }

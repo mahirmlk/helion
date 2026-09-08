@@ -4,7 +4,6 @@ import {
   computeMessageWindow,
   countLines,
   estimateMessageHeight,
-  maxScrollOffset,
   movePosition,
   movePositionByMessage,
   pageScrollRows,
@@ -165,11 +164,6 @@ describe('computeMessageWindow', () => {
 });
 
 describe('scroll helpers', () => {
-  it('computes the maximum scroll offset', () => {
-    expect(maxScrollOffset([5, 5, 5], 10)).toBe(5);
-    expect(maxScrollOffset([5, 5], 20)).toBe(0);
-  });
-
   it('pages by roughly a viewport', () => {
     expect(pageScrollRows(30)).toBe(28);
     expect(pageScrollRows(4)).toBe(5);

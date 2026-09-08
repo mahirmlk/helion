@@ -15,7 +15,7 @@ import { StaticPermissionEngine } from '@helion/permissions';
 import type { SessionStore } from '@helion/sessions';
 import { loadSubagents } from '@helion/subagents';
 import { Box, Text, useApp, useInput } from 'ink';
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { type DoctorReport, formatReport, runDoctor } from '../commands/doctor.js';
 import { type McpSummary, formatMcpList } from '../commands/mcp.js';
 import { COMMANDS, autocomplete, findCommand, parseCommand } from '../commands/slash.js';
@@ -104,9 +104,11 @@ const MAX_FILE_ITEMS = 10;
 
 function fileCandidates(query: string, cwd: string): string[] {
   if (query.length === 0 || query.includes('..') || path.isAbsolute(query)) return [];
-  const sep = query.lastIndexOf('/');
-  const dirPart = sep === -1 ? '' : query.slice(0, sep + 1);
-  const prefix = sep === -1 ? query : query.slice(sep + 1);
+  // Normalize Windows separators so `@src\util` completes like `@src/util`.
+  const normalized = query.replaceAll('\\', '/');
+  const sep = normalized.lastIndexOf('/');
+  const dirPart = sep === -1 ? '' : normalized.slice(0, sep + 1);
+  const prefix = sep === -1 ? normalized : normalized.slice(sep + 1);
   if (prefix.includes('/')) return [];
   const rootAbs = path.resolve(cwd);
   const dirAbs = path.resolve(rootAbs, dirPart);
@@ -229,7 +231,6 @@ export function ChatApp(opts: ChatAppOptions) {
   const [subagents, setSubagents] = useState<SubagentEntry[]>([...SUBAGENTS]);
   const autocompleteMode = useCliStore((s) => s.autocompleteMode);
   const autocompleteSelectedIdx = useCliStore((s) => s.autocompleteSelectedIdx);
-  const _startTime = useMemo(() => Date.now(), []);
 
   useEffect(() => {
     if (!process.stdout.isTTY) return;
@@ -300,6 +301,17 @@ export function ChatApp(opts: ChatAppOptions) {
 
   const handleKeyBinding = (action: string) => {
     if (pendingPermission) return;
+    // While an overlay is open, only overlay-opening/switching actions pass
+    // through; everything else (undo, clear, resize, exit, ...) waits until
+    // the overlay is dismissed so keys can't fire behind the modal.
+    const overlayPassthrough = new Set([
+      'commandPalette',
+      'globalSearch',
+      'searchConversation',
+      'showDiff',
+      'switchWorkspace',
+    ]);
+    if (overlay !== 'none' && !overlayPassthrough.has(action)) return;
     switch (action) {
       case 'commandPalette':
         if (overlay !== 'none') {
@@ -547,6 +559,7 @@ export function ChatApp(opts: ChatAppOptions) {
         const edit = deleteForward(text, cursor, 1);
         if (historyNav.idx !== null) setHistoryNav({ ...historyNav, idx: null });
         st.setInput(edit.text, edit.cursor);
+        syncAutocomplete(edit.text);
         return;
       }
       if (key.leftArrow || key.rightArrow) {
@@ -599,7 +612,7 @@ export function ChatApp(opts: ChatAppOptions) {
         st.setInput(edit.text, edit.cursor);
       }
     },
-    { isActive: overlay === 'none' && !pendingPermission },
+    { isActive: overlay === 'none' && !pendingPermission && !pendingPlan },
   );
 
   useInput(
@@ -1607,7 +1620,9 @@ export function ChatApp(opts: ChatAppOptions) {
           : 'idle';
   const showWelcome = messages.length === 0 && !running && !pendingPermission && overlay === 'none';
 
-  const paletteItems: PaletteItem[] = useMemo(() => {
+  // Built fresh each render: the closures capture render-local state, so a
+  // memo here would either lie about its deps or never hit. ~40 entries, cheap.
+  const paletteItems: PaletteItem[] = (() => {
     const items: PaletteItem[] = [];
     for (const cmd of COMMANDS) {
       items.push({
@@ -1654,8 +1669,7 @@ export function ChatApp(opts: ChatAppOptions) {
       },
     );
     return items;
-    // biome-ignore lint/correctness/useExhaustiveDependencies: stable store references
-  }, [setOverlay, runSlashCommand, toggleSessions, toggleContext, exit]);
+  })();
 
   const chatPane = (
     <Box flexDirection="column" flexGrow={1}>

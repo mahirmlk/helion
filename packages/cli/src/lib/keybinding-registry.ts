@@ -187,12 +187,21 @@ export function createKeyBindingRegistry(): KeyBindingRegistry {
   return registry;
 }
 
+const MODIFIER_WORDS = new Set(['ctrl', 'meta', 'alt', 'shift']);
+
 function parseOverride(value: string): { key: string; modifier: Modifier } {
   const parts = value.split('+');
   if (parts.length === 1) return { key: parts[0]!, modifier: 'none' };
-  const modifier = parts[0] as Modifier;
-  const key = parts.slice(1).join('+');
-  return { key, modifier };
+  // Consume every leading modifier word so multi-modifier chords from
+  // keybindings.json ("ctrl+shift+n") resolve as written.
+  let i = 0;
+  while (i < parts.length - 1 && MODIFIER_WORDS.has(parts[i]!)) i += 1;
+  if (i === 0) return { key: parts.slice(1).join('+'), modifier: 'none' };
+  const combo = parts.slice(0, i).join('+');
+  // Combos beyond the Modifier union (e.g. ctrl+alt) still work at runtime:
+  // resolve()/formatBinding() test the string with includes().
+  const modifier = combo as Modifier;
+  return { key: parts.slice(i).join('+'), modifier };
 }
 
 export async function loadKeyBindings(registry: KeyBindingRegistry): Promise<void> {
