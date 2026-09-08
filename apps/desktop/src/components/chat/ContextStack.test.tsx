@@ -1,0 +1,84 @@
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ContextStack } from './ContextStack.js';
+import { ToastHost, ToastProvider } from '../../ui/index.js';
+import { useAppStore } from '../../state/store.js';
+
+type ClipboardStub = { writeText: ReturnType<typeof vi.fn> };
+
+function setClipboard(clipboard: ClipboardStub | undefined): void {
+  Object.defineProperty(window.navigator, 'clipboard', {
+    configurable: true,
+    value: clipboard,
+  });
+}
+
+afterEach(() => {
+  cleanup();
+  setClipboard(undefined);
+  vi.useRealTimers();
+});
+
+beforeEach(() => {
+  window.localStorage.clear();
+  useAppStore.setState({
+    cwd: '/proj',
+    id: 's1',
+    messages: [],
+    sessions: [],
+    sessionOverrides: {},
+    projects: [],
+    openFile: null,
+    contextChips: ['notes.md'],
+    setOpenFile: vi.fn(),
+    removeContextChip: vi.fn(),
+  });
+});
+
+function renderStack(): void {
+  render(
+    <ToastProvider>
+      <ContextStack />
+      <ToastHost />
+    </ToastProvider>,
+  );
+}
+
+describe('ContextStack copy', () => {
+  it('shows a success toast only after the clipboard write resolves', async () => {
+    const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
+    setClipboard({ writeText });
+    renderStack();
+
+    fireEvent.click(screen.getByRole('button', { name: 'notes.md' }));
+    expect(writeText).toHaveBeenCalledWith('notes.md');
+
+    await act(async () => {});
+    expect(screen.getByText('Copied')).toBeDefined();
+    expect(document.querySelector('.hl-toast-success')).not.toBeNull();
+  });
+
+  it('shows an error toast instead of success when the clipboard write fails', async () => {
+    const writeText = vi.fn<(text: string) => Promise<void>>().mockRejectedValue(new Error('denied'));
+    setClipboard({ writeText });
+    renderStack();
+
+    fireEvent.click(screen.getByRole('button', { name: 'notes.md' }));
+
+    await act(async () => {});
+    expect(screen.getByText('Copy failed')).toBeDefined();
+    expect(document.querySelector('.hl-toast-error')).not.toBeNull();
+    expect(screen.queryByText('Copied')).toBeNull();
+  });
+
+  it('shows an error toast when the clipboard API is unavailable', async () => {
+    setClipboard(undefined);
+    renderStack();
+
+    fireEvent.click(screen.getByRole('button', { name: 'notes.md' }));
+
+    await act(async () => {});
+    expect(screen.getByText('Copy failed')).toBeDefined();
+    expect(screen.queryByText('Copied')).toBeNull();
+  });
+});
