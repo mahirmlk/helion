@@ -4,7 +4,7 @@
     "outDir": "./dist",
     "jsx": "react-jsx",
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "types": ["node", "vite/client"],
+    "types": ["node", "vite/client", "bun"],
     "noEmit": true
   },
   "include": ["src/**/*"],
