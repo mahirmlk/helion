@@ -1,0 +1,42 @@
+:root {
+  --radius-xs: 5px;
+  --radius-sm: 7px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+  --radius-pill: 999px;
+
+  --space-0: 0;
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 8px;
+  --space-4: 12px;
+  --space-5: 16px;
+  --space-6: 20px;
+  --space-7: 24px;
+  --space-8: 32px;
+  --space-9: 40px;
+  --space-10: 48px;
+
+  --shadow-popover:
+    0 12px 32px rgb(20 25 40 / 10%),
+    0 2px 8px rgb(20 25 40 / 6%);
+  --shadow-overlay:
+    0 24px 64px rgb(20 25 40 / 18%),
+    0 4px 12px rgb(20 25 40 / 10%);
+  --shadow-panel: 0 1px 2px rgb(20 25 40 / 5%);
+
+  --z-sticky: 10;
+  --z-dropdown: 100;
+  --z-overlay: 200;
+  --z-modal: 300;
+  --z-toast: 400;
+  --z-tooltip: 500;
+
+  --duration-fast: 120ms;
+  --duration-select: 150ms;
+  --duration-base: 180ms;
+  --duration-panel: 220ms;
+
+  --ease-out: cubic-bezier(0.25, 0.1, 0.25, 1);
+}
