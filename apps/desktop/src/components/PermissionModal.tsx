@@ -1,132 +1,88 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
+import { Button, Dialog } from '../ui/index.js';
 import { useAppStore } from '../state/store.js';
 
 export function PermissionModal(): React.ReactElement | null {
   const pending = useAppStore((s) => s.pendingPermission);
   const resolve = useAppStore((s) => s.resolveCurrentPermission);
+  const rememberAlwaysAllow = useAppStore((s) => s.rememberAlwaysAllow);
   const [busy, setBusy] = useState(false);
-  const denyRef = useRef<HTMLButtonElement>(null);
 
-  const handle = async (decision: 'allow' | 'deny'): Promise<void> => {
+  const handle = async (decision: 'allow' | 'deny', remember = false): Promise<void> => {
     if (busy) return;
     setBusy(true);
     try {
+      if (remember && pending) rememberAlwaysAllow(pending.tool);
       await resolve(decision);
     } finally {
       setBusy(false);
     }
   };
 
-  useEffect(() => {
-    if (!pending) return;
-    denyRef.current?.focus();
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !busy) {
-        event.preventDefault();
-        setBusy(true);
-        void resolve('deny').finally(() => setBusy(false));
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pending, busy, resolve]);
-
   if (!pending) return null;
 
+  const headline =
+    pending.command !== undefined
+      ? 'Helion wants to run a command'
+      : pending.tool === 'file_write'
+        ? 'Helion wants to modify a file'
+        : pending.tool === 'file_read'
+          ? 'Helion wants to read a file'
+          : 'Helion wants to use a tool';
+
   return (
-    <dialog
+    <Dialog
       open
-      aria-labelledby="permission-title"
-      aria-describedby="permission-reason"
-      className="modal-backdrop"
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: 'transparent',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 100,
+      title="Permission required"
+      ariaLabel="Permission required"
+      className="permission-card"
+      onClose={() => {
+        if (!busy) void handle('deny');
       }}
-    >
-      <div
-        className="permission-card"
-        style={{
-          maxWidth: 520,
-          minWidth: 360,
-          color: 'var(--text-primary)',
-        }}
-      >
-        <div
-          id="permission-title"
-          style={{ color: 'var(--accent-amber)', fontWeight: 600, marginBottom: 8 }}
-        >
-          Permission required
-        </div>
-        <div style={{ fontSize: 13, marginBottom: 6 }}>Tool: {pending.tool}</div>
-        <div
-          style={{
-            fontSize: 12,
-            marginBottom: 6,
-            color: 'var(--text-secondary)',
-            fontFamily: 'var(--font-mono)',
-            maxHeight: 160,
-            overflow: 'auto',
-            whiteSpace: 'pre-wrap',
-            background: 'var(--bg-tertiary)',
-            border: '1px solid var(--border-subtle)',
-            borderRadius: 4,
-            padding: 6,
-          }}
-        >
-          {pending.detail}
-        </div>
-        <div
-          id="permission-reason"
-          style={{
-            fontSize: 12,
-            color: 'var(--text-secondary)',
-            marginBottom: 18,
-            lineHeight: 1.5,
-          }}
-        >
-          {pending.reason}
-        </div>
-        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-          <button
-            ref={denyRef}
-            type="button"
-            disabled={busy}
-            onClick={() => void handle('deny')}
-            style={{
-              padding: '8px 14px',
-              background: 'transparent',
-              border: '1px solid var(--border-active)',
-              borderRadius: 6,
-              color: 'var(--text-primary)',
-              cursor: busy ? 'wait' : 'pointer',
-            }}
-          >
+      footer={
+        <>
+          <Button variant="secondary" disabled={busy} onClick={() => void handle('allow', true)}>
+            Always allow
+          </Button>
+          <Button disabled={busy} onClick={() => void handle('allow')}>
+            Allow once
+          </Button>
+          <Button variant="danger" disabled={busy} onClick={() => void handle('deny')}>
             Deny
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void handle('allow')}
-            style={{
-              padding: '8px 16px',
-              background: 'linear-gradient(135deg, var(--accent-emerald), #22c55e)',
-              border: '1px solid var(--accent-emerald)',
-              borderRadius: 6,
-              color: 'var(--bg-primary)',
-              fontWeight: 600,
-              cursor: busy ? 'wait' : 'pointer',
-            }}
-          >
-            Allow
-          </button>
+          </Button>
+        </>
+      }
+    >
+      <h3 className="permission-title">{headline}</h3>
+      {pending.command !== undefined ? (
+        <div className="permission-command">
+          <code>{pending.command}</code>
         </div>
-      </div>
-    </dialog>
+      ) : null}
+      {pending.path !== undefined ? (
+        <div className="permission-field">
+          <span className="permission-label">File</span>
+          <code>{pending.path}</code>
+        </div>
+      ) : null}
+      {pending.cwd !== undefined ? (
+        <div className="permission-field">
+          <span className="permission-label">Working directory</span>
+          <code>{pending.cwd}</code>
+        </div>
+      ) : null}
+      {pending.reason.length > 0 ? (
+        <div className="permission-field">
+          <span className="permission-label">Reason</span>
+          <span id="permission-reason">{pending.reason}</span>
+        </div>
+      ) : null}
+      {pending.destructive === true ? (
+        <div role="note" className="permission-warning">
+          This command may modify files.
+        </div>
+      ) : null}
+      <div className="permission-detail">{pending.detail}</div>
+    </Dialog>
   );
 }
