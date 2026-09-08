@@ -1,0 +1,366 @@
+import { useEffect, useRef, useState } from 'react';
+import type React from 'react';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
+import {
+  Button,
+  IconChevronDown,
+  IconChevronUp,
+  IconCommand,
+  IconEdit,
+  IconPlus,
+  IconSearch,
+  IconSend,
+  IconStop,
+  IconTrash,
+  IconButton,
+  Input,
+  Menu,
+  type MenuEntry,
+} from '../../ui/index.js';
+import { COMPOSER_MAX_LENGTH } from '../../state/slices/composer.js';
+import { useAppStore } from '../../state/store.js';
+import { useMenuAnchor } from '../../lib/menu-anchor.js';
+import { useNotifier } from '../overlays/toastBridge.js';
+
+const COMMANDS = ['/plan', '/review', '/fix', '/test', '/explain', '/search', '/commit'];
+
+export type ComposerProps = {
+  autoFocus?: boolean | undefined;
+};
+
+export function Composer({ autoFocus = false }: ComposerProps = {}): React.ReactElement {
+  const draft = useAppStore((s) => s.draft);
+  const setDraft = useAppStore((s) => s.setDraft);
+  const clearDraft = useAppStore((s) => s.clearDraft);
+  const insertIntoDraft = useAppStore((s) => s.insertIntoDraft);
+  const running = useAppStore((s) => s.running);
+  const cwd = useAppStore((s) => s.cwd);
+  const sendUserMessage = useAppStore((s) => s.sendUserMessage);
+  const startSession = useAppStore((s) => s.startSession);
+  const stopSession = useAppStore((s) => s.stopSession);
+  const sessions = useAppStore((s) => s.sessions);
+  const overrides = useAppStore((s) => s.sessionOverrides);
+  const queue = useAppStore((s) => s.queue);
+  const queuePaused = useAppStore((s) => s.queuePaused);
+  const history = useAppStore((s) => s.history);
+  const enqueue = useAppStore((s) => s.enqueue);
+  const updateQueued = useAppStore((s) => s.updateQueued);
+  const removeQueued = useAppStore((s) => s.removeQueued);
+  const moveQueued = useAppStore((s) => s.moveQueued);
+  const toggleQueuePaused = useAppStore((s) => s.toggleQueuePaused);
+  const pushHistory = useAppStore((s) => s.pushHistory);
+  const addContextChip = useAppStore((s) => s.addContextChip);
+  const notify = useNotifier();
+
+  const plusMenu = useMenuAnchor();
+  const contextMenu = useMenuAnchor();
+  const commandMenu = useMenuAnchor();
+  const [sending, setSending] = useState(false);
+  const [dropActive, setDropActive] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingText, setEditingText] = useState('');
+  const recallIndex = useRef<number | null>(null);
+
+  const canSend = draft.trim().length > 0 && cwd.length > 0 && !running && !sending;
+
+  const handleSend = async (): Promise<void> => {
+    const text = draft.trim();
+    if (text.length === 0 || running || cwd.length === 0 || sending) return;
+    setSending(true);
+    clearDraft();
+    recallIndex.current = null;
+    try {
+      if (useAppStore.getState().id === null) {
+        await startSession(cwd);
+        if (useAppStore.getState().id === null) return;
+      }
+      await sendUserMessage(text);
+      pushHistory(text);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleQueue = (): void => {
+    const text = draft.trim();
+    if (text.length === 0 || cwd.length === 0) return;
+    enqueue(text);
+    pushHistory(text);
+    clearDraft();
+    recallIndex.current = null;
+    notify('info', 'Message queued');
+  };
+
+  const recallHistory = (direction: 'up' | 'down'): boolean => {
+    if (history.length === 0) return false;
+    if (direction === 'up') {
+      if (draft.length > 0 && recallIndex.current === null) return false;
+      const next =
+        recallIndex.current === null ? history.length - 1 : Math.max(0, recallIndex.current - 1);
+      const entry = history[next];
+      if (entry === undefined) return false;
+      recallIndex.current = next;
+      setDraft(entry);
+      return true;
+    }
+    if (recallIndex.current === null) return false;
+    const next = recallIndex.current + 1;
+    if (next >= history.length) {
+      recallIndex.current = null;
+      clearDraft();
+      return true;
+    }
+    const entry = history[next];
+    if (entry === undefined) return false;
+    recallIndex.current = next;
+    setDraft(entry);
+    return true;
+  };
+
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let cancelled = false;
+    try {
+      void getCurrentWebview()
+        .onDragDropEvent((event) => {
+          if (cancelled) return;
+          if (event.payload.type === 'drop') {
+            for (const path of event.payload.paths) addContextChip(path);
+          }
+        })
+        .then((fn) => {
+          if (cancelled) fn();
+          else unlisten = fn;
+        })
+        .catch(() => undefined);
+    } catch {
+      return;
+    }
+    return () => {
+      cancelled = true;
+      if (unlisten !== null) unlisten();
+    };
+  }, [addContextChip]);
+
+  const plusEntries: MenuEntry[] = [
+    { id: 'attach-file', label: 'Attach file (not yet available)', disabled: true },
+    { id: 'attach-folder', label: 'Attach folder (not yet available)', disabled: true },
+    { id: 'image', label: 'Image (not yet available)', disabled: true },
+    { id: 'terminal-output', label: 'Terminal output (not yet available)', disabled: true },
+  ];
+
+  const contextEntries: MenuEntry[] = [
+    { id: 'files-context', label: 'Files (not yet available)', disabled: true },
+    ...(sessions.length > 0
+      ? ([
+          { kind: 'separator' as const },
+          ...sessions
+            .filter((s) => overrides[s.id]?.archived !== true)
+            .slice(0, 8)
+            .map((s) => ({
+              id: `session-${s.id}`,
+              label: `@${overrides[s.id]?.title ?? s.title}`,
+              onSelect: () => insertIntoDraft(`@${overrides[s.id]?.title ?? s.title}`),
+            })),
+        ] as MenuEntry[])
+      : [{ id: 'no-sessions', label: 'No sessions yet', disabled: true } as MenuEntry]),
+  ];
+
+  const commandEntries: MenuEntry[] = COMMANDS.map((command) => ({
+    id: command,
+    label: command,
+    onSelect: () => insertIntoDraft(command),
+  }));
+
+  const hint = !cwd
+    ? 'Open a project first'
+    : running
+      ? 'Agent is working\u2026 · Enter queues'
+      : 'Ctrl/Cmd + Enter to send';
+
+  const composerClasses = dropActive ? 'composer composer-drop-active' : 'composer';
+
+  return (
+    <div
+      className={composerClasses}
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDropActive(true);
+      }}
+      onDragLeave={() => setDropActive(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDropActive(false);
+        const files = e.dataTransfer?.files;
+        if (files) {
+          for (const file of Array.from(files)) addContextChip(file.name);
+        }
+      }}
+    >
+      {queue.length > 0 ? (
+        <div className="composer-queue" role="region" aria-label="Queued messages">
+          <div className="composer-queue-head">
+            <span className="composer-queue-title">QUEUED · {queue.length}</span>
+            <Button variant="secondary" size="sm" onClick={toggleQueuePaused}>
+              {queuePaused ? 'Resume queue' : 'Pause queue'}
+            </Button>
+          </div>
+          <ol className="composer-queue-list">
+            {queue.map((entry, index) => (
+              <li key={entry.id} className="composer-queue-item">
+                {editingId === entry.id ? (
+                  <form
+                    className="composer-queue-edit"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      updateQueued(entry.id, editingText);
+                      setEditingId(null);
+                    }}
+                  >
+                    <Input
+                      value={editingText}
+                      onChange={(e) => setEditingText(e.target.value)}
+                      aria-label="Edit queued message"
+                    />
+                    <Button size="sm" type="submit" disabled={editingText.trim().length === 0}>
+                      Save
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      type="button"
+                      onClick={() => setEditingId(null)}
+                    >
+                      Cancel
+                    </Button>
+                  </form>
+                ) : (
+                  <>
+                    <span className="composer-queue-index" aria-hidden="true">
+                      {index + 1}
+                    </span>
+                    <span className="composer-queue-text">{entry.text}</span>
+                    <span className="composer-queue-actions">
+                      <IconButton
+                        label="Edit queued message"
+                        onClick={() => {
+                          setEditingId(entry.id);
+                          setEditingText(entry.text);
+                        }}
+                      >
+                        <IconEdit size={16} />
+                      </IconButton>
+                      <IconButton
+                        label="Move queued message up"
+                        disabled={index === 0}
+                        onClick={() => moveQueued(entry.id, -1)}
+                      >
+                        <IconChevronUp size={16} />
+                      </IconButton>
+                      <IconButton
+                        label="Move queued message down"
+                        disabled={index === queue.length - 1}
+                        onClick={() => moveQueued(entry.id, 1)}
+                      >
+                        <IconChevronDown size={16} />
+                      </IconButton>
+                      <IconButton
+                        label="Delete queued message"
+                        onClick={() => removeQueued(entry.id)}
+                      >
+                        <IconTrash size={16} />
+                      </IconButton>
+                    </span>
+                  </>
+                )}
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : null}
+      <label htmlFor="chat-composer" className="visually-hidden">
+        Message Helion
+      </label>
+      <textarea
+        id="chat-composer"
+        className="composer-textarea"
+        value={draft}
+        autoFocus={autoFocus}
+        onChange={(e) => {
+          recallIndex.current = null;
+          setDraft(e.target.value);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            if (running) handleQueue();
+            else void handleSend();
+            return;
+          }
+          if (e.key === 'Enter' && running) {
+            e.preventDefault();
+            handleQueue();
+            return;
+          }
+          if (e.key === 'ArrowUp') {
+            if (recallHistory('up')) e.preventDefault();
+            return;
+          }
+          if (e.key === 'ArrowDown') {
+            if (recallHistory('down')) e.preventDefault();
+            return;
+          }
+          if (e.key === 'Escape' && running) {
+            e.preventDefault();
+            void stopSession();
+          }
+        }}
+        placeholder={running ? 'Agent is working\u2026' : 'Ask Helion to build, debug, inspect or explain...'}
+        aria-describedby="chat-composer-hint"
+        rows={3}
+        disabled={!cwd}
+      />
+      <div className="composer-footer">
+        <span className="composer-tools">
+          <IconButton label="Add attachment" aria-haspopup="menu" onClick={plusMenu.openFrom}>
+            <IconPlus size={16} />
+          </IconButton>
+          <IconButton label="Add context" aria-haspopup="menu" onClick={contextMenu.openFrom}>
+            <IconSearch size={16} />
+          </IconButton>
+          <IconButton label="Commands" aria-haspopup="menu" onClick={commandMenu.openFrom}>
+            <IconCommand size={16} />
+          </IconButton>
+        </span>
+        <span id="chat-composer-hint" className="composer-hint">
+          {hint}
+        </span>
+        <span aria-live="polite" className="composer-count">
+          {!cwd
+            ? 'Open a project first'
+            : running
+              ? 'Agent is working\u2026'
+              : `${draft.length}/${COMPOSER_MAX_LENGTH}`}
+        </span>
+        {running ? (
+          <Button variant="danger" size="sm" onClick={() => void stopSession()}>
+            <IconStop size={16} /> Stop
+          </Button>
+        ) : (
+          <Button
+            size="sm"
+            onClick={() => void handleSend()}
+            disabled={!canSend}
+            aria-label="Send message"
+            className="composer-send"
+          >
+            <IconSend size={16} />
+          </Button>
+        )}
+      </div>
+      <Menu open={plusMenu.isOpen} onClose={plusMenu.close} entries={plusEntries} aria-label="Attachment options" style={plusMenu.fixedStyle} />
+      <Menu open={contextMenu.isOpen} onClose={contextMenu.close} entries={contextEntries} aria-label="Context picker" style={contextMenu.fixedStyle} />
+      <Menu open={commandMenu.isOpen} onClose={commandMenu.close} entries={commandEntries} aria-label="Commands" style={commandMenu.fixedStyle} />
+    </div>
+  );
+}
