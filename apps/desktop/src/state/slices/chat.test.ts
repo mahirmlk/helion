@@ -1,0 +1,344 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Mock } from 'vitest';
+import type { AgentEvent } from '@helion/agent-core';
+import {
+  getSession,
+  isError,
+  isSessionEnd,
+  isTextDelta,
+  isUsage,
+  listSessions,
+  sendUserMessage,
+  startSession,
+  stopSession,
+  subscribeToAgentEvents,
+  subscribeToFileChanges,
+} from '../ipc.js';
+import { useAppStore } from '../store.js';
+import type { SessionFile } from '../ipc.js';
+
+vi.mock('../ipc.js', () => ({
+  getSession: vi.fn(),
+  grantPermission: vi.fn(async () => {}),
+  isError: vi.fn(() => false),
+  isSessionEnd: vi.fn(() => false),
+  isTextDelta: vi.fn(() => false),
+  isUsage: vi.fn(() => false),
+  listSessions: vi.fn(async () => []),
+  sendUserMessage: vi.fn(async () => {}),
+  startSession: vi.fn(),
+  stopSession: vi.fn(async () => {}),
+  subscribeToAgentEvents: vi.fn(async () => () => {}),
+  subscribeToFileChanges: vi.fn(async () => () => {}),
+  switchModel: vi.fn(async () => {}),
+  statFile: vi.fn(),
+  readFile: vi.fn(),
+  writeFile: vi.fn(),
+}));
+
+const getSessionMock = getSession as unknown as Mock;
+const startSessionIpc = startSession as unknown as Mock;
+const stopSessionIpc = stopSession as unknown as Mock;
+
+function sessionFileFor(cwd: string, id: string): SessionFile {
+  return {
+    version: 1,
+    metadata: {
+      id,
+      title: 'A session',
+      cwd,
+      model: 'test-model',
+      createdAt: 1_000,
+      updatedAt: 2_000,
+      summary: null,
+    },
+    messages: [
+      { role: 'user', content: 'hello', toolCallId: null, name: null, toolCalls: null, finishReason: null },
+      { role: 'assistant', content: 'hi there', toolCallId: null, name: null, toolCalls: null, finishReason: 'stop' },
+      { role: 'martian', content: 'weird role', toolCallId: null, name: null, toolCalls: null, finishReason: null },
+    ],
+  };
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+  vi.clearAllMocks();
+  getSessionMock.mockReset();
+  startSessionIpc.mockReset();
+  stopSessionIpc.mockReset();
+  vi.mocked(listSessions).mockResolvedValue([]);
+  vi.mocked(sendUserMessage).mockResolvedValue(undefined);
+  vi.mocked(subscribeToAgentEvents).mockResolvedValue(() => {});
+  vi.mocked(subscribeToFileChanges).mockResolvedValue(() => {});
+  useAppStore.setState({
+    id: null,
+    model: null,
+    messages: [],
+    running: false,
+    error: null,
+    stopRequested: false,
+    pendingPermission: null,
+    agentActions: [],
+    changedFiles: [],
+    runStartedAt: null,
+    runEndedAt: null,
+    lastEventLabel: null,
+    cwd: '',
+    openFile: null,
+    tabs: [],
+    activeTabId: null,
+    contentByPath: {},
+    diffTotals: null,
+  });
+});
+
+describe('loadSession', () => {
+  it('loads the target session into chat state', async () => {
+    getSessionMock.mockResolvedValue(sessionFileFor('C:/proj', 's1'));
+    useAppStore.setState({ cwd: 'C:/proj', running: false, id: null });
+
+    await useAppStore.getState().loadSession('s1');
+
+    expect(getSessionMock).toHaveBeenCalledWith('C:/proj', 's1');
+    const s = useAppStore.getState();
+    expect(s.id).toBe('s1');
+    expect(s.model).toBe('test-model');
+    expect(s.cwd).toBe('C:/proj');
+    expect(s.running).toBe(false);
+    expect(s.error).toBeNull();
+    expect(s.messages.map((m) => m.text)).toEqual(['hello', 'hi there', 'weird role']);
+    expect(s.messages[0]!.role).toBe('user');
+    expect(s.messages[1]!.role).toBe('assistant');
+    expect(s.messages[2]!.role).toBe('info');
+    expect(s.agentActions).toEqual([]);
+    expect(s.changedFiles).toEqual([]);
+  });
+
+  it('is a no-op while a run is active', async () => {
+    useAppStore.setState({ cwd: 'C:/proj', running: true, id: 'current' });
+
+    await useAppStore.getState().loadSession('s1');
+
+    expect(getSessionMock).not.toHaveBeenCalled();
+    expect(useAppStore.getState().id).toBe('current');
+  });
+
+  it('keeps current state when the session file is missing', async () => {
+    getSessionMock.mockResolvedValue(null);
+    useAppStore.setState({ cwd: 'C:/proj', running: false, id: 'current', model: 'm' });
+
+    await useAppStore.getState().loadSession('missing');
+
+    expect(useAppStore.getState().id).toBe('current');
+    expect(useAppStore.getState().model).toBe('m');
+  });
+});
+
+describe('startSession force', () => {
+  it('does not start while running without force', async () => {
+    useAppStore.setState({ running: true, cwd: 'C:/a' });
+
+    await useAppStore.getState().startSession('C:/b');
+
+    expect(startSessionIpc).not.toHaveBeenCalled();
+    expect(useAppStore.getState().cwd).toBe('C:/a');
+  });
+
+  it('stops the active run and starts the new session when forced', async () => {
+    startSessionIpc.mockResolvedValue({ id: 'new-id', model: 'm2' });
+    useAppStore.setState({ running: true, cwd: 'C:/a', id: 'old-id' });
+
+    await useAppStore.getState().startSession('C:/b', undefined, true);
+
+    expect(stopSessionIpc).toHaveBeenCalled();
+    expect(startSessionIpc).toHaveBeenCalledWith({ cwd: 'C:/b' });
+    const s = useAppStore.getState();
+    expect(s.cwd).toBe('C:/b');
+    expect(s.id).toBe('new-id');
+    expect(s.error).toBeNull();
+  });
+
+  it('resets the editor when the project changes', async () => {
+    startSessionIpc.mockResolvedValue({ id: 'new-id', model: 'm2' });
+    useAppStore.setState({ running: false, cwd: 'C:/a' });
+    useAppStore.getState().openTab('src/a.ts');
+    useAppStore.setState({
+      contentByPath: { 'src/a.ts': { original: 'x', current: 'x', loadedAt: 1 } },
+      diffTotals: { added: 1, removed: 0 },
+    });
+
+    await useAppStore.getState().startSession('C:/b');
+
+    const s = useAppStore.getState();
+    expect(s.tabs).toEqual([]);
+    expect(s.activeTabId).toBeNull();
+    expect(s.contentByPath).toEqual({});
+    expect(s.diffTotals).toBeNull();
+    expect(s.openFile).toBeNull();
+    const persisted: unknown = JSON.parse(window.localStorage.getItem('helion.editor.tabs.v1')!);
+    expect(persisted).toEqual({ paths: [], activePath: null });
+  });
+
+  it('keeps the editor when the project does not change', async () => {
+    startSessionIpc.mockResolvedValue({ id: 'new-id', model: 'm2' });
+    useAppStore.setState({ running: false, cwd: 'C:/a' });
+    useAppStore.getState().openTab('src/a.ts');
+
+    await useAppStore.getState().startSession('C:/a');
+
+    expect(useAppStore.getState().tabs).toHaveLength(1);
+  });
+});
+
+describe('applyEvent', () => {
+  beforeEach(() => {
+    vi.mocked(isTextDelta).mockImplementation(
+      (ev: AgentEvent): ev is Extract<AgentEvent, { type: 'text_delta' }> => ev.type === 'text_delta',
+    );
+    vi.mocked(isUsage).mockImplementation(
+      (ev: AgentEvent): ev is Extract<AgentEvent, { type: 'usage' }> => ev.type === 'usage',
+    );
+    vi.mocked(isSessionEnd).mockImplementation(
+      (ev: AgentEvent): ev is Extract<AgentEvent, { type: 'session_end' }> =>
+        ev.type === 'session_end',
+    );
+    vi.mocked(isError).mockImplementation(
+      (ev: AgentEvent): ev is Extract<AgentEvent, { type: 'error' }> => ev.type === 'error',
+    );
+  });
+
+  it('creates a streaming assistant message from the first text_delta', () => {
+    useAppStore.setState({ messages: [], running: true });
+    useAppStore.getState().applyEvent({ type: 'text_delta', delta: 'Hel' });
+
+    const s = useAppStore.getState();
+    expect(s.messages).toHaveLength(1);
+    expect(s.messages[0]!.role).toBe('assistant');
+    expect(s.messages[0]!.text).toBe('Hel');
+    expect(s.messages[0]!.streaming).toBe(true);
+    expect(s.lastEventLabel).toBe('assistant reply');
+  });
+
+  it('appends subsequent text_delta events to the streaming assistant message', () => {
+    useAppStore.getState().applyEvent({ type: 'text_delta', delta: 'Hel' });
+    useAppStore.getState().applyEvent({ type: 'text_delta', delta: 'lo again' });
+
+    const s = useAppStore.getState();
+    expect(s.messages).toHaveLength(1);
+    expect(s.messages[0]!.text).toBe('Hello again');
+    expect(s.messages[0]!.streaming).toBe(true);
+  });
+
+  it('clears the streaming flag on message_end', () => {
+    useAppStore.getState().applyEvent({ type: 'text_delta', delta: 'done' });
+    useAppStore.getState().applyEvent({ type: 'message_end', finish_reason: 'stop' });
+
+    const s = useAppStore.getState();
+    expect(s.messages[0]!.streaming).toBe(false);
+    expect(s.messages[0]!.text).toBe('done');
+  });
+
+  it('does not duplicate the assistant message when it is already streaming', () => {
+    useAppStore.getState().applyEvent({ type: 'message_start', role: 'assistant' });
+    useAppStore.getState().applyEvent({ type: 'message_start', role: 'assistant' });
+
+    expect(useAppStore.getState().messages).toHaveLength(1);
+  });
+
+  it('builds a thinking message from thinking_delta events', () => {
+    useAppStore.getState().applyEvent({ type: 'thinking_delta', delta: 'pondering ' });
+    useAppStore.getState().applyEvent({ type: 'thinking_delta', delta: 'the plan' });
+
+    const s = useAppStore.getState();
+    expect(s.messages).toHaveLength(1);
+    expect(s.messages[0]!.role).toBe('thinking');
+    expect(s.messages[0]!.text).toBe('pondering the plan');
+    expect(s.messages[0]!.streaming).toBe(true);
+    expect(s.lastEventLabel).toBe('thinking');
+  });
+
+  it('records a running tool action and info note on tool_call_start', () => {
+    useAppStore.setState({ messages: [], running: true });
+    useAppStore.getState().applyEvent({ type: 'tool_call_start', id: 't1', name: 'read_file' });
+
+    const s = useAppStore.getState();
+    expect(s.agentActions).toEqual([
+      { id: 't1', toolName: 'read_file', label: 'read_file', target: null, status: 'running' },
+    ]);
+    expect(s.lastEventLabel).toBe('tool read_file');
+    expect(s.messages).toHaveLength(1);
+    expect(s.messages[0]!.role).toBe('info');
+    expect(s.messages[0]!.toolName).toBe('read_file');
+  });
+
+  it('updates the tool action label and note on tool_call_end', () => {
+    useAppStore.getState().applyEvent({ type: 'tool_call_start', id: 't1', name: 'read_file' });
+    useAppStore
+      .getState()
+      .applyEvent({ type: 'tool_call_end', id: 't1', name: 'read_file', arguments: { path: 'src/a.ts' } });
+
+    const s = useAppStore.getState();
+    expect(s.agentActions[0]!.label).toBe('Read src/a.ts');
+    expect(s.agentActions[0]!.target).toBe('src/a.ts');
+    expect(s.messages[s.messages.length - 1]!.text).toContain('read_file');
+    expect(s.messages[s.messages.length - 1]!.text).toContain('src/a.ts');
+  });
+
+  it('marks the matching tool action as error on an errored tool_result', () => {
+    useAppStore.getState().applyEvent({ type: 'tool_call_start', id: 't1', name: 'bash' });
+    useAppStore.getState().applyEvent({
+      type: 'tool_result',
+      id: 't1',
+      name: 'bash',
+      output: 'boom',
+      is_error: true,
+      duration_ms: 12,
+    });
+
+    const s = useAppStore.getState();
+    expect(s.agentActions[0]!.status).toBe('error');
+    expect(s.messages[s.messages.length - 1]!.role).toBe('error');
+  });
+
+  it('marks the matching tool action as done on a successful tool_result', () => {
+    useAppStore.getState().applyEvent({ type: 'tool_call_start', id: 't1', name: 'bash' });
+    useAppStore.getState().applyEvent({
+      type: 'tool_result',
+      id: 't1',
+      name: 'bash',
+      output: 'ok',
+      is_error: false,
+      duration_ms: 5,
+    });
+
+    const s = useAppStore.getState();
+    expect(s.agentActions[0]!.status).toBe('done');
+    expect(s.messages[s.messages.length - 1]!.role).toBe('info');
+  });
+
+  it('stores a usage snapshot from usage events', () => {
+    useAppStore.getState().applyEvent({
+      type: 'usage',
+      input_tokens: 120,
+      output_tokens: 45,
+      cost_usd: 0.01,
+    });
+
+    expect(useAppStore.getState().lastUsage).toEqual({
+      inputTokens: 120,
+      outputTokens: 45,
+      costUsd: 0.01,
+    });
+  });
+
+  it('sets the error state from error events', () => {
+    useAppStore.setState({ running: true });
+    useAppStore.getState().applyEvent({ type: 'error', error: { message: 'provider exploded' } });
+
+    const s = useAppStore.getState();
+    expect(s.error).toBe('provider exploded');
+    expect(s.running).toBe(false);
+    expect(s.lastEventLabel).toBe('error');
+    expect(s.runEndedAt).not.toBeNull();
+  });
+});
