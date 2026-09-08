@@ -1,0 +1,115 @@
+import type React from 'react';
+import { Badge, Button, EmptyState } from '../../ui/index.js';
+import { basename } from '../files/format.js';
+import { groupSessions } from '../../state/slices/workspace.js';
+import { useAppStore } from '../../state/store.js';
+import { Composer } from '../chat/Composer.js';
+import { pickProjectFolder } from '../../lib/project-dialog.js';
+
+function greetingFor(hour: number): string {
+  if (hour < 12) return 'Good morning';
+  if (hour < 18) return 'Good afternoon';
+  return 'Good evening';
+}
+
+export function HomeView(): React.ReactElement {
+  const cwd = useAppStore((s) => s.cwd);
+  const sessions = useAppStore((s) => s.sessions);
+  const overrides = useAppStore((s) => s.sessionOverrides);
+  const changedFiles = useAppStore((s) => s.changedFiles);
+  const startSession = useAppStore((s) => s.startSession);
+  const navigate = useAppStore((s) => s.navigate);
+
+  const openProject = async (): Promise<void> => {
+    const path = await pickProjectFolder();
+    if (path) await startSession(path);
+  };
+
+  if (cwd.length === 0) {
+    return (
+      <main className="home">
+        <EmptyState
+          title="No workspace yet"
+          description="Open a project to give Helion a place to work."
+          action={
+            <Button onClick={() => void openProject()}>
+              Open project
+            </Button>
+          }
+        />
+      </main>
+    );
+  }
+
+  const recent = groupSessions(sessions, overrides, Date.now())
+    .flatMap((group) => group.sessions)
+    .slice(0, 5);
+
+  return (
+    <main className="home">
+      <div className="home-inner">
+        <h1 className="home-greeting">{greetingFor(new Date().getHours())}</h1>
+        <p className="home-question">What are we building?</p>
+        <div className="home-composer">
+          <Composer autoFocus />
+        </div>
+        <div className="home-actions" aria-label="Quick actions">
+          <Button variant="secondary" size="sm" onClick={() => void openProject()}>
+            Open project
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={
+              recent[0]
+                ? () => navigate({ name: 'chat', sessionId: recent[0]!.id })
+                : () => void startSession(cwd)
+            }
+          >
+            {recent[0] ? 'Continue session' : `New session on ${basename(cwd)}`}
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={changedFiles.length === 0}
+            onClick={() => navigate({ name: 'files' })}
+          >
+            Review changes
+          </Button>
+        </div>
+        {recent.length === 0 ? (
+          <EmptyState
+            className="home-empty"
+            title="Ready when you are."
+            description="Start a new session or continue recent work."
+            action={
+              <Button onClick={() => void startSession(cwd)}>
+                New session
+              </Button>
+            }
+          />
+        ) : (
+          <section className="home-recent" aria-label="Recent work">
+            <h2 className="home-recent-title">Recent work</h2>
+            <ul className="home-recent-list">
+              {recent.map((session) => (
+                <li key={session.id} className="home-recent-row">
+                  <button
+                    type="button"
+                    className="home-recent-open"
+                    onClick={() => navigate({ name: 'chat', sessionId: session.id })}
+                  >
+                    <span className="home-recent-session">
+                      {overrides[session.id]?.title ?? session.title}
+                    </span>
+                    <Badge>{new Date(session.updatedAt).toLocaleDateString()}</Badge>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </div>
+    </main>
+  );
+}
