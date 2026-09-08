@@ -3,7 +3,7 @@ import { type InlineToken, renderMarkdown } from '@helion/ui';
 import { Box, Text } from 'ink';
 import { useMemo } from 'react';
 
-const { RenderCache, fnv1a } = render;
+const { RenderCache } = render;
 
 export type MarkdownProps = {
   text: string;
@@ -20,17 +20,23 @@ export { renderMarkdown, summarizeForDisplay } from '@helion/ui';
 // harmless in practice.
 const blockCache = new RenderCache<InlineToken[][]>(512);
 
-const FENCE_RE = /^\s*(?:```|~~~)/;
+const FENCE_RE = /^\s*(```|~~~)/;
 
 /** Split markdown into top-level blocks on blank lines (outside fenced code).
  *  Exported for tests. */
 export function splitMarkdownBlocks(text: string): string[] {
   const blocks: string[] = [];
   let current: string[] = [];
-  let inFence = false;
+  // Track WHICH fence opened so a `~~~` line inside a ``` fence (fence-in-fence
+  // docs) doesn't end the block early.
+  let fenceMarker: string | null = null;
   for (const line of text.split('\n')) {
-    if (FENCE_RE.test(line)) inFence = !inFence;
-    if (!inFence && line.trim().length === 0 && current.length > 0) {
+    const m = FENCE_RE.exec(line);
+    if (m) {
+      if (fenceMarker === null) fenceMarker = m[1] ?? '';
+      else if (m[1] === fenceMarker) fenceMarker = null;
+    }
+    if (fenceMarker === null && line.trim().length === 0 && current.length > 0) {
       blocks.push(current.join('\n'));
       current = [];
       continue;
@@ -43,7 +49,9 @@ export function splitMarkdownBlocks(text: string): string[] {
 }
 
 function cachedBlockLines(block: string): InlineToken[][] {
-  return blockCache.getOrCompute(`md:${String(fnv1a(block))}`, () => renderMarkdown(block));
+  // Key on the block text itself: a 32-bit hash can collide across a long
+  // session and silently return another block's tokens. The LRU bounds memory.
+  return blockCache.getOrCompute(block, () => renderMarkdown(block));
 }
 
 export function Markdown({ text, streaming, maxLines }: MarkdownProps) {
