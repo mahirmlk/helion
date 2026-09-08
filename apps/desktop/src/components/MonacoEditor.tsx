@@ -1,12 +1,14 @@
 import Editor, {
   DiffEditor,
+  type Monaco,
   type OnChange,
   type OnMount,
   loader,
-  type Monaco,
 } from '@monaco-editor/react';
 import type { editor } from 'monaco-editor';
-import { useCallback, useState } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
+import { subscribeToTheme } from '../state/theme.js';
+import type { DiffTotals } from '../state/slices/editor.js';
 
 export type MonacoEditorProps = {
   value: string;
@@ -16,6 +18,7 @@ export type MonacoEditorProps = {
   height?: string | number;
   original?: string;
   diffMode?: boolean;
+  onDiffComputed?: ((totals: DiffTotals | null) => void) | undefined;
 };
 
 const MONACO_CDN = 'https://cdn.jsdelivr.net/npm/monaco-editor@0.52.0/min/vs';
@@ -27,10 +30,73 @@ function ensureMonacoConfigured(): void {
   loader.config({ paths: { vs: MONACO_CDN } });
 }
 
+type Palette = {
+  bg: string;
+  surfaceRaised: string;
+  text: string;
+  textSecondary: string;
+  border: string;
+  accent: string;
+  accentSoft: string;
+};
+
+const LIGHT_PALETTE: Palette = {
+  bg: '#ffffff',
+  surfaceRaised: '#ffffff',
+  text: '#16181d',
+  textSecondary: '#5d6470',
+  border: '#e6e8ec',
+  accent: '#5b5ce2',
+  accentSoft: '#eeefff',
+};
+
+const DARK_PALETTE: Palette = {
+  bg: '#101114',
+  surfaceRaised: '#1b1e23',
+  text: '#f4f5f7',
+  textSecondary: '#a6abb4',
+  border: '#292d34',
+  accent: '#7778ef',
+  accentSoft: '#252648',
+};
+
+function defineHelionTheme(monaco: Monaco, dark: boolean): void {
+  const prefix = dark ? 'helion-dark' : 'helion-light';
+  const palette = dark ? DARK_PALETTE : LIGHT_PALETTE;
+
+  monaco.editor.defineTheme(prefix, {
+    base: dark ? 'vs-dark' : 'vs',
+    inherit: true,
+    rules: [
+      { token: '', foreground: stripHash(palette.text) },
+      { token: 'comment', foreground: stripHash(palette.textSecondary), fontStyle: 'italic' },
+      { token: 'keyword', foreground: stripHash(palette.accent) },
+      { token: 'string', foreground: stripHash(palette.accent) },
+    ],
+    colors: {
+      'editor.background': palette.bg,
+      'editorGutter.background': palette.surfaceRaised,
+      'editor.foreground': palette.text,
+      'editorLineNumber.foreground': palette.textSecondary,
+      'focusBorder': palette.accent,
+      'editor.lineHighlightBackground': palette.accentSoft,
+    },
+  });
+}
+
+function stripHash(color: string): string {
+  return color.replace(/^#/, '');
+}
+
+const subscribeToThemeStore = (onChange: () => void): (() => void) => subscribeToTheme(onChange);
+
+const isDarkThemeSnapshot = (): boolean => document.documentElement.dataset.theme === 'dark';
+
 export function MonacoEditor(props: MonacoEditorProps): React.ReactElement {
   ensureMonacoConfigured();
   const { value, language, onChange, readOnly = false, height = '100%' } = props;
-  const [error] = useState<string | null>(null);
+  const dark = useSyncExternalStore(subscribeToThemeStore, isDarkThemeSnapshot);
+  const themeName = dark ? 'helion-dark' : 'helion-light';
 
   const handleChange: OnChange = useCallback(
     (next) => {
@@ -39,6 +105,11 @@ export function MonacoEditor(props: MonacoEditorProps): React.ReactElement {
     [onChange],
   );
 
+  const handleBeforeMount = useCallback((monaco: Monaco) => {
+    defineHelionTheme(monaco, false);
+    defineHelionTheme(monaco, true);
+  }, []);
+
   const handleMount: OnMount = useCallback(
     (_editor: editor.IStandaloneCodeEditor, _monaco: Monaco) => {
       // Hook for future diagnostics wiring; currently a no-op.
@@ -46,72 +117,71 @@ export function MonacoEditor(props: MonacoEditorProps): React.ReactElement {
     [],
   );
 
-  if (props.diffMode) {
-    return (
-      <div style={{ height: typeof height === 'number' ? `${height}px` : height, width: '100%' }}>
+  const handleDiffMount = useCallback(
+    (diffEditor: editor.IStandaloneDiffEditor, _monaco: Monaco) => {
+      const onDiffComputed = props.onDiffComputed;
+      if (!onDiffComputed) return;
+      const report = (): void => {
+        const changes = diffEditor.getLineChanges() ?? [];
+        let added = 0;
+        let removed = 0;
+        for (const change of changes) {
+          removed += change.originalEndLineNumber >= change.originalStartLineNumber
+            ? change.originalEndLineNumber - change.originalStartLineNumber + 1
+            : 0;
+          added += change.modifiedEndLineNumber >= change.modifiedStartLineNumber
+            ? change.modifiedEndLineNumber - change.modifiedStartLineNumber + 1
+            : 0;
+        }
+        onDiffComputed({ added, removed });
+      };
+      report();
+      diffEditor.onDidUpdateDiff(report);
+    },
+    [props.onDiffComputed],
+  );
+
+  const options = {
+    readOnly,
+    minimap: { enabled: false },
+    fontSize: 13,
+    fontFamily: 'var(--font-mono, ui-monospace, monospace)',
+    wordWrap: 'on' as const,
+    scrollBeyondLastLine: false,
+    renderWhitespace: 'selection' as const,
+    smoothScrolling: true,
+    tabSize: 2,
+    ...(props.diffMode ? { renderSideBySide: true } : {}),
+  };
+
+  return (
+    <div
+      style={{ height: typeof height === 'number' ? `${height}px` : height, width: '100%', position: 'relative' }}
+    >
+      {props.diffMode ? (
         <DiffEditor
           height="100%"
           language={language}
           original={props.original ?? ''}
           modified={value}
-          theme="vs-dark"
-          options={{
-            readOnly,
-            minimap: { enabled: false },
-            fontSize: 13,
-            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-            renderSideBySide: true,
-            scrollBeyondLastLine: false,
-          }}
+          theme={themeName}
+          beforeMount={handleBeforeMount}
+          onMount={handleDiffMount}
+          options={options}
         />
-        {error ? (
-          <div
-            style={{
-              position: 'absolute',
-              bottom: 8,
-              left: 8,
-              color: '#ef4444',
-              fontSize: 11,
-              background: 'rgba(0,0,0,0.6)',
-              padding: '4px 6px',
-              borderRadius: 3,
-            }}
-          >
-            {error}
-          </div>
-        ) : null}
-      </div>
-    );
-  }
-
-  return (
-    <div
-      style={{
-        height: typeof height === 'number' ? `${height}px` : height,
-        width: '100%',
-        position: 'relative',
-      }}
-    >
-      <Editor
-        height="100%"
-        language={language}
-        value={value}
-        onChange={handleChange}
-        onMount={handleMount}
-        theme="vs-dark"
-        options={{
-          readOnly,
-          minimap: { enabled: false },
-          fontSize: 13,
-          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-          wordWrap: 'on',
-          scrollBeyondLastLine: false,
-          renderWhitespace: 'selection',
-          smoothScrolling: true,
-          tabSize: 2,
-        }}
-        loading={<div style={{ color: '#9ca3af', padding: 8 }}>{'loading editor\u2026'}</div>}
-      />
+      ) : (
+        <Editor
+          height="100%"
+          language={language}
+          value={value}
+          onChange={handleChange}
+          onMount={handleMount}
+          beforeMount={handleBeforeMount}
+          theme={themeName}
+          options={options}
+          loading={<div className="editor-loading">{'loading editor\u2026'}</div>}
+        />
+      )}
     </div>
   );
 }
