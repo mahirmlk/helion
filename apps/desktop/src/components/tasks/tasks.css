@@ -1,0 +1,118 @@
+.tasks-view {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+  padding: var(--space-4) var(--space-5);
+  background: var(--hl-bg);
+}
+
+.tasks-title {
+  margin: 0 0 var(--space-4);
+  font-size: 1.05rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--hl-text);
+}
+
+.tasks-sections {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.tasks-section-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--hl-text-secondary);
+  margin-bottom: var(--space-2);
+}
+
+.tasks-section-glyph {
+  font-size: 0.9rem;
+  line-height: 1;
+}
+
+.tasks-section-running .tasks-section-glyph {
+  color: var(--hl-accent);
+}
+
+.tasks-section-queued .tasks-section-glyph {
+  color: var(--hl-text-tertiary);
+}
+
+.tasks-section-blocked .tasks-section-glyph {
+  color: var(--hl-warning);
+}
+
+.task-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--hl-border);
+  border-radius: var(--radius-md);
+  background: var(--hl-surface);
+  max-width: 560px;
+}
+
+.task-card-title {
+  color: var(--hl-text);
+  font-weight: 500;
+}
+
+.task-card-prompt {
+  color: var(--hl-text-secondary);
+  font-size: 0.85rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-card-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+}
+
+.task-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1em;
+  margin: 0;
+}
+
+.task-detail dt {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--hl-text-tertiary);
+}
+
+.task-detail dd {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--hl-text);
+}
+
+.tasks-section-blocked .task-detail dd {
+  color: var(--hl-warning);
+}
+
+.task-card-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.tasks-empty {
+  margin-top: var(--space-8);
+}
