@@ -28,9 +28,9 @@ export const PLACEHOLDERS = [
   'Train an XGBoost model...',
 ] as const;
 
-const MIN_WIDTH = 48;
 const MAX_WIDTH = 84;
 const MAX_SESSIONS = 4;
+const NARROW_COLUMNS = 72;
 
 export function WelcomePanel({
   cwd,
@@ -45,7 +45,10 @@ export function WelcomePanel({
   const theme = useTheme();
   const { stdout } = useStdout();
   const project = path.basename(cwd) || cwd;
-  const panelWidth = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, (stdout.columns ?? MAX_WIDTH) - 4));
+  const columns = stdout.columns ?? MAX_WIDTH;
+  const panelWidth = Math.max(20, Math.min(MAX_WIDTH, columns - 4));
+  // Below ~72 columns the two-column Workspace/Sessions row would overflow,
+  // so stack it vertically instead.
   const sessions = recentSessions.filter((session) => session.id !== sessionId);
   const shownSessions = sessions.slice(0, MAX_SESSIONS);
   const hiddenSessions = sessions.length - shownSessions.length;
@@ -70,8 +73,12 @@ export function WelcomePanel({
           <InputBox disabled={disabled} welcome placeholder={placeholder ?? rotatingPlaceholder} />
         </Box>
 
-        <Box flexDirection="row" width={panelWidth} marginTop={2}>
-          <Box flexDirection="column" width={38}>
+        <Box
+          flexDirection={columns < NARROW_COLUMNS ? 'column' : 'row'}
+          width={panelWidth}
+          marginTop={2}
+        >
+          <Box flexDirection="column" width={columns < NARROW_COLUMNS ? panelWidth : 38}>
             <Text color={theme.textPrimary('')} bold>
               Workspace
             </Text>
@@ -81,7 +88,12 @@ export function WelcomePanel({
             <ContextRow label="Tools" value={String(toolsCount)} />
             <ContextRow label="Memory" value="Ready" />
           </Box>
-          <Box flexDirection="column" flexGrow={1} marginLeft={8}>
+          <Box
+            flexDirection="column"
+            flexGrow={1}
+            marginLeft={columns < NARROW_COLUMNS ? 0 : 8}
+            marginTop={columns < NARROW_COLUMNS ? 1 : 0}
+          >
             <Text color={theme.textPrimary('')} bold>
               Sessions
             </Text>

@@ -1,5 +1,5 @@
 import { formatTokens } from '@helion/ui';
-import { Box, Text } from 'ink';
+import { Box, Text, useStdout } from 'ink';
 import { useFooterHints } from '../hooks/use-keybindings.js';
 import { useTheme } from '../hooks/use-theme.js';
 import { usePulse } from '../render/hooks.js';
@@ -20,6 +20,16 @@ export function Footer(): React.ReactElement {
   const statusText = running ? 'running' : planMode ? 'planner active' : 'idle';
   const pulseDot = active ? (PULSE_FRAMES[Math.floor(pulse * PULSE_FRAMES.length)] ?? '●') : '●';
   const statusColor = active ? theme.accent('') : theme.dim('');
+  // Drop right-side hints that don't fit instead of wrapping the footer.
+  const { stdout } = useStdout();
+  const columns = stdout.columns ?? 80;
+  let used = model.length + formatTokens(totalTokens).length + statusText.length + 10;
+  const visibleHints: string[] = [];
+  for (const h of hints) {
+    if (used + h.length + 3 > columns) break;
+    visibleHints.push(h);
+    used += h.length + 3;
+  }
 
   return (
     <Box paddingX={1} flexDirection="row" justifyContent="space-between">
@@ -33,7 +43,7 @@ export function Footer(): React.ReactElement {
         </Text>
       </Box>
       <Box flexDirection="row">
-        {hints.map((h, i) => (
+        {visibleHints.map((h, i) => (
           <Text key={h} color={theme.dim('')}>
             {i > 0 ? ' · ' : ''}
             <Text color={theme.accent('')}>{h.split(' ')[0]}</Text>

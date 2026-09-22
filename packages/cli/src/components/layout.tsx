@@ -1,4 +1,4 @@
-import { Box } from 'ink';
+import { Box, useStdout } from 'ink';
 import { useAnimatedWidth } from '../render/hooks.js';
 
 export type PanelState = 'expanded' | 'collapsed';
@@ -32,9 +32,13 @@ export function ThreePanelLayout(props: Props): React.ReactElement {
   const animatedContext = useAnimatedWidth(contextState === 'expanded', contextWidth);
   const sessionsOpen = animatedSessions > 0.5;
   const contextOpen = animatedContext > 0.5;
+  // Never force a taller frame than the terminal: minHeight 20 overflows
+  // short terminals and pushes content off-screen.
+  const { stdout } = useStdout();
+  const frameHeight = Math.max(8, Math.min(20, stdout.rows ?? 24));
 
   return (
-    <Box flexDirection="column" minHeight={20}>
+    <Box flexDirection="column" minHeight={frameHeight}>
       <Box flexDirection="row" flexGrow={1}>
         {sessionsOpen ? (
           <Box

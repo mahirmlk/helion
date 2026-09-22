@@ -1,5 +1,5 @@
 import { type DiffLine, computeUnifiedDiff } from '@helion/ui';
-import { Box, Text, useInput } from 'ink';
+import { Box, Text, useInput, useStdout } from 'ink';
 import { useMemo, useState } from 'react';
 import { useTheme } from '../hooks/use-theme.js';
 import { type DiffEntry, useCliStore } from '../state/store.js';
@@ -26,6 +26,10 @@ function DiffLineRow({ line }: { line: DiffLine }) {
 export function DiffView({ entry, interactive = false }: DiffViewProps) {
   const theme = useTheme();
   const [expanded, setExpanded] = useState(false);
+  const { stdout } = useStdout();
+  // Default cap follows the terminal height so a huge diff doesn't push the
+  // prompt off-screen; Enter expands to the full hunk list.
+  const defaultCap = Math.max(10, (stdout.rows ?? 40) - 10);
   const lines = useMemo(
     () => trimContext(computeUnifiedDiff(entry.before, entry.after), CONTEXT),
     [entry],
@@ -44,12 +48,12 @@ export function DiffView({ entry, interactive = false }: DiffViewProps) {
         <Text color="cyan" bold>
           diff --git {entry.path}
         </Text>
-        {lines.length > 200 && (
+        {lines.length > defaultCap && (
           <Text>{theme.dim(` · enter to expand (${lines.length} lines)`)}</Text>
         )}
       </Box>
       {lines.length === 0 && <Text>{theme.dim('(no line-level changes)')}</Text>}
-      {lines.slice(0, expanded ? lines.length : 200).map((l, i) => (
+      {lines.slice(0, expanded ? lines.length : defaultCap).map((l, i) => (
         <DiffLineRow key={`${l.kind}-${l.oldLine ?? 'x'}-${l.newLine ?? 'x'}-${i}`} line={l} />
       ))}
     </Box>

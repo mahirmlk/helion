@@ -1,4 +1,4 @@
-import { Box, Text } from 'ink';
+import { Box, Text, useStdout } from 'ink';
 import { useTheme } from '../hooks/use-theme.js';
 import { useCliStore } from '../state/store.js';
 
@@ -18,11 +18,23 @@ export function InputBox({
   const theme = useTheme();
   const input = useCliStore((s) => s.input);
   const cursorPos = useCliStore((s) => s.cursorPos);
+  const { stdout } = useStdout();
   const chars = Array.from(input);
   const cursor = Math.min(Math.max(cursorPos, 0), chars.length);
-  const before = chars.slice(0, cursor).join('');
-  const atCursor = cursor < chars.length ? chars[cursor]! : '';
-  const after = cursor < chars.length ? chars.slice(cursor + 1).join('') : '';
+  // Horizontal window: long lines scroll instead of wrapping and pushing the
+  // transcript off-screen. The cursor is always kept visible.
+  const avail = Math.max(10, (stdout.columns ?? 80) - 8);
+  let start = 0;
+  if (chars.length > avail) {
+    start = Math.min(Math.max(0, cursor - avail + 1), chars.length - avail);
+  }
+  const windowed = chars.slice(start, start + avail);
+  const wCursor = cursor - start;
+  const before = windowed.slice(0, wCursor).join('');
+  const atCursor = wCursor < windowed.length ? windowed[wCursor]! : '';
+  const after = wCursor < windowed.length ? windowed.slice(wCursor + 1).join('') : '';
+  const clippedLeft = start > 0;
+  const clippedRight = start + avail < chars.length;
   const showCursorCell = !disabled && showCursor;
 
   return (
@@ -46,6 +58,7 @@ export function InputBox({
         )
       ) : (
         <Text color={theme.textPrimary('')}>
+          {clippedLeft ? '…' : ''}
           {before}
           {atCursor ? (
             <Text
@@ -56,6 +69,7 @@ export function InputBox({
             </Text>
           ) : null}
           {after}
+          {clippedRight ? '…' : ''}
         </Text>
       )}
       {showCursorCell && !atCursor && <Text color={theme.accent('')}>{'\u2588'}</Text>}

@@ -2,9 +2,12 @@ import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import {
   Agent,
+  AutoApprovePermissionEngine,
+  type ContentBlock,
   type Message,
   type ModelProvider,
   type PermissionAction,
+  type PermissionEngine,
   PlanAgent,
   PlanExecutor,
   type PlanStep,
@@ -14,7 +17,7 @@ import {
 import { StaticPermissionEngine } from '@helion/permissions';
 import type { SessionStore } from '@helion/sessions';
 import { loadSubagents } from '@helion/subagents';
-import { Box, Text, useApp, useInput } from 'ink';
+import { Box, Text, useApp, useInput, useStdout } from 'ink';
 import { memo, useEffect, useRef, useState } from 'react';
 import { type DoctorReport, formatReport, runDoctor } from '../commands/doctor.js';
 import { type McpSummary, formatMcpList } from '../commands/mcp.js';
@@ -42,14 +45,16 @@ import { initKeyBindings, useKeyBindings } from '../hooks/use-keybindings.js';
 import { useTheme } from '../hooks/use-theme.js';
 import type { InkKeyLike } from '../lib/keybindings.js';
 
+import { autonomyRulesConfig } from '../lib/autonomy.js';
 import { formatTokens } from '../lib/format.js';
 import { gitCommit, gitDiff, gitLog, gitStatus } from '../lib/git.js';
-import { loadLayout, saveLayout } from '../lib/layout.js';
+import { clampPanelWidths, loadLayout, saveLayout } from '../lib/layout.js';
 import { getContextWindow } from '../lib/model-context.js';
 import { createRelatedFilesProvider } from '../lib/related-files.js';
 import type { UndoRedoState } from '../lib/undo-redo.js';
 import { animationLoop, renderCore } from '../render/runtime.js';
 import {
+  type DisplayMessage,
   type HistoryNav,
   clampCursor,
   deleteBackward,
@@ -170,6 +175,43 @@ function acCandidates(
   return items;
 }
 
+function textContent(content: string | ContentBlock[]): string {
+  if (typeof content === 'string') return content;
+  let out = '';
+  for (const b of content) {
+    if (b.type === 'text') out += b.text;
+  }
+  return out;
+}
+
+/** Render a persisted message as a display message (resume/mount hydration). */
+export function displayFromHistory(m: Message, newId: () => string): DisplayMessage | null {
+  if (m.role === 'system') return null;
+  if (m.role === 'user') {
+    return { kind: 'user', id: newId(), text: textContent(m.content), at: Date.now() };
+  }
+  if (m.role === 'assistant') {
+    // Tool-only turns carry no text; their tool messages render separately.
+    if (m.content.length === 0 && (m.tool_calls ?? []).length > 0) return null;
+    return {
+      kind: 'assistant-complete',
+      id: newId(),
+      text: m.content,
+      toolCalls: m.tool_calls ?? [],
+      at: Date.now(),
+    };
+  }
+  return {
+    kind: 'tool-call',
+    id: newId(),
+    name: m.name,
+    args: {},
+    status: 'done',
+    output: m.content,
+    at: Date.now(),
+  };
+}
+
 export type ChatAppOptions = {
   initialMessages: Message[];
   provider: ModelProvider | null;
@@ -182,6 +224,10 @@ export type ChatAppOptions = {
   branch?: string;
   recentSessions?: WelcomePanelProps['recentSessions'];
   plan?: boolean;
+  /** When true, permission prompts are auto-approved (matches --yolo). */
+  yolo?: boolean;
+  /** Builds a live provider for /model switching and model cycling. */
+  providerFactory?: (modelHint?: string) => Promise<ModelProvider | null>;
   onExit?: (
     reason: 'completed' | 'aborted' | 'error' | 'max_steps' | 'budget_exceeded' | 'plan',
   ) => void;
@@ -205,8 +251,8 @@ export function ChatApp(opts: ChatAppOptions) {
   const pendingPlan = useCliStore((s) => s.pendingPlan);
   const executingPlan = useCliStore((s) => s.executingPlan);
   const sessionId = useCliStore((s) => s.sessionId);
+  const liveModel = useCliStore((s) => s.model);
   const exitReason = useCliStore((s) => s.exitReason);
-  const returnHome = useCliStore((s) => s.returnHome);
   const stats = useCliStore((s) => s.stats);
   const messages = useCliStore((s) => s.messages);
   const showSessions = useCliStore((s) => s.showSessions);
@@ -251,12 +297,34 @@ export function ChatApp(opts: ChatAppOptions) {
 
   /** AbortController of the CURRENT run (submit or plan execution). */
   const abortRef = useRef<AbortController | null>(null);
+  /** Synchronous double-submit guard (see handleSubmit). */
+  const submitRef = useRef(false);
 
-  const startedRef = useRef(false);
+  /** Permission engine for this turn: the autonomy level mapped to static
+   *  rules. High autonomy and --yolo auto-approve, matching their advertised
+   *  meaning ("allow all actions"). */
+  const engineForTurn = (): PermissionEngine => {
+    const level = useCliStore.getState().autonomy;
+    if (level === 'high' || opts.yolo) return new AutoApprovePermissionEngine();
+    return new StaticPermissionEngine(autonomyRulesConfig(level));
+  };
+
+  const hydratedRef = useRef(false);
+  /** Skip the first saveLayout run (mount defaults would race loadLayout). */
+  const layoutSavedRef = useRef(false);
   useEffect(() => {
-    if (startedRef.current) return;
-    startedRef.current = true;
-    void controller.start(opts.initialMessages);
+    if (hydratedRef.current) return;
+    hydratedRef.current = true;
+    // Hydrate display + history from resumed/loaded messages WITHOUT running
+    // the model. The old controller.start() fired a provider call on every
+    // fresh mount and duplicated persisted messages on resume.
+    const st = useCliStore.getState();
+    for (const m of opts.initialMessages) {
+      if (m.role === 'system') continue;
+      st.appendHistory(m);
+      const display = displayFromHistory(m, () => st.newId());
+      if (display) st.pushMessage(display);
+    }
     void initKeyBindings();
     void loadLayout().then((cfg) => {
       useCliStore.getState().setSessionsWidth(cfg.sessionsWidth);
@@ -280,26 +348,78 @@ export function ChatApp(opts: ChatAppOptions) {
         }
       })
       .catch(() => {});
-  }, [controller, opts.initialMessages, opts.cwd]);
+  }, [opts.initialMessages, opts.cwd]);
 
   useEffect(() => {
+    // Skip the first run: the mount effect hasn't restored saved widths yet,
+    // and persisting defaults first could win the write race against it.
+    if (!layoutSavedRef.current) {
+      layoutSavedRef.current = true;
+      return;
+    }
     void saveLayout({ sessionsWidth, contextWidth });
   }, [sessionsWidth, contextWidth]);
 
+  // Never auto-exit Ink: 'completed' keeps the transcript open and
+  // 'plan'/'aborted'/'error'/budget outcomes stay interactive so the user can
+  // approve plans, retry, or keep chatting. Non-completed outcomes are still
+  // reported via onExit for exit-code bookkeeping; the real process exit
+  // happens on Ctrl+D / /exit, which reports the last reason.
   useEffect(() => {
-    if (!exitReason) return;
-    if (exitReason === 'completed') {
-      const t = setTimeout(() => returnHome(), 120);
-      return () => clearTimeout(t);
-    }
-    const t = setTimeout(() => {
-      if (opts.onExit) opts.onExit(exitReason);
-      exit();
-    }, 50);
-    return () => clearTimeout(t);
-  }, [exitReason, opts.onExit, exit, returnHome]);
+    if (!exitReason || exitReason === 'completed') return;
+    if (opts.onExit) opts.onExit(exitReason);
+  }, [exitReason, opts.onExit]);
 
-  const handleKeyBinding = (action: string) => {
+  /** Report the last outcome for exit-code bookkeeping, then quit Ink. */
+  const exitApp = (): void => {
+    // Abort first so a running turn can settle; denyAll settles any open
+    // permission prompt so the agent never hangs on an unsettled promise.
+    abortRef.current?.abort();
+    useCliStore.getState().denyAllPermissions();
+    if (opts.onExit) opts.onExit(exitReason ?? 'completed');
+    exit();
+  };
+
+  /** Switch the live provider via the factory; false when unavailable. */
+  const applyModel = async (modelHint: string): Promise<boolean> => {
+    if (!opts.providerFactory) {
+      pushInfo('/model needs a provider factory — not available in this context');
+      return false;
+    }
+    const next = await opts.providerFactory(modelHint);
+    if (!next) {
+      pushInfo(`unknown model/provider: ${modelHint} (try /models)`);
+      return false;
+    }
+    controller.switchProvider(next);
+    useCliStore.getState().setModel(next.model, next.id);
+    pushInfo(`model switched to ${next.model} (${next.id})`);
+    return true;
+  };
+
+  /** Advance the configured model cycle and rebuild the live provider. */
+  const applyModelCycle = async (): Promise<void> => {
+    const st = useCliStore.getState();
+    const prevModel = st.model;
+    const prevProviderId = st.providerId;
+    const entry = st.cycleModel();
+    if (!entry) {
+      pushInfo('only one model configured — add slots to models.yaml to enable cycling');
+      return;
+    }
+    pushInfo(`model: ${entry.model} (${entry.providerId})`);
+    if (!opts.providerFactory) return;
+    const next = await opts.providerFactory(entry.model);
+    if (next) {
+      controller.switchProvider(next);
+      useCliStore.getState().setModel(next.model, next.id);
+    } else {
+      useCliStore.getState().setModel(prevModel, prevProviderId);
+      pushInfo(`model ${entry.model} unavailable — kept ${prevModel}`);
+    }
+  };
+
+  const handleKeyBinding = async (action: string) => {
     if (pendingPermission) return;
     // While an overlay is open, only overlay-opening/switching actions pass
     // through; everything else (undo, clear, resize, exit, ...) waits until
@@ -310,6 +430,8 @@ export function ChatApp(opts: ChatAppOptions) {
       'searchConversation',
       'showDiff',
       'switchWorkspace',
+      'interrupt',
+      'exit',
     ]);
     if (overlay !== 'none' && !overlayPassthrough.has(action)) return;
     switch (action) {
@@ -367,15 +489,7 @@ export function ChatApp(opts: ChatAppOptions) {
         break;
       }
       case 'cycleModel': {
-        const entry = useCliStore.getState().cycleModel();
-        if (entry) {
-          pushMessage({
-            kind: 'info',
-            id: useCliStore.getState().newId(),
-            text: `model: ${entry.model} (${entry.providerId})`,
-            at: Date.now(),
-          });
-        }
+        await applyModelCycle();
         break;
       }
       case 'cycleMode': {
@@ -393,28 +507,39 @@ export function ChatApp(opts: ChatAppOptions) {
         break;
       case 'previousSession':
       case 'nextSession': {
-        if (!useCliStore.getState().showSessions) toggleSessions();
-        pushInfo(
-          'direct session switching is not wired yet \u2014 use /sessions to list ids and /resume <id> to switch',
-        );
+        if (useCliStore.getState().running) {
+          pushInfo('cannot switch sessions while a run is in progress');
+          break;
+        }
+        const list = opts.recentSessions ?? [];
+        if (list.length === 0) {
+          pushInfo('no recent sessions to switch to');
+          break;
+        }
+        const delta = action === 'nextSession' ? 1 : -1;
+        const curIdx = list.findIndex((s) => s.id === sessionId);
+        const target = list[(curIdx === -1 ? 0 : curIdx + delta + list.length) % list.length];
+        if (!target || target.id === sessionId) {
+          pushInfo('no other session to switch to');
+          break;
+        }
+        // Note: resume resets panel visibility, so no toggle here.
+        await runSlashCommand('resume', target.id);
         break;
       }
       case 'clearScreen':
-        useCliStore.getState().reset({
-          sessionId,
-          model: opts.provider?.model ?? 'none',
-          providerId: opts.provider?.id ?? 'none',
-          cwd: opts.cwd,
-        });
+        if (useCliStore.getState().running) {
+          pushInfo('cannot clear the screen while a run is in progress');
+          break;
+        }
+        // Clear the transcript view; session history and context are kept.
+        useCliStore.getState().returnHome();
         break;
-      case 'switchModel':
-        pushMessage({
-          kind: 'info',
-          id: useCliStore.getState().newId(),
-          text: 'model switch requested. Use /model <name> to switch.',
-          at: Date.now(),
-        });
+      case 'switchModel': {
+        const st = useCliStore.getState();
+        pushInfo(`model: ${st.model} (${st.providerId}) — use /model <name> or /models to switch`);
         break;
+      }
       case 'newSession':
         void runSlashCommand('new', '');
         break;
@@ -423,16 +548,22 @@ export function ChatApp(opts: ChatAppOptions) {
         break;
       case 'interrupt':
         if (running) abortRef.current?.abort();
-        else exit();
+        else exitApp();
         break;
       case 'exit':
-        exit();
+        exitApp();
         break;
     }
   };
 
   useKeyBindings(handleKeyBinding);
 
+  /** Arrow keys drive the explorer (not input history) when it is visible
+   *  and the input line is empty. */
+  const explorerNavActive = (): boolean => {
+    const s = useCliStore.getState();
+    return s.showExplorer && !s.showSessions && s.overlay === 'none' && s.input.length === 0;
+  };
   /** Keep the autocomplete menu consistent with the current line: open for
    *  a leading `/` or `@` token (position 0 only, mid-text is out of scope),
    *  close when the trigger is deleted or the token ends with whitespace. */
@@ -525,9 +656,23 @@ export function ChatApp(opts: ChatAppOptions) {
         st.setAutocompleteSelectedIdx(0);
         return;
       }
-      if (acMode && items.length > 0 && (key.return || key.tab)) {
+      if (key.escape && doctorOutput) {
+        setDoctorOutput(null);
+        return;
+      }
+      if (acMode && items.length > 0 && key.tab) {
         acceptAutocomplete(items[Math.min(st.autocompleteSelectedIdx, items.length - 1)]!);
         return;
+      }
+      if (acMode && items.length > 0 && key.return) {
+        // Enter submits when the typed token already matches the highlighted
+        // item exactly; otherwise it accepts the completion in place.
+        const item = items[Math.min(st.autocompleteSelectedIdx, items.length - 1)]!;
+        const token = acMode === 'slash' ? text.slice(1) : (/^@(\S*)/.exec(text)?.[1] ?? '');
+        if (item.name !== token) {
+          acceptAutocomplete(item);
+          return;
+        }
       }
       if (acMode && key.tab) return;
 
@@ -570,13 +715,16 @@ export function ChatApp(opts: ChatAppOptions) {
         return;
       }
       if (key.upArrow && !key.meta && !key.ctrl) {
-        // Alt+Up scrolls the message stream; bare Up walks input history.
+        // Alt+Up scrolls the message stream; bare Up walks input history —
+        // unless the explorer owns the arrows (visible + input empty).
+        if (explorerNavActive()) return;
         const next = historyUp(historyNav, text);
         setHistoryNav({ list: next.list, idx: next.idx, draft: next.draft });
         st.setInput(next.value);
         return;
       }
       if (key.downArrow && !key.meta && !key.ctrl) {
+        if (explorerNavActive()) return;
         const next = historyDown(historyNav);
         setHistoryNav({ list: next.list, idx: next.idx, draft: next.draft });
         st.setInput(next.value);
@@ -682,7 +830,10 @@ export function ChatApp(opts: ChatAppOptions) {
       await runSlashCommand(parsed.name, parsed.args);
       return;
     }
-    if (running) return;
+    // Double-submit guard: two Enters in the same tick would both pass the
+    // render-closure `running` check before the first await yields. The check
+    // and the lock are synchronous, so no keypress can interleave them.
+    if (submitRef.current || useCliStore.getState().running) return;
     if (!controller.currentProvider) {
       pushMessage({
         kind: 'error',
@@ -693,6 +844,7 @@ export function ChatApp(opts: ChatAppOptions) {
       });
       return;
     }
+    submitRef.current = true;
     const userMsg: Message = { role: 'user', content: await withContextFiles(text) };
     pushMessage({ kind: 'user', id: useCliStore.getState().newId(), text, at: Date.now() });
     useCliStore.getState().appendHistory(userMsg);
@@ -704,13 +856,14 @@ export function ChatApp(opts: ChatAppOptions) {
       provider: controller.currentProvider,
       tools: opts.tools,
       systemPrompt: opts.systemPrompt,
+      ...(opts.rules ? { rules: opts.rules } : {}),
       cwd: opts.cwd,
       env: opts.env,
       abortSignal: ac.signal,
       sessionId,
       ...(opts.sessionStore ? { sessionStore: opts.sessionStore } : {}),
       ...(opts.repoMap ? { repoMap: opts.repoMap } : {}),
-      permissions: new StaticPermissionEngine({}),
+      permissions: engineForTurn(),
       relatedFilesProvider: createRelatedFilesProvider(() => ({
         history: [...history],
         cwd: opts.cwd,
@@ -728,20 +881,25 @@ export function ChatApp(opts: ChatAppOptions) {
           },
         ),
     });
+    // With a session store the run loop rebuilds history from persisted
+    // messages AND appends initialMessages to the store — so pass only the
+    // new turn. Without a store, pass the full in-memory history.
+    const initial = opts.sessionStore ? [userMsg] : [...history, userMsg];
     try {
-      for await (const ev of agent.run([...history, userMsg])) {
+      for await (const ev of agent.run(initial)) {
         applyEvent(ev);
       }
     } catch (err) {
       pushError(messageOf(err));
     } finally {
       if (abortRef.current === ac) abortRef.current = null;
+      submitRef.current = false;
       setRunning(false);
     }
   }
 
   async function executePlan(steps: PlanStep[]): Promise<void> {
-    if (running) return;
+    if (useCliStore.getState().running) return;
     if (!controller.currentProvider) {
       pushMessage({
         kind: 'error',
@@ -765,12 +923,13 @@ export function ChatApp(opts: ChatAppOptions) {
       provider: controller.currentProvider,
       tools: opts.tools,
       systemPrompt: opts.systemPrompt,
+      ...(opts.rules ? { rules: opts.rules } : {}),
       cwd: opts.cwd,
       env: opts.env,
       abortSignal: ac.signal,
       sessionId,
       ...(opts.sessionStore ? { sessionStore: opts.sessionStore } : {}),
-      permissions: new StaticPermissionEngine({}),
+      permissions: engineForTurn(),
       onPermissionRequest: (request: PermissionAction) =>
         new Promise<'allow' | 'deny' | 'allow_session' | 'allow_always' | 'deny_always'>(
           (resolve) => {
@@ -804,6 +963,8 @@ export function ChatApp(opts: ChatAppOptions) {
   }
 
   async function runSlashCommand(name: string, args: string): Promise<void> {
+    // A new command replaces the previous doctor/mcp output.
+    setDoctorOutput(null);
     const cmd = findCommand(name);
     if (!cmd) {
       // Not a built-in: try custom commands (.helion/commands/*.md and user
@@ -838,29 +999,29 @@ export function ChatApp(opts: ChatAppOptions) {
       case 'help':
         setOverlay('help');
         break;
-      case 'model':
-        pushMessage({
-          kind: 'info',
-          id: useCliStore.getState().newId(),
-          text: `model switch requested: ${args || '(current kept)'}. Configure provider factories to enable live switching.`,
-          at: Date.now(),
-        });
+      case 'model': {
+        const target = args.trim();
+        if (!target) {
+          const st = useCliStore.getState();
+          pushInfo(
+            `model: ${st.model} (${st.providerId}) — use /model <name> or /models to switch`,
+          );
+          break;
+        }
+        await applyModel(target);
         break;
-      case 'compact':
-        pushMessage({
-          kind: 'info',
-          id: useCliStore.getState().newId(),
-          text: 'compaction requested \u2014 the agent loop will compact on the next turn',
-          at: Date.now(),
-        });
+      }
+      case 'compact': {
+        const model = useCliStore.getState().model;
+        const window = getContextWindow(model);
+        const used = stats.inputTokens + stats.outputTokens;
+        pushInfo(
+          `context: ${formatTokens(used)} of ${formatTokens(window)} used over ${history.length} turns — compaction is automatic when the window fills (no manual trigger needed)`,
+        );
         break;
+      }
       case 'clear':
-        pushMessage({
-          kind: 'info',
-          id: useCliStore.getState().newId(),
-          text: 'clear requested \u2014 start a fresh session with `helion chat`',
-          at: Date.now(),
-        });
+        await runExtendedCommand('new', '');
         break;
       case 'usage':
         pushMessage({
@@ -1124,7 +1285,7 @@ export function ChatApp(opts: ChatAppOptions) {
       }
       case 'exit':
       case 'quit':
-        exit();
+        exitApp();
         return;
       case 'resume':
       case 'sessions':
@@ -1189,6 +1350,10 @@ export function ChatApp(opts: ChatAppOptions) {
             pushError('/resume requires a session id, e.g. /resume sess_xxxx');
             break;
           }
+          if (useCliStore.getState().running) {
+            pushError('cannot resume while a run is in progress — stop it first with /stop');
+            break;
+          }
           const rec = await withStore((s) => s.load(id));
           if (!rec) {
             pushError(`no session found: ${id}`);
@@ -1203,11 +1368,19 @@ export function ChatApp(opts: ChatAppOptions) {
           for (const m of rec.messages) {
             if (m.role === 'system') continue;
             st.appendHistory(m);
+            const display = displayFromHistory(m, () => st.newId());
+            if (display) st.pushMessage(display);
           }
           pushInfo(`resumed ${rec.metadata.id} (${rec.messages.length} messages)`);
           break;
         }
         case 'new': {
+          if (useCliStore.getState().running) {
+            pushError(
+              'cannot start a new session while a run is in progress — stop it first with /stop',
+            );
+            break;
+          }
           const fresh = `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
           undoState = null;
           undoSessionId = '';
@@ -1272,7 +1445,8 @@ export function ChatApp(opts: ChatAppOptions) {
           }
           const { buildShareFile, packShareTarGz } = await import('../lib/session-share.js');
           const { default: path } = await import('node:path');
-          const share = buildShareFile(rec, '0.1.0');
+          const { version } = await import('../version.js');
+          const share = buildShareFile(rec, version);
           const outPath = path.join(opts.cwd, `${sessionId}.tar.gz`);
           await packShareTarGz(share, outPath);
           pushInfo(`exported session to ${outPath}`);
@@ -1293,6 +1467,10 @@ export function ChatApp(opts: ChatAppOptions) {
           break;
         }
         case 'stop': {
+          if (!abortRef.current && !useCliStore.getState().running) {
+            pushInfo('nothing to stop — no run in progress');
+            break;
+          }
           abortRef.current?.abort();
           pushInfo('stop requested — current run aborted');
           break;
@@ -1300,7 +1478,7 @@ export function ChatApp(opts: ChatAppOptions) {
         case 'status': {
           pushInfo(
             `session: ${sessionId}\nmodel: ${st.model} (${st.providerId})\n` +
-              `state: ${running ? 'running' : 'idle'}  turns: ${history.length}  ` +
+              `state: ${useCliStore.getState().running ? 'running' : 'idle'}  turns: ${history.length}  ` +
               `context files: ${contextFiles.length}  bg tasks: ${st.bgCount}`,
           );
           break;
@@ -1325,12 +1503,20 @@ export function ChatApp(opts: ChatAppOptions) {
             pushError(`file not found: ${rel}`);
             break;
           }
-          if (!contextFiles.includes(rel)) setContextFiles([...contextFiles, rel]);
+          if (contextFiles.includes(rel)) {
+            pushInfo(`already in context: ${rel}`);
+            break;
+          }
+          setContextFiles([...contextFiles, rel]);
           pushInfo(`added to context: ${rel}`);
           break;
         }
         case 'context-remove': {
           const rel = cmdArgs.trim();
+          if (!contextFiles.includes(rel)) {
+            pushInfo(`not in context: ${rel}`);
+            break;
+          }
           setContextFiles(contextFiles.filter((f) => f !== rel));
           pushInfo(`removed from context: ${rel}`);
           break;
@@ -1390,10 +1576,12 @@ export function ChatApp(opts: ChatAppOptions) {
               .catch(() => []);
             const last = entries[entries.length - 1];
             const res = last ? await gitDiff(opts.cwd, last.path) : await gitDiff(opts.cwd);
-            pushInfo(res.stdout.trim() || '(no changes)');
+            if (!res.ok) pushError(`git-diff failed: ${res.stderr.trim() || 'not a git repo'}`);
+            else pushInfo(res.stdout.trim() || '(no changes)');
           } else {
             const res = await gitDiff(opts.cwd, target);
-            pushInfo(res.stdout.trim() || '(no changes)');
+            if (!res.ok) pushError(`git-diff failed: ${res.stderr.trim() || 'not a git repo'}`);
+            else pushInfo(res.stdout.trim() || '(no changes)');
           }
           break;
         }
@@ -1602,7 +1790,7 @@ export function ChatApp(opts: ChatAppOptions) {
         } else {
           await handleSubmit(value);
         }
-        if (running) break;
+        if (useCliStore.getState().running) break;
       }
     } finally {
       workflowDepth.current -= 1;
@@ -1611,7 +1799,7 @@ export function ChatApp(opts: ChatAppOptions) {
 
   const agentStatus: AgentStatus = running
     ? 'running'
-    : pendingPermission
+    : pendingPermission || pendingPlan
       ? 'waiting'
       : exitReason === 'completed'
         ? 'complete'
@@ -1644,7 +1832,7 @@ export function ChatApp(opts: ChatAppOptions) {
         category: 'Sessions',
         action: () => {
           setOverlay('none');
-          exit();
+          exitApp();
         },
       },
       {
@@ -1682,7 +1870,6 @@ export function ChatApp(opts: ChatAppOptions) {
           toolsCount={opts.tools.length}
           agentsCount={subagents.length}
           disabled={running}
-          {...(showWelcome ? { placeholder: 'Describe your mission...' } : {})}
         />
       ) : (
         <>
@@ -1690,7 +1877,7 @@ export function ChatApp(opts: ChatAppOptions) {
           <Header
             cwd={opts.cwd}
             sessionId={sessionId}
-            model={opts.provider?.model ?? 'none'}
+            model={liveModel}
             {...(opts.branch ? { branch: opts.branch } : {})}
             contextTokens={stats.inputTokens + stats.outputTokens}
             agentCount={running ? 1 : 0}
@@ -1730,24 +1917,35 @@ export function ChatApp(opts: ChatAppOptions) {
     </Box>
   );
 
+  const { stdout } = useStdout();
+  // Clamp side panels to the live terminal width so narrow terminals keep a
+  // usable chat column (same helper as MessageStream's height estimates).
+  const panels = clampPanelWidths({
+    columns: stdout.columns ?? 80,
+    sessionsWidth,
+    contextWidth,
+    showSessions: showSessions || showExplorer,
+    showContext,
+  });
+
   const layoutProps = {
     sessions: showSessions ? (
       <SessionsPanel
-        width={sessionsWidth}
+        width={panels.sessions}
         {...(opts.recentSessions ? { sessions: opts.recentSessions } : {})}
       />
     ) : (
-      <ExplorerPanel cwd={opts.cwd} width={sessionsWidth} />
+      <ExplorerPanel cwd={opts.cwd} width={panels.sessions} interactive={explorerNavActive()} />
     ),
     chat: chatPane,
-    context: <ContextPanel width={contextWidth} />,
+    context: <ContextPanel width={panels.context} />,
     footer: <Footer />,
     sessionsState: (showSessions || showExplorer ? 'expanded' : 'collapsed') as
       | 'expanded'
       | 'collapsed',
     contextState: (showContext ? 'expanded' : 'collapsed') as 'expanded' | 'collapsed',
-    sessionsWidth,
-    contextWidth,
+    sessionsWidth: panels.sessions,
+    contextWidth: panels.context,
   };
 
   const renderLayout = (overlayNode?: React.ReactNode): React.ReactElement => (
@@ -1855,11 +2053,19 @@ const InlineAutocomplete = memo(function InlineAutocomplete({
   selectedIdx: number;
 }): React.ReactElement | null {
   const theme = useTheme();
+  const { stdout } = useStdout();
   if (items.length === 0) return null;
   const idx = Math.min(Math.max(selectedIdx, 0), items.length - 1);
 
+  // Cap rows to the terminal height; the window follows the selection.
+  const maxVisible = Math.max(4, (stdout.rows ?? 40) - 10);
+  const winStart = Math.max(0, Math.min(idx - 2, Math.max(0, items.length - maxVisible)));
+  const visible = items.slice(winStart, winStart + maxVisible);
+  const hiddenAbove = winStart;
+  const hiddenBelow = items.length - winStart - visible.length;
+
   const categories = new Map<string, AcItem[]>();
-  for (const item of items) {
+  for (const item of visible) {
     const list = categories.get(item.cat) ?? [];
     list.push(item);
     categories.set(item.cat, list);
@@ -1867,6 +2073,12 @@ const InlineAutocomplete = memo(function InlineAutocomplete({
 
   return (
     <Box flexDirection="column" paddingX={1}>
+      {hiddenAbove > 0 && (
+        <Text color={theme.textMuted('')} dimColor>
+          {' '}
+          {'\u22EE'} {hiddenAbove} more above
+        </Text>
+      )}
       {[...categories.entries()].map(([cat, catItems]) => (
         <Box key={cat} flexDirection="column">
           <Text color={theme.textMuted('')} dimColor>
@@ -1891,6 +2103,12 @@ const InlineAutocomplete = memo(function InlineAutocomplete({
           })}
         </Box>
       ))}
+      {hiddenBelow > 0 && (
+        <Text color={theme.textMuted('')} dimColor>
+          {' '}
+          {'\u22EE'} {hiddenBelow} more below
+        </Text>
+      )}
     </Box>
   );
 });
@@ -1914,6 +2132,9 @@ function Header({
 }) {
   const project = path.basename(cwd) || cwd;
   const theme = useTheme();
+  // Collapse the right side progressively so narrow terminals don't wrap.
+  const { stdout } = useStdout();
+  const columns = stdout.columns ?? 80;
   return (
     <Box paddingX={1} flexDirection="row" justifyContent="space-between">
       <Text>
@@ -1928,9 +2149,20 @@ function Header({
         )}
       </Text>
       <Text color={theme.textMuted('')}>
-        {branch ?? '—'} · {sessionId.slice(0, 10)} ·{' '}
-        <ContextMeter usedTokens={contextTokens} model={model} /> · {agentCount} agent
-        {agentCount === 1 ? '' : 's'}
+        {columns < 60 ? (
+          sessionId.slice(0, 10)
+        ) : (
+          <>
+            {branch ?? '—'} · {sessionId.slice(0, 10)} ·{' '}
+            <ContextMeter usedTokens={contextTokens} model={model} />
+            {columns >= 80 && (
+              <>
+                {' '}
+                · {agentCount} agent{agentCount === 1 ? '' : 's'}
+              </>
+            )}
+          </>
+        )}
       </Text>
     </Box>
   );

@@ -182,6 +182,8 @@ export async function runChat(flags: ChatFlags): Promise<void> {
         ...(currentBranch ? { branch: currentBranch } : {}),
         recentSessions,
         ...(flags.plan !== undefined ? { plan: flags.plan } : {}),
+        ...(flags.yolo ? { yolo: true } : {}),
+        providerFactory: flags.providerFactory,
         sessionStore: store,
         ...(repoMap ? { repoMap } : {}),
         retrieveSnippets: (query: string) => retrieveSnippets(flags.cwd, query),

@@ -179,6 +179,8 @@ export type CliState = {
   setBgCount: (n: number) => void;
   enqueuePermission: (p: PendingPermission) => void;
   resolvePermission: (id: string, decision: PermissionDecisionLiteral) => void;
+  /** Resolve every pending/queued permission with 'deny' (abort, reset paths). */
+  denyAllPermissions: () => void;
   pushMessage: (m: DisplayMessage) => void;
   /** Appends a message to the model-context history (user turns use this;
    *  assistant and tool messages are appended automatically by applyEvent). */
@@ -268,7 +270,9 @@ export const useCliStore = create<CliState>((set, get) => ({
   },
   setRunning: (running) => set({ running }),
   setExitReason: (reason) => set({ exitReason: reason }),
-  returnHome: () =>
+  returnHome: () => {
+    // Never strand the agent on an unsettled permission promise.
+    get().denyAllPermissions();
     set({
       running: false,
       input: '',
@@ -283,7 +287,8 @@ export const useCliStore = create<CliState>((set, get) => ({
       phase: 'idle',
       diffEntries: [],
       expandedToolCalls: new Set<string>(),
-    }),
+    });
+  },
   setSessionId: (id) => set({ sessionId: id }),
   setThemeId: (themeId) => set({ themeId }),
   toggleSessions: () => set((s) => ({ showSessions: !s.showSessions })),
@@ -324,23 +329,35 @@ export const useCliStore = create<CliState>((set, get) => ({
 
   resolvePermission: (id, decision) => {
     const cur = get().pendingPermission;
-    const queue = get().permissionQueue;
     if (cur && cur.id === id) {
+      // Advance the queue FIRST, then resolve: the agent continuation runs
+      // synchronously inside resolve() and may enqueue the next permission,
+      // which must land behind the newly promoted head — not clobbered by a
+      // stale queue snapshot.
+      set((s) => {
+        const q = s.permissionQueue;
+        return {
+          pendingPermission: q[0] ?? null,
+          permissionQueue: q.slice(1),
+        };
+      });
       cur.resolve(decision);
-      const next = queue[0];
-      if (next) {
-        set({ pendingPermission: next, permissionQueue: queue.slice(1) });
-      } else {
-        set({ pendingPermission: null });
-      }
       return;
     }
-    const idx = queue.findIndex((p) => p.id === id);
-    if (idx >= 0) {
-      const target = queue[idx]!;
+    const target = get().permissionQueue.find((p) => p.id === id);
+    if (target) {
+      set((s) => ({ permissionQueue: s.permissionQueue.filter((p) => p.id !== id) }));
       target.resolve(decision);
-      set({ permissionQueue: queue.filter((_, i) => i !== idx) });
     }
+  },
+
+  denyAllPermissions: () => {
+    const cur = get().pendingPermission;
+    const queue = get().permissionQueue;
+    if (!cur && queue.length === 0) return;
+    set({ pendingPermission: null, permissionQueue: [] });
+    cur?.resolve('deny');
+    for (const p of queue) p.resolve('deny');
   },
 
   pushMessage: (m) => set({ messages: [...get().messages, m] }),
@@ -628,7 +645,9 @@ export const useCliStore = create<CliState>((set, get) => ({
     }
   },
 
-  reset: (opts) =>
+  reset: (opts) => {
+    // Never strand the agent on an unsettled permission promise.
+    get().denyAllPermissions();
     set({
       sessionId: opts.sessionId,
       model: opts.model,
@@ -656,7 +675,9 @@ export const useCliStore = create<CliState>((set, get) => ({
       phase: 'idle',
       diffEntries: [],
       bgCount: 0,
-    }),
+      overlay: 'none',
+    });
+  },
 
   newAssistantId: () => makeId('asst'),
   newId: () => makeId('msg'),

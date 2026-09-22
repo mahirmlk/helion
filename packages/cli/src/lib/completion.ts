@@ -75,6 +75,7 @@ complete -c helion -n "__fish_use_subcommand" -a "doctor" -d "Run diagnostics"
 complete -c helion -n "__fish_use_subcommand" -a "providers" -d "Manage providers"
 complete -c helion -n "__fish_use_subcommand" -a "connect" -d "First-run provider wizard"
 complete -c helion -n "__fish_use_subcommand" -a "completion" -d "Print a shell completion script"
+complete -c helion -n "__fish_use_subcommand" -a "help" -d "Show help"
 `;
 }
 

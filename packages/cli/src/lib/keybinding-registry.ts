@@ -15,7 +15,7 @@ const DEFAULT_BINDINGS: KeyBinding[] = [
   { key: 'g', modifier: 'ctrl', action: 'showDiff' },
   { key: 'w', modifier: 'ctrl', action: 'switchWorkspace' },
   { key: 'n', modifier: 'ctrl', action: 'cycleModel' },
-  { key: 'm', modifier: 'ctrl', action: 'switchModel' },
+  { key: 'o', modifier: 'ctrl', action: 'switchModel' },
   { key: 'b', modifier: 'ctrl', action: 'toggleSessions' },
   { key: 'e', modifier: 'ctrl', action: 'toggleExplorer' },
   { key: 't', modifier: 'ctrl', action: 'toggleContext' },
