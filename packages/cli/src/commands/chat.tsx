@@ -523,7 +523,7 @@ export function ChatApp(opts: ChatAppOptions) {
           pushInfo('no other session to switch to');
           break;
         }
-        if (!useCliStore.getState().showSessions) toggleSessions();
+        // Note: resume resets panel visibility, so no toggle here.
         await runSlashCommand('resume', target.id);
         break;
       }
@@ -831,9 +831,9 @@ export function ChatApp(opts: ChatAppOptions) {
       return;
     }
     // Double-submit guard: two Enters in the same tick would both pass the
-    // render-closure `running` check before the first await yields.
+    // render-closure `running` check before the first await yields. The check
+    // and the lock are synchronous, so no keypress can interleave them.
     if (submitRef.current || useCliStore.getState().running) return;
-    submitRef.current = true;
     if (!controller.currentProvider) {
       pushMessage({
         kind: 'error',
@@ -844,6 +844,7 @@ export function ChatApp(opts: ChatAppOptions) {
       });
       return;
     }
+    submitRef.current = true;
     const userMsg: Message = { role: 'user', content: await withContextFiles(text) };
     pushMessage({ kind: 'user', id: useCliStore.getState().newId(), text, at: Date.now() });
     useCliStore.getState().appendHistory(userMsg);
@@ -1477,7 +1478,7 @@ export function ChatApp(opts: ChatAppOptions) {
         case 'status': {
           pushInfo(
             `session: ${sessionId}\nmodel: ${st.model} (${st.providerId})\n` +
-              `state: ${running ? 'running' : 'idle'}  turns: ${history.length}  ` +
+              `state: ${useCliStore.getState().running ? 'running' : 'idle'}  turns: ${history.length}  ` +
               `context files: ${contextFiles.length}  bg tasks: ${st.bgCount}`,
           );
           break;
