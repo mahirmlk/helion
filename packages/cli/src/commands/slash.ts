@@ -23,8 +23,16 @@ export type CommandSpec = {
 export const COMMANDS: ReadonlyArray<CommandSpec> = [
   // Session
   { name: 'help', description: 'Show keyboard shortcuts and command help', category: 'system' },
-  { name: 'compact', description: 'Show context usage (compaction is automatic)', category: 'session' },
-  { name: 'clear', description: 'Clear the transcript and start a new session', category: 'session' },
+  {
+    name: 'compact',
+    description: 'Show context usage (compaction is automatic)',
+    category: 'session',
+  },
+  {
+    name: 'clear',
+    description: 'Clear the transcript and start a new session',
+    category: 'session',
+  },
   { name: 'resume', args: '<id>', description: 'Resume a different session', category: 'session' },
   { name: 'sessions', description: 'List past sessions', category: 'session' },
   { name: 'new', aliases: ['n'], description: 'Start a new session', category: 'session' },
