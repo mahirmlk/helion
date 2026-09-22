@@ -1,6 +1,6 @@
 import { type Dirent, readdirSync } from 'node:fs';
 import path from 'node:path';
-import { Box, Text, useInput } from 'ink';
+import { Box, Text, useInput, useStdout } from 'ink';
 import { useMemo, useState } from 'react';
 import { useTheme } from '../hooks/use-theme.js';
 
@@ -20,6 +20,11 @@ export function ExplorerPanel({
   const [selected, setSelected] = useState(0);
   const entries = useMemo(() => readTree(cwd, expanded), [cwd, expanded]);
   const project = path.basename(cwd) || cwd;
+  // Cap rows to the terminal height; the window follows the selection.
+  const { stdout } = useStdout();
+  const maxVisible = Math.max(8, (stdout.rows ?? 40) - 8);
+  const winStart = Math.max(0, Math.min(selected - 2, Math.max(0, entries.length - maxVisible)));
+  const visible = entries.slice(winStart, winStart + maxVisible);
 
   useInput(
     (_input, key) => {
@@ -62,24 +67,34 @@ export function ExplorerPanel({
       </Box>
       <Box flexDirection="column" marginTop={1}>
         {entries.length > 0 ? (
-          entries.map((entry, index) => (
-            <ExplorerRow
-              key={entry.fullPath}
-              entry={entry}
-              selected={index === selected}
-              expanded={expanded.has(entry.fullPath)}
-            />
-          ))
+          <>
+            {winStart > 0 && (
+              <Text color={theme.dim('')} dimColor>
+                {'\u22EE'} {winStart} more above
+              </Text>
+            )}
+            {visible.map((entry, index) => (
+              <ExplorerRow
+                key={entry.fullPath}
+                entry={entry}
+                selected={winStart + index === selected}
+                expanded={expanded.has(entry.fullPath)}
+              />
+            ))}
+            {winStart + visible.length < entries.length && (
+              <Text color={theme.dim('')} dimColor>
+                {'\u22EE'} {entries.length - winStart - visible.length} more below
+              </Text>
+            )}
+          </>
         ) : (
           <Text color={theme.dim('')}>No files found</Text>
         )}
       </Box>
-      <Box flexDirection="column" marginTop={1}>
-        <Text color={theme.dim('')}>⌄ Outline</Text>
-        <Text color={theme.dim('')}>⌄ Timeline</Text>
-      </Box>
       <Text color={theme.dim('')} dimColor>
-        ↑↓ navigate · enter expand
+        {interactive
+          ? '↑↓ navigate · enter expand · typing returns to input'
+          : 'clear the input to browse · Ctrl+E toggles'}
       </Text>
     </Box>
   );

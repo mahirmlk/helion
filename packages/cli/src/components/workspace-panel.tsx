@@ -70,7 +70,7 @@ export function WorkspacePanel({ onDismiss }: WorkspacePanelProps): React.ReactE
             key={ws.id}
             workspace={ws}
             selected={i === selectedIdx}
-            active={i === 0}
+            active={ws.sessionsWidth === sessionsWidth && ws.contextWidth === contextWidth}
             theme={theme}
           />
         ))}

@@ -2,6 +2,7 @@ import { Box, Text, useInput, useStdin, useStdout } from 'ink';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { getKeyBindingRegistry } from '../hooks/use-keybindings.js';
 import { useTheme } from '../hooks/use-theme.js';
+import { clampPanelWidths } from '../lib/layout.js';
 import {
   INFO_MAX_LINES,
   type ScrollPosition,
@@ -40,6 +41,7 @@ export function MessageStream({ maxVisible = 200 }: MessageStreamProps) {
   const messages = useCliStore((s) => s.messages);
   const expandedToolCalls = useCliStore((s) => s.expandedToolCalls);
   const showSessions = useCliStore((s) => s.showSessions);
+  const showExplorer = useCliStore((s) => s.showExplorer);
   const sessionsWidth = useCliStore((s) => s.sessionsWidth);
   const showContext = useCliStore((s) => s.showContext);
   const contextWidth = useCliStore((s) => s.contextWidth);
@@ -55,7 +57,16 @@ export function MessageStream({ maxVisible = 200 }: MessageStreamProps) {
 
   const columns = stdout.columns ?? 80;
   const rows = stdout.rows ?? 40;
-  const sidePanels = (showSessions ? sessionsWidth : 0) + (showContext ? contextWidth : 0);
+  // Mirror the clamped panel widths from the layout so height estimates use
+  // the real chat-column width (the explorer also occupies the side column).
+  const panels = clampPanelWidths({
+    columns,
+    sessionsWidth,
+    contextWidth,
+    showSessions: showSessions || showExplorer,
+    showContext,
+  });
+  const sidePanels = panels.sessions + panels.context;
   const contentWidth = Math.max(20, columns - sidePanels - 4);
   const viewportRows = Math.max(8, rows - OVERHEAD_ROWS);
 

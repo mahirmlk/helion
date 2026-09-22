@@ -1,4 +1,4 @@
-import { Box, Text, useInput } from 'ink';
+import { Box, Text, useInput, useStdout } from 'ink';
 import { useCallback, useMemo, useState } from 'react';
 import { useTheme } from '../hooks/use-theme.js';
 import { type SearchResult, fuzzyMatch, rankResults } from '../search/fuzzy.js';
@@ -76,15 +76,27 @@ export function CommandPalette({ items, onSelect, onDismiss }: Props): React.Rea
     ),
   );
 
-  const categories = useMemo(() => {
+  // Cap visible rows to the terminal height; the window follows the
+  // selection so keyboard navigation never scrolls content off-screen.
+  const { stdout } = useStdout();
+  const maxVisible = Math.max(5, (stdout.rows ?? 40) - 8);
+  const winStart = Math.max(
+    0,
+    Math.min(selectedIdx - Math.floor(maxVisible / 2), Math.max(0, filtered.length - maxVisible)),
+  );
+  const visible = filtered.slice(winStart, winStart + maxVisible);
+  const hiddenAbove = winStart;
+  const hiddenBelow = filtered.length - winStart - visible.length;
+
+  const categories = (() => {
     const groups = new Map<string, PaletteItem[]>();
-    for (const item of filtered) {
+    for (const item of visible) {
       const list = groups.get(item.category) ?? [];
       list.push(item);
       groups.set(item.category, list);
     }
     return groups;
-  }, [filtered]);
+  })();
 
   return (
     <Box flexDirection="column" paddingX={1} marginY={1}>
@@ -103,6 +115,12 @@ export function CommandPalette({ items, onSelect, onDismiss }: Props): React.Rea
         <Text color={theme.textMuted('')}> no matches</Text>
       ) : (
         <Box flexDirection="column">
+          {hiddenAbove > 0 && (
+            <Text color={theme.textMuted('')} dimColor>
+              {' '}
+              {'\u22EE'} {hiddenAbove} more above
+            </Text>
+          )}
           {[...categories.entries()].map(([cat, catItems]) => (
             <Box key={cat} flexDirection="column">
               <Text color={theme.textMuted('')} dimColor>
@@ -130,6 +148,12 @@ export function CommandPalette({ items, onSelect, onDismiss }: Props): React.Rea
               })}
             </Box>
           ))}
+          {hiddenBelow > 0 && (
+            <Text color={theme.textMuted('')} dimColor>
+              {' '}
+              {'\u22EE'} {hiddenBelow} more below
+            </Text>
+          )}
         </Box>
       )}
       <Box marginTop={1}>
