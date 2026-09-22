@@ -251,6 +251,7 @@ export function ChatApp(opts: ChatAppOptions) {
   const pendingPlan = useCliStore((s) => s.pendingPlan);
   const executingPlan = useCliStore((s) => s.executingPlan);
   const sessionId = useCliStore((s) => s.sessionId);
+  const liveModel = useCliStore((s) => s.model);
   const exitReason = useCliStore((s) => s.exitReason);
   const stats = useCliStore((s) => s.stats);
   const messages = useCliStore((s) => s.messages);
@@ -309,6 +310,8 @@ export function ChatApp(opts: ChatAppOptions) {
   };
 
   const hydratedRef = useRef(false);
+  /** Skip the first saveLayout run (mount defaults would race loadLayout). */
+  const layoutSavedRef = useRef(false);
   useEffect(() => {
     if (hydratedRef.current) return;
     hydratedRef.current = true;
@@ -348,6 +351,12 @@ export function ChatApp(opts: ChatAppOptions) {
   }, [opts.initialMessages, opts.cwd]);
 
   useEffect(() => {
+    // Skip the first run: the mount effect hasn't restored saved widths yet,
+    // and persisting defaults first could win the write race against it.
+    if (!layoutSavedRef.current) {
+      layoutSavedRef.current = true;
+      return;
+    }
     void saveLayout({ sessionsWidth, contextWidth });
   }, [sessionsWidth, contextWidth]);
 
@@ -363,11 +372,54 @@ export function ChatApp(opts: ChatAppOptions) {
 
   /** Report the last outcome for exit-code bookkeeping, then quit Ink. */
   const exitApp = (): void => {
+    // Abort first so a running turn can settle; denyAll settles any open
+    // permission prompt so the agent never hangs on an unsettled promise.
+    abortRef.current?.abort();
+    useCliStore.getState().denyAllPermissions();
     if (opts.onExit) opts.onExit(exitReason ?? 'completed');
     exit();
   };
 
-  const handleKeyBinding = (action: string) => {
+  /** Switch the live provider via the factory; false when unavailable. */
+  const applyModel = async (modelHint: string): Promise<boolean> => {
+    if (!opts.providerFactory) {
+      pushInfo('/model needs a provider factory — not available in this context');
+      return false;
+    }
+    const next = await opts.providerFactory(modelHint);
+    if (!next) {
+      pushInfo(`unknown model/provider: ${modelHint} (try /models)`);
+      return false;
+    }
+    controller.switchProvider(next);
+    useCliStore.getState().setModel(next.model, next.id);
+    pushInfo(`model switched to ${next.model} (${next.id})`);
+    return true;
+  };
+
+  /** Advance the configured model cycle and rebuild the live provider. */
+  const applyModelCycle = async (): Promise<void> => {
+    const st = useCliStore.getState();
+    const prevModel = st.model;
+    const prevProviderId = st.providerId;
+    const entry = st.cycleModel();
+    if (!entry) {
+      pushInfo('only one model configured — add slots to models.yaml to enable cycling');
+      return;
+    }
+    pushInfo(`model: ${entry.model} (${entry.providerId})`);
+    if (!opts.providerFactory) return;
+    const next = await opts.providerFactory(entry.model);
+    if (next) {
+      controller.switchProvider(next);
+      useCliStore.getState().setModel(next.model, next.id);
+    } else {
+      useCliStore.getState().setModel(prevModel, prevProviderId);
+      pushInfo(`model ${entry.model} unavailable — kept ${prevModel}`);
+    }
+  };
+
+  const handleKeyBinding = async (action: string) => {
     if (pendingPermission) return;
     // While an overlay is open, only overlay-opening/switching actions pass
     // through; everything else (undo, clear, resize, exit, ...) waits until
@@ -378,6 +430,8 @@ export function ChatApp(opts: ChatAppOptions) {
       'searchConversation',
       'showDiff',
       'switchWorkspace',
+      'interrupt',
+      'exit',
     ]);
     if (overlay !== 'none' && !overlayPassthrough.has(action)) return;
     switch (action) {
@@ -435,15 +489,7 @@ export function ChatApp(opts: ChatAppOptions) {
         break;
       }
       case 'cycleModel': {
-        const entry = useCliStore.getState().cycleModel();
-        if (entry) {
-          pushMessage({
-            kind: 'info',
-            id: useCliStore.getState().newId(),
-            text: `model: ${entry.model} (${entry.providerId})`,
-            at: Date.now(),
-          });
-        }
+        await applyModelCycle();
         break;
       }
       case 'cycleMode': {
@@ -461,28 +507,39 @@ export function ChatApp(opts: ChatAppOptions) {
         break;
       case 'previousSession':
       case 'nextSession': {
+        if (useCliStore.getState().running) {
+          pushInfo('cannot switch sessions while a run is in progress');
+          break;
+        }
+        const list = opts.recentSessions ?? [];
+        if (list.length === 0) {
+          pushInfo('no recent sessions to switch to');
+          break;
+        }
+        const delta = action === 'nextSession' ? 1 : -1;
+        const curIdx = list.findIndex((s) => s.id === sessionId);
+        const target = list[(curIdx === -1 ? 0 : curIdx + delta + list.length) % list.length];
+        if (!target || target.id === sessionId) {
+          pushInfo('no other session to switch to');
+          break;
+        }
         if (!useCliStore.getState().showSessions) toggleSessions();
-        pushInfo(
-          'direct session switching is not wired yet \u2014 use /sessions to list ids and /resume <id> to switch',
-        );
+        await runSlashCommand('resume', target.id);
         break;
       }
       case 'clearScreen':
-        useCliStore.getState().reset({
-          sessionId,
-          model: opts.provider?.model ?? 'none',
-          providerId: opts.provider?.id ?? 'none',
-          cwd: opts.cwd,
-        });
+        if (useCliStore.getState().running) {
+          pushInfo('cannot clear the screen while a run is in progress');
+          break;
+        }
+        // Clear the transcript view; session history and context are kept.
+        useCliStore.getState().returnHome();
         break;
-      case 'switchModel':
-        pushMessage({
-          kind: 'info',
-          id: useCliStore.getState().newId(),
-          text: 'model switch requested. Use /model <name> to switch.',
-          at: Date.now(),
-        });
+      case 'switchModel': {
+        const st = useCliStore.getState();
+        pushInfo(`model: ${st.model} (${st.providerId}) — use /model <name> or /models to switch`);
         break;
+      }
       case 'newSession':
         void runSlashCommand('new', '');
         break;
@@ -593,9 +650,24 @@ export function ChatApp(opts: ChatAppOptions) {
         st.setAutocompleteSelectedIdx(0);
         return;
       }
-      if (acMode && items.length > 0 && (key.return || key.tab)) {
+      if (key.escape && doctorOutput) {
+        setDoctorOutput(null);
+        return;
+      }
+      if (acMode && items.length > 0 && key.tab) {
         acceptAutocomplete(items[Math.min(st.autocompleteSelectedIdx, items.length - 1)]!);
         return;
+      }
+      if (acMode && items.length > 0 && key.return) {
+        // Enter submits when the typed token already matches the highlighted
+        // item exactly; otherwise it accepts the completion in place.
+        const item = items[Math.min(st.autocompleteSelectedIdx, items.length - 1)]!;
+        const token =
+          acMode === 'slash' ? text.slice(1) : (/^@(\S*)/.exec(text)?.[1] ?? '');
+        if (item.name !== token) {
+          acceptAutocomplete(item);
+          return;
+        }
       }
       if (acMode && key.tab) return;
 
@@ -882,6 +954,8 @@ export function ChatApp(opts: ChatAppOptions) {
   }
 
   async function runSlashCommand(name: string, args: string): Promise<void> {
+    // A new command replaces the previous doctor/mcp output.
+    setDoctorOutput(null);
     const cmd = findCommand(name);
     if (!cmd) {
       // Not a built-in: try custom commands (.helion/commands/*.md and user
@@ -916,29 +990,28 @@ export function ChatApp(opts: ChatAppOptions) {
       case 'help':
         setOverlay('help');
         break;
-      case 'model':
-        pushMessage({
-          kind: 'info',
-          id: useCliStore.getState().newId(),
-          text: `model switch requested: ${args || '(current kept)'}. Configure provider factories to enable live switching.`,
-          at: Date.now(),
-        });
+      case 'model': {
+        const target = args.trim();
+        if (!target) {
+          const st = useCliStore.getState();
+          pushInfo(`model: ${st.model} (${st.providerId}) — use /model <name> or /models to switch`);
+          break;
+        }
+        await applyModel(target);
         break;
-      case 'compact':
-        pushMessage({
-          kind: 'info',
-          id: useCliStore.getState().newId(),
-          text: 'compaction requested \u2014 the agent loop will compact on the next turn',
-          at: Date.now(),
-        });
+      }
+      case 'compact': {
+        const model = useCliStore.getState().model;
+        const window = getContextWindow(model);
+        const used = stats.inputTokens + stats.outputTokens;
+        pushInfo(
+          `context: ${formatTokens(used)} of ${formatTokens(window)} used over ${history.length} turns — ` +
+            'compaction is automatic when the window fills (no manual trigger needed)',
+        );
         break;
+      }
       case 'clear':
-        pushMessage({
-          kind: 'info',
-          id: useCliStore.getState().newId(),
-          text: 'clear requested \u2014 start a fresh session with `helion chat`',
-          at: Date.now(),
-        });
+        await runExtendedCommand('new', '');
         break;
       case 'usage':
         pushMessage({
@@ -1267,6 +1340,10 @@ export function ChatApp(opts: ChatAppOptions) {
             pushError('/resume requires a session id, e.g. /resume sess_xxxx');
             break;
           }
+          if (useCliStore.getState().running) {
+            pushError('cannot resume while a run is in progress — stop it first with /stop');
+            break;
+          }
           const rec = await withStore((s) => s.load(id));
           if (!rec) {
             pushError(`no session found: ${id}`);
@@ -1281,11 +1358,17 @@ export function ChatApp(opts: ChatAppOptions) {
           for (const m of rec.messages) {
             if (m.role === 'system') continue;
             st.appendHistory(m);
+            const display = displayFromHistory(m, () => st.newId());
+            if (display) st.pushMessage(display);
           }
           pushInfo(`resumed ${rec.metadata.id} (${rec.messages.length} messages)`);
           break;
         }
         case 'new': {
+          if (useCliStore.getState().running) {
+            pushError('cannot start a new session while a run is in progress — stop it first with /stop');
+            break;
+          }
           const fresh = `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
           undoState = null;
           undoSessionId = '';
@@ -1350,7 +1433,8 @@ export function ChatApp(opts: ChatAppOptions) {
           }
           const { buildShareFile, packShareTarGz } = await import('../lib/session-share.js');
           const { default: path } = await import('node:path');
-          const share = buildShareFile(rec, '0.1.0');
+          const { version } = await import('../version.js');
+          const share = buildShareFile(rec, version);
           const outPath = path.join(opts.cwd, `${sessionId}.tar.gz`);
           await packShareTarGz(share, outPath);
           pushInfo(`exported session to ${outPath}`);
@@ -1371,6 +1455,10 @@ export function ChatApp(opts: ChatAppOptions) {
           break;
         }
         case 'stop': {
+          if (!abortRef.current && !useCliStore.getState().running) {
+            pushInfo('nothing to stop — no run in progress');
+            break;
+          }
           abortRef.current?.abort();
           pushInfo('stop requested — current run aborted');
           break;
@@ -1403,12 +1491,20 @@ export function ChatApp(opts: ChatAppOptions) {
             pushError(`file not found: ${rel}`);
             break;
           }
-          if (!contextFiles.includes(rel)) setContextFiles([...contextFiles, rel]);
+          if (contextFiles.includes(rel)) {
+            pushInfo(`already in context: ${rel}`);
+            break;
+          }
+          setContextFiles([...contextFiles, rel]);
           pushInfo(`added to context: ${rel}`);
           break;
         }
         case 'context-remove': {
           const rel = cmdArgs.trim();
+          if (!contextFiles.includes(rel)) {
+            pushInfo(`not in context: ${rel}`);
+            break;
+          }
           setContextFiles(contextFiles.filter((f) => f !== rel));
           pushInfo(`removed from context: ${rel}`);
           break;
@@ -1468,10 +1564,12 @@ export function ChatApp(opts: ChatAppOptions) {
               .catch(() => []);
             const last = entries[entries.length - 1];
             const res = last ? await gitDiff(opts.cwd, last.path) : await gitDiff(opts.cwd);
-            pushInfo(res.stdout.trim() || '(no changes)');
+            if (!res.ok) pushError(`git-diff failed: ${res.stderr.trim() || 'not a git repo'}`);
+            else pushInfo(res.stdout.trim() || '(no changes)');
           } else {
             const res = await gitDiff(opts.cwd, target);
-            pushInfo(res.stdout.trim() || '(no changes)');
+            if (!res.ok) pushError(`git-diff failed: ${res.stderr.trim() || 'not a git repo'}`);
+            else pushInfo(res.stdout.trim() || '(no changes)');
           }
           break;
         }
@@ -1680,7 +1778,7 @@ export function ChatApp(opts: ChatAppOptions) {
         } else {
           await handleSubmit(value);
         }
-        if (running) break;
+        if (useCliStore.getState().running) break;
       }
     } finally {
       workflowDepth.current -= 1;
@@ -1689,7 +1787,7 @@ export function ChatApp(opts: ChatAppOptions) {
 
   const agentStatus: AgentStatus = running
     ? 'running'
-    : pendingPermission
+    : pendingPermission || pendingPlan
       ? 'waiting'
       : exitReason === 'completed'
         ? 'complete'
@@ -1760,7 +1858,6 @@ export function ChatApp(opts: ChatAppOptions) {
           toolsCount={opts.tools.length}
           agentsCount={subagents.length}
           disabled={running}
-          {...(showWelcome ? { placeholder: 'Describe your mission...' } : {})}
         />
       ) : (
         <>
@@ -1768,7 +1865,7 @@ export function ChatApp(opts: ChatAppOptions) {
           <Header
             cwd={opts.cwd}
             sessionId={sessionId}
-            model={opts.provider?.model ?? 'none'}
+            model={liveModel}
             {...(opts.branch ? { branch: opts.branch } : {})}
             contextTokens={stats.inputTokens + stats.outputTokens}
             agentCount={running ? 1 : 0}

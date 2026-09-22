@@ -30,6 +30,12 @@ describe('keybinding registry', () => {
     expect(reg.resolve('c', { ctrl: true, meta: false })).toBe('interrupt');
   });
 
+  it('resolves Ctrl+O to switchModel (Ctrl+M is Enter on terminals)', () => {
+    const reg = createKeyBindingRegistry();
+    expect(reg.resolve('o', { ctrl: true, meta: false })).toBe('switchModel');
+    expect(reg.resolve('m', { ctrl: true, meta: false })).toBeNull();
+  });
+
   it('returns null for unmatched input', () => {
     const reg = createKeyBindingRegistry();
     expect(reg.resolve('x', { ctrl: false, meta: false })).toBeNull();
