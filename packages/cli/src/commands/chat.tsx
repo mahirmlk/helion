@@ -2,9 +2,12 @@ import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import {
   Agent,
+  AutoApprovePermissionEngine,
+  type ContentBlock,
   type Message,
   type ModelProvider,
   type PermissionAction,
+  type PermissionEngine,
   PlanAgent,
   PlanExecutor,
   type PlanStep,
@@ -43,6 +46,7 @@ import { useTheme } from '../hooks/use-theme.js';
 import type { InkKeyLike } from '../lib/keybindings.js';
 
 import { formatTokens } from '../lib/format.js';
+import { autonomyRulesConfig } from '../lib/autonomy.js';
 import { gitCommit, gitDiff, gitLog, gitStatus } from '../lib/git.js';
 import { loadLayout, saveLayout } from '../lib/layout.js';
 import { getContextWindow } from '../lib/model-context.js';
@@ -50,6 +54,7 @@ import { createRelatedFilesProvider } from '../lib/related-files.js';
 import type { UndoRedoState } from '../lib/undo-redo.js';
 import { animationLoop, renderCore } from '../render/runtime.js';
 import {
+  type DisplayMessage,
   type HistoryNav,
   clampCursor,
   deleteBackward,
@@ -170,6 +175,43 @@ function acCandidates(
   return items;
 }
 
+function textContent(content: string | ContentBlock[]): string {
+  if (typeof content === 'string') return content;
+  let out = '';
+  for (const b of content) {
+    if (b.type === 'text') out += b.text;
+  }
+  return out;
+}
+
+/** Render a persisted message as a display message (resume/mount hydration). */
+export function displayFromHistory(m: Message, newId: () => string): DisplayMessage | null {
+  if (m.role === 'system') return null;
+  if (m.role === 'user') {
+    return { kind: 'user', id: newId(), text: textContent(m.content), at: Date.now() };
+  }
+  if (m.role === 'assistant') {
+    // Tool-only turns carry no text; their tool messages render separately.
+    if (m.content.length === 0 && (m.tool_calls ?? []).length > 0) return null;
+    return {
+      kind: 'assistant-complete',
+      id: newId(),
+      text: m.content,
+      toolCalls: m.tool_calls ?? [],
+      at: Date.now(),
+    };
+  }
+  return {
+    kind: 'tool-call',
+    id: newId(),
+    name: m.name,
+    args: {},
+    status: 'done',
+    output: m.content,
+    at: Date.now(),
+  };
+}
+
 export type ChatAppOptions = {
   initialMessages: Message[];
   provider: ModelProvider | null;
@@ -182,6 +224,10 @@ export type ChatAppOptions = {
   branch?: string;
   recentSessions?: WelcomePanelProps['recentSessions'];
   plan?: boolean;
+  /** When true, permission prompts are auto-approved (matches --yolo). */
+  yolo?: boolean;
+  /** Builds a live provider for /model switching and model cycling. */
+  providerFactory?: (modelHint?: string) => Promise<ModelProvider | null>;
   onExit?: (
     reason: 'completed' | 'aborted' | 'error' | 'max_steps' | 'budget_exceeded' | 'plan',
   ) => void;
@@ -206,7 +252,6 @@ export function ChatApp(opts: ChatAppOptions) {
   const executingPlan = useCliStore((s) => s.executingPlan);
   const sessionId = useCliStore((s) => s.sessionId);
   const exitReason = useCliStore((s) => s.exitReason);
-  const returnHome = useCliStore((s) => s.returnHome);
   const stats = useCliStore((s) => s.stats);
   const messages = useCliStore((s) => s.messages);
   const showSessions = useCliStore((s) => s.showSessions);
@@ -251,12 +296,32 @@ export function ChatApp(opts: ChatAppOptions) {
 
   /** AbortController of the CURRENT run (submit or plan execution). */
   const abortRef = useRef<AbortController | null>(null);
+  /** Synchronous double-submit guard (see handleSubmit). */
+  const submitRef = useRef(false);
 
-  const startedRef = useRef(false);
+  /** Permission engine for this turn: the autonomy level mapped to static
+   *  rules. High autonomy and --yolo auto-approve, matching their advertised
+   *  meaning ("allow all actions"). */
+  const engineForTurn = (): PermissionEngine => {
+    const level = useCliStore.getState().autonomy;
+    if (level === 'high' || opts.yolo) return new AutoApprovePermissionEngine();
+    return new StaticPermissionEngine(autonomyRulesConfig(level));
+  };
+
+  const hydratedRef = useRef(false);
   useEffect(() => {
-    if (startedRef.current) return;
-    startedRef.current = true;
-    void controller.start(opts.initialMessages);
+    if (hydratedRef.current) return;
+    hydratedRef.current = true;
+    // Hydrate display + history from resumed/loaded messages WITHOUT running
+    // the model. The old controller.start() fired a provider call on every
+    // fresh mount and duplicated persisted messages on resume.
+    const st = useCliStore.getState();
+    for (const m of opts.initialMessages) {
+      if (m.role === 'system') continue;
+      st.appendHistory(m);
+      const display = displayFromHistory(m, () => st.newId());
+      if (display) st.pushMessage(display);
+    }
     void initKeyBindings();
     void loadLayout().then((cfg) => {
       useCliStore.getState().setSessionsWidth(cfg.sessionsWidth);
@@ -280,24 +345,27 @@ export function ChatApp(opts: ChatAppOptions) {
         }
       })
       .catch(() => {});
-  }, [controller, opts.initialMessages, opts.cwd]);
+  }, [opts.initialMessages, opts.cwd]);
 
   useEffect(() => {
     void saveLayout({ sessionsWidth, contextWidth });
   }, [sessionsWidth, contextWidth]);
 
+  // Never auto-exit Ink: 'completed' keeps the transcript open and
+  // 'plan'/'aborted'/'error'/budget outcomes stay interactive so the user can
+  // approve plans, retry, or keep chatting. Non-completed outcomes are still
+  // reported via onExit for exit-code bookkeeping; the real process exit
+  // happens on Ctrl+D / /exit, which reports the last reason.
   useEffect(() => {
-    if (!exitReason) return;
-    if (exitReason === 'completed') {
-      const t = setTimeout(() => returnHome(), 120);
-      return () => clearTimeout(t);
-    }
-    const t = setTimeout(() => {
-      if (opts.onExit) opts.onExit(exitReason);
-      exit();
-    }, 50);
-    return () => clearTimeout(t);
-  }, [exitReason, opts.onExit, exit, returnHome]);
+    if (!exitReason || exitReason === 'completed') return;
+    if (opts.onExit) opts.onExit(exitReason);
+  }, [exitReason, opts.onExit]);
+
+  /** Report the last outcome for exit-code bookkeeping, then quit Ink. */
+  const exitApp = (): void => {
+    if (opts.onExit) opts.onExit(exitReason ?? 'completed');
+    exit();
+  };
 
   const handleKeyBinding = (action: string) => {
     if (pendingPermission) return;
@@ -423,10 +491,10 @@ export function ChatApp(opts: ChatAppOptions) {
         break;
       case 'interrupt':
         if (running) abortRef.current?.abort();
-        else exit();
+        else exitApp();
         break;
       case 'exit':
-        exit();
+        exitApp();
         break;
     }
   };
@@ -682,7 +750,10 @@ export function ChatApp(opts: ChatAppOptions) {
       await runSlashCommand(parsed.name, parsed.args);
       return;
     }
-    if (running) return;
+    // Double-submit guard: two Enters in the same tick would both pass the
+    // render-closure `running` check before the first await yields.
+    if (submitRef.current || useCliStore.getState().running) return;
+    submitRef.current = true;
     if (!controller.currentProvider) {
       pushMessage({
         kind: 'error',
@@ -704,13 +775,14 @@ export function ChatApp(opts: ChatAppOptions) {
       provider: controller.currentProvider,
       tools: opts.tools,
       systemPrompt: opts.systemPrompt,
+      ...(opts.rules ? { rules: opts.rules } : {}),
       cwd: opts.cwd,
       env: opts.env,
       abortSignal: ac.signal,
       sessionId,
       ...(opts.sessionStore ? { sessionStore: opts.sessionStore } : {}),
       ...(opts.repoMap ? { repoMap: opts.repoMap } : {}),
-      permissions: new StaticPermissionEngine({}),
+      permissions: engineForTurn(),
       relatedFilesProvider: createRelatedFilesProvider(() => ({
         history: [...history],
         cwd: opts.cwd,
@@ -728,20 +800,25 @@ export function ChatApp(opts: ChatAppOptions) {
           },
         ),
     });
+    // With a session store the run loop rebuilds history from persisted
+    // messages AND appends initialMessages to the store — so pass only the
+    // new turn. Without a store, pass the full in-memory history.
+    const initial = opts.sessionStore ? [userMsg] : [...history, userMsg];
     try {
-      for await (const ev of agent.run([...history, userMsg])) {
+      for await (const ev of agent.run(initial)) {
         applyEvent(ev);
       }
     } catch (err) {
       pushError(messageOf(err));
     } finally {
       if (abortRef.current === ac) abortRef.current = null;
+      submitRef.current = false;
       setRunning(false);
     }
   }
 
   async function executePlan(steps: PlanStep[]): Promise<void> {
-    if (running) return;
+    if (useCliStore.getState().running) return;
     if (!controller.currentProvider) {
       pushMessage({
         kind: 'error',
@@ -765,12 +842,13 @@ export function ChatApp(opts: ChatAppOptions) {
       provider: controller.currentProvider,
       tools: opts.tools,
       systemPrompt: opts.systemPrompt,
+      ...(opts.rules ? { rules: opts.rules } : {}),
       cwd: opts.cwd,
       env: opts.env,
       abortSignal: ac.signal,
       sessionId,
       ...(opts.sessionStore ? { sessionStore: opts.sessionStore } : {}),
-      permissions: new StaticPermissionEngine({}),
+      permissions: engineForTurn(),
       onPermissionRequest: (request: PermissionAction) =>
         new Promise<'allow' | 'deny' | 'allow_session' | 'allow_always' | 'deny_always'>(
           (resolve) => {
@@ -1124,7 +1202,7 @@ export function ChatApp(opts: ChatAppOptions) {
       }
       case 'exit':
       case 'quit':
-        exit();
+        exitApp();
         return;
       case 'resume':
       case 'sessions':
@@ -1644,7 +1722,7 @@ export function ChatApp(opts: ChatAppOptions) {
         category: 'Sessions',
         action: () => {
           setOverlay('none');
-          exit();
+          exitApp();
         },
       },
       {
