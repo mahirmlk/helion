@@ -321,6 +321,72 @@ describe('CliState.enqueuePermission / resolvePermission', () => {
     expect(bResolvedWith).toBe('deny');
     expect(useCliStore.getState().pendingPermission).toBeNull();
   });
+
+  it('does not drop a permission enqueued synchronously during resolve', () => {
+    useCliStore.getState().enqueuePermission({
+      id: 'a',
+      tool: 'shell',
+      detail: 'cmd1',
+      resolve: () => {
+        // Agent continuation runs synchronously: the next tool prompts
+        // before resolvePermission finishes advancing the queue.
+        useCliStore.getState().enqueuePermission({
+          id: 'c',
+          tool: 'shell',
+          detail: 'cmd3',
+          resolve: () => undefined,
+        });
+      },
+    });
+    useCliStore.getState().enqueuePermission({
+      id: 'b',
+      tool: 'shell',
+      detail: 'cmd2',
+      resolve: () => undefined,
+    });
+    useCliStore.getState().resolvePermission('a', 'allow');
+    expect(useCliStore.getState().pendingPermission?.id).toBe('b');
+    expect(useCliStore.getState().permissionQueue.map((p) => p.id)).toEqual(['c']);
+  });
+
+  it('denyAllPermissions settles everything with deny', () => {
+    const seen: string[] = [];
+    useCliStore.getState().enqueuePermission({
+      id: 'a',
+      tool: 'shell',
+      detail: 'cmd1',
+      resolve: (d) => {
+        seen.push(`a:${d}`);
+      },
+    });
+    useCliStore.getState().enqueuePermission({
+      id: 'b',
+      tool: 'shell',
+      detail: 'cmd2',
+      resolve: (d) => {
+        seen.push(`b:${d}`);
+      },
+    });
+    useCliStore.getState().denyAllPermissions();
+    expect(useCliStore.getState().pendingPermission).toBeNull();
+    expect(useCliStore.getState().permissionQueue).toEqual([]);
+    expect(seen).toEqual(['a:deny', 'b:deny']);
+  });
+
+  it('returnHome denies pending permissions instead of stranding them', () => {
+    let settledWith: string | null = null;
+    useCliStore.getState().enqueuePermission({
+      id: 'a',
+      tool: 'shell',
+      detail: 'cmd1',
+      resolve: (d) => {
+        settledWith = d;
+      },
+    });
+    useCliStore.getState().returnHome();
+    expect(settledWith).toBe('deny');
+    expect(useCliStore.getState().pendingPermission).toBeNull();
+  });
 });
 
 describe('CliState plan flow', () => {
