@@ -2,6 +2,7 @@ import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MIN_CHAT_WIDTH, clampPanelWidths } from '../src/lib/layout.js';
 
 let tmpCfg: string;
 let prevConfigDir: string | undefined;
@@ -47,6 +48,36 @@ describe('named workspaces', () => {
   it('rejects empty names', async () => {
     const { saveWorkspace } = await import('../src/lib/layout.js');
     await expect(saveWorkspace('!!!', { sessionsWidth: 22, contextWidth: 30 })).rejects.toThrow();
+  });
+});
+
+describe('clampPanelWidths', () => {
+  const base = { sessionsWidth: 22, contextWidth: 30 };
+  it('keeps widths on wide terminals', () => {
+    expect(
+      clampPanelWidths({ columns: 120, ...base, showSessions: true, showContext: true }),
+    ).toEqual({ sessions: 22, context: 30 });
+  });
+  it('shrinks proportionally on narrow terminals, keeping chat room', () => {
+    const out = clampPanelWidths({
+      columns: 80,
+      ...base,
+      showSessions: true,
+      showContext: true,
+    });
+    expect(out.sessions + out.context).toBeLessThanOrEqual(80 - MIN_CHAT_WIDTH);
+    expect(out.sessions).toBeGreaterThan(0);
+    expect(out.context).toBeGreaterThan(0);
+  });
+  it('collapses panels on very narrow terminals', () => {
+    expect(
+      clampPanelWidths({ columns: 40, ...base, showSessions: true, showContext: true }),
+    ).toEqual({ sessions: 0, context: 0 });
+  });
+  it('ignores hidden panels', () => {
+    expect(
+      clampPanelWidths({ columns: 80, ...base, showSessions: false, showContext: true }),
+    ).toEqual({ sessions: 0, context: 30 });
   });
 });
 

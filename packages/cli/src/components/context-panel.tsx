@@ -1,6 +1,8 @@
 import { Box, Text } from 'ink';
+import { getKeyBindingRegistry } from '../hooks/use-keybindings.js';
 import { useTheme } from '../hooks/use-theme.js';
 import { formatCost, formatRelativeTime, formatTokens } from '../lib/format.js';
+import { formatBinding } from '../lib/keybinding-registry.js';
 import { type DisplayMessage, useCliStore } from '../state/store.js';
 
 export type ContextPanelProps = {
@@ -76,11 +78,18 @@ export function ContextPanel({ width = 28 }: ContextPanelProps) {
       </Box>
       <Box marginTop={1}>
         <Text color={theme.textMuted('')} dimColor>
-          Ctrl+T close
+          {toggleHint()} close
         </Text>
       </Box>
     </Box>
   );
+}
+
+function toggleHint(): string {
+  const binding = getKeyBindingRegistry()
+    .bindings()
+    .find((b) => b.action === 'toggleContext');
+  return binding ? formatBinding(binding) : 'Ctrl+T';
 }
 
 function ActivityRow({ name, status }: { name: string; status: string }) {

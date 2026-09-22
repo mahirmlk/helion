@@ -17,7 +17,7 @@ import {
 import { StaticPermissionEngine } from '@helion/permissions';
 import type { SessionStore } from '@helion/sessions';
 import { loadSubagents } from '@helion/subagents';
-import { Box, Text, useApp, useInput } from 'ink';
+import { Box, Text, useApp, useInput, useStdout } from 'ink';
 import { memo, useEffect, useRef, useState } from 'react';
 import { type DoctorReport, formatReport, runDoctor } from '../commands/doctor.js';
 import { type McpSummary, formatMcpList } from '../commands/mcp.js';
@@ -45,10 +45,10 @@ import { initKeyBindings, useKeyBindings } from '../hooks/use-keybindings.js';
 import { useTheme } from '../hooks/use-theme.js';
 import type { InkKeyLike } from '../lib/keybindings.js';
 
-import { formatTokens } from '../lib/format.js';
 import { autonomyRulesConfig } from '../lib/autonomy.js';
+import { formatTokens } from '../lib/format.js';
 import { gitCommit, gitDiff, gitLog, gitStatus } from '../lib/git.js';
-import { loadLayout, saveLayout } from '../lib/layout.js';
+import { clampPanelWidths, loadLayout, saveLayout } from '../lib/layout.js';
 import { getContextWindow } from '../lib/model-context.js';
 import { createRelatedFilesProvider } from '../lib/related-files.js';
 import type { UndoRedoState } from '../lib/undo-redo.js';
@@ -558,6 +558,12 @@ export function ChatApp(opts: ChatAppOptions) {
 
   useKeyBindings(handleKeyBinding);
 
+  /** Arrow keys drive the explorer (not input history) when it is visible
+   *  and the input line is empty. */
+  const explorerNavActive = (): boolean => {
+    const s = useCliStore.getState();
+    return s.showExplorer && !s.showSessions && s.overlay === 'none' && s.input.length === 0;
+  };
   /** Keep the autocomplete menu consistent with the current line: open for
    *  a leading `/` or `@` token (position 0 only, mid-text is out of scope),
    *  close when the trigger is deleted or the token ends with whitespace. */
@@ -662,8 +668,7 @@ export function ChatApp(opts: ChatAppOptions) {
         // Enter submits when the typed token already matches the highlighted
         // item exactly; otherwise it accepts the completion in place.
         const item = items[Math.min(st.autocompleteSelectedIdx, items.length - 1)]!;
-        const token =
-          acMode === 'slash' ? text.slice(1) : (/^@(\S*)/.exec(text)?.[1] ?? '');
+        const token = acMode === 'slash' ? text.slice(1) : (/^@(\S*)/.exec(text)?.[1] ?? '');
         if (item.name !== token) {
           acceptAutocomplete(item);
           return;
@@ -710,13 +715,16 @@ export function ChatApp(opts: ChatAppOptions) {
         return;
       }
       if (key.upArrow && !key.meta && !key.ctrl) {
-        // Alt+Up scrolls the message stream; bare Up walks input history.
+        // Alt+Up scrolls the message stream; bare Up walks input history —
+        // unless the explorer owns the arrows (visible + input empty).
+        if (explorerNavActive()) return;
         const next = historyUp(historyNav, text);
         setHistoryNav({ list: next.list, idx: next.idx, draft: next.draft });
         st.setInput(next.value);
         return;
       }
       if (key.downArrow && !key.meta && !key.ctrl) {
+        if (explorerNavActive()) return;
         const next = historyDown(historyNav);
         setHistoryNav({ list: next.list, idx: next.idx, draft: next.draft });
         st.setInput(next.value);
@@ -994,7 +1002,9 @@ export function ChatApp(opts: ChatAppOptions) {
         const target = args.trim();
         if (!target) {
           const st = useCliStore.getState();
-          pushInfo(`model: ${st.model} (${st.providerId}) — use /model <name> or /models to switch`);
+          pushInfo(
+            `model: ${st.model} (${st.providerId}) — use /model <name> or /models to switch`,
+          );
           break;
         }
         await applyModel(target);
@@ -1005,8 +1015,7 @@ export function ChatApp(opts: ChatAppOptions) {
         const window = getContextWindow(model);
         const used = stats.inputTokens + stats.outputTokens;
         pushInfo(
-          `context: ${formatTokens(used)} of ${formatTokens(window)} used over ${history.length} turns — ` +
-            'compaction is automatic when the window fills (no manual trigger needed)',
+          `context: ${formatTokens(used)} of ${formatTokens(window)} used over ${history.length} turns — compaction is automatic when the window fills (no manual trigger needed)`,
         );
         break;
       }
@@ -1366,7 +1375,9 @@ export function ChatApp(opts: ChatAppOptions) {
         }
         case 'new': {
           if (useCliStore.getState().running) {
-            pushError('cannot start a new session while a run is in progress — stop it first with /stop');
+            pushError(
+              'cannot start a new session while a run is in progress — stop it first with /stop',
+            );
             break;
           }
           const fresh = `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
@@ -1905,24 +1916,35 @@ export function ChatApp(opts: ChatAppOptions) {
     </Box>
   );
 
+  const { stdout } = useStdout();
+  // Clamp side panels to the live terminal width so narrow terminals keep a
+  // usable chat column (same helper as MessageStream's height estimates).
+  const panels = clampPanelWidths({
+    columns: stdout.columns ?? 80,
+    sessionsWidth,
+    contextWidth,
+    showSessions: showSessions || showExplorer,
+    showContext,
+  });
+
   const layoutProps = {
     sessions: showSessions ? (
       <SessionsPanel
-        width={sessionsWidth}
+        width={panels.sessions}
         {...(opts.recentSessions ? { sessions: opts.recentSessions } : {})}
       />
     ) : (
-      <ExplorerPanel cwd={opts.cwd} width={sessionsWidth} />
+      <ExplorerPanel cwd={opts.cwd} width={panels.sessions} interactive={explorerNavActive()} />
     ),
     chat: chatPane,
-    context: <ContextPanel width={contextWidth} />,
+    context: <ContextPanel width={panels.context} />,
     footer: <Footer />,
     sessionsState: (showSessions || showExplorer ? 'expanded' : 'collapsed') as
       | 'expanded'
       | 'collapsed',
     contextState: (showContext ? 'expanded' : 'collapsed') as 'expanded' | 'collapsed',
-    sessionsWidth,
-    contextWidth,
+    sessionsWidth: panels.sessions,
+    contextWidth: panels.context,
   };
 
   const renderLayout = (overlayNode?: React.ReactNode): React.ReactElement => (
@@ -2030,11 +2052,19 @@ const InlineAutocomplete = memo(function InlineAutocomplete({
   selectedIdx: number;
 }): React.ReactElement | null {
   const theme = useTheme();
+  const { stdout } = useStdout();
   if (items.length === 0) return null;
   const idx = Math.min(Math.max(selectedIdx, 0), items.length - 1);
 
+  // Cap rows to the terminal height; the window follows the selection.
+  const maxVisible = Math.max(4, (stdout.rows ?? 40) - 10);
+  const winStart = Math.max(0, Math.min(idx - 2, Math.max(0, items.length - maxVisible)));
+  const visible = items.slice(winStart, winStart + maxVisible);
+  const hiddenAbove = winStart;
+  const hiddenBelow = items.length - winStart - visible.length;
+
   const categories = new Map<string, AcItem[]>();
-  for (const item of items) {
+  for (const item of visible) {
     const list = categories.get(item.cat) ?? [];
     list.push(item);
     categories.set(item.cat, list);
@@ -2042,6 +2072,12 @@ const InlineAutocomplete = memo(function InlineAutocomplete({
 
   return (
     <Box flexDirection="column" paddingX={1}>
+      {hiddenAbove > 0 && (
+        <Text color={theme.textMuted('')} dimColor>
+          {' '}
+          {'\u22EE'} {hiddenAbove} more above
+        </Text>
+      )}
       {[...categories.entries()].map(([cat, catItems]) => (
         <Box key={cat} flexDirection="column">
           <Text color={theme.textMuted('')} dimColor>
@@ -2066,6 +2102,12 @@ const InlineAutocomplete = memo(function InlineAutocomplete({
           })}
         </Box>
       ))}
+      {hiddenBelow > 0 && (
+        <Text color={theme.textMuted('')} dimColor>
+          {' '}
+          {'\u22EE'} {hiddenBelow} more below
+        </Text>
+      )}
     </Box>
   );
 });
@@ -2089,6 +2131,9 @@ function Header({
 }) {
   const project = path.basename(cwd) || cwd;
   const theme = useTheme();
+  // Collapse the right side progressively so narrow terminals don't wrap.
+  const { stdout } = useStdout();
+  const columns = stdout.columns ?? 80;
   return (
     <Box paddingX={1} flexDirection="row" justifyContent="space-between">
       <Text>
@@ -2103,9 +2148,20 @@ function Header({
         )}
       </Text>
       <Text color={theme.textMuted('')}>
-        {branch ?? '—'} · {sessionId.slice(0, 10)} ·{' '}
-        <ContextMeter usedTokens={contextTokens} model={model} /> · {agentCount} agent
-        {agentCount === 1 ? '' : 's'}
+        {columns < 60 ? (
+          sessionId.slice(0, 10)
+        ) : (
+          <>
+            {branch ?? '—'} · {sessionId.slice(0, 10)} ·{' '}
+            <ContextMeter usedTokens={contextTokens} model={model} />
+            {columns >= 80 && (
+              <>
+                {' '}
+                · {agentCount} agent{agentCount === 1 ? '' : 's'}
+              </>
+            )}
+          </>
+        )}
       </Text>
     </Box>
   );

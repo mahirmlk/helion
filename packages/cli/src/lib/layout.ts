@@ -9,6 +9,33 @@ export type LayoutConfig = {
 
 export const DEFAULT_LAYOUT: LayoutConfig = { sessionsWidth: 22, contextWidth: 30 };
 
+/** Floor kept for the chat column when side panels are clamped. */
+export const MIN_CHAT_WIDTH = 44;
+
+/**
+ * Shrink side-panel widths proportionally so `sessions + context` fits the
+ * terminal while keeping MIN_CHAT_WIDTH columns for chat. Panels collapse to
+ * 0 on very narrow terminals instead of squeezing chat to nothing.
+ */
+export function clampPanelWidths(args: {
+  columns: number;
+  sessionsWidth: number;
+  contextWidth: number;
+  showSessions: boolean;
+  showContext: boolean;
+}): { sessions: number; context: number } {
+  let sessions = args.showSessions ? Math.max(0, Math.round(args.sessionsWidth)) : 0;
+  let context = args.showContext ? Math.max(0, Math.round(args.contextWidth)) : 0;
+  const avail = Math.max(0, args.columns - MIN_CHAT_WIDTH);
+  const total = sessions + context;
+  if (total > avail && total > 0) {
+    const scale = avail / total;
+    sessions = Math.floor(sessions * scale);
+    context = Math.floor(context * scale);
+  }
+  return { sessions, context };
+}
+
 export function layoutConfigPath(): string {
   return path.join(defaultConfigDir(), 'layout.json');
 }
