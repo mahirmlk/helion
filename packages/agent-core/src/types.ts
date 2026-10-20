@@ -48,6 +48,24 @@ export type PermissionRequestHandler = (
   requestId: string,
 ) => Promise<PermissionAnswer>;
 
+/**
+ * Rules that are injected into the system prompt.
+ *
+ * `trusted` distinguishes the operator's own project rules from content the
+ * *repository* wrote. Repository content is untrusted input: it may describe
+ * conventions, but it must not be able to change what the operator asked
+ * for, so it is placed after the operator's instructions and clearly
+ * marked.
+ */
+export type AgentRules = {
+  /** The rule text. */
+  content: string;
+  /** Where the rules came from (a file path, usually). */
+  source: string;
+  /** False for repository-authored rules. */
+  trusted: boolean;
+};
+
 export type ToolContext = {
   cwd: string;
   env: Readonly<Record<string, string>>;

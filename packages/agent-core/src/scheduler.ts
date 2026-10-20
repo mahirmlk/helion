@@ -21,7 +21,12 @@ import type { ToolCall } from './types.js';
  */
 
 export const READ_ONLY_TOOLS = new Set(['read', 'glob', 'grep']);
-export const WRITE_TOOLS = new Set(['write', 'edit']);
+/**
+ * Tools that mutate a file. `update_project_rules` is included so that a
+ * `Write(...)` permission rule covers it too — it writes a file like any
+ * other tool.
+ */
+export const WRITE_TOOLS = new Set(['write', 'edit', 'update_project_rules']);
 export const SHELL_TOOLS = new Set(['bash']);
 export const NETWORK_TOOLS = new Set(['network']);
 

@@ -2,6 +2,7 @@ import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import {
   Agent,
+  type AgentRules,
   type ContentBlock,
   type Message,
   type ModelProvider,
@@ -216,8 +217,11 @@ export type ChatAppOptions = {
   provider: ModelProvider | null;
   tools: Tool[];
   systemPrompt: string;
-  /** Project rules / episodic memory placed at the top of the system message. */
-  rules?: string;
+  /**
+   * Project rules / episodic memory, with their origin and trust level.
+   * They are placed *after* the operator's instructions, never before them.
+   */
+  rules?: AgentRules;
   cwd: string;
   env: Readonly<Record<string, string>>;
   branch?: string;

@@ -2,6 +2,7 @@ export type {
   ContentBlock,
   JSONSchema,
   Message,
+  AgentRules,
   PermissionAction,
   PermissionAnswer,
   PermissionDecision,
@@ -56,6 +57,7 @@ export {
 export {
   Agent,
   type AgentOptions,
+  composeSystemPrompt,
   runLoop,
   LOOP_WARNING_MESSAGE,
   LOOP_STOP_MESSAGE,
