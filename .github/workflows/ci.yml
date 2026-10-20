@@ -202,6 +202,12 @@ jobs:
         # The bundle types are platform-specific: `app`/`dmg` on macOS,
         # `msi`/`nsis` on Windows, `deb`/`appimage` on Linux. Passing one
         # list to every platform is rejected by the CLI.
+        #
+        # The AppImage bundler runs linuxdeploy, which needs FUSE — not
+        # available on a CI runner. `APPIMAGE_EXTRACT_AND_RUN` makes it
+        # extract the image instead of mounting it.
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
         run: bunx --bun tauri build --bundles ${{ matrix.bundles }}
       - uses: actions/upload-artifact@v4
         with:

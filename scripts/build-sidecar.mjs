@@ -105,16 +105,19 @@ const st = statSync(outPath);
 console.warn(`[build-sidecar] sidecar ready: ${outPath} (${st.size} bytes)`);
 
 function defaultTarget() {
-  // bun --compile targets must include the OS. CPU is auto.
+  // The CPU must match the host: Tauri builds for the host's architecture
+  // and looks for the sidecar under that name. GitHub's macOS runners are
+  // Apple Silicon, so a hard-coded x64 sidecar is not found there.
+  const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
   switch (platform) {
     case 'darwin':
-      return 'bun-darwin-x64';
+      return `bun-darwin-${arch}`;
     case 'linux':
-      return 'bun-linux-x64';
+      return `bun-linux-${arch}`;
     case 'win32':
-      return 'bun-windows-x64';
+      return `bun-windows-${arch}`;
     default:
-      return 'bun-linux-x64';
+      return `bun-linux-${arch}`;
   }
 }
 
@@ -128,6 +131,8 @@ function targetTripleForBunTarget(bunTarget) {
       return 'aarch64-unknown-linux-gnu';
     case 'bun-linux-x64':
       return 'x86_64-unknown-linux-gnu';
+    case 'bun-windows-arm64':
+      return 'aarch64-pc-windows-msvc';
     case 'bun-windows-x64':
       return 'x86_64-pc-windows-msvc';
     default:
