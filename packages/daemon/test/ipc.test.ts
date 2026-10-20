@@ -39,6 +39,21 @@ afterEach(async () => {
   }
 });
 
+/**
+ * Wait until `count` messages have arrived.
+ *
+ * A fixed sleep is a race: the handshake adds a round trip before the
+ * server releases the backlog, and a loaded CI runner can take longer than
+ * any fixed delay.
+ */
+async function waitForMessages(received: unknown[], count: number, timeoutMs = 5_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (received.length < count && Date.now() < deadline) {
+    await sleep(10);
+  }
+  return received;
+}
+
 describe('MessagePack frames', () => {
   it('encodeFrame rounds-trips through decodeFrame', () => {
     const value = {
@@ -85,7 +100,7 @@ describe('IPC server/client over a real socket', () => {
 
     server.send({ type: 'session_start', session_id: 's', model: 'm' });
     server.send({ type: 'text_delta', delta: 'hi' });
-    await sleep(100);
+    await waitForMessages(received, 2);
 
     expect(received).toEqual([
       { type: 'session_start', session_id: 's', model: 'm' },
@@ -105,7 +120,7 @@ describe('IPC server/client over a real socket', () => {
       authToken: token,
     });
     await client.connect();
-    await sleep(100);
+    await waitForMessages(received, 1);
 
     expect(received).toEqual([{ type: 'session_start', session_id: 'early', model: 'm' }]);
     client.close();
@@ -123,7 +138,7 @@ describe('IPC server/client over a real socket', () => {
 
     client.send({ type: 'user_message', content: 'hello' });
     client.send({ type: 'permission_decision', request_id: 'r', decision: 'allow' });
-    await sleep(100);
+    await waitForMessages(received, 2);
 
     expect(received).toEqual([
       { type: 'user_message', content: 'hello' },
@@ -224,7 +239,7 @@ describe('IPC authentication (IMP-009)', () => {
     raw.write(encodeFrame(authFrame(token)));
     await sleep(50);
     raw.write(encodeFrame({ type: 'user_message', content: 'hello' }));
-    await sleep(150);
+    await waitForMessages(received, 1);
 
     expect(received).toEqual([{ type: 'user_message', content: 'hello' }]);
     raw.destroy();
