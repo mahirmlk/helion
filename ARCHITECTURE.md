@@ -100,6 +100,7 @@ helion/
 │   ├── native/                  ← tokenizer, streaming tool-call parser, repo map, render engine
 │   ├── mcp/                     ← MCP client + adapter
 │   ├── security/                ← sandbox policy + escape-test definitions
+│   ├── sandbox-helper/          ← Windows Job Object helper (Rust)
 
 │   ├── subagents/               ← user-defined @-invoked subagents
 │   ├── skills/                  ← reusable procedures (markdown)
