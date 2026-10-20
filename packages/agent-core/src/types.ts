@@ -129,12 +129,29 @@ export function isErrorToolResult(result: ToolResult | string): boolean {
   return typeof result !== 'string' && result.type === 'error';
 }
 
+/**
+ * Where a tool came from.
+ *
+ * A tool that arrives from outside the process — an MCP server, a plugin, a
+ * subagent — is not the same thing as a built-in, even though they share one
+ * interface. The origin travels with the tool so the permission engine, the
+ * approval prompt and the audit record can tell them apart.
+ */
+export type ToolOrigin = 'builtin' | 'mcp' | 'plugin' | 'skill' | 'subagent' | 'external';
+
 export type Tool = {
   name: string;
   description: string;
   parameters: JSONSchema;
   execute: (args: unknown, ctx: ToolContext) => Promise<ToolResult>;
   tags?: ReadonlyArray<string>;
+  /** Where the tool came from. Defaults to `builtin`. */
+  origin?: ToolOrigin;
+  /**
+   * The specific source it came from — an MCP server id, a plugin name.
+   * Together with the tool name this identifies the provider of a call.
+   */
+  source?: string;
 };
 
 /**
@@ -150,12 +167,12 @@ export type Tool = {
  * default: it has to be named explicitly.
  */
 export type PermissionAction =
-  | { kind: 'file_read'; path: string; tool?: string; sensitive?: boolean }
-  | { kind: 'file_write'; path: string; tool?: string; sensitive?: boolean }
-  | { kind: 'shell'; command: string; cwd: string; tool?: string }
-  | { kind: 'network'; url: string; tool?: string }
-  | { kind: 'subagent'; tool: string; task: string }
-  | { kind: 'other'; tool: string };
+  | { kind: 'file_read'; path: string; tool?: string; sensitive?: boolean; origin?: ToolOrigin }
+  | { kind: 'file_write'; path: string; tool?: string; sensitive?: boolean; origin?: ToolOrigin }
+  | { kind: 'shell'; command: string; cwd: string; tool?: string; origin?: ToolOrigin }
+  | { kind: 'network'; url: string; tool?: string; origin?: ToolOrigin }
+  | { kind: 'subagent'; tool: string; task: string; origin?: ToolOrigin }
+  | { kind: 'other'; tool: string; origin?: ToolOrigin; source?: string };
 
 export type PermissionDecision = 'allow' | 'deny' | 'ask';
 export type PermissionScope = 'once' | 'session' | 'always';

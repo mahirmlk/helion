@@ -12,8 +12,8 @@
 // Requires the Bun runtime: the build goes through `Bun.build` so the
 // `react-devtools-core` stub plugin can be applied. See scripts/lib/build.mjs.
 
-import { existsSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { copyFileSync, existsSync, statSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { platform } from 'node:process';
 import { buildBinary } from './lib/build.mjs';
 
@@ -65,6 +65,33 @@ try {
 }
 const st = statSync(outPath);
 console.warn(`[build-cli] binary ready: ${outPath} (${st.size} bytes)`);
+copySandboxHelper(outPath);
+
+/**
+ * Ship the Windows sandbox helper next to the binary.
+ *
+ * The helper creates the Job Object that contains a sandboxed command's
+ * process tree. Without it next to the CLI, the shell tool refuses every
+ * command (fail closed) rather than running one uncontained.
+ */
+function copySandboxHelper(binaryPath) {
+  if (platform !== 'win32') return;
+  const helperName = 'helion-sandbox.exe';
+  const source = join(repoRoot, 'packages', 'sandbox-helper', 'bin', helperName);
+  if (!existsSync(source)) {
+    console.warn(
+      `[build-cli] the sandbox helper is missing (${source}) — build it with \`bun run build:sandbox-helper\`; shell commands will be refused until it exists`,
+    );
+    return;
+  }
+  const target = join(dirname(binaryPath), helperName);
+  try {
+    copyFileSync(source, target);
+    console.warn(`[build-cli] sandbox helper ready: ${target}`);
+  } catch (err) {
+    console.warn(`[build-cli] could not copy the sandbox helper: ${err?.message ?? err}`);
+  }
+}
 
 function defaultTarget() {
   // bun --compile targets must include the OS. CPU is auto.

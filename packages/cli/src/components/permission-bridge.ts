@@ -53,6 +53,16 @@ export function describePermission(action: PermissionAction): string {
     case 'subagent':
       return `${action.tool}: ${action.task}`;
     case 'other':
-      return `use ${action.tool}`;
+      // An unknown tool is usually an MCP server or a plugin. The user has to
+      // know which one before they approve it.
+      return `use ${action.tool}${describeOrigin(action)}`;
   }
+}
+
+/** The origin of an action, when it is not a built-in. */
+function describeOrigin(action: PermissionAction): string {
+  if (action.origin === undefined || action.origin === 'builtin') return '';
+  const source = action.kind === 'other' ? action.source : undefined;
+  const from = source === undefined ? action.origin : `${action.origin} ${source}`;
+  return ` (from ${from})`;
 }

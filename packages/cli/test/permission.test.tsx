@@ -1,6 +1,7 @@
 import { render } from 'ink-testing-library';
 import React from 'react';
 import { describe, expect, it } from 'vitest';
+import { describePermission } from '../src/components/permission-bridge.js';
 import { PermissionPrompt } from '../src/components/permission-prompt.jsx';
 import { useCliStore } from '../src/state/store.js';
 
@@ -46,5 +47,28 @@ describe('<PermissionPrompt />', () => {
     expect(out).toContain('ls -la');
     expect(out).toContain('Allow once');
     expect(out).toContain('Deny');
+  });
+});
+
+describe('describePermission', () => {
+  it('marks a sensitive file', () => {
+    const text = describePermission({ kind: 'file_read', path: '.env', sensitive: true });
+    expect(text).toContain('sensitive file');
+  });
+
+  it('names the origin of an external tool (IMP-015)', () => {
+    const text = describePermission({
+      kind: 'other',
+      tool: 'mcp_github_create_issue',
+      origin: 'mcp',
+      source: 'github',
+    });
+    expect(text).toContain('mcp_github_create_issue');
+    expect(text).toContain('from mcp github');
+  });
+
+  it('does not add an origin for a built-in', () => {
+    const text = describePermission({ kind: 'shell', command: 'ls', cwd: '/tmp' });
+    expect(text).toBe('run ls in /tmp');
   });
 });

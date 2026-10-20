@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { JSONSchema, Tool } from '@helion/agent-core';
 import { errorResult, textResult } from '@helion/agent-core';
 import {
@@ -7,7 +8,7 @@ import {
   policyFromEnv,
   redactSecrets,
 } from '@helion/security';
-import { type ShellResult, exec } from '@helion/shell';
+import { type SandboxPlan, type ShellResult, exec, planSandbox } from '@helion/shell';
 import { extractDiagnostics, formatDiagnosticsBlock } from './bash-diagnostics.js';
 
 export const BashToolParameters: JSONSchema = {
@@ -40,6 +41,13 @@ export type BashToolOptions = {
    * take effect without rebuilding the tool.
    */
   policy?: Policy;
+  /**
+   * Skip the OS sandbox. Only for callers that provide containment
+   * themselves — the built-in tool always sandboxes.
+   */
+  unsandboxed?: boolean;
+  /** Where the Windows sandbox helper lives. */
+  sandboxHelperPath?: string;
 };
 
 const clampInt = (value: number, min: number, max: number): number =>
@@ -118,6 +126,26 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
       }
       const denial = checkSandboxPolicy(policy, command);
       if (denial) return errorResult(denial);
+      // The OS sandbox is the second, independent boundary. It is planned
+      // per call (so a policy change takes effect immediately), and a failure
+      // to plan it fails closed — the command does not run unrestricted.
+      let sandbox: SandboxPlan | undefined;
+      if (options.unsandboxed !== true) {
+        try {
+          sandbox = planSandbox({
+            policy,
+            root: path.resolve(ctx.cwd),
+            command,
+            ...(options.sandboxHelperPath !== undefined
+              ? { helperPath: options.sandboxHelperPath }
+              : {}),
+          });
+        } catch (err) {
+          return errorResult(
+            `Denied by sandbox: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
       const result: ShellResult = await exec(command, {
         cwd: ctx.cwd,
         env: ctx.env,
@@ -126,6 +154,7 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
         timeoutMs: clampInt(timeout_ms ?? defaultTimeout, 1_000, 600_000),
         maxOutputBytes: clampInt(max_output_bytes ?? defaultMaxOutput, 1_024, 10_000_000),
         signal: ctx.abortSignal,
+        ...(sandbox ? { sandbox } : {}),
       });
       const parts: string[] = [];
       if (result.stdout) parts.push(`[stdout]\n${result.stdout}`);

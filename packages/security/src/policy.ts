@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 const nodeRequire = createRequire(import.meta.url);
 
 export type SandboxBackend =
+  | 'auto'
   | 'macos-seatbelt'
   | 'linux-bubblewrap'
   | 'windows-appcontainer'
@@ -52,6 +53,7 @@ const TOML_LINE = /^\s*(?<key>[a-zA-Z0-9_.\-[\]"]+)\s*=\s*(?<value>[^#\n]*?)\s*(
 
 /** The backends a policy may select. Anything else is rejected. */
 const SANDBOX_BACKENDS: readonly SandboxBackend[] = [
+  'auto',
   'macos-seatbelt',
   'linux-bubblewrap',
   'windows-appcontainer',
@@ -97,7 +99,10 @@ function tomlValueToStringArray(value: string): string[] {
 
 export function defaultPolicy(): Policy {
   return {
-    backend: 'none',
+    // `auto` picks the platform's mechanism. `none` is an explicit opt-out
+    // and is *not* the same thing: the runtime never silently degrades to
+    // "no containment" when a mechanism is unavailable.
+    backend: 'auto',
     allowNetwork: false,
     allowProjectWrites: true,
     allowOutsideReads: false,
@@ -135,9 +140,15 @@ export function defaultPolicy(): Policy {
  */
 export function policyFromEnv(env: NodeJS.ProcessEnv = process.env): Policy {
   const policy = defaultPolicy();
-  if (env.HELION_SANDBOX === 'macos-seatbelt') policy.backend = 'macos-seatbelt';
-  else if (env.HELION_SANDBOX === 'linux-bubblewrap') policy.backend = 'linux-bubblewrap';
-  else if (env.HELION_SANDBOX === 'windows-appcontainer') policy.backend = 'windows-appcontainer';
+  if (
+    env.HELION_SANDBOX === 'auto' ||
+    env.HELION_SANDBOX === 'macos-seatbelt' ||
+    env.HELION_SANDBOX === 'linux-bubblewrap' ||
+    env.HELION_SANDBOX === 'windows-appcontainer' ||
+    env.HELION_SANDBOX === 'none'
+  ) {
+    policy.backend = env.HELION_SANDBOX;
+  }
   if (env.HELION_ALLOW_NETWORK === '1') policy.allowNetwork = true;
   if (env.HELION_ALLOW_BIN) {
     policy.allowBinaries = env.HELION_ALLOW_BIN.split(',')

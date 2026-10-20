@@ -289,6 +289,10 @@
         "vitest": "^2.1.8",
       },
     },
+    "packages/sandbox-helper": {
+      "name": "@helion/sandbox-helper",
+      "version": "0.1.0",
+    },
     "packages/security": {
       "name": "@helion/security",
       "version": "0.1.0",
@@ -541,6 +545,8 @@
     "@helion/reach": ["@helion/reach@workspace:packages/reach"],
 
     "@helion/repo-map": ["@helion/repo-map@workspace:packages/repo-map"],
+
+    "@helion/sandbox-helper": ["@helion/sandbox-helper@workspace:packages/sandbox-helper"],
 
     "@helion/security": ["@helion/security@workspace:packages/security"],
 

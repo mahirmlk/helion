@@ -1,0 +1,53 @@
+#!/usr/bin/env node
+// Verify the OS sandbox by running the escape probes against it.
+//
+// Usage: node --import tsx scripts/verify-sandbox.mjs
+//
+// Exits non-zero when a probe that could be verified did not behave as the
+// policy requires. Probes that could not be verified on this machine (no
+// mechanism, or the probe does not apply to this platform) are reported as
+// `unverified` — never as passing.
+
+import { promises as fsp } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import process from 'node:process';
+import { defaultPolicy } from '@helion/security';
+import { detectSandboxBackend, runEscapeProbes } from '@helion/shell';
+
+const projectDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-sandbox-verify-'));
+const policy = {
+  ...defaultPolicy(),
+  backend: process.env.HELION_SANDBOX ?? 'auto',
+  // The network probe needs the network to be denied to be meaningful; the
+  // "allowed" probe is run separately with it enabled.
+  allowNetwork: false,
+};
+
+const backend = detectSandboxBackend(policy, process.platform);
+console.warn(`[sandbox] backend: ${backend ?? 'none available'}`);
+console.warn(`[sandbox] project dir: ${projectDir}`);
+
+let results;
+try {
+  results = await runEscapeProbes({ policy, projectDir });
+} catch (err) {
+  console.error(`[sandbox] the probes could not run: ${err instanceof Error ? err.message : err}`);
+  await fsp.rm(projectDir, { recursive: true, force: true });
+  process.exit(1);
+}
+
+for (const result of results) {
+  const tag = result.status === 'passed' ? 'PASS' : result.status === 'failed' ? 'FAIL' : 'SKIP';
+  console.warn(`[sandbox] [${tag}] ${result.id} — ${result.name}: ${result.detail}`);
+}
+
+const failures = results.filter((r) => r.status === 'failed');
+const verified = results.filter((r) => r.status === 'passed');
+const unverified = results.filter((r) => r.status === 'unverified');
+console.warn(
+  `[sandbox] ${verified.length} verified, ${unverified.length} unverified, ${failures.length} failed`,
+);
+
+await fsp.rm(projectDir, { recursive: true, force: true });
+process.exit(failures.length > 0 ? 1 : 0);

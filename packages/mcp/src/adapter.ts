@@ -18,6 +18,12 @@ export function mcpToolToHelion(opts: McpToolAdapterOptions): Tool {
     description: `[${serverId}] ${descriptor.description || descriptor.name}`,
     parameters: descriptor.inputSchema as JSONSchema,
     tags: ['mcp', `mcp:${serverId}`],
+    // The origin travels with the tool so the permission engine, the approval
+    // prompt and the audit record can tell an MCP tool from a built-in. The
+    // tool name is prefixed with the server id, so a server-wide rule
+    // (`mcp_github_*`) covers every tool that server exposes.
+    origin: 'mcp',
+    source: serverId,
     execute: async (args, ctx) => {
       // The timeout is routed through the SDK's request options so the
       // underlying request is actually canceled — a bare Promise.race would

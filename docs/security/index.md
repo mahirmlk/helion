@@ -8,7 +8,36 @@ For a V1 release, the desktop ships a cross-platform sandbox:
 
 - **macOS:** `sandbox-exec` with a generated Scheme profile.
 - **Linux:** `bwrap` with `--bind` / `--ro-bind` / `--unshare-net`.
-- **Windows:** AppContainer + Job Objects (planned).
+- **Windows:** a Job Object (process-tree containment), created by
+  `packages/sandbox-helper`.
+
+### What each platform actually enforces
+
+The permission engine decides *whether* a command may run. The OS sandbox
+decides *what the command can reach* once it does. They are separate
+controls; neither replaces the other, and `--yolo` (or the `high` autonomy
+level) only removes the prompt — the command still runs inside the sandbox.
+
+| | macOS (seatbelt) | Linux (bubblewrap) | Windows (Job Object) |
+|---|---|---|---|
+| writes outside the project | denied | denied | **not isolated** |
+| reads outside the project | denied (except the runtime paths) | denied (except the runtime paths) | **not isolated** |
+| network when the policy denies it | denied | denied | **not isolated** |
+| process tree containment | — | pid/ipc/uts namespaces | job object, killed on exit |
+| process / memory limits | — | — | process count and memory |
+
+On Windows the Job Object contains the *process tree* — a backgrounded
+grandchild cannot outlive the run, and a process bomb hits the job's limit.
+Filesystem and network isolation on Windows need an AppContainer, which
+needs a privilege a standard user does not have and would mean editing the
+project's ACLs, so this build does not create one. The filesystem and
+network escape probes are therefore reported as **unverified** on Windows,
+never as passing.
+
+When the platform's mechanism is unavailable — no `sandbox-exec`, no `bwrap`,
+or no sandbox helper on Windows — the command is **refused**. It is never
+run unrestricted as a fallback. The one way to run without containment is an
+explicit `backend = "none"` in the policy, and the status reports it.
 
 The default policy lives in
 [`packages/security/policy/default.toml`](https://github.com/helion-ai/helion/blob/main/packages/security/policy/default.toml):
@@ -21,11 +50,23 @@ The default policy lives in
 - Deny paths (`/etc`, `/var`, `/usr`, `/System`, `/Library`, `/private`, `/boot`).
 - Default decision: `ask`.
 
-Override with `HELION_POLICY_FILE=...` or `HELION_SANDBOX=macos-seatbelt|linux-bubblewrap|windows-appcontainer|none`.
+Override with `HELION_POLICY_FILE=...` or `HELION_SANDBOX=auto|macos-seatbelt|linux-bubblewrap|windows-appcontainer|none`.
 
 A policy file that cannot be read or parsed is an **error**: the command is
 refused rather than run under the built-in defaults. A policy that silently
 degrades to "no restrictions" is worse than no policy at all.
+
+### Verifying the sandbox
+
+`bun run verify:sandbox` runs the escape probes against the *real* sandbox
+and reports each one as `PASS`, `FAIL`, or `SKIP` (unverified). A probe that
+cannot be checked on this machine is reported as unverified — never as
+passing.
+
+The probes use canaries (a temporary file, a local HTTP server, a marker
+path) rather than the literal destructive commands their names suggest: a
+sandbox that is broken must not be able to damage the machine running the
+test.
 
 ## Secrets
 

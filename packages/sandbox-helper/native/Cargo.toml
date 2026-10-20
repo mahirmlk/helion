@@ -1,0 +1,19 @@
+[package]
+name = "helion-sandbox"
+version = "0.1.0"
+edition = "2021"
+description = "Windows sandbox helper for Helion: Job Object containment plus a reduced-privilege token"
+license = "MIT"
+
+[[bin]]
+name = "helion-sandbox"
+path = "src/main.rs"
+
+# No dependencies: the Win32 entry points this helper needs are declared
+# directly, so the build does not depend on a bindings crate's API shape.
+[dependencies]
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true

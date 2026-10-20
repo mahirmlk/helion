@@ -323,7 +323,7 @@ export class Agent {
       return;
     }
 
-    const action = toolCallToAction(call, this.cwd);
+    const action = toolCallToAction(call, this.cwd, tool);
     const baseDecision = await this.permissions.check(action);
     if (baseDecision === 'deny') {
       yield this.toolResult(call, `Denied by policy: ${call.name}`, true, Date.now() - start);
@@ -517,7 +517,7 @@ export class Agent {
     try {
       const tool = this.tools.find((t) => t.name === call.name);
       if (!tool || !isSpeculatable(call.name)) return { ok: false };
-      const action = toolCallToAction(call, this.cwd);
+      const action = toolCallToAction(call, this.cwd, tool);
       const decision = await this.permissions.check(action);
       if (decision !== 'allow') return { ok: false };
       const ctx: ToolContext = {
@@ -1430,8 +1430,14 @@ async function* mergeToolExecutions(entries: ToolExecutionEntry[]): AsyncIterabl
   }
 }
 
-function toolCallToAction(call: ToolCall, cwd: string): import('./types.js').PermissionAction {
+function toolCallToAction(
+  call: ToolCall,
+  cwd: string,
+  tool?: Tool,
+): import('./types.js').PermissionAction {
   const name = call.name.toLowerCase();
+  const origin = tool?.origin;
+  const source = tool?.source;
   if (READ_ONLY_TOOLS.has(name)) {
     const path = stringArg(call.arguments, 'path');
     const target = path ?? call.name;
@@ -1439,6 +1445,7 @@ function toolCallToAction(call: ToolCall, cwd: string): import('./types.js').Per
       kind: 'file_read',
       path: target,
       tool: call.name,
+      ...(origin ? { origin } : {}),
       ...(isSensitivePath(relativeTo(cwd, target)) ? { sensitive: true } : {}),
     };
   }
@@ -1449,22 +1456,39 @@ function toolCallToAction(call: ToolCall, cwd: string): import('./types.js').Per
       kind: 'file_write',
       path: target,
       tool: call.name,
+      ...(origin ? { origin } : {}),
       ...(isSensitivePath(relativeTo(cwd, target)) ? { sensitive: true } : {}),
     };
   }
   if (SHELL_TOOLS.has(name)) {
     const command = stringArg(call.arguments, 'command');
-    return { kind: 'shell', command: command ?? call.name, cwd, tool: call.name };
+    return {
+      kind: 'shell',
+      command: command ?? call.name,
+      cwd,
+      tool: call.name,
+      ...(origin ? { origin } : {}),
+    };
   }
   if (NETWORK_TOOLS.has(name)) {
     const url = stringArg(call.arguments, 'url');
-    return { kind: 'network', url: url ?? call.name, tool: call.name };
+    return {
+      kind: 'network',
+      url: url ?? call.name,
+      tool: call.name,
+      ...(origin ? { origin } : {}),
+    };
   }
   if (SUBAGENT_TOOLS.has(name)) {
     const task = stringArg(call.arguments, 'task') ?? stringArg(call.arguments, 'target');
-    return { kind: 'subagent', tool: call.name, task: task ?? '' };
+    return { kind: 'subagent', tool: call.name, task: task ?? '', ...(origin ? { origin } : {}) };
   }
-  return { kind: 'other', tool: call.name };
+  return {
+    kind: 'other',
+    tool: call.name,
+    ...(origin ? { origin } : {}),
+    ...(source ? { source } : {}),
+  };
 }
 
 function stringArg(args: unknown, key: string): string | null {

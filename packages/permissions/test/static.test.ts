@@ -85,3 +85,38 @@ describe('StaticPermissionEngine — sensitive files (IMP-018)', () => {
     expect(await e.check(secret)).toBe('ask');
   });
 });
+
+describe('StaticPermissionEngine — tool origin (IMP-015)', () => {
+  it('denies a whole MCP server with a server-wide rule', async () => {
+    const e = new StaticPermissionEngine({ deny: ['mcp_github_*'] });
+    const action = {
+      kind: 'other' as const,
+      tool: 'mcp_github_create_issue',
+      origin: 'mcp' as const,
+      source: 'github',
+    };
+    expect(await e.check(action)).toBe('deny');
+  });
+
+  it('a server-wide rule does not reach another server', async () => {
+    const e = new StaticPermissionEngine({ deny: ['mcp_github_*'] });
+    const action = {
+      kind: 'other' as const,
+      tool: 'mcp_linear_create_issue',
+      origin: 'mcp' as const,
+      source: 'linear',
+    };
+    expect(await e.check(action)).toBe('ask');
+  });
+
+  it('allows a specific MCP tool when the rule names it', async () => {
+    const e = new StaticPermissionEngine({ allow: ['mcp_github_list_issues'] });
+    const action = {
+      kind: 'other' as const,
+      tool: 'mcp_github_list_issues',
+      origin: 'mcp' as const,
+      source: 'github',
+    };
+    expect(await e.check(action)).toBe('allow');
+  });
+});

@@ -1,7 +1,12 @@
 # Helion Sandbox Policy (default)
 # Deny by default; allow project writes; allow a small binary whitelist.
 
-backend = "none"               # auto-detected at runtime: macos-seatbelt | linux-bubblewrap | windows-appcontainer
+# The OS sandbox mechanism. "auto" picks the platform's mechanism
+# (macos-seatbelt | linux-bubblewrap | windows-appcontainer). "none" disables
+# OS-level containment entirely — an explicit opt-out, never a fallback: when
+# a mechanism is unavailable the command is refused rather than run
+# unrestricted.
+backend = "auto"
 allowNetwork = false
 allowProjectWrites = true
 allowOutsideReads = false

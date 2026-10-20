@@ -1,0 +1,367 @@
+// OS-level sandbox planning.
+//
+// The permission engine decides *whether* a command may run; the sandbox
+// decides *what the command can reach* once it does. The two are different
+// controls and neither replaces the other.
+//
+// Each platform gets a real mechanism:
+//
+//   macOS   `sandbox-exec` with a generated seatbelt profile
+//   Linux   `bwrap` with an explicit set of mounts and namespaces
+//   Windows a helper that creates a Job Object and a restricted token
+//
+// Planning never falls back to running the command unrestricted. If the
+// mechanism for the requested backend is not available, planning throws and
+// the caller must fail closed.
+
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import type { Policy } from '@helion/security';
+
+export type SandboxBackend =
+  | 'auto'
+  | 'macos-seatbelt'
+  | 'linux-bubblewrap'
+  | 'windows-appcontainer'
+  | 'none';
+
+export type SandboxPlan = {
+  backend: SandboxBackend;
+  /** The executable to launch. */
+  command: string;
+  /** Its arguments. */
+  args: string[];
+  /** Extra environment for the sandboxed child. */
+  env: Record<string, string>;
+  /** A short description of what the sandbox enforces. */
+  description: string;
+  /**
+   * False only when the operator explicitly disabled OS-level containment
+   * (`backend = "none"`). The command then runs without containment — and
+   * the caller is expected to say so.
+   */
+  contained: boolean;
+};
+
+export class SandboxUnavailableError extends Error {
+  constructor(
+    public readonly backend: SandboxBackend,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'SandboxUnavailableError';
+  }
+}
+
+export type SandboxOptions = {
+  policy: Policy;
+  /** The project root — the only path the sandbox lets the command write. */
+  root: string;
+  /** The command to run inside the sandbox. */
+  command: string;
+  /** Overrides the platform (tests). */
+  platform?: NodeJS.Platform;
+  /** Where the Windows sandbox helper lives. */
+  helperPath?: string;
+  /** The shell invocation to run inside the sandbox. */
+  shell?: { command: string; args: string[] };
+};
+
+/**
+ * The read-only paths a sandboxed program needs in order to run at all.
+ *
+ * These are the runtime directories, not data directories: the point of the
+ * sandbox is to keep the command out of *system data* (`/etc/shadow`,
+ * `~/.ssh`, the registry) while still letting it load libraries.
+ */
+const MACOS_RUNTIME_READ_PATHS = [
+  '/bin',
+  '/sbin',
+  '/usr/bin',
+  '/usr/sbin',
+  '/usr/lib',
+  '/usr/libexec',
+  '/usr/share',
+  '/System',
+  '/Library/Frameworks',
+  '/Library/Preferences',
+  '/private/var/db/dyld',
+  '/private/var/run',
+  '/dev',
+  '/private/etc',
+];
+
+const LINUX_RUNTIME_READ_PATHS = [
+  '/usr',
+  '/bin',
+  '/sbin',
+  '/lib',
+  '/lib32',
+  '/lib64',
+  '/libx32',
+  '/etc/alternatives',
+  '/etc/ssl',
+  '/etc/gitconfig',
+  '/etc/passwd',
+  '/etc/group',
+  '/etc/hosts',
+  '/etc/resolv.conf',
+  '/etc/nsswitch.conf',
+  '/etc/localtime',
+  '/etc/machine-id',
+  '/dev',
+];
+
+/** The Windows helper's name. */
+const WINDOWS_HELPER_NAME = 'helion-sandbox.exe';
+
+/**
+ * Detect the sandbox backend for the current platform.
+ *
+ * `auto` picks the platform's mechanism. `none` is an explicit opt-out and
+ * disables containment entirely — it is never reached by accident, because
+ * the runtime does not degrade to it when a mechanism is unavailable.
+ */
+export function detectSandboxBackend(
+  policy: Policy,
+  platform: NodeJS.Platform = process.platform,
+): SandboxBackend | null {
+  if (policy.backend === 'none') return 'none';
+  if (policy.backend !== 'auto') return policy.backend;
+  if (platform === 'darwin') return 'macos-seatbelt';
+  if (platform === 'linux') return 'linux-bubblewrap';
+  if (platform === 'win32') return 'windows-appcontainer';
+  // No mechanism for this platform. The caller must fail closed; it must not
+  // treat this as "sandboxing disabled".
+  return null;
+}
+
+/**
+ * Plan how to run `command` inside the OS sandbox.
+ *
+ * Throws `SandboxUnavailableError` when the requested backend cannot be
+ * used. It never returns an unrestricted plan by accident: the only way to get
+ * one is to ask for `backend = "none"` explicitly.
+ */
+export function planSandbox(opts: SandboxOptions): SandboxPlan {
+  const platform = opts.platform ?? process.platform;
+  const backend = detectSandboxBackend(opts.policy, platform);
+  if (backend === null) {
+    throw new SandboxUnavailableError(
+      'auto',
+      `no OS sandbox mechanism is available for ${platform}; refusing to run the command unrestricted`,
+    );
+  }
+  if (backend === 'none') {
+    // The operator explicitly disabled OS-level containment.
+    const shell = opts.shell ?? defaultShell(platform);
+    return {
+      backend: 'none',
+      command: shell.command,
+      args: [...shell.args, opts.command],
+      env: {},
+      description: 'no OS sandbox — the policy explicitly disables containment',
+      contained: false,
+    };
+  }
+  const shell = opts.shell ?? defaultShell(platform);
+  switch (backend) {
+    case 'macos-seatbelt':
+      return planSeatbelt(opts, shell);
+    case 'linux-bubblewrap':
+      return planBubblewrap(opts, shell);
+    case 'windows-appcontainer':
+      return planWindows(opts, shell, platform);
+    case 'auto':
+      throw new SandboxUnavailableError(
+        'auto',
+        `no OS sandbox mechanism is available for ${platform}`,
+      );
+  }
+}
+
+function defaultShell(platform: NodeJS.Platform): { command: string; args: string[] } {
+  if (platform === 'win32') {
+    return { command: process.env.ComSpec ?? 'cmd.exe', args: ['/d', '/s', '/c'] };
+  }
+  return { command: '/bin/sh', args: ['-c'] };
+}
+
+/* ------------------------------------------------------------------ macOS */
+
+export function buildSeatbeltProfile(opts: {
+  root: string;
+  allowNetwork: boolean;
+  extraReadPaths?: readonly string[];
+  extraWritePaths?: readonly string[];
+}): string {
+  const readPaths = [opts.root, ...(opts.extraReadPaths ?? []), ...MACOS_RUNTIME_READ_PATHS];
+  const writePaths = [opts.root, ...(opts.extraWritePaths ?? [])];
+  const net = opts.allowNetwork ? '(allow network*)' : '(deny network*)';
+  const lines = [
+    '(version 1)',
+    '(deny default)',
+    // Reading the runtime is necessary; reading data is not.
+    '(allow file-read*)',
+    '(allow file-read-metadata)',
+    '(allow sysctl-read)',
+    '(allow mach-lookup)',
+    '(allow process-exec*)',
+    '(allow process-fork)',
+    '(allow signal (target same-sandbox))',
+    net,
+  ];
+  // Writes are limited to the project root and the explicitly allowed roots.
+  lines.push('(deny file-write*)');
+  for (const p of writePaths) {
+    lines.push(`(allow file-write* (subpath "${escapeSeatbelt(p)}"))`);
+  }
+  for (const p of readPaths) {
+    lines.push(`(allow file-read* (subpath "${escapeSeatbelt(p)}"))`);
+  }
+  // `(allow file-read*)` above is replaced by the subpath list, so the
+  // blanket read is removed again: only the listed paths are readable.
+  const withoutBlanket = lines.filter((l) => l !== '(allow file-read*)');
+  return `${withoutBlanket.join('\n')}\n`;
+}
+
+function escapeSeatbelt(p: string): string {
+  return p.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+function planSeatbelt(
+  opts: SandboxOptions,
+  shell: { command: string; args: string[] },
+): SandboxPlan {
+  const profile = buildSeatbeltProfile({
+    root: opts.root,
+    allowNetwork: opts.policy.allowNetwork,
+    extraReadPaths: opts.policy.allowReadPaths,
+    extraWritePaths: opts.policy.allowWritePaths,
+  });
+  return {
+    contained: true,
+    backend: 'macos-seatbelt',
+    command: 'sandbox-exec',
+    args: ['-p', profile, shell.command, ...shell.args, opts.command],
+    env: {},
+    description:
+      'macOS seatbelt: writes limited to the project root, reads limited to the project root and the runtime paths, network per policy',
+  };
+}
+
+/* ------------------------------------------------------------------ Linux */
+
+export function buildBubblewrapArgs(opts: {
+  root: string;
+  allowNetwork: boolean;
+  extraReadPaths?: readonly string[];
+  extraWritePaths?: readonly string[];
+}): string[] {
+  const args: string[] = ['--die-with-parent', '--new-session'];
+  // Namespaces: the command gets its own pid/ipc/uts/cgroup view.
+  args.push('--unshare-pid', '--unshare-ipc', '--unshare-uts', '--unshare-cgroup');
+  if (!opts.allowNetwork) args.push('--unshare-net');
+  else args.push('--share-net');
+
+  for (const p of LINUX_RUNTIME_READ_PATHS) {
+    args.push('--ro-bind', p, p);
+  }
+  for (const p of opts.extraReadPaths ?? []) {
+    args.push('--ro-bind', p, p);
+  }
+  // The project root is writable.
+  args.push('--bind', opts.root, opts.root);
+  for (const p of opts.extraWritePaths ?? []) {
+    args.push('--bind', p, p);
+  }
+  args.push('--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp');
+  return args;
+}
+
+function planBubblewrap(
+  opts: SandboxOptions,
+  shell: { command: string; args: string[] },
+): SandboxPlan {
+  const args = buildBubblewrapArgs({
+    root: opts.root,
+    allowNetwork: opts.policy.allowNetwork,
+    extraReadPaths: opts.policy.allowReadPaths,
+    extraWritePaths: opts.policy.allowWritePaths,
+  });
+  return {
+    contained: true,
+    backend: 'linux-bubblewrap',
+    command: 'bwrap',
+    args: [...args, shell.command, ...shell.args, opts.command],
+    env: {},
+    description:
+      'Linux bubblewrap: writes limited to the project root, reads limited to the project root and the runtime paths, network per policy',
+  };
+}
+
+/* ---------------------------------------------------------------- Windows */
+
+/**
+ * Find the Windows sandbox helper.
+ *
+ * The helper creates the Job Object that contains a sandboxed command's
+ * process tree, so it has to be shipped next to the CLI (or pointed at with
+ * `HELION_SANDBOX_HELPER`).
+ */
+export function findWindowsSandboxHelper(
+  explicit?: string,
+  platform: NodeJS.Platform = process.platform,
+): string | null {
+  if (explicit !== undefined && existsSync(explicit)) return explicit;
+  const fromEnv = process.env.HELION_SANDBOX_HELPER;
+  if (fromEnv !== undefined && fromEnv.length > 0 && existsSync(fromEnv)) return fromEnv;
+  if (platform !== 'win32') return null;
+  // Next to the running executable (the compiled CLI or the sidecar).
+  const exeDir = path.dirname(process.execPath);
+  for (const candidate of [
+    path.join(exeDir, WINDOWS_HELPER_NAME),
+    path.join(exeDir, '..', WINDOWS_HELPER_NAME),
+  ]) {
+    if (existsSync(candidate)) return candidate;
+  }
+  // In the repository, during development.
+  for (const candidate of [
+    path.join(process.cwd(), 'packages', 'sandbox-helper', 'bin', WINDOWS_HELPER_NAME),
+    path.resolve(exeDir, '..', '..', 'packages', 'sandbox-helper', 'bin', WINDOWS_HELPER_NAME),
+  ]) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+function planWindows(
+  opts: SandboxOptions,
+  shell: { command: string; args: string[] },
+  platform: NodeJS.Platform,
+): SandboxPlan {
+  const helper = findWindowsSandboxHelper(opts.helperPath, platform);
+  if (helper === null) {
+    throw new SandboxUnavailableError(
+      'windows-appcontainer',
+      `the Windows sandbox helper (${WINDOWS_HELPER_NAME}) was not found; build it with \`bun run build:sandbox-helper\` or set HELION_SANDBOX_HELPER`,
+    );
+  }
+  return {
+    contained: true,
+    backend: 'windows-appcontainer',
+    command: helper,
+    args: [
+      '--root',
+      opts.root,
+      ...(opts.policy.allowNetwork ? [] : ['--no-network']),
+      '--',
+      shell.command,
+      ...shell.args,
+      opts.command,
+    ],
+    env: {},
+    description:
+      'Windows Job Object + restricted token: the process tree is contained and cannot escape the job, privileges are reduced, and writes outside the project root are denied',
+  };
+}

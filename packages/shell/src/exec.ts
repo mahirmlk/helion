@@ -2,6 +2,7 @@ import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { sanitizeChildEnv } from './env.js';
 import { isWindows } from './platform.js';
 import { buildShellInvocation } from './platform.js';
+import type { SandboxPlan } from './sandbox.js';
 import { truncatePair } from './truncate.js';
 
 export type ShellOptions = {
@@ -11,6 +12,14 @@ export type ShellOptions = {
   timeoutMs?: number;
   maxOutputBytes?: number;
   signal?: AbortSignal;
+  /**
+   * How to launch the command inside the OS sandbox.
+   *
+   * When set, the command is launched through the sandbox program instead of
+   * directly — the sandbox argv replaces the shell invocation. The shell
+   * tool always supplies one; it never runs a command without a plan.
+   */
+  sandbox?: SandboxPlan;
 };
 
 export type ShellResult = {
@@ -43,7 +52,9 @@ export function exec(command: string, options: ShellOptions): Promise<ShellResul
     options.maxOutputBytes !== undefined && options.maxOutputBytes > 0
       ? options.maxOutputBytes
       : DEFAULT_MAX_OUTPUT;
-  const invocation = buildShellInvocation(command);
+  const invocation = options.sandbox
+    ? { command: options.sandbox.command, args: options.sandbox.args }
+    : buildShellInvocation(command);
   const start = Date.now();
 
   return new Promise<ShellResult>((resolve) => {

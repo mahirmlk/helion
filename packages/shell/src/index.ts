@@ -7,4 +7,21 @@ export {
   isWindows,
   type ShellInvocation,
 } from './platform.js';
+export {
+  buildBubblewrapArgs,
+  buildSeatbeltProfile,
+  detectSandboxBackend,
+  findWindowsSandboxHelper,
+  planSandbox,
+  SandboxUnavailableError,
+  type SandboxBackend,
+  type SandboxOptions,
+  type SandboxPlan,
+} from './sandbox.js';
+export {
+  runEscapeProbes,
+  type EscapeProbeResult,
+  type EscapeProbeStatus,
+  type RunEscapeProbesOptions,
+} from './escape-runner.js';
 export { truncate, truncatePair } from './truncate.js';

@@ -753,10 +753,31 @@ Built on **Tauri 2** with React + Vite frontend. Three-pane layout:
 - The sidecar socket path is **not** treated as a secret: it carries a random component and, on POSIX, lives in a `0700` directory. The handshake is authenticated with a 32-byte shared secret that the host generates and passes to the sidecar through `HELION_IPC_TOKEN` (never through argv, which every local process can read). A client must present that secret in its first frame; until it does, the sidecar routes nothing to it and does not release the buffered event backlog. A client that fails to authenticate is dropped, and a second connector is rejected.
 
 **Sandbox:**
-- `apps/desktop/src-tauri/src/sandbox.rs` implements the cross-platform sandbox
-- macOS: `sandbox-exec`
-- Linux: `bwrap` (bubblewrap)
-- Windows: AppContainer + Job Objects
+- The shell executor (`packages/shell/src/sandbox.ts`) plans an OS-enforced
+  sandbox and launches the command through it. The permission engine decides
+  *whether* a command may run; the sandbox decides *what it can reach* once it
+  does. They are separate controls and neither replaces the other.
+- **macOS:** `sandbox-exec` with a generated seatbelt profile — writes are
+  limited to the project root, reads to the project root plus the runtime
+  paths a program needs to load, and the network is denied unless the policy
+  allows it.
+- **Linux:** `bwrap` (bubblewrap) with an explicit mount set and namespaces:
+  the project root is the only writable path, the runtime paths are bound
+  read-only, `/proc` and `/dev` are private, and the pid, ipc, uts and cgroup
+  namespaces are unshared.
+- **Windows:** a Job Object created by `packages/sandbox-helper` — the command
+  and its whole process tree are contained, killed when the run ends, and
+  bounded by process-count and memory limits. The Job Object does **not**
+  isolate the filesystem or the network; those need an AppContainer, which
+  this build does not create. The Windows backend is therefore *process
+  containment*, and the filesystem/network escape probes are reported as
+  unverified on Windows rather than as passing.
+- The sandbox is planned per command from the policy, and a failure to plan or
+  create it **fails closed**: the command does not run. The only way to run
+  without containment is an explicit `backend = "none"` in the policy, which
+  the status reports.
+- `apps/desktop/src-tauri/src/sandbox.rs` holds the desktop's own status
+  reporting for the sandbox configuration.
 
 ### 7.3 Shared UI (`packages/ui`)
 
@@ -940,7 +961,7 @@ These are the rules every PR must respect. Violations are blocking.
 2. **No `any`, no `as unknown as X` casts in `agent-core`**. All type narrowing happens at the boundary.
 3. **Every file mutation goes through `FileStore.applyEdit()`** and is journaled before disk write. No `fs.writeFile` in tool implementations.
 4. **Every tool call is validated against its JSON Schema** before execution.
-5. **Every shell command runs inside the sandbox** (Phase 7). No raw `child_process.exec`.
+5. **Every shell command runs inside the OS sandbox.** No raw `child_process.exec`, and no path that runs a command without a sandbox plan. When the platform's mechanism is unavailable the command is refused — it never falls back to running unrestricted. What each platform's mechanism actually enforces is listed in §7.2; the Windows backend contains the process tree but does not isolate the filesystem or the network.
 6. **Every `AgentEvent` is a tagged union variant.** Adding a new variant is a single-file change but the compiler enforces exhaustive handling.
 7. **The CLI and Desktop consume the same `AsyncIterable<AgentEvent>`.** No UI-specific events in the stream.
 8. **No feature is "Desktop-only" or "CLI-only"** — both surfaces expose parity. (Phase 6 exit criterion.)

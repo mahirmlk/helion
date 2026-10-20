@@ -26,6 +26,8 @@
     "smoke": "node --import tsx packages/agent-core/scripts/smoke.ts",
     "smoke:sidecar": "node scripts/smoke-sidecar.mjs",
     "smoke:cli": "node scripts/smoke-cli.mjs",
+    "build:sandbox-helper": "node packages/sandbox-helper/scripts/build.mjs",
+    "verify:sandbox": "node --import tsx scripts/verify-sandbox.mjs",
     "evals": "node --import tsx evals/runner.ts",
     "evals:v2": "node --import tsx evals/v2/runner.ts",
     "evals:v3": "node --import tsx evals/v3/runner.ts",
