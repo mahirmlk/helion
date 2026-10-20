@@ -276,4 +276,27 @@ describe('bash tool', () => {
     const out = await byName().get('bash')?.execute({ command: cmd, max_output_bytes: 0 }, ctx);
     expect(stringifyToolResult(out!)).toContain('truncated');
   });
+
+  it('refuses to run when the policy file cannot be loaded (IMP-008)', async () => {
+    const previous = process.env.HELION_POLICY_FILE;
+    process.env.HELION_POLICY_FILE = path.join(tmpDir, 'does-not-exist.toml');
+    try {
+      const marker = path.join(tmpDir, 'ran.txt');
+      const cmd = `echo ran > ${JSON.stringify(marker)}`;
+      const out = await byName().get('bash')?.execute({ command: cmd }, ctx);
+      expect(stringifyToolResult(out!)).toContain('Denied by policy');
+      // The command must not have run.
+      const exists = await fsp
+        .access(marker)
+        .then(() => true)
+        .catch(() => false);
+      expect(exists).toBe(false);
+    } finally {
+      if (previous === undefined) {
+        process.env.HELION_POLICY_FILE = '';
+      } else {
+        process.env.HELION_POLICY_FILE = previous;
+      }
+    }
+  });
 });

@@ -7,6 +7,7 @@ export {
   matchesPattern,
   parsePolicyToml,
   policyFromEnv,
+  PolicyLoadError,
   type Policy,
   type PolicyDecision,
   type PolicyRule,

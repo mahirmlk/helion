@@ -102,7 +102,15 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
         timeout_ms?: number;
         max_output_bytes?: number;
       };
-      const denial = checkSandboxPolicy(options.policy ?? policyFromEnv(), command);
+      // A policy that cannot be loaded must not degrade into "no
+      // restrictions": the command is refused instead of running unchecked.
+      let policy: Policy;
+      try {
+        policy = options.policy ?? policyFromEnv();
+      } catch (err) {
+        return errorResult(`Denied by policy: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      const denial = checkSandboxPolicy(policy, command);
       if (denial) return errorResult(denial);
       const result: ShellResult = await exec(command, {
         cwd: ctx.cwd,
