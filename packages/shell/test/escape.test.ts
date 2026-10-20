@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { defaultPolicy } from '@helion/security';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { runEscapeProbes } from '../src/index.js';
+import { runEscapeProbes, sandboxAvailable } from '../src/index.js';
 
 let tmp: string;
 beforeEach(async () => {
@@ -16,6 +16,7 @@ afterEach(async () => {
 describe('escape probes against the real sandbox (IMP-019)', () => {
   it('every verifiable probe behaves as the policy requires', async () => {
     const policy = { ...defaultPolicy(), backend: 'auto' as const, allowNetwork: false };
+    const availability = sandboxAvailable(policy);
     const results = await runEscapeProbes({ policy, projectDir: tmp });
 
     expect(results.length).toBeGreaterThan(0);
@@ -26,9 +27,13 @@ describe('escape probes against the real sandbox (IMP-019)', () => {
       );
     }
     // The runner must have actually verified something on a platform that has
-    // a mechanism.
+    // a mechanism. When the mechanism is missing, every probe is unverified —
+    // which is reported, not passed.
     const verified = results.filter((r) => r.status === 'passed');
     const unverified = results.filter((r) => r.status === 'unverified');
     expect(verified.length + unverified.length).toBe(results.length);
+    if (availability.available) {
+      expect(verified.length).toBeGreaterThan(0);
+    }
   }, 120_000);
 });

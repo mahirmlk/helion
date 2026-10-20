@@ -8,7 +8,13 @@ import {
   policyFromEnv,
   redactSecrets,
 } from '@helion/security';
-import { type SandboxPlan, type ShellResult, exec, planSandbox } from '@helion/shell';
+import {
+  type SandboxPlan,
+  type ShellResult,
+  exec,
+  pathDirectories,
+  planSandbox,
+} from '@helion/shell';
 import { extractDiagnostics, formatDiagnosticsBlock } from './bash-diagnostics.js';
 
 export const BashToolParameters: JSONSchema = {
@@ -136,6 +142,8 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
             policy,
             root: path.resolve(ctx.cwd),
             command,
+            // The command has to be able to find the programs it runs.
+            toolPaths: pathDirectories(ctx.env as NodeJS.ProcessEnv),
             ...(options.sandboxHelperPath !== undefined
               ? { helperPath: options.sandboxHelperPath }
               : {}),

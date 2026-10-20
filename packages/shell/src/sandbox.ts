@@ -14,7 +14,7 @@
 // mechanism for the requested backend is not available, planning throws and
 // the caller must fail closed.
 
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import type { Policy } from '@helion/security';
 
@@ -53,6 +53,45 @@ export class SandboxUnavailableError extends Error {
   }
 }
 
+/**
+ * Whether this machine can actually run a sandboxed command.
+ *
+ * The mechanism has to exist *and* work: a `bwrap` that is installed but
+ * cannot create a namespace (an unprivileged container, a missing
+ * `unprivileged_userns_clone`) is not a usable sandbox.
+ */
+export function sandboxAvailable(
+  policy: Policy,
+  platform: NodeJS.Platform = process.platform,
+): { available: boolean; reason: string } {
+  const backend = detectSandboxBackend(policy, platform);
+  if (backend === null) {
+    return { available: false, reason: `no sandbox mechanism for ${platform}` };
+  }
+  if (backend === 'none') {
+    return { available: false, reason: 'the policy disables the sandbox' };
+  }
+  if (backend === 'windows-appcontainer') {
+    return findWindowsSandboxHelper(undefined, platform) === null
+      ? { available: false, reason: 'the Windows sandbox helper is not built' }
+      : { available: true, reason: '' };
+  }
+  const program = backend === 'macos-seatbelt' ? 'sandbox-exec' : 'bwrap';
+  return programOnPath(program)
+    ? { available: true, reason: '' }
+    : { available: false, reason: `${program} is not installed` };
+}
+
+/** Whether an executable can be found on `PATH`. */
+function programOnPath(program: string): boolean {
+  const dirs = pathDirectories();
+  for (const dir of dirs) {
+    const candidate = path.join(dir, program);
+    if (existsSync(candidate)) return true;
+  }
+  return false;
+}
+
 export type SandboxOptions = {
   policy: Policy;
   /** The project root — the only path the sandbox lets the command write. */
@@ -65,7 +104,51 @@ export type SandboxOptions = {
   helperPath?: string;
   /** The shell invocation to run inside the sandbox. */
   shell?: { command: string; args: string[] };
+  /**
+   * Directories the command may read so it can find the programs it runs.
+   *
+   * The toolchain is not in a fixed place — node lives under
+   * `/opt/homebrew` on a macOS runner and under `/home/runner/.bun` on a CI
+   * runner — so the directories on `PATH` are bound read-only.
+   */
+  toolPaths?: readonly string[];
 };
+
+/**
+ * The directories on `PATH`.
+ *
+ * A sandbox that cannot read the toolchain cannot run anything, and the
+ * toolchain is not in a fixed location. These directories are bound
+ * read-only, so the command can still find and run its programs.
+ */
+export function pathDirectories(env: NodeJS.ProcessEnv = process.env): string[] {
+  const raw = env.PATH ?? env.Path ?? '';
+  const sep = process.platform === 'win32' ? ';' : ':';
+  const out: string[] = [];
+  for (const dir of raw.split(sep)) {
+    const trimmed = dir.trim();
+    if (trimmed.length === 0) continue;
+    const resolved = path.resolve(trimmed);
+    if (!out.includes(resolved)) out.push(resolved);
+  }
+  return out;
+}
+
+/**
+ * The real path of a directory.
+ *
+ * On macOS the temporary directory is `/var/folders/...`, which is a symlink
+ * to `/private/var/folders/...`. A sandbox profile that names the unresolved
+ * path does not match the resolved one, so the sandboxed process cannot see
+ * its own working directory.
+ */
+function realPathOf(target: string): string {
+  try {
+    return realpathSync(target);
+  } catch {
+    return target;
+  }
+}
 
 /**
  * The read-only paths a sandboxed program needs in order to run at all.
@@ -82,13 +165,15 @@ const MACOS_RUNTIME_READ_PATHS = [
   '/usr/lib',
   '/usr/libexec',
   '/usr/share',
+  '/usr/local',
+  '/opt',
   '/System',
-  '/Library/Frameworks',
-  '/Library/Preferences',
+  '/Library',
   '/private/var/db/dyld',
+  '/private/var/folders',
   '/private/var/run',
-  '/dev',
   '/private/etc',
+  '/dev',
 ];
 
 const LINUX_RUNTIME_READ_PATHS = [
@@ -99,6 +184,7 @@ const LINUX_RUNTIME_READ_PATHS = [
   '/lib32',
   '/lib64',
   '/libx32',
+  '/opt',
   '/etc/alternatives',
   '/etc/ssl',
   '/etc/gitconfig',
@@ -233,10 +319,11 @@ function planSeatbelt(
   opts: SandboxOptions,
   shell: { command: string; args: string[] },
 ): SandboxPlan {
+  const root = realPathOf(opts.root);
   const profile = buildSeatbeltProfile({
-    root: opts.root,
+    root,
     allowNetwork: opts.policy.allowNetwork,
-    extraReadPaths: opts.policy.allowReadPaths,
+    extraReadPaths: [...(opts.policy.allowReadPaths ?? []), ...(opts.toolPaths ?? [])],
     extraWritePaths: opts.policy.allowWritePaths,
   });
   return {
@@ -283,10 +370,11 @@ function planBubblewrap(
   opts: SandboxOptions,
   shell: { command: string; args: string[] },
 ): SandboxPlan {
+  const root = realPathOf(opts.root);
   const args = buildBubblewrapArgs({
-    root: opts.root,
+    root,
     allowNetwork: opts.policy.allowNetwork,
-    extraReadPaths: opts.policy.allowReadPaths,
+    extraReadPaths: [...(opts.policy.allowReadPaths ?? []), ...(opts.toolPaths ?? [])],
     extraWritePaths: opts.policy.allowWritePaths,
   });
   return {

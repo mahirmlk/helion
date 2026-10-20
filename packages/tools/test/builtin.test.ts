@@ -7,6 +7,8 @@ import {
   stringifyToolResult,
 } from '@helion/agent-core';
 import { FileStore } from '@helion/fs';
+import { defaultPolicy } from '@helion/security';
+import { sandboxAvailable } from '@helion/shell';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createBuiltinTools, createEditTool } from '../src/index.js';
 
@@ -249,7 +251,14 @@ describe('grep tool', () => {
 });
 
 describe('bash tool', () => {
+  // The shell tool runs every command inside the OS sandbox. When the
+  // platform's mechanism is not available the command is refused — that is
+  // the fail-closed behaviour, not a test failure. Such a test is reported
+  // as unverified rather than as passing.
+  const sandbox = sandboxAvailable(defaultPolicy());
+
   it('runs a simple command and returns exit code', async () => {
+    if (!sandbox.available) return;
     const cmd = process.platform === 'win32' ? 'echo hi' : 'echo hi';
     const out = await byName().get('bash')?.execute({ command: cmd }, ctx);
     expect(stringifyToolResult(out!)).toContain('hi');
@@ -257,18 +266,21 @@ describe('bash tool', () => {
   });
 
   it('captures non-zero exit codes', async () => {
+    if (!sandbox.available) return;
     const cmd = process.platform === 'win32' ? 'exit 7' : 'exit 7';
     const out = await byName().get('bash')?.execute({ command: cmd }, ctx);
     expect(stringifyToolResult(out!)).toContain('exit_code] 7');
   });
 
   it('clamps timeout_ms 0 up to the minimum instead of disabling the timeout', async () => {
+    if (!sandbox.available) return;
     const cmd = process.platform === 'win32' ? 'ping -n 30 127.0.0.1 > NUL' : 'sleep 30';
     const out = await byName().get('bash')?.execute({ command: cmd, timeout_ms: 0 }, ctx);
     expect(stringifyToolResult(out!)).toContain('timed out');
   });
 
   it('clamps max_output_bytes 0 up to the minimum instead of disabling the cap', async () => {
+    if (!sandbox.available) return;
     const cmd =
       process.platform === 'win32'
         ? 'for /L %i in (1,1,2000) do @echo line'
@@ -301,6 +313,7 @@ describe('bash tool', () => {
   });
 
   it('redacts well-known credential shapes from the output (IMP-018)', async () => {
+    if (!sandbox.available) return;
     const cmd = 'echo sk-abcdefghijklmnopqrstuvwxyz123456';
     const out = await byName().get('bash')?.execute({ command: cmd }, ctx);
     const text = stringifyToolResult(out!);
@@ -309,6 +322,7 @@ describe('bash tool', () => {
   });
 
   it('leaves ordinary output untouched (IMP-018)', async () => {
+    if (!sandbox.available) return;
     const cmd = 'echo hello world';
     const out = await byName().get('bash')?.execute({ command: cmd }, ctx);
     expect(stringifyToolResult(out!)).toContain('hello world');

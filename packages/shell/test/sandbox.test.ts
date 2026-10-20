@@ -9,8 +9,8 @@ import {
   buildSeatbeltProfile,
   detectSandboxBackend,
   exec,
-  findWindowsSandboxHelper,
   planSandbox,
+  sandboxAvailable,
 } from '../src/index.js';
 
 let tmp: string;
@@ -130,18 +130,13 @@ describe('bubblewrap arguments', () => {
 describe('the sandbox on this machine', () => {
   it('runs a command inside the real sandbox', async () => {
     const policy = { ...defaultPolicy(), backend: 'auto' as const };
-    let plan: ReturnType<typeof planSandbox> | undefined;
-    try {
-      plan = planSandbox({ policy, root: tmp, command: 'echo sandboxed' });
-    } catch (err) {
-      // No mechanism on this platform: unverified, not passed.
-      expect(err).toBeInstanceOf(SandboxUnavailableError);
+    const availability = sandboxAvailable(policy);
+    if (!availability.available) {
+      // The mechanism is not available here: unverified, not passed.
+      expect(availability.reason.length).toBeGreaterThan(0);
       return;
     }
-    if (process.platform === 'win32' && findWindowsSandboxHelper() === null) {
-      // The helper is not built here: unverified, not passed.
-      return;
-    }
+    const plan = planSandbox({ policy, root: tmp, command: 'echo sandboxed' });
     const result = await exec('echo sandboxed', { cwd: tmp, sandbox: plan });
     expect(result.stdout).toContain('sandboxed');
   });
