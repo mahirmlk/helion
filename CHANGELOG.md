@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **Abort did not cancel a running turn**: the `abort` frame was queued and only drained between turns, so the loop was still blocked inside `agent.run()` and a running tool was never cancelled. The abort now triggers the abort controller immediately; the queued copy only wakes the idle loop.
+- **The sidecar forgot the conversation between turns**: `Agent.run()` is turn-scoped, so the headless transport sent only the new user message and the model never saw the previous assistant or tool messages. The transport now keeps the history — from the canonical session store when there is one (so the transcript also survives a restart) or from an in-memory history rebuilt from the event stream otherwise. The Desktop passes its session id to the sidecar so both agree on the store.
+- **A duplicated `session_start`**: the headless transport published a session-level `session_start` and then forwarded the agent's per-turn one, which reset the client's counters on every turn.
 - **Two terminal events per headless run**: the agent ends every turn with `session_end` and the headless transport published another one when the process ended. The transport now publishes a terminal event only when the last turn did not already end one.
 - **Desktop Stop killed the sidecar**: it now sends the `abort` frame and lets the agent unwind — cancelling tools and reaping shell children — before falling back to killing the process.
 - **MCP calls ignored cancellation**: an in-flight MCP tool call did not receive the run's abort signal, so an aborted run left the call running on the server.

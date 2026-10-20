@@ -19,6 +19,11 @@ pub struct SidecarConfig {
     pub model: Option<String>,
     #[serde(default)]
     pub plan: bool,
+    /// The session the conversation is stored under. Passing it lets the
+    /// sidecar keep the transcript in the canonical session store, so the
+    /// history survives a restart and the second turn sees the first one.
+    #[serde(default)]
+    pub session_id: Option<String>,
 }
 
 /// A spawned sidecar: the child process plus a slot that will hold the
@@ -57,6 +62,10 @@ async fn spawn_inner(app: tauri::AppHandle, cfg: SidecarConfig) -> Result<Sideca
     if let Some(model) = &cfg.model {
         args.push("--model".to_string());
         args.push(model.clone());
+    }
+    if let Some(session_id) = &cfg.session_id {
+        args.push("--session-id".to_string());
+        args.push(session_id.clone());
     }
     if cfg.plan {
         args.push("--plan".to_string());

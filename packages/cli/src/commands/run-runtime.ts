@@ -1,5 +1,7 @@
 import type { ModelProvider, PermissionEngine, Tool } from '@helion/agent-core';
 import { StaticPermissionEngine } from '@helion/permissions';
+import { SessionStore } from '@helion/sessions';
+import { projectSessionsDir } from '../lib/paths.js';
 import { loadRuntimePermissions } from '../lib/permissions.js';
 import { StreamPainter } from '../render/stream-painter.js';
 import { runHeadless } from './headless.js';
@@ -18,6 +20,8 @@ export type RunFlags = {
   persist?: boolean;
   plan?: boolean;
   headless?: boolean;
+  /** The data directory the session store lives in. */
+  dataDir?: string;
   /**
    * When set with `headless`, serve AgentEvents over a Unix domain socket /
    * Named Pipe at this path instead of stdio JSON-lines.
@@ -86,20 +90,35 @@ export async function runRun(flags: RunFlags): Promise<void> {
   }
 
   if (flags.headless) {
-    const code = await runHeadless({
-      provider,
-      providerFactory: flags.providerFactory,
-      tools: flags.tools,
-      systemPrompt: flags.systemPrompt,
-      cwd: flags.cwd,
-      env,
-      initialPrompt: prompt,
-      permissions,
-      ...(flags.sessionId ? { sessionId: flags.sessionId } : {}),
-      ...(flags.ipc ? { ipc: flags.ipc } : {}),
-    });
-    process.exitCode = code;
-    return;
+    // The sidecar keeps the conversation between turns in the session store,
+    // so the model sees the previous assistant and tool messages — and the
+    // transcript survives a restart.
+    const sessionId = flags.sessionId ?? `sess_${Date.now().toString(36)}`;
+    const store = new SessionStore(projectSessionsDir(flags.cwd, flags.dataDir));
+    try {
+      await store.init();
+      const existing = await store.load(sessionId);
+      if (!existing) {
+        await store.create({ id: sessionId, cwd: flags.cwd, model: provider.model });
+      }
+      const code = await runHeadless({
+        provider,
+        providerFactory: flags.providerFactory,
+        tools: flags.tools,
+        systemPrompt: flags.systemPrompt,
+        cwd: flags.cwd,
+        env,
+        initialPrompt: prompt,
+        permissions,
+        sessionStore: store,
+        sessionId,
+        ...(flags.ipc ? { ipc: flags.ipc } : {}),
+      });
+      process.exitCode = code;
+      return;
+    } finally {
+      await store.close();
+    }
   }
 
   if (flags.stream) {

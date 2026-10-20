@@ -53,7 +53,10 @@ export function buildProgram(opts: ProgramOptions): Command {
     .option('-m, --model <model>', 'initial model to use')
     .option('--cwd <path>', 'working directory', process.cwd())
     .option('--system <prompt>', 'override the system prompt')
-    .option('--session-id <id>', 'persist results to a specific session id')
+    .option(
+      '--session-id <id>',
+      'session id to use — also the transcript store for --headless, so the history survives a restart',
+    )
     .option('--persist', 'persist messages to the session store', false)
     .option('--record', 'record all events as a JSONL replay (requires --session-id)', false)
     .option('--plan', 'run in plan mode (agent proposes tools, never executes)')

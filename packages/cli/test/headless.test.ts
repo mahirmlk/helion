@@ -76,6 +76,14 @@ function slowToolProvider(): ModelProvider {
   };
 }
 
+/** A tool that returns immediately. */
+const NOOP_TOOL: Tool = {
+  name: 'read',
+  description: 'reads a file',
+  parameters: { type: 'object', properties: { path: { type: 'string' } } },
+  execute: async () => 'tool output',
+};
+
 /** A tool that only finishes when the run is aborted. */
 const SLOW_TOOL: Tool = {
   name: 'slow',
@@ -358,6 +366,82 @@ describe('runHeadless — abort cancels the run (IMP-012)', () => {
       .map((l) => JSON.parse(l) as { type: string; reason?: string });
     const ends = events.filter((e) => e.type === 'session_end');
     expect(ends).toHaveLength(1);
+  }, 20_000);
+});
+
+describe('runHeadless — multi-turn history (IMP-011)', () => {
+  it('sends the previous assistant and tool messages with the next turn', async () => {
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    sink(stdout);
+
+    // A provider that records the history it was given on each call.
+    const seen: string[][] = [];
+    let call = 0;
+    const provider: ModelProvider = {
+      id: 'test',
+      model: 'history-1',
+      capabilities: {
+        toolCalling: 'native',
+        streaming: 'sse',
+        maxContextTokens: 4096,
+        supportsImages: false,
+        supportsPromptCache: false,
+      },
+      async *complete(req: { messages: Message[] }) {
+        seen.push(req.messages.map((m) => `${m.role}:${String(m.content)}`));
+        call += 1;
+        if (call === 1) {
+          yield { type: 'tool_call_start', id: 'tc_1', name: 'read' } as never;
+          yield {
+            type: 'tool_call_end',
+            id: 'tc_1',
+            name: 'read',
+            arguments: { path: 'a.txt' },
+          } as never;
+          yield { type: 'message_end', finish_reason: 'tool_use' } as never;
+          return;
+        }
+        yield { type: 'text_delta', text: 'second answer' };
+        yield { type: 'message_end', finish_reason: 'stop' };
+      },
+      estimateTokens: () => 0,
+      async countTokens() {
+        return 0;
+      },
+    };
+
+    const done = runHeadless({
+      provider,
+      tools: [NOOP_TOOL],
+      systemPrompt: 'sys',
+      cwd: process.cwd(),
+      env: {},
+      initialPrompt: 'first question',
+      stdin: stdin as unknown as NodeJS.ReadableStream,
+      stdout: stdout as unknown as NodeJS.WritableStream,
+      stderr: stderr as unknown as NodeJS.WritableStream,
+    });
+
+    await new Promise((r) => setTimeout(r, 100));
+    stdin.write('{"type":"user_message","content":"second question"}\n');
+    await new Promise((r) => setTimeout(r, 150));
+    stdin.end();
+    stdin.destroy();
+
+    const code = await done;
+    expect(code).toBe(0);
+    expect(seen.length).toBeGreaterThanOrEqual(3);
+    // The last call is the second turn. It must carry the first turn's user
+    // message, the assistant turn, and the tool result — in that order.
+    const second = seen.at(-1)!;
+    expect(second).toContain('user:first question');
+    expect(second).toContain('tool:tool output');
+    expect(second).toContain('user:second question');
+    const order = second.map((m) => m.split(':')[0]);
+    expect(order.indexOf('user')).toBeLessThan(order.lastIndexOf('user'));
+    expect(order).toContain('tool');
   }, 20_000);
 });
 

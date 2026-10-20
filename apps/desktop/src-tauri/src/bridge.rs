@@ -103,6 +103,9 @@ pub async fn start_session(
         env: req.env,
         model: req.model,
         plan: req.plan,
+        // The sidecar stores the transcript under this id, so the history
+        // survives a restart and the next turn sees the previous one.
+        session_id: Some(session_id.clone()),
     };
     let handle = sidecar::spawn(&app, cfg).await?;
 

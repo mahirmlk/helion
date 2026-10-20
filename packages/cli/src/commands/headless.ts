@@ -7,9 +7,11 @@ import {
   type ModelProvider,
   type PermissionEngine,
   type Tool,
+  type ToolCall,
 } from '@helion/agent-core';
 import { IpcServer } from '@helion/daemon';
 import { StaticPermissionEngine } from '@helion/permissions';
+import type { SessionStore } from '@helion/sessions';
 
 export type HeadlessOptions = {
   provider: ModelProvider;
@@ -20,7 +22,6 @@ export type HeadlessOptions = {
   cwd: string;
   env: Readonly<Record<string, string>>;
   initialPrompt?: string;
-  sessionId?: string;
   stdin?: NodeJS.ReadableStream;
   stdout?: NodeJS.WritableStream;
   stderr?: NodeJS.WritableStream;
@@ -41,7 +42,78 @@ export type HeadlessOptions = {
    * The permission engine for this run. Defaults to a read-only engine.
    */
   permissions?: PermissionEngine;
+  /**
+   * The session store that keeps the conversation between turns.
+   *
+   * With a store, the agent rebuilds the history from the persisted messages
+   * on every turn, so the model sees the previous assistant and tool
+   * messages. Without one, the transport keeps an in-memory history.
+   */
+  sessionStore?: SessionStore;
+  /** The session id the conversation is stored under. */
+  sessionId?: string;
 };
+
+/**
+ * Rebuilds the model-visible history from the event stream.
+ *
+ * Used when no session store is available: the transport still has to send
+ * the previous assistant and tool messages back to the model, or every turn
+ * would start from nothing.
+ *
+ * The message order matches what the agent produces: the assistant message
+ * (carrying its tool calls) first, then the tool results that answer them.
+ */
+export class HistoryBuilder {
+  private readonly messages: Message[] = [];
+  private text = '';
+  private toolCalls: ToolCall[] = [];
+
+  /** The messages produced since the last `drain()`. */
+  drain(): Message[] {
+    const out = this.messages.splice(0, this.messages.length);
+    this.text = '';
+    this.toolCalls = [];
+    return out;
+  }
+
+  push(ev: AgentEvent): void {
+    switch (ev.type) {
+      case 'text_delta':
+        this.text += ev.delta;
+        return;
+      case 'tool_call_end':
+        this.toolCalls.push({ id: ev.id, name: ev.name, arguments: ev.arguments });
+        return;
+      case 'tool_result':
+        // The tool result answers the assistant message that carried the
+        // call, so it goes in right after that message — which the agent
+        // emitted before running the tool.
+        this.messages.push({
+          role: 'tool',
+          tool_call_id: ev.id,
+          name: ev.name,
+          content: ev.output,
+        });
+        return;
+      case 'message_end': {
+        const content = this.text;
+        const toolCalls = this.toolCalls;
+        this.text = '';
+        this.toolCalls = [];
+        this.messages.push({
+          role: 'assistant',
+          content,
+          ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+          finish_reason: ev.finish_reason,
+        });
+        return;
+      }
+      default:
+        return;
+    }
+  }
+}
 
 /**
  * The shared secret an IPC client must present.
@@ -196,10 +268,16 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
   const stdout = opts.stdout ?? process.stdout;
   const stderr = opts.stderr ?? process.stderr;
 
-  const messages: Message[] = [];
+  // The conversation so far. With a session store the agent rebuilds the
+  // history from the persisted messages on every turn, so only the new turn
+  // is passed in; without one, the transport keeps the history in memory.
+  const pending: Message[] = [];
   if (opts.initialPrompt && opts.initialPrompt.length > 0) {
-    messages.push({ role: 'user', content: opts.initialPrompt });
+    pending.push({ role: 'user', content: opts.initialPrompt });
   }
+  const builder = new HistoryBuilder();
+  /** Full in-memory history — only used when there is no session store. */
+  const history: Message[] = [];
 
   const sessionId = opts.sessionId ?? `sess_${Date.now().toString(36)}`;
 
@@ -336,6 +414,8 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
       env: opts.env,
       abortSignal: acSignal,
       permissions: opts.permissions ?? new StaticPermissionEngine({}),
+      ...(opts.sessionStore ? { sessionStore: opts.sessionStore } : {}),
+      sessionId,
       onPermissionRequest: (request, requestId) => {
         void request;
         return new Promise<'allow' | 'deny'>((resolve) => {
@@ -363,7 +443,7 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
           break;
         }
         if (next.type === 'user_message') {
-          messages.push({ role: 'user', content: next.content });
+          pending.push({ role: 'user', content: next.content });
         }
       }
       if (pendingModel !== null) {
@@ -383,19 +463,34 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
           pendingModel = null;
         }
       }
-      if (messages.length === 0) {
+      if (pending.length === 0) {
         await wakeup.wait(50);
         continue;
       }
-      const batch = [...messages];
-      messages.length = 0;
+      // With a session store the agent rebuilds the history from the
+      // persisted messages, so only the new turn is passed in. Without one
+      // the transport keeps the history in memory and passes all of it.
+      const dispatched = [...pending];
+      pending.length = 0;
+      const batch = opts.sessionStore ? dispatched : [...history, ...dispatched];
       turnEnded = false;
       for await (const ev of agent.run(batch)) {
+        // The transport owns the session-level events: it published
+        // `session_start` for the session, and the agent emits one per turn
+        // (its `run()` is turn-scoped). Forwarding it would reset the
+        // client's per-session counters on every turn.
+        if (ev.type === 'session_start') continue;
         write(ev);
+        builder.push(ev);
         if (ev.type === 'session_end') {
           reason = ev.reason;
           turnEnded = true;
         }
+      }
+      if (!opts.sessionStore) {
+        history.push(...dispatched, ...builder.drain());
+      } else {
+        builder.drain();
       }
     }
   } catch (err) {
