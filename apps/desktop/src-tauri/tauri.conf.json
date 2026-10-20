@@ -5,9 +5,9 @@
   "identifier": "ai.helion.desktop",
   "mainBinaryName": "helion-desktop",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "bun run --cwd apps/desktop dev",
     "devUrl": "http://127.0.0.1:1420",
-    "beforeBuildCommand": "npm run build:sidecar && npm run build",
+    "beforeBuildCommand": "bun run build:sidecar && bun run --cwd apps/desktop build",
     "frontendDist": "../dist"
   },
   "app": {
