@@ -519,7 +519,7 @@ was run to prove it.
 | Phase | Branch | Status | Evidence |
 |---|---|---|---|
 | Phase 0 — green baseline | `fix/baseline-stability` | ✅ complete | `bun run test` 1454/1454 · `bun run test:desktop` 408/408 · `bun run typecheck` · `bun run check` 0 errors · `bun run evals` 15/15 · `evals:v2` 10/10 · `evals:v3` 4/4 · `evals:v4` 2/2 · `bun run build:cli` · `bun run smoke:cli` · `bun run smoke:sidecar` |
-| Phase 1 — security (in progress) | `fix/security-guardrails` | 🚧 in progress | `IMP-010` complete; `IMP-009` partially (decision validation — authentication still open) |
+| Phase 1 — security (in progress) | `fix/security-guardrails` | 🚧 in progress | `IMP-009` ✅ · `IMP-010` ✅ · `IMP-011`–`IMP-020` open |
 
 #### Phase 0 item status
 
@@ -549,7 +549,7 @@ These were not in the register but blocked the Phase 0 gate.
 | ID | Status | Note |
 |---|---|---|
 | `IMP-010` | ✅ | Execution is granted only by an explicitly recognized allow answer. `packages/agent-core/src/permission-decision.ts` owns the closed vocabulary; the agent normalizes the answer before it can grant anything, and an engine decision outside the vocabulary now denies instead of falling through to execution. `InteractivePermissionEngine` no longer returns `undefined` for an unrecognized prompt answer. |
-| `IMP-009` | 🚧 partial | The decision-validation half is done: the headless/IPC transport validates every frame against the protocol, and a `permission_decision` with a missing or unrecognized decision denies that request instead of leaving it pending or being read as an approval. The authentication half — a token on the sidecar handshake, rejecting untrusted connectors, and not handing the event backlog to the first connector — is still open. |
+| `IMP-009` | ✅ | The sidecar handshake is authenticated. The host generates a 32-byte secret, passes it to the sidecar through `HELION_IPC_TOKEN` (never through argv), and presents it in the first frame; the sidecar compares it in constant time. Until a client authenticates, the sidecar routes nothing to it and does not release the buffered event backlog; a client that fails to authenticate is dropped, and a second connector is rejected. The socket path is no longer predictable — it carries a random component and, on POSIX, lives in a `0700` directory. |
 
 ## 7. Full change register
 This index preserves every proposed implementation/documentation change from the verification report. Use the phase sections above for context, order, and acceptance gates. IDs are retained so changes can be tracked individually in pull requests and review notes.

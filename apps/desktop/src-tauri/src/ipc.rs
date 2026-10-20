@@ -35,18 +35,66 @@ pub type WriteHalf = tokio::io::WriteHalf<tokio::net::windows::named_pipe::Named
 
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 
+/// Bytes of entropy in the IPC auth token and in the socket path suffix.
+const AUTH_TOKEN_BYTES: usize = 32;
+
+/// Fill `buf` with cryptographically secure random bytes.
+fn random_bytes(buf: &mut [u8]) -> io::Result<()> {
+    getrandom::fill(buf).map_err(|e| io::Error::other(format!("no secure random source: {e}")))
+}
+
+/// Hex-encode a byte slice.
+fn hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
+
+/// A shared secret the host and the sidecar use to authenticate the IPC
+/// handshake.
+///
+/// The socket path is not a secret: it is derived from the process id and can
+/// be listed by any local process. A client must therefore present this
+/// token in its first frame before the sidecar routes anything to it.
+pub fn generate_auth_token() -> io::Result<String> {
+    let mut buf = [0u8; AUTH_TOKEN_BYTES];
+    random_bytes(&mut buf)?;
+    Ok(hex(&buf))
+}
+
+/// A random suffix that makes the socket path unguessable.
+fn random_suffix() -> io::Result<String> {
+    let mut buf = [0u8; 8];
+    random_bytes(&mut buf)?;
+    Ok(hex(&buf))
+}
+
+/// The frame the host must send first to authenticate the connection.
+pub fn auth_frame(token: &str) -> JsonValue {
+    serde_json::json!({ "type": "auth", "token": token })
+}
+
 /// A socket path the sidecar will bind and we will connect to.
-pub fn default_socket_path() -> String {
+///
+/// The path carries a random component so it cannot be guessed, and on POSIX
+/// it lives in a directory only the current user can enter.
+pub fn default_socket_path() -> io::Result<String> {
+    let suffix = random_suffix()?;
     #[cfg(unix)]
     {
-        std::env::temp_dir()
-            .join(format!("helion-{}.sock", std::process::id()))
-            .to_string_lossy()
-            .into_owned()
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("helion-{}-{suffix}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        // 0700: only the current user may traverse into the directory, so
+        // only the current user can reach the socket inside it.
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+        Ok(dir.join("sidecar.sock").to_string_lossy().into_owned())
     }
     #[cfg(windows)]
     {
-        format!(r"\\.\pipe\helion-{}", std::process::id())
+        Ok(format!(r"\\.\pipe\helion-{}-{suffix}", std::process::id()))
     }
 }
 
@@ -211,4 +259,44 @@ where
     let frame = encode_frame(value)?;
     writer.write_all(&frame).await?;
     writer.flush().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auth_token_is_32_random_bytes_hex() {
+        let token = generate_auth_token().expect("token");
+        assert_eq!(token.len(), AUTH_TOKEN_BYTES * 2);
+        assert!(token.chars().all(|c| c.is_ascii_hexdigit()));
+        // Two calls must not produce the same secret.
+        assert_ne!(token, generate_auth_token().expect("token"));
+    }
+
+    #[test]
+    fn auth_frame_carries_the_token() {
+        let frame = auth_frame("abc123");
+        assert_eq!(frame["type"], "auth");
+        assert_eq!(frame["token"], "abc123");
+    }
+
+    #[test]
+    fn socket_path_is_not_predictable() {
+        let a = default_socket_path().expect("path");
+        let b = default_socket_path().expect("path");
+        assert_ne!(a, b, "socket path must carry a random component");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn socket_directory_is_private_to_the_user() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = default_socket_path().expect("path");
+        let dir = std::path::Path::new(&path)
+            .parent()
+            .expect("socket path has a parent");
+        let mode = std::fs::metadata(dir).expect("metadata").permissions().mode();
+        assert_eq!(mode & 0o777, 0o700, "socket dir must not be world-accessible");
+    }
 }

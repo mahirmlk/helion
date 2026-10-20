@@ -4,7 +4,11 @@ import { PassThrough } from 'node:stream';
 import type { Message, ModelProvider, Tool } from '@helion/agent-core';
 import { IpcClient } from '@helion/daemon';
 import { describe, expect, it } from 'vitest';
-import { runHeadless, validateStdinMessage } from '../src/commands/headless.js';
+import {
+  resolveIpcAuthToken,
+  runHeadless,
+  validateStdinMessage,
+} from '../src/commands/headless.js';
 
 function echoProvider(): ModelProvider {
   return {
@@ -164,6 +168,7 @@ describe('runHeadless', () => {
         ? `\\\\.\\pipe\\helion-test-${process.pid}-${Date.now()}`
         : path.join(tmpdir(), `helion-test-${process.pid}-${Date.now()}.sock`);
     const stderr = new PassThrough();
+    const token = 'b'.repeat(64);
 
     const done = runHeadless({
       provider: echoProvider(),
@@ -173,6 +178,7 @@ describe('runHeadless', () => {
       env: {},
       initialPrompt: 'over ipc',
       ipc: ipcPath,
+      ipcAuthToken: token,
       stdout: new PassThrough() as unknown as NodeJS.WritableStream,
       stderr: stderr as unknown as NodeJS.WritableStream,
     });
@@ -185,6 +191,7 @@ describe('runHeadless', () => {
         }
       },
       onError: () => {},
+      authToken: token,
     });
     await new Promise((r) => setTimeout(r, 100));
     await client.connect();
@@ -253,6 +260,26 @@ describe('validateStdinMessage (IMP-009 / IMP-010)', () => {
     if (!result.ok) {
       expect(result.denyRequestId).toBeUndefined();
     }
+  });
+});
+
+describe('resolveIpcAuthToken (IMP-009)', () => {
+  it('prefers an explicit token', () => {
+    expect(resolveIpcAuthToken({ HELION_IPC_TOKEN: 'from-env' }, 'explicit')).toBe('explicit');
+  });
+
+  it('falls back to the environment', () => {
+    expect(resolveIpcAuthToken({ HELION_IPC_TOKEN: 'from-env' })).toBe('from-env');
+  });
+
+  it('generates a token when nothing is supplied', () => {
+    const token = resolveIpcAuthToken({});
+    expect(token).toMatch(/^[0-9a-f]{64}$/);
+    expect(resolveIpcAuthToken({})).not.toBe(token);
+  });
+
+  it('ignores an empty environment token', () => {
+    expect(resolveIpcAuthToken({ HELION_IPC_TOKEN: '' })).toMatch(/^[0-9a-f]{64}$/);
   });
 });
 

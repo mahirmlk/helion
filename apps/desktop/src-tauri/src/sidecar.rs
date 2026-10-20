@@ -40,7 +40,11 @@ async fn spawn_inner(app: tauri::AppHandle, cfg: SidecarConfig) -> Result<Sideca
 
     assert_sidecar_present()?;
 
-    let socket_path = ipc::default_socket_path();
+    // The socket path is not a secret, so the handshake is authenticated with
+    // a shared secret: the host generates it, passes it to the sidecar
+    // through the environment, and presents it in the first IPC frame.
+    let socket_path = ipc::default_socket_path().map_err(|e| format!("ipc path failed: {e}"))?;
+    let auth_token = ipc::generate_auth_token().map_err(|e| format!("ipc token failed: {e}"))?;
 
     let mut args: Vec<String> = vec![
         "run".to_string(),
@@ -66,6 +70,9 @@ async fn spawn_inner(app: tauri::AppHandle, cfg: SidecarConfig) -> Result<Sideca
     for (k, v) in &cfg.env {
         command = command.env(k, v);
     }
+    // The token travels through the environment, not argv (argv is visible to
+    // every local process) and not the socket path.
+    command = command.env("HELION_IPC_TOKEN", &auth_token);
     let (mut rx, child) = command
         .spawn()
         .map_err(|e| format!("sidecar spawn failed: {e}"))?;
@@ -88,7 +95,17 @@ async fn spawn_inner(app: tauri::AppHandle, cfg: SidecarConfig) -> Result<Sideca
                         .await
                     {
                         Ok(conn) => {
-                            let (reader, writer) = tokio::io::split(conn);
+                            let (reader, mut writer) = tokio::io::split(conn);
+                            // Authenticate before anything else: the sidecar
+                            // routes no frame until the shared secret has been
+                            // presented.
+                            if let Err(e) = ipc::write_frame(&mut writer, &ipc::auth_frame(&auth_token))
+                                .await
+                            {
+                                tracing::warn!(target: "sidecar", "ipc auth failed: {e}");
+                                socket_failed = true;
+                                continue;
+                            }
                             *writer_slot.lock().await = Some(writer);
                             socket_ok = true;
                             tracing::info!(target: "sidecar", "ipc socket connected: {socket_path}");

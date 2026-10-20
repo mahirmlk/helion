@@ -14,13 +14,14 @@
 // Usage: node scripts/smoke-sidecar.mjs [path-to-binary]
 
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
-import { decode } from '@msgpack/msgpack';
+import { decode, encode } from '@msgpack/msgpack';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const binary =
@@ -39,6 +40,10 @@ const socketPath =
     ? `\\\\.\\pipe\\helion-smoke-${process.pid}`
     : path.join(workdir, 'sidecar.sock');
 
+// The sidecar's IPC handshake is authenticated: the host presents this
+// shared secret as its first frame.
+const authToken = randomBytes(32).toString('hex');
+
 const child = spawn(binary, ['run', '--headless', '--cwd', workdir, '--ipc', socketPath], {
   cwd: workdir,
   env: {
@@ -46,6 +51,7 @@ const child = spawn(binary, ['run', '--headless', '--cwd', workdir, '--ipc', soc
     // A placeholder key is enough: the sidecar only needs a constructed
     // provider to start, and no prompt is sent during the smoke test.
     ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY ?? 'smoke-test-key',
+    HELION_IPC_TOKEN: authToken,
   },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
@@ -73,7 +79,15 @@ function connectWithRetry(attempts = 100) {
   return new Promise((resolve, reject) => {
     const attempt = (left) => {
       const socket = net.createConnection(socketPath);
-      socket.once('connect', () => resolve(socket));
+      socket.once('connect', () => {
+        // Authenticate first: the sidecar routes nothing until the shared
+        // secret has been presented.
+        const payload = Buffer.from(encode({ type: 'auth', token: authToken }));
+        const header = Buffer.allocUnsafe(4);
+        header.writeUInt32BE(payload.length, 0);
+        socket.write(Buffer.concat([header, payload]));
+        resolve(socket);
+      });
       socket.once('error', () => {
         socket.destroy();
         if (left <= 0) {

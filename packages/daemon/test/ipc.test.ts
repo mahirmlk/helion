@@ -1,7 +1,7 @@
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { IpcClient, IpcServer, decodeFrame, encodeFrame } from '../src/ipc/index.js';
+import { IpcClient, IpcServer, authFrame, decodeFrame, encodeFrame } from '../src/ipc/index.js';
 import { sleep } from '../src/process.js';
 
 function uniqueSocketPath(): string {
@@ -11,16 +11,25 @@ function uniqueSocketPath(): string {
   return path.join(tmpdir(), `helion-test-${process.pid}-${Date.now()}.sock`);
 }
 
+const TEST_TOKEN = 'a'.repeat(64);
+
 const liveServers: IpcServer[] = [];
 
 async function makeServer(
   handler: (msg: unknown) => void,
-): Promise<{ server: IpcServer; path: string }> {
+  opts: { authToken?: string } = {},
+): Promise<{ server: IpcServer; path: string; token: string }> {
   const p = uniqueSocketPath();
-  const server = new IpcServer({ path: p, onMessage: handler, onError: () => {} });
+  const token = opts.authToken ?? TEST_TOKEN;
+  const server = new IpcServer({
+    path: p,
+    authToken: token,
+    onMessage: handler,
+    onError: () => {},
+  });
   await server.listen();
   liveServers.push(server);
-  return { server, path: p };
+  return { server, path: p, token };
 }
 
 afterEach(async () => {
@@ -34,7 +43,7 @@ describe('MessagePack frames', () => {
   it('encodeFrame rounds-trips through decodeFrame', () => {
     const value = {
       type: 'text_delta',
-      delta: 'hello \u2713',
+      delta: 'hello ✓',
       usage: { input_tokens: 12, cost_usd: 0.0001 },
     };
     const frame = encodeFrame(value);
@@ -57,17 +66,21 @@ describe('MessagePack frames', () => {
   });
 
   it('encode + decode preserve non-ASCII', () => {
-    const frame = encodeFrame({ type: 'text_delta', delta: '\u26a0\ufe0f emoji' });
+    const frame = encodeFrame({ type: 'text_delta', delta: '⚠️ emoji' });
     const { value: decoded } = decodeFrame(frame);
-    expect((decoded as { delta: string }).delta).toBe('\u26a0\ufe0f emoji');
+    expect((decoded as { delta: string }).delta).toBe('⚠️ emoji');
   });
 });
 
 describe('IPC server/client over a real socket', () => {
   it('delivers MessagePack frames from server to client', async () => {
-    const { server, path: p } = await makeServer(() => {});
+    const { server, path: p, token } = await makeServer(() => {});
     const received: unknown[] = [];
-    const client = new IpcClient(p, { onMessage: (v) => received.push(v), onError: () => {} });
+    const client = new IpcClient(p, {
+      onMessage: (v) => received.push(v),
+      onError: () => {},
+      authToken: token,
+    });
     await client.connect();
 
     server.send({ type: 'session_start', session_id: 's', model: 'm' });
@@ -82,11 +95,15 @@ describe('IPC server/client over a real socket', () => {
   });
 
   it('buffers frames until a client connects (no lost session_start)', async () => {
-    const { server, path: p } = await makeServer(() => {});
+    const { server, path: p, token } = await makeServer(() => {});
     server.send({ type: 'session_start', session_id: 'early', model: 'm' });
 
     const received: unknown[] = [];
-    const client = new IpcClient(p, { onMessage: (v) => received.push(v), onError: () => {} });
+    const client = new IpcClient(p, {
+      onMessage: (v) => received.push(v),
+      onError: () => {},
+      authToken: token,
+    });
     await client.connect();
     await sleep(100);
 
@@ -96,8 +113,12 @@ describe('IPC server/client over a real socket', () => {
 
   it('delivers incoming frames from client to server', async () => {
     const received: unknown[] = [];
-    const { path: p } = await makeServer((v) => received.push(v));
-    const client = new IpcClient(p, { onMessage: () => {}, onError: () => {} });
+    const { path: p, token } = await makeServer((v) => received.push(v));
+    const client = new IpcClient(p, {
+      onMessage: () => {},
+      onError: () => {},
+      authToken: token,
+    });
     await client.connect();
 
     client.send({ type: 'user_message', content: 'hello' });
@@ -112,15 +133,143 @@ describe('IPC server/client over a real socket', () => {
   });
 
   it('only admits one client at a time', async () => {
-    const { path: p } = await makeServer(() => {});
-    const first = new IpcClient(p, { onMessage: () => {}, onError: () => {} });
+    const { path: p, token } = await makeServer(() => {});
+    const first = new IpcClient(p, {
+      onMessage: () => {},
+      onError: () => {},
+      authToken: token,
+    });
     await first.connect();
-    const second = new IpcClient(p, { onMessage: () => {}, onError: () => {} });
+    const second = new IpcClient(p, {
+      onMessage: () => {},
+      onError: () => {},
+      authToken: token,
+    });
     await second.connect();
     await sleep(50);
     // Second client is rejected, but the first still works.
     expect(true).toBe(true);
     first.close();
+    second.close();
+  });
+});
+
+describe('IPC authentication (IMP-009)', () => {
+  it('does not route any message from an unauthenticated client', async () => {
+    const received: unknown[] = [];
+    const { path: p } = await makeServer((v) => received.push(v));
+
+    // A raw socket that never authenticates.
+    const { createConnection } = await import('node:net');
+    const raw = createConnection({ path: p });
+    await new Promise((r) => raw.once('connect', r));
+    raw.write(encodeFrame({ type: 'user_message', content: 'let me in' }));
+    await sleep(150);
+
+    expect(received).toEqual([]);
+    raw.destroy();
+  });
+
+  it('does not release the event backlog to an unauthenticated client', async () => {
+    const { server, path: p } = await makeServer(() => {});
+    server.send({ type: 'session_start', session_id: 'secret', model: 'm' });
+
+    const { createConnection } = await import('node:net');
+    const raw = createConnection({ path: p });
+    const received: Buffer[] = [];
+    raw.on('data', (c: Buffer) => received.push(c));
+    await new Promise((r) => raw.once('connect', r));
+    await sleep(150);
+
+    expect(Buffer.concat(received).length).toBe(0);
+    raw.destroy();
+  });
+
+  it('drops a client that presents the wrong token', async () => {
+    const received: unknown[] = [];
+    const { path: p } = await makeServer((v) => received.push(v));
+
+    const { createConnection } = await import('node:net');
+    const raw = createConnection({ path: p });
+    await new Promise((r) => raw.once('connect', r));
+    raw.write(encodeFrame(authFrame('not-the-token')));
+    await sleep(150);
+
+    expect(received).toEqual([]);
+    // The server closed the connection rather than leaving it open.
+    expect(raw.destroyed).toBe(true);
+  });
+
+  it('drops a client whose first frame is not the auth frame', async () => {
+    const received: unknown[] = [];
+    const { path: p } = await makeServer((v) => received.push(v));
+
+    const { createConnection } = await import('node:net');
+    const raw = createConnection({ path: p });
+    await new Promise((r) => raw.once('connect', r));
+    raw.write(encodeFrame({ type: 'permission_decision', request_id: 'r', decision: 'allow' }));
+    await sleep(150);
+
+    expect(received).toEqual([]);
+    expect(raw.destroyed).toBe(true);
+  });
+
+  it('accepts a client that presents the right token', async () => {
+    const received: unknown[] = [];
+    const { path: p, token } = await makeServer((v) => received.push(v));
+
+    const { createConnection } = await import('node:net');
+    const raw = createConnection({ path: p });
+    await new Promise((r) => raw.once('connect', r));
+    raw.write(encodeFrame(authFrame(token)));
+    await sleep(50);
+    raw.write(encodeFrame({ type: 'user_message', content: 'hello' }));
+    await sleep(150);
+
+    expect(received).toEqual([{ type: 'user_message', content: 'hello' }]);
+    raw.destroy();
+  });
+
+  it('releases the backlog once the client authenticates', async () => {
+    const { server, path: p, token } = await makeServer(() => {});
+    server.send({ type: 'session_start', session_id: 'early', model: 'm' });
+
+    const { createConnection } = await import('node:net');
+    const raw = createConnection({ path: p });
+    const received: Buffer[] = [];
+    raw.on('data', (c: Buffer) => received.push(c));
+    await new Promise((r) => raw.once('connect', r));
+    raw.write(encodeFrame(authFrame(token)));
+    await sleep(150);
+
+    const frames = Buffer.concat(received);
+    expect(frames.length).toBeGreaterThan(0);
+    const { value } = decodeFrame(frames);
+    expect(value).toEqual({ type: 'session_start', session_id: 'early', model: 'm' });
+    raw.destroy();
+  });
+
+  it('rejects a second connector even when the first is unauthenticated', async () => {
+    const received: unknown[] = [];
+    const { path: p, token } = await makeServer((v) => received.push(v));
+
+    const { createConnection } = await import('node:net');
+    const first = createConnection({ path: p });
+    await new Promise((r) => first.once('connect', r));
+
+    const secondReceived: unknown[] = [];
+    const second = new IpcClient(p, {
+      onMessage: (v) => secondReceived.push(v),
+      onError: () => {},
+      authToken: token,
+    });
+    await second.connect().catch(() => {});
+    await sleep(100);
+
+    // The first (unauthenticated) connector still owns the slot, so the
+    // second one is dropped and receives nothing.
+    expect(secondReceived).toEqual([]);
+    first.destroy();
     second.close();
   });
 });

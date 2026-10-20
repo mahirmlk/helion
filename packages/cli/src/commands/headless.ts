@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import {
   Agent,
@@ -29,7 +30,32 @@ export type HeadlessOptions = {
    * a MessagePack frame, and accept MessagePack-encoded StdinMessage frames.
    */
   ipc?: string;
+  /**
+   * Shared secret an IPC client must present before the sidecar routes
+   * anything to it. Defaults to `HELION_IPC_TOKEN` from the environment, and
+   * to a freshly generated token when that is unset.
+   */
+  ipcAuthToken?: string;
 };
+
+/**
+ * The shared secret an IPC client must present.
+ *
+ * The socket path is not a secret — it is derived from the process id and can
+ * be listed by any local process — so the handshake is authenticated with a
+ * 32-byte secret. The Desktop host passes it in `HELION_IPC_TOKEN`; a
+ * hand-started sidecar gets a generated token, which is written to stderr so
+ * the operator can read it.
+ */
+export function resolveIpcAuthToken(
+  env: Readonly<Record<string, string | undefined>>,
+  explicit?: string,
+): string {
+  if (explicit !== undefined && explicit.length > 0) return explicit;
+  const fromEnv = env.HELION_IPC_TOKEN;
+  if (fromEnv !== undefined && fromEnv.length > 0) return fromEnv;
+  return randomBytes(32).toString('hex');
+}
 
 export type StdinMessage =
   | { type: 'user_message'; content: string }
@@ -210,10 +236,21 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
 
   // Transport: stdio (JSON lines) by default, IPC (MessagePack frames) when a
   // socket path is provided.
+  const ipcAuthToken =
+    opts.ipc !== undefined ? resolveIpcAuthToken(opts.env, opts.ipcAuthToken) : undefined;
+  if (opts.ipc !== undefined && ipcAuthToken !== undefined) {
+    // The socket path is not a secret, so the handshake is authenticated. A
+    // generated token is announced on stderr so a hand-started sidecar can be
+    // driven by a client that reads it.
+    if (opts.ipcAuthToken === undefined && !opts.env.HELION_IPC_TOKEN) {
+      stderr.write(`# headless: ipc auth token: ${ipcAuthToken}\n`);
+    }
+  }
   const ipcServer =
-    opts.ipc !== undefined
+    opts.ipc !== undefined && ipcAuthToken !== undefined
       ? new IpcServer({
           path: opts.ipc,
+          authToken: ipcAuthToken,
           onMessage: (value) => {
             handleTransportValue(value);
           },

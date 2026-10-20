@@ -750,6 +750,7 @@ Built on **Tauri 2** with React + Vite frontend. Three-pane layout:
 - Frontend calls Rust via Tauri commands (`send_user_message`, `grant_permission`, `switch_model`)
 - Rust pushes `AgentEvent`s to the frontend via Tauri events (`agent://event`)
 - The agent loop runs in a **Sidecar process** (a compiled `bun build --compile` binary of `agent-core`, built by `scripts/build-sidecar.mjs`, speaking the headless MessagePack protocol over UDS / Named Pipes). Tauri spawns and manages this process via `tauri-plugin-shell`, ensuring the UI thread is never blocked by LLM streaming or tool execution.
+- The sidecar socket path is **not** treated as a secret: it carries a random component and, on POSIX, lives in a `0700` directory. The handshake is authenticated with a 32-byte shared secret that the host generates and passes to the sidecar through `HELION_IPC_TOKEN` (never through argv, which every local process can read). A client must present that secret in its first frame; until it does, the sidecar routes nothing to it and does not release the buffered event backlog. A client that fails to authenticate is dropped, and a second connector is rejected.
 
 **Sandbox:**
 - `apps/desktop/src-tauri/src/sandbox.rs` implements the cross-platform sandbox
