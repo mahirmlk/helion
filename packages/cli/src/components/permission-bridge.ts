@@ -43,9 +43,9 @@ export function resolvePermissionViaUI(request: PermissionAction): Promise<Permi
 export function describePermission(action: PermissionAction): string {
   switch (action.kind) {
     case 'file_read':
-      return `read ${action.path}`;
+      return `read ${action.path}${action.sensitive === true ? ' (sensitive file)' : ''}`;
     case 'file_write':
-      return `write ${action.path}`;
+      return `write ${action.path}${action.sensitive === true ? ' (sensitive file)' : ''}`;
     case 'shell':
       return `run ${action.command} in ${action.cwd}`;
     case 'network':

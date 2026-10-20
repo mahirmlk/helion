@@ -63,6 +63,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@helion/context": "0.1.0",
+        "@helion/security": "0.1.0",
         "@helion/sessions": "0.1.0",
         "ajv": "^8.17.1",
       },
@@ -258,6 +259,9 @@
     "packages/rag": {
       "name": "@helion/rag",
       "version": "0.1.0",
+      "dependencies": {
+        "@helion/security": "0.1.0",
+      },
       "devDependencies": {
         "vitest": "^2.1.8",
       },

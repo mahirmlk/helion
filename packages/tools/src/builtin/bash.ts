@@ -1,6 +1,12 @@
 import type { JSONSchema, Tool } from '@helion/agent-core';
 import { errorResult, textResult } from '@helion/agent-core';
-import { type Policy, evaluateBinary, evaluatePath, policyFromEnv } from '@helion/security';
+import {
+  type Policy,
+  evaluateBinary,
+  evaluatePath,
+  policyFromEnv,
+  redactSecrets,
+} from '@helion/security';
 import { type ShellResult, exec } from '@helion/shell';
 import { extractDiagnostics, formatDiagnosticsBlock } from './bash-diagnostics.js';
 
@@ -129,7 +135,12 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
       const base = parts.join('\n');
       const diags = extractDiagnostics(base);
       const block = formatDiagnosticsBlock(diags);
-      return textResult(block ? `${base}${block}` : base);
+      // Redact well-known credential shapes from the command output. The
+      // output goes to the model, to the terminal, and into the session
+      // transcript, so a credential printed by a command would otherwise be
+      // persisted in all three.
+      const redacted = redactSecrets(block ? `${base}${block}` : base);
+      return textResult(redacted.text);
     },
   };
 }

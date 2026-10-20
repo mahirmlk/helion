@@ -486,6 +486,55 @@ describe('Agent — an unrecognized engine decision denies (IMP-010)', () => {
   });
 });
 
+describe('Agent — sensitive files (IMP-018)', () => {
+  it('denies a read of a sensitive file under the default engine', async () => {
+    const provider = new NullProvider({
+      scripts: [
+        {
+          toolCalls: [{ id: 'tc_1', name: 'read', arguments: { path: '.env' } }],
+          finishReason: 'tool_use',
+        },
+        { textDeltas: ['done'] },
+      ],
+    });
+    const agent = new Agent({
+      provider,
+      tools: [makeScriptedCall()],
+      systemPrompt: 'x',
+      cwd: '/project',
+    });
+    const events = await collect(agent, 'read .env');
+    const result = events.find((e) => (e as { type: string }).type === 'tool_result') as
+      | { is_error: boolean; output: string }
+      | undefined;
+    expect(result?.is_error).toBe(true);
+    expect(result?.output).toContain('Denied');
+  });
+
+  it('allows an ordinary read under the default engine', async () => {
+    const provider = new NullProvider({
+      scripts: [
+        {
+          toolCalls: [{ id: 'tc_1', name: 'read', arguments: { path: 'src/a.ts' } }],
+          finishReason: 'tool_use',
+        },
+        { textDeltas: ['done'] },
+      ],
+    });
+    const agent = new Agent({
+      provider,
+      tools: [makeScriptedCall()],
+      systemPrompt: 'x',
+      cwd: '/project',
+    });
+    const events = await collect(agent, 'read src/a.ts');
+    const result = events.find((e) => (e as { type: string }).type === 'tool_result') as
+      | { is_error: boolean; output: string }
+      | undefined;
+    expect(result?.is_error).toBe(false);
+  });
+});
+
 describe('Agent — tool result integrity', () => {
   it('synthesizes a failed tool_result when the executor throws before its first event', async () => {
     // A rejecting permission engine makes executeToolCall throw before any

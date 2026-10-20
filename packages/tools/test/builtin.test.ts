@@ -299,4 +299,18 @@ describe('bash tool', () => {
       }
     }
   });
+
+  it('redacts well-known credential shapes from the output (IMP-018)', async () => {
+    const cmd = 'echo sk-abcdefghijklmnopqrstuvwxyz123456';
+    const out = await byName().get('bash')?.execute({ command: cmd }, ctx);
+    const text = stringifyToolResult(out!);
+    expect(text).not.toContain('abcdefghijklmnopqrstuvwxyz123456');
+    expect(text).toContain('[redacted:openai-style-api-key]');
+  });
+
+  it('leaves ordinary output untouched (IMP-018)', async () => {
+    const cmd = 'echo hello world';
+    const out = await byName().get('bash')?.execute({ command: cmd }, ctx);
+    expect(stringifyToolResult(out!)).toContain('hello world');
+  });
 });

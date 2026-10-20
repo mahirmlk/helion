@@ -1,3 +1,4 @@
+import nodePath from 'node:path';
 import {
   type Compactor,
   type ContextManager,
@@ -5,6 +6,7 @@ import {
   type RelatedFile,
   mergeSummary,
 } from '@helion/context';
+import { isSensitivePath } from '@helion/security';
 import type { SessionStore } from '@helion/sessions';
 import type { CacheStrategy } from './cache.js';
 import type { AgentEvent } from './events.js';
@@ -1432,11 +1434,23 @@ function toolCallToAction(call: ToolCall, cwd: string): import('./types.js').Per
   const name = call.name.toLowerCase();
   if (READ_ONLY_TOOLS.has(name)) {
     const path = stringArg(call.arguments, 'path');
-    return { kind: 'file_read', path: path ?? call.name, tool: call.name };
+    const target = path ?? call.name;
+    return {
+      kind: 'file_read',
+      path: target,
+      tool: call.name,
+      ...(isSensitivePath(relativeTo(cwd, target)) ? { sensitive: true } : {}),
+    };
   }
   if (WRITE_TOOLS.has(name)) {
     const path = stringArg(call.arguments, 'path');
-    return { kind: 'file_write', path: path ?? call.name, tool: call.name };
+    const target = path ?? call.name;
+    return {
+      kind: 'file_write',
+      path: target,
+      tool: call.name,
+      ...(isSensitivePath(relativeTo(cwd, target)) ? { sensitive: true } : {}),
+    };
   }
   if (SHELL_TOOLS.has(name)) {
     const command = stringArg(call.arguments, 'command');
@@ -1457,4 +1471,11 @@ function stringArg(args: unknown, key: string): string | null {
   if (typeof args !== 'object' || args === null) return null;
   const v = (args as Record<string, unknown>)[key];
   return typeof v === 'string' ? v : null;
+}
+
+/** The path relative to the project root, for the sensitive-file check. */
+function relativeTo(cwd: string, target: string): string {
+  if (!target.includes('/') && !target.includes('\\')) return target;
+  const rel = nodePath.relative(cwd, nodePath.resolve(cwd, target));
+  return rel.startsWith('..') ? target : rel;
 }

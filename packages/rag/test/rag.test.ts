@@ -11,6 +11,7 @@ import {
   formatRetrievedSnippets,
 } from '../src/index.js';
 import { tokenizeCode } from '../src/tokenize.js';
+import { DEFAULT_MAX_FILES, walkFiles } from '../src/walk.js';
 
 describe('tokenizeCode', () => {
   it('splits camelCase and snake_case identifiers', () => {
@@ -203,5 +204,47 @@ describe('buildIndexFromDir', () => {
 
     const capped = await buildIndexFromDir(tmpDir, { maxFiles: 0 });
     expect(capped.size).toBe(0);
+  });
+});
+
+describe('buildIndexFromDir — what it indexes (IMP-018)', () => {
+  let tmpDir: string;
+  beforeEach(async () => {
+    tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-rag-'));
+  });
+  afterEach(async () => {
+    await fsp.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  it('never indexes a file that holds a secret', async () => {
+    await fsp.writeFile(path.join(tmpDir, '.env'), 'API_KEY=super-secret-value');
+    await fsp.writeFile(path.join(tmpDir, 'server.pem'), '-----BEGIN PRIVATE KEY-----');
+    await fsp.writeFile(path.join(tmpDir, 'src.ts'), 'export const x = 1;');
+
+    const index = await buildIndexFromDir(tmpDir);
+    const paths = index.chunks.map((c) => c.path);
+    expect(paths.some((p) => p.endsWith('.env'))).toBe(false);
+    expect(paths.some((p) => p.endsWith('.pem'))).toBe(false);
+    expect(paths.some((p) => p.endsWith('src.ts'))).toBe(true);
+  });
+
+  it('honors .gitignore', async () => {
+    await fsp.writeFile(path.join(tmpDir, '.gitignore'), 'secrets/\nignored.ts\n');
+    await fsp.mkdir(path.join(tmpDir, 'secrets'));
+    await fsp.writeFile(path.join(tmpDir, 'secrets', 'key.ts'), 'export const k = 1;');
+    await fsp.writeFile(path.join(tmpDir, 'ignored.ts'), 'export const i = 1;');
+    await fsp.writeFile(path.join(tmpDir, 'kept.ts'), 'export const k = 1;');
+
+    const index = await buildIndexFromDir(tmpDir);
+    const paths = index.chunks.map((c) => c.path);
+    expect(paths.some((p) => p.includes('secrets'))).toBe(false);
+    expect(paths.some((p) => p.endsWith('ignored.ts'))).toBe(false);
+    expect(paths.some((p) => p.endsWith('kept.ts'))).toBe(true);
+  });
+
+  it('applies a finite file cap by default', async () => {
+    await fsp.writeFile(path.join(tmpDir, 'a.ts'), 'x');
+    const files = await walkFiles(tmpDir);
+    expect(files.length).toBeLessThanOrEqual(DEFAULT_MAX_FILES);
   });
 });

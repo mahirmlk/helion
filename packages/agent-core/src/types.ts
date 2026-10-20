@@ -144,10 +144,14 @@ export type Tool = {
  * distinguish `Edit(...)` from `Write(...)` while still letting a
  * category-level rule (`Write(...)`) cover every tool in the category — a
  * deny rule for `Write(/etc/*)` must keep covering edits.
+ *
+ * `sensitive` marks a file action on a file that conventionally holds a
+ * secret (`.env`, a private key, …). Such an action is never allowed by
+ * default: it has to be named explicitly.
  */
 export type PermissionAction =
-  | { kind: 'file_read'; path: string; tool?: string }
-  | { kind: 'file_write'; path: string; tool?: string }
+  | { kind: 'file_read'; path: string; tool?: string; sensitive?: boolean }
+  | { kind: 'file_write'; path: string; tool?: string; sensitive?: boolean }
   | { kind: 'shell'; command: string; cwd: string; tool?: string }
   | { kind: 'network'; url: string; tool?: string }
   | { kind: 'subagent'; tool: string; task: string }

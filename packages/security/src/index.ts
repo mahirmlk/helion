@@ -29,3 +29,10 @@ export {
   type FetchLike,
   type GuardedFetchOptions,
 } from './ssrf.js';
+
+export {
+  isSensitivePath,
+  SENSITIVE_FILE_PATTERNS,
+} from './sensitive.js';
+
+export { redactSecrets, type RedactionKind, type RedactionResult } from './redact.js';

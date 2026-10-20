@@ -29,6 +29,12 @@ export class StaticPermissionEngine implements PermissionEngine {
 
   async check(action: PermissionAction): Promise<PermissionDecision> {
     if (this.matchesAny(this.rules.deny, action)) return 'deny';
+    if (isSensitiveAction(action)) {
+      // A file that conventionally holds a secret is never allowed by a
+      // blanket rule: it takes a rule that names the file (so the operator
+      // decided about *this* file), or an explicit approval.
+      return this.matchesSpecificRule(this.rules.allow, action) ? 'allow' : 'ask';
+    }
     if (this.matchesAny(this.rules.allow, action)) return 'allow';
     if (this.matchesAny(this.rules.ask, action)) return 'ask';
     return this.defaultFor(action);
@@ -42,6 +48,11 @@ export class StaticPermissionEngine implements PermissionEngine {
 
   private matchesAny(rules: Rule[], action: PermissionAction): boolean {
     return rules.some((r) => matchRule(r, action));
+  }
+
+  /** A rule that names the file itself, not just the tool. */
+  private matchesSpecificRule(rules: Rule[], action: PermissionAction): boolean {
+    return rules.some((r) => r.argPattern !== null && matchRule(r, action));
   }
 
   private defaultFor(action: PermissionAction): PermissionDecision {
@@ -77,6 +88,13 @@ export class AutoApproveWithDeniesEngine implements PermissionEngine {
     _decision: PermissionDecision,
     _scope: PermissionScope,
   ): void {}
+}
+
+/**
+ * True when the action touches a file that conventionally holds a secret.
+ */
+export function isSensitiveAction(action: PermissionAction): boolean {
+  return (action.kind === 'file_read' || action.kind === 'file_write') && action.sensitive === true;
 }
 
 export function rulesToConfig(rules: RuleSet): StaticRuleConfig {

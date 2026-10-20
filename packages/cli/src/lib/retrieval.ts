@@ -4,6 +4,14 @@ import { buildRepoMap, formatRepoMap, rankSymbols } from '@helion/repo-map';
 const ragDisabled = (): boolean => process.env.HELION_RAG === '0';
 const repoMapDisabled = (): boolean => process.env.HELION_REPO_MAP === '0';
 
+/**
+ * The maximum number of files the retrieval index may contain.
+ *
+ * Without a cap, indexing a large repository reads every file in it. The
+ * index also skips `.gitignore`d paths and files that hold secrets.
+ */
+const MAX_INDEXED_FILES = 5_000;
+
 const indexCache = new Map<string, Promise<RagIndex | null>>();
 const repoMapCache = new Map<string, Promise<string | null>>();
 
@@ -12,7 +20,7 @@ function ragIndexFor(cwd: string): Promise<RagIndex | null> {
   if (cached) return cached;
   const build = (async (): Promise<RagIndex | null> => {
     try {
-      return await buildIndexFromDir(cwd);
+      return await buildIndexFromDir(cwd, { maxFiles: MAX_INDEXED_FILES });
     } catch {
       return null;
     }
