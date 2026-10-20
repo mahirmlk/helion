@@ -364,6 +364,14 @@ export function buildBubblewrapArgs(opts: {
   extraWritePaths?: readonly string[];
 }): string[] {
   const args: string[] = ['--die-with-parent', '--new-session'];
+  // A user namespace is required, not optional: without it the process has
+  // no CAP_NET_ADMIN over the network namespace it creates, and bubblewrap
+  // fails to bring up the loopback interface ("loopback: Failed
+  // RTM_NEWADDR"). The current uid/gid are mapped to the same values
+  // inside, so file permissions behave exactly as they do outside.
+  const uid = typeof process.getuid === 'function' ? process.getuid() : 0;
+  const gid = typeof process.getgid === 'function' ? process.getgid() : 0;
+  args.push('--unshare-user', '--uid', String(uid), '--gid', String(gid));
   // Namespaces: the command gets its own pid/ipc/uts/cgroup view.
   args.push('--unshare-pid', '--unshare-ipc', '--unshare-uts', '--unshare-cgroup');
   if (!opts.allowNetwork) args.push('--unshare-net');
