@@ -137,8 +137,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libssl-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev
-      # Tauri's build script requires the sidecar binary to exist, even for a
-      # plain `cargo test`.
+      # Tauri's build script requires the frontend bundle and the sidecar
+      # binary to exist, even for a plain `cargo test`.
+      - name: Build the desktop frontend
+        run: bun run --cwd apps/desktop build
       - name: Build the sidecar
         run: bun run build:sidecar
       - name: Desktop crate tests
