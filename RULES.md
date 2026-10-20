@@ -16,16 +16,17 @@
 2. **Restore a green baseline first.** Do not start broad feature or refactoring work while the repository's test/build baseline is known to be broken. If the baseline cannot be made green, isolate and document the blocker.
 3. **Use small, focused PRs.** The branch groups below are workstreams, not permission to put every related change into one enormous PR. Split a workstream further when it touches many unrelated contracts or cannot be reviewed and verified as one coherent change.
 4. **Merge incrementally into `main`.** `main` is the intended integration target unless the repository's current contribution policy says otherwise. Merge foundational work first. Start the next dependent branch from the latest `main` after its prerequisites have landed.
-5. **Avoid conflicting parallel edits.** The security, provider, agent-loop, persistence, and surface-parity work may touch the same core files. Do not run competing branches that independently modify those files unless the dependency is explicitly managed and the branch is rebased/tested after its prerequisite merges.
-6. **Keep security boundaries fail-closed.** Invalid permission decisions, missing policy, malformed IPC, or required sandbox initialization failures must never turn into permission to execute.
-7. **Authorization is not containment.** A user approval, command scanner, path jail, prompt instruction, or UI label is not a substitute for an OS-enforced shell sandbox.
-8. **Verify outcomes independently.** Never treat the agent's explanation as proof that a task passed, a file remained unchanged, or an unsafe operation was blocked. Inspect actual state or use an independent verifier.
-9. **Preserve working controls.** Keep sound parts of the design—including the provider boundary, JSON Schema validation, canonicalizing path jail, and journal-to-SQLite replay behavior—unless evidence demonstrates a specific reason to change them.
-10. **Do not invent product requirements.** Resolve relevant `Q-001`–`Q-012` decisions in `UPDATE.md` before making dependent choices. State assumptions explicitly when a decision is not blocking.
-11. **Keep documentation honest throughout the work.** Update a security or reliability claim in the same PR that changes its behavior. In particular, do not leave a false claim that the shell is sandboxed while sandbox implementation is deferred.
-12. **Measure before optimizing.** Performance budgets are not benchmark results. Add or repair measurement first, then optimize demonstrated bottlenecks.
-13. **Protect user work.** Check `git status` before and after each task. Do not discard, reset, overwrite, or silently incorporate unrelated user changes.
-14. **Track work by `UPDATE.md` IDs.** Every PR must list the relevant `IMP-*` and/or `DOC-*` identifiers and close only the items whose acceptance criteria actually pass.
+5. **Never delete a branch after it is merged.** Merged feature branches are retained as a permanent record of how a change was built, so a reviewer can diff the branch against `main`, re-read its commits, or rebase work onto it. Do not run `git branch -d` / `git push --delete` on a branch that has been merged, and do not prune it during cleanup. Only remove a branch when it was never merged and is explicitly abandoned — and say so in the PR.
+6. **Avoid conflicting parallel edits.** The security, provider, agent-loop, persistence, and surface-parity work may touch the same core files. Do not run competing branches that independently modify those files unless the dependency is explicitly managed and the branch is rebased/tested after its prerequisite merges.
+7. **Keep security boundaries fail-closed.** Invalid permission decisions, missing policy, malformed IPC, or required sandbox initialization failures must never turn into permission to execute.
+8. **Authorization is not containment.** A user approval, command scanner, path jail, prompt instruction, or UI label is not a substitute for an OS-enforced shell sandbox.
+9. **Verify outcomes independently.** Never treat the agent's explanation as proof that a task passed, a file remained unchanged, or an unsafe operation was blocked. Inspect actual state or use an independent verifier.
+10. **Preserve working controls.** Keep sound parts of the design—including the provider boundary, JSON Schema validation, canonicalizing path jail, and journal-to-SQLite replay behavior—unless evidence demonstrates a specific reason to change them.
+11. **Do not invent product requirements.** Resolve relevant `Q-001`–`Q-012` decisions in `UPDATE.md` before making dependent choices. State assumptions explicitly when a decision is not blocking.
+12. **Keep documentation honest throughout the work.** Update a security or reliability claim in the same PR that changes its behavior. In particular, do not leave a false claim that the shell is sandboxed while sandbox implementation is deferred.
+13. **Measure before optimizing.** Performance budgets are not benchmark results. Add or repair measurement first, then optimize demonstrated bottlenecks.
+14. **Protect user work.** Check `git status` before and after each task. Do not discard, reset, overwrite, or silently incorporate unrelated user changes.
+15. **Track work by `UPDATE.md` IDs.** Every PR must list the relevant `IMP-*` and/or `DOC-*` identifiers and close only the items whose acceptance criteria actually pass.
 
 ## 2. Repository setup and branch safety rules
 
@@ -46,7 +47,7 @@ Before creating a branch:
 - If a stacked branch is unavoidable, identify the dependency and PR base explicitly. Rebase or recreate it when the prerequisite merges, then rerun all affected tests.
 - Keep each branch limited to one coherent outcome. If a proposed branch becomes too broad, split it instead of accumulating unrelated changes.
 - Do not merge with failing required tests, unresolved security regressions, or undocumented acceptance-criteria exceptions.
-- Delete merged feature branches when safe, but retain the PR and evaluation evidence.
+- **Keep merged branches.** A merged feature branch stays in the repository as the record of how that change was built. Do not delete it, do not prune it during cleanup, and do not `git push --delete` it. The only exception is a branch that was never merged and is explicitly abandoned — record that in the PR before removing it.
 
 ## 3. Recommended branch and PR plan
 
