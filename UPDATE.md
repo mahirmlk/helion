@@ -548,8 +548,16 @@ These were not in the register but blocked the Phase 0 gate.
 
 | ID | Status | Note |
 |---|---|---|
-| `IMP-010` | ✅ | Execution is granted only by an explicitly recognized allow answer. `packages/agent-core/src/permission-decision.ts` owns the closed vocabulary; the agent normalizes the answer before it can grant anything, and an engine decision outside the vocabulary now denies instead of falling through to execution. `InteractivePermissionEngine` no longer returns `undefined` for an unrecognized prompt answer. |
 | `IMP-009` | ✅ | The sidecar handshake is authenticated. The host generates a 32-byte secret, passes it to the sidecar through `HELION_IPC_TOKEN` (never through argv), and presents it in the first frame; the sidecar compares it in constant time. Until a client authenticates, the sidecar routes nothing to it and does not release the buffered event backlog; a client that fails to authenticate is dropped, and a second connector is rejected. The socket path is no longer predictable — it carries a random component and, on POSIX, lives in a `0700` directory. |
+| `IMP-010` | ✅ | Execution is granted only by an explicitly recognized allow answer. `packages/agent-core/src/permission-decision.ts` owns the closed vocabulary; the agent normalizes the answer before it can grant anything, and an engine decision outside the vocabulary now denies instead of falling through to execution. `InteractivePermissionEngine` no longer returns `undefined` for an unrecognized prompt answer. |
+| `IMP-012` | ✅ | The Desktop Stop button sends the `abort` frame and gives the sidecar a grace period to unwind before the process is killed as a fallback. The abort now takes effect *during* a turn: the abort frame used to be queued and only drained between turns, so a running tool was never cancelled. The abort propagates to shell process trees and to in-flight MCP calls, which now receive the run's abort signal. |
+
+#### Defects found while implementing the Phase 1 items
+
+| Defect | Fix |
+|---|---|
+| The `abort` frame did not cancel a running turn | The frame was queued and only drained between turns, so the loop was still blocked inside `agent.run()`. The abort now triggers the abort controller immediately, and the queued copy only serves to wake the idle loop. |
+| The headless transport published two terminal events per run | The agent ends every turn with `session_end`, and the transport published another one when the process ended. The transport now publishes a terminal event only when the last turn did not already end one. |
 
 ## 7. Full change register
 This index preserves every proposed implementation/documentation change from the verification report. Use the phase sections above for context, order, and acceptance gates. IDs are retained so changes can be tracked individually in pull requests and review notes.
@@ -576,7 +584,7 @@ This index preserves every proposed implementation/documentation change from the
 | IMP-009 | Authenticate sidecar IPC, reject untrusted connectors, and validate permission-decision frames. |
 | IMP-010 | Allow execution only for explicit recognized allow decisions at the agent boundary. |
 | IMP-011 | Add persistent Desktop/headless history and session storage. |
-| IMP-012 | Use graceful abort IPC from Desktop instead of killing the sidecar. |
+| IMP-012 | ✅ Use graceful abort IPC from Desktop instead of killing the sidecar. The Desktop Stop button sends the `abort` frame and gives the sidecar a grace period to unwind before the process is killed as a fallback. The abort now takes effect *during* a turn — the abort frame used to be queued and only drained between turns, so a running tool was never cancelled. The abort propagates to shell process trees (verified: no process survives the cancellation) and to in-flight MCP calls, which now receive the run's abort signal. |
 | IMP-013 | Wire `permissions.json` and the interactive permission engine across surfaces with defined config precedence. |
 | IMP-014 | Correct rule grammar for tool-name wildcards and preserve `edit` identity for rules. |
 | IMP-015 | Add tool source/origin trust metadata, including server-level MCP policy. |

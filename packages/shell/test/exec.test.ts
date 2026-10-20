@@ -107,6 +107,30 @@ describe('exec — abort', () => {
     const r = await exec(cmd, { cwd: tmpDir, signal: controller.signal });
     expect(r.exitCode).not.toBe(0);
   });
+
+  it('leaves no process running after the abort (IMP-012)', async () => {
+    // The command schedules a marker file two seconds out. If the process
+    // tree is really torn down, the marker never appears; if the abort only
+    // detached from the child, it would.
+    const marker = path.join(tmpDir, 'survivor.txt');
+    const script = `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(
+      marker,
+    )}, 'alive'), 2000)`;
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 150);
+    await exec(`node -e ${JSON.stringify(script)}`, {
+      cwd: tmpDir,
+      signal: controller.signal,
+    });
+
+    // Wait past the marker's deadline.
+    await new Promise((r) => setTimeout(r, 3_000));
+    const exists = await fsp
+      .access(marker)
+      .then(() => true)
+      .catch(() => false);
+    expect(exists).toBe(false);
+  }, 20_000);
 });
 
 describe('exec — lingering grandchild', () => {

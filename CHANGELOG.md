@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Bash tool sandbox gate**: every shell invocation is checked against the sandbox policy (denied binaries/paths rejected before exec).
 
 ### Fixed
+- **Abort did not cancel a running turn**: the `abort` frame was queued and only drained between turns, so the loop was still blocked inside `agent.run()` and a running tool was never cancelled. The abort now triggers the abort controller immediately; the queued copy only wakes the idle loop.
+- **Two terminal events per headless run**: the agent ends every turn with `session_end` and the headless transport published another one when the process ended. The transport now publishes a terminal event only when the last turn did not already end one.
+- **Desktop Stop killed the sidecar**: it now sends the `abort` frame and lets the agent unwind — cancelling tools and reaping shell children — before falling back to killing the process.
+- **MCP calls ignored cancellation**: an in-flight MCP tool call did not receive the run's abort signal, so an aborted run left the call running on the server.
 - **Compiled CLI could not start**: the build externalized `react-devtools-core`, but a compiled Bun executable resolves every externalized module at startup — `dist/helion.exe` aborted with "Cannot find package 'react-devtools-core'" before printing `--version`. The specifier is now resolved to a local stub through a Bun build plugin (`scripts/lib/build.mjs`) so the import is bundled instead.
 - **Desktop sidecar could not start**: the host spawns `run --headless --ipc <path>`, but `run` required `--prompt`. `--prompt` is now required for every mode except `--headless` (where the prompt arrives over the transport); the check runs before the tool loader. New `bun run smoke:sidecar` proves the sidecar starts and publishes `session_start`.
 - **`glob`/`grep` `**/` semantics**: `src/**/*.ts` did not match `src/a.ts` because `**/` compiled to "one or more" path segments. It now means "zero or more".

@@ -18,11 +18,13 @@ export function mcpToolToHelion(opts: McpToolAdapterOptions): Tool {
     description: `[${serverId}] ${descriptor.description || descriptor.name}`,
     parameters: descriptor.inputSchema as JSONSchema,
     tags: ['mcp', `mcp:${serverId}`],
-    execute: async (args) => {
+    execute: async (args, ctx) => {
       // The timeout is routed through the SDK's request options so the
       // underlying request is actually canceled — a bare Promise.race would
       // return control while the server-side side effect kept running.
-      const result = await client.callTool(descriptor.name, args, toolTimeoutMs);
+      // The run's abort signal is passed through for the same reason: an
+      // aborted run must cancel the MCP call, not abandon it.
+      const result = await client.callTool(descriptor.name, args, toolTimeoutMs, ctx?.abortSignal);
       return toToolResult(result);
     },
   };

@@ -84,9 +84,20 @@ type RouteContext = {
   pendingPermissions: Map<string, PendingPermission>;
   stderr: NodeJS.WritableStream;
   requestModel: (model: string) => void;
+  /** Abort the run immediately (the queue is only drained between turns). */
+  abort: () => void;
 };
 
 function routeMessage(msg: StdinMessage, ctx: RouteContext): void {
+  if (msg.type === 'abort') {
+    // Abort *now*, not when the queue is drained: the loop is usually
+    // blocked inside `agent.run()`, so a queued abort would not be seen
+    // until the current turn finished on its own.
+    ctx.abort();
+    ctx.queue.push(msg);
+    ctx.wakeup.notify();
+    return;
+  }
   if (msg.type === 'permission_decision') {
     const pending = ctx.pendingPermissions.get(msg.request_id);
     if (pending) {
@@ -208,6 +219,7 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
         pendingModel = model;
         wakeup.notify();
       },
+      abort: () => abortController.abort(),
     });
 
   /**
@@ -331,6 +343,10 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
 
   let reason: 'completed' | 'aborted' | 'error' | 'budget_exceeded' | 'max_steps' | 'plan' =
     'completed';
+  // Whether the last turn already published a terminal event. The agent
+  // ends every turn with `session_end`; the transport must not publish a
+  // second one for the same turn (a run has exactly one terminal event).
+  let turnEnded = false;
 
   try {
     while (!acSignal.aborted) {
@@ -368,10 +384,12 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
       }
       const batch = [...messages];
       messages.length = 0;
+      turnEnded = false;
       for await (const ev of agent.run(batch)) {
         write(ev);
         if (ev.type === 'session_end') {
           reason = ev.reason;
+          turnEnded = true;
         }
       }
     }
@@ -388,7 +406,13 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
   }
   pendingPermissions.clear();
 
-  write({ type: 'session_end', reason });
+  // Only publish a terminal event when the session did not already end one
+  // (for example when it was aborted while idle, or failed before its first
+  // turn). Emitting one unconditionally produced two terminal events per
+  // run.
+  if (!turnEnded) {
+    write({ type: 'session_end', reason });
+  }
   rl?.close();
   await ipcServer?.close();
   return reason === 'error' ? 1 : 0;

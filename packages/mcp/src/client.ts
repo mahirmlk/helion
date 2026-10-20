@@ -99,10 +99,18 @@ export class McpClient {
     return this.tools.slice();
   }
 
-  async callTool(name: string, args: unknown, timeoutMs?: number): Promise<McpToolResult> {
+  async callTool(
+    name: string,
+    args: unknown,
+    timeoutMs?: number,
+    signal?: AbortSignal,
+  ): Promise<McpToolResult> {
     if (!this.sdk) throw new Error(`mcp client "${this.serverId}" not started`);
     const timeout = timeoutMs ?? this.defaultTimeoutMs;
-    const options = timeout > 0 ? { timeout } : {};
+    const options: { timeout?: number; signal?: AbortSignal } = {
+      ...(timeout > 0 ? { timeout } : {}),
+      ...(signal ? { signal } : {}),
+    };
     try {
       const response = await this.sdk.callTool(
         { name, arguments: args as Record<string, unknown> },

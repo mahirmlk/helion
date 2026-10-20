@@ -37,6 +37,60 @@ function echoProvider(): ModelProvider {
 
 const NO_TOOLS: Tool[] = [];
 
+/** A provider that asks for one slow tool call, then finishes. */
+function slowToolProvider(): ModelProvider {
+  let called = false;
+  return {
+    id: 'test',
+    model: 'slow-1',
+    capabilities: {
+      toolCalling: 'native',
+      streaming: 'sse',
+      maxContextTokens: 4096,
+      supportsImages: false,
+      supportsPromptCache: false,
+    },
+    async *complete() {
+      if (!called) {
+        called = true;
+        yield {
+          type: 'tool_call_start',
+          id: 'tc_slow',
+          name: 'slow',
+        } as never;
+        yield {
+          type: 'tool_call_end',
+          id: 'tc_slow',
+          name: 'slow',
+          arguments: {},
+        } as never;
+        return;
+      }
+      yield { type: 'text_delta', text: 'done' };
+      yield { type: 'message_end', finish_reason: 'stop' };
+    },
+    estimateTokens: () => 0,
+    async countTokens() {
+      return 0;
+    },
+  };
+}
+
+/** A tool that only finishes when the run is aborted. */
+const SLOW_TOOL: Tool = {
+  name: 'slow',
+  description: 'blocks until aborted',
+  parameters: { type: 'object', properties: {} },
+  execute: async (_args, ctx) =>
+    new Promise((_resolve, reject) => {
+      ctx.abortSignal.addEventListener(
+        'abort',
+        () => reject(new Error('interrupted: run aborted')),
+        { once: true },
+      );
+    }),
+};
+
 function sink(stream: PassThrough): { read(): string } {
   const chunks: Buffer[] = [];
   stream.on('data', (c: Buffer) => chunks.push(c));
@@ -81,6 +135,8 @@ describe('runHeadless', () => {
     expect(types).toContain('text_delta');
     expect(types).toContain('message_end');
     expect(types[types.length - 1]).toBe('session_end');
+    // Exactly one terminal event per run (IMP-024).
+    expect(types.filter((t) => t === 'session_end')).toHaveLength(1);
   }, 15_000);
 
   it('handles subsequent user_message JSON-lines from stdin', async () => {
@@ -213,6 +269,8 @@ describe('runHeadless', () => {
     expect(deltas.some((d) => String(d.delta).includes('over ipc'))).toBe(true);
     expect(deltas.some((d) => String(d.delta).includes('turn two'))).toBe(true);
     expect(types[types.length - 1]).toBe('session_end');
+    // One terminal event per turn, not one per turn plus a duplicate.
+    expect(types.filter((t) => t === 'session_end')).toHaveLength(2);
   }, 15_000);
 });
 
@@ -261,6 +319,46 @@ describe('validateStdinMessage (IMP-009 / IMP-010)', () => {
       expect(result.denyRequestId).toBeUndefined();
     }
   });
+});
+
+describe('runHeadless — abort cancels the run (IMP-012)', () => {
+  it('cancels an in-flight tool and ends with a single terminal event', async () => {
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    const out = sink(stdout);
+
+    const done = runHeadless({
+      provider: slowToolProvider(),
+      tools: [SLOW_TOOL],
+      systemPrompt: 'sys',
+      cwd: process.cwd(),
+      env: {},
+      initialPrompt: 'start',
+      stdin: stdin as unknown as NodeJS.ReadableStream,
+      stdout: stdout as unknown as NodeJS.WritableStream,
+      stderr: stderr as unknown as NodeJS.WritableStream,
+    });
+
+    await new Promise((r) => setTimeout(r, 100));
+    stdin.write('{"type":"abort"}\n');
+
+    const start = Date.now();
+    const code = await done;
+    const elapsed = Date.now() - start;
+
+    expect(code).toBe(0);
+    // The run must not wait for the tool's own timeout.
+    expect(elapsed).toBeLessThan(5_000);
+
+    const events = out
+      .read()
+      .split('\n')
+      .filter((l) => l.length > 0)
+      .map((l) => JSON.parse(l) as { type: string; reason?: string });
+    const ends = events.filter((e) => e.type === 'session_end');
+    expect(ends).toHaveLength(1);
+  }, 20_000);
 });
 
 describe('resolveIpcAuthToken (IMP-009)', () => {
