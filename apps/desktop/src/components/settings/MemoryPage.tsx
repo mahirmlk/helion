@@ -1,7 +1,7 @@
 import type React from 'react';
 import { useAppStore } from '../../state/store.js';
-import { SettingsPage, SettingsRow, SettingsSection, DisabledControl } from './fields.js';
 import { Toggle } from '../../ui/index.js';
+import { DisabledControl, SettingsPage, SettingsRow, SettingsSection } from './fields.js';
 
 function formatTokens(count: number): string {
   return count.toLocaleString('en-US');
@@ -49,19 +49,13 @@ export function MemoryPage(): React.ReactElement {
             </SettingsRow>
           </>
         ) : (
-          <p className="settings-hint">
-            Start a session and send a message to see context usage.
-          </p>
+          <p className="settings-hint">Start a session and send a message to see context usage.</p>
         )}
       </SettingsSection>
 
       <SettingsSection title="Memory">
         {MEMORY_FEATURES.map((feature) => (
-          <SettingsRow
-            key={feature.id}
-            title={feature.title}
-            description={feature.description}
-          >
+          <SettingsRow key={feature.id} title={feature.title} description={feature.description}>
             <DisabledControl reason="Not yet available">
               <Toggle checked={false} disabled onChange={() => undefined} />
             </DisabledControl>

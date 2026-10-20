@@ -1,15 +1,19 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ChatSearchProvider } from './ChatSearch.js';
 import { useAppStore } from '../../state/store.js';
 import type { ChatMessage } from '../../state/types.js';
+import { ChatSearchProvider } from './ChatSearch.js';
 
 function msg(id: string, role: ChatMessage['role'], text: string): ChatMessage {
   return { id, role, text, createdAt: 0 };
 }
 
 function renderSearch(): void {
-  render(<ChatSearchProvider><div /></ChatSearchProvider>);
+  render(
+    <ChatSearchProvider>
+      <div />
+    </ChatSearchProvider>,
+  );
 }
 
 afterEach(() => cleanup());
@@ -81,7 +85,9 @@ describe('ChatSearch', () => {
   it('Escape closes the find bar via the store flag', () => {
     useAppStore.setState({ findInChatOpen: true });
     renderSearch();
-    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Find in conversation' }), { key: 'Escape' });
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Find in conversation' }), {
+      key: 'Escape',
+    });
     expect(useAppStore.getState().findInChatOpen).toBe(false);
   });
 });

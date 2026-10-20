@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security
+- **Permission rule wildcards**: `parseRule` accepts `*`/`?` in the tool-name segment, so the documented `mcp_*` / `mcp_github_*` forms now match the tools they are meant to cover instead of silently never matching. Matching stays anchored at both ends and case-insensitive.
 - **SSRF hardening (`reach`)**: `isBlockedHost` now covers decimal/octal/hex and short-form IPv4 (`127.1`, `2130706433`, `0x7f000001`), IPv6 ULA/link-local, IPv4-mapped IPv6, and CGNAT `100.64.0.0/10`; `runArray` children get a sanitized env. New `reach/test/ssrf.test.ts` (6 tests).
 - **Policy matcher fixes (`security`)**: bare `denyPaths` entries now match everything beneath them (`/etc` covers `/etc/passwd`); UNC (`\\server\share`) and drive-relative (`C:foo`) paths are never treated as in-project; default denies extended with Windows locations; `loadPolicySync` uses `createRequire` (ESM/Bun-safe) and warns on failure instead of silently falling back.
 - **Path jail (`fs`)**: rejects Windows drive-relative paths; `..foo`-style names no longer falsely trip the traversal check (`isEscapeRel`); `@file` inlining in custom commands now uses the real-path jail so workspace symlinks can't inline outside files.
@@ -16,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Bash tool sandbox gate**: every shell invocation is checked against the sandbox policy (denied binaries/paths rejected before exec).
 
 ### Fixed
+- **Compiled CLI could not start**: the build externalized `react-devtools-core`, but a compiled Bun executable resolves every externalized module at startup — `dist/helion.exe` aborted with "Cannot find package 'react-devtools-core'" before printing `--version`. The specifier is now resolved to a local stub through a Bun build plugin (`scripts/lib/build.mjs`) so the import is bundled instead.
+- **Desktop sidecar could not start**: the host spawns `run --headless --ipc <path>`, but `run` required `--prompt`. `--prompt` is now required for every mode except `--headless` (where the prompt arrives over the transport); the check runs before the tool loader. New `bun run smoke:sidecar` proves the sidecar starts and publishes `session_start`.
+- **`glob`/`grep` `**/` semantics**: `src/**/*.ts` did not match `src/a.ts` because `**/` compiled to "one or more" path segments. It now means "zero or more".
+- **Replay first-event offset**: `recordReplay` read the clock twice per event, so a millisecond tick between the reads recorded the first event with a non-zero offset.
+- **Toast auto-dismiss**: the timer captured a stale `onDismiss` and never declared `timeout`; it now reads the callback through a ref and re-times when the timeout changes.
 - **Edit grounding bypass**: failed edits no longer mark the file as read — a failed edit can't launder grounding for a retry (regression test in `tools/test/grounded-tools.test.ts`).
 - **Compaction data loss**: history truncation is committed only when the summary resolves; on summarizer failure the pre-truncation turns are re-spliced ahead of in-flight tool messages, with a 5-step backoff so a broken summarizer doesn't pin the run to truncated history (regression test in `agent-core/test/agent-session.test.ts`).
 - **Compaction tool-pair split**: `planCompaction` snaps the cut so `tool_call`/`tool_result` pairs never straddle the boundary.
@@ -33,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Eval runners compile again**: v1–v4 updated to the structured `ToolResult`, required `estimateTokens`, and the discriminated `Message` union; evals are now covered by `tsc -p tsconfig.evals.json` (`bun run typecheck:evals`, enforced in CI).
 
 ### Added
+- **Test/eval split**: the root Vitest project no longer loads the Desktop specs (they need `jsdom`); `bun run test:desktop` runs them through the Desktop config. CI runs both, plus the four deterministic eval suites and the CLI/sidecar smoke tests (`bun run smoke:cli`, `bun run smoke:sidecar`).
 - **Slash commands fully wired**: all 28 previously stubbed commands work — sessions/resume/new/rename/pin/unpin (`SessionMetadata.pinned` + SQLite migration), status/stop/models, context-add/remove/clear/inspect (contents injected into the turn), undo/redo (keybinding included), diff, init, share, workflow run/list/create (user `~/.config/helion/workflows/*.json` supported), plan/review/refactor/test/fix/explain, and workspace-save/list/load (new `workspace` category, real `workspaces.json` storage, Ctrl+W panel applies layouts for real).
 - **Session persistence in chat**: turns persist via `SessionStore`; `helion resume` restores transcripts; file mutations journaled (undo works); custom commands (`.helion/commands/*.md`) dispatch from the default branch.
 - **RAG + repo-map wired**: repo symbol map injected by default (`HELION_REPO_MAP=0` to disable); per-turn BM25 snippets (`HELION_RAG=0` to disable) via new `cli/src/lib/retrieval.ts`.
@@ -41,6 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **CI**: exact Bun pin (1.3.14), Windows platform-sensitive job, Linux desktop build + live Linux-deps step, native-addon build step, evals typecheck.
 
 ### Changed
+- **Package contracts**: `agent-core` and `provider-anthropic` no longer advertise a `dist/` build output that nothing produces — both export from `src/` like every other workspace package and ship a working per-package `tsconfig.json`. Undeclared workspace imports are now declared (`@helion/security` in `tools`, `@helion/agent-core` in `context`, `@helion/native` in both providers, `@helion/subagents` in `cli`).
 - **SessionStore**: new `pinned` flag (`setPinned`, pinned-first listing, schema v3 with `ALTER TABLE` migration).
 - **Docs**: `commands.md` drops phantom `kanban`/`task`, documents replay/daemon/bg/sessions subcommands; README marks HTTP server/gateways as planned and states RAG/repo-map defaults; `models-yaml.md` documents provider `defaultModel`/`protocol` and `models.review`/`byCapability`; shell completions list all real top-level commands.
 - **Housekeeping**: deleted root `.tmp-*.txt` artifacts; cross-platform `clean` script; `BUILTIN_NAMES` no longer claims a nonexistent `/import`.

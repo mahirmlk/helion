@@ -9,7 +9,11 @@ export type TooltipProps = {
   placement?: TooltipPlacement | undefined;
 };
 
-export function Tooltip({ label, children, placement = 'bottom' }: TooltipProps): React.ReactElement {
+export function Tooltip({
+  label,
+  children,
+  placement = 'bottom',
+}: TooltipProps): React.ReactElement {
   const [visible, setVisible] = useState(false);
 
   return (

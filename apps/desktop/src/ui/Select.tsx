@@ -16,7 +16,13 @@ export type SelectProps = Omit<
   className?: string | undefined;
 };
 
-export function Select({ options, label, className, id, ...rest }: SelectProps): React.ReactElement {
+export function Select({
+  options,
+  label,
+  className,
+  id,
+  ...rest
+}: SelectProps): React.ReactElement {
   const autoId = useId();
   const selectId = id ?? autoId;
   const classes = ['hl-select'];

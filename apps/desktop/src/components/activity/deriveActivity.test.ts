@@ -2,12 +2,18 @@ import { describe, expect, it } from 'vitest';
 import type { AgentAction } from '../../state/slices/chat.js';
 import type { ChatMessage } from '../../state/types.js';
 import {
+  type ActivityEvent,
   deriveActivityEvents,
   filterActivityEvents,
-  type ActivityEvent,
 } from './deriveActivity.js';
 
-function action(id: string, toolName: string, label: string, target: string | null, status: AgentAction['status']): AgentAction {
+function action(
+  id: string,
+  toolName: string,
+  label: string,
+  target: string | null,
+  status: AgentAction['status'],
+): AgentAction {
   return { id, toolName, label, target, status };
 }
 
@@ -15,7 +21,12 @@ function startMessage(id: string, toolName: string, createdAt: number): ChatMess
   return { id, role: 'info', text: `\u2699 ${toolName}(...)`, toolName, createdAt };
 }
 
-function message(id: string, role: ChatMessage['role'], text: string, createdAt: number): ChatMessage {
+function message(
+  id: string,
+  role: ChatMessage['role'],
+  text: string,
+  createdAt: number,
+): ChatMessage {
   return { id, role, text, createdAt };
 }
 
@@ -23,7 +34,14 @@ function run(input: {
   messages?: ChatMessage[];
   agentActions?: AgentAction[];
   changedFiles?: string[];
-  pendingPermission?: { requestId: string; tool: string; detail: string; reason: string; receivedAt: number; path?: string } | null;
+  pendingPermission?: {
+    requestId: string;
+    tool: string;
+    detail: string;
+    reason: string;
+    receivedAt: number;
+    path?: string;
+  } | null;
   now?: number;
 }): ActivityEvent[] {
   return deriveActivityEvents({
@@ -38,17 +56,19 @@ function run(input: {
 describe('deriveActivityEvents', () => {
   it('maps agent actions to file and agent categories with message timestamps', () => {
     const events = run({
-      messages: [
-        startMessage('m1', 'Edit', 100),
-        startMessage('m2', 'Search', 200),
-      ],
+      messages: [startMessage('m1', 'Edit', 100), startMessage('m2', 'Search', 200)],
       agentActions: [
         action('a1', 'Edit', 'Edit src/auth.ts', 'src/auth.ts', 'done'),
         action('a2', 'Search', 'Search "token"', null, 'done'),
       ],
     });
     const byId = new Map(events.map((e) => [e.id, e]));
-    expect(byId.get('action:a1')).toMatchObject({ at: 100, category: 'files', target: 'src/auth.ts', status: 'ok' });
+    expect(byId.get('action:a1')).toMatchObject({
+      at: 100,
+      category: 'files',
+      target: 'src/auth.ts',
+      status: 'ok',
+    });
     expect(byId.get('action:a2')).toMatchObject({ at: 200, category: 'agent', target: null });
   });
 
@@ -70,7 +90,13 @@ describe('deriveActivityEvents', () => {
 
   it('adds a permission event for the pending permission', () => {
     const events = run({
-      pendingPermission: { requestId: 'r1', tool: 'shell', detail: 'd', reason: 'needs approval', receivedAt: 300 },
+      pendingPermission: {
+        requestId: 'r1',
+        tool: 'shell',
+        detail: 'd',
+        reason: 'needs approval',
+        receivedAt: 300,
+      },
     });
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({

@@ -11,11 +11,14 @@
 //   --target <triple>   cross-compile target triple (passed to bun build --compile)
 //   --skip-bun          don't run `bun build --compile`; just copy an existing binary
 //   --source <path>     with --skip-bun, copy from <path> instead of looking in dist/
+//
+// Requires the Bun runtime: the build goes through `Bun.build` so the
+// `react-devtools-core` stub plugin can be applied. See scripts/lib/build.mjs.
 
-import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, statSync, unlinkSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { platform } from 'node:process';
+import { buildBinary } from './lib/build.mjs';
 
 const args = process.argv.slice(2);
 let skipBun = false;
@@ -60,26 +63,12 @@ if (!skipBun) {
     outDir,
     `.helion-${tauriTargetTriple}.tmp-${process.pid}-${Date.now()}${executableExtension}`,
   );
-  const bunArgs = [
-    'build',
-    '--compile',
-    '--target',
-    bunTarget,
-    '--external',
-    'react-devtools-core',
-    cliEntry,
-    '--outfile',
-    tmpOut,
-  ];
-  console.warn(`[build-sidecar] bun ${bunArgs.join(' ')}`);
-  const r = spawnSync('bun', bunArgs, {
-    cwd: repoRoot,
-    stdio: 'inherit',
-    shell: platform === 'win32',
-  });
-  if (r.status !== 0) {
-    console.error(`[build-sidecar] bun build failed (status ${r.status})`);
-    process.exit(r.status ?? 1);
+  console.warn(`[build-sidecar] bun build --compile --target ${bunTarget} ${cliEntry}`);
+  try {
+    await buildBinary({ entry: cliEntry, outfile: tmpOut, target: bunTarget });
+  } catch (err) {
+    console.error(`[build-sidecar] ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
   }
   if (existsSync(outPath)) {
     try {
@@ -161,5 +150,3 @@ Env:
   HELION_SIDECAR_OUT  override output file path
 `);
 }
-
-void basename;

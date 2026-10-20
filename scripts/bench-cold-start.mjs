@@ -38,7 +38,7 @@ if (!binPath) {
 }
 if (!existsSync(binPath)) {
   console.error(`binary not found: ${binPath}`);
-  console.error('build it first with: bun run scripts/build-cli.mjs');
+  console.error('build it first with: bun run build:cli');
   process.exit(1);
 }
 

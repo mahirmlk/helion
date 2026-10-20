@@ -1,7 +1,7 @@
 import type React from 'react';
-import { Button, EmptyState } from '../../ui/index.js';
-import { useAppStore } from '../../state/store.js';
 import { pickProjectFolder } from '../../lib/project-dialog.js';
+import { useAppStore } from '../../state/store.js';
+import { Button, EmptyState } from '../../ui/index.js';
 
 export function ProjectsView(): React.ReactElement {
   const startSession = useAppStore((s) => s.startSession);

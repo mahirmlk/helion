@@ -1,8 +1,8 @@
 import { memo } from 'react';
 import type React from 'react';
-import { IconButton, IconCopy, IconEdit, IconTrash } from '../../ui/index.js';
 import { useAppStore } from '../../state/store.js';
 import type { ChatMessage } from '../../state/types.js';
+import { IconButton, IconCopy, IconEdit, IconTrash } from '../../ui/index.js';
 
 function UserMessageImpl({ message }: { message: ChatMessage }): React.ReactElement {
   const sendUserMessage = useAppStore((s) => s.sendUserMessage);

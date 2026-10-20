@@ -35,6 +35,21 @@ describe('parseRule', () => {
     expect(r.regex?.test('foo.ts')).toBe(true);
     expect(r.regex?.test('foo.js')).toBe(false);
   });
+
+  it('parses a tool name containing wildcards', () => {
+    const r = parseRule('mcp_*');
+    expect(r.tool).toBe('mcp_*');
+    expect(r.argPattern).toBe(null);
+    expect(r.toolRegex).toBeInstanceOf(RegExp);
+  });
+
+  it('parses a wildcard tool name with an argument pattern', () => {
+    const r = parseRule('mcp_github_*(repo:*)');
+    expect(r.tool).toBe('mcp_github_*');
+    expect(r.argPattern).toBe('repo:*');
+    expect(r.toolRegex).toBeInstanceOf(RegExp);
+    expect(r.regex).toBeInstanceOf(RegExp);
+  });
 });
 
 describe('actionToolName + actionArgument', () => {
@@ -78,6 +93,46 @@ describe('matchRule', () => {
     const r = parseRule('Bash(git:*)');
     expect(matchRule(r, { kind: 'shell', command: 'git status', cwd: '/' })).toBe(true);
     expect(matchRule(r, { kind: 'shell', command: 'npm test', cwd: '/' })).toBe(false);
+  });
+});
+
+describe('matchRule — wildcard tool names', () => {
+  it('matches an MCP tool with a `mcp_*` rule', () => {
+    const r = parseRule('mcp_*');
+    expect(matchRule(r, { kind: 'other', tool: 'mcp_demo_read_file' })).toBe(true);
+    expect(matchRule(r, { kind: 'other', tool: 'mcp_github_list_issues' })).toBe(true);
+  });
+
+  it('does not match a non-MCP tool with a `mcp_*` rule', () => {
+    const r = parseRule('mcp_*');
+    expect(matchRule(r, { kind: 'other', tool: 'read_file' })).toBe(false);
+    expect(matchRule(r, { kind: 'shell', command: 'ls', cwd: '/' })).toBe(false);
+  });
+
+  it('anchors the wildcard at both ends', () => {
+    const r = parseRule('mcp_github_*');
+    expect(matchRule(r, { kind: 'other', tool: 'mcp_github_list_issues' })).toBe(true);
+    expect(matchRule(r, { kind: 'other', tool: 'not_mcp_github_list_issues' })).toBe(false);
+    expect(matchRule(r, { kind: 'other', tool: 'mcp_github' })).toBe(false);
+  });
+
+  it('matches ? as exactly one character', () => {
+    const r = parseRule('mcp_demo_read_fil?');
+    expect(matchRule(r, { kind: 'other', tool: 'mcp_demo_read_file' })).toBe(true);
+    expect(matchRule(r, { kind: 'other', tool: 'mcp_demo_read_files' })).toBe(false);
+  });
+
+  it('combines a wildcard tool name with an argument pattern', () => {
+    const r = parseRule('mcp_github_*(repo:*)');
+    // The tool name matches, but an `other` action carries no argument, so a
+    // rule with an argument pattern cannot apply to it.
+    expect(matchRule(r, { kind: 'other', tool: 'mcp_github_list_issues' })).toBe(false);
+  });
+
+  it('keeps exact tool names exact', () => {
+    const r = parseRule('mcp_demo_read_file');
+    expect(matchRule(r, { kind: 'other', tool: 'mcp_demo_read_file' })).toBe(true);
+    expect(matchRule(r, { kind: 'other', tool: 'mcp_demo_write_file' })).toBe(false);
   });
 });
 

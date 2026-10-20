@@ -37,6 +37,7 @@
     "@helion/repo-map": "0.1.0",
     "@helion/sessions": "0.1.0",
     "@helion/shell": "0.1.0",
+    "@helion/subagents": "0.1.0",
     "@helion/tools": "0.1.0",
     "@helion/ui": "0.1.0",
     "commander": "^12.1.0",

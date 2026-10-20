@@ -1,10 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import {
-  HOME_ROUTE,
-  parseRoute,
-  routeKey,
-} from './navigation.js';
 import { useAppStore } from '../store.js';
+import { HOME_ROUTE, parseRoute, routeKey } from './navigation.js';
 
 beforeEach(() => {
   useAppStore.setState({
@@ -68,7 +64,10 @@ describe('parseRoute', () => {
   });
 
   it('parses valid routes', () => {
-    expect(parseRoute({ name: 'chat', sessionId: 's1' })).toEqual({ name: 'chat', sessionId: 's1' });
+    expect(parseRoute({ name: 'chat', sessionId: 's1' })).toEqual({
+      name: 'chat',
+      sessionId: 's1',
+    });
     expect(parseRoute({ name: 'chat' })).toEqual(HOME_ROUTE);
     expect(parseRoute({ name: 'files' })).toEqual({ name: 'files' });
     expect(parseRoute({ name: 'settings', section: 'appearance' })).toEqual({

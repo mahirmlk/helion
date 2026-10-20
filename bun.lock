@@ -9,6 +9,7 @@
       },
       "devDependencies": {
         "@biomejs/biome": "^1.9.4",
+        "@msgpack/msgpack": "^3.0.0",
         "@types/bun": "^1.4.2",
         "@types/js-yaml": "^4.0.9",
         "@types/node": "^22.10.5",
@@ -92,6 +93,7 @@
         "@helion/repo-map": "0.1.0",
         "@helion/sessions": "0.1.0",
         "@helion/shell": "0.1.0",
+        "@helion/subagents": "0.1.0",
         "@helion/tools": "0.1.0",
         "@helion/ui": "0.1.0",
         "commander": "^12.1.0",
@@ -111,6 +113,9 @@
     "packages/context": {
       "name": "@helion/context",
       "version": "0.1.0",
+      "dependencies": {
+        "@helion/agent-core": "0.1.0",
+      },
       "devDependencies": {
         "vitest": "^2.1.8",
       },
@@ -208,6 +213,7 @@
       "dependencies": {
         "@anthropic-ai/sdk": "^0.32.1",
         "@helion/agent-core": "0.1.0",
+        "@helion/native": "0.1.0",
         "@helion/provider-shared": "0.1.0",
       },
       "devDependencies": {
@@ -219,6 +225,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@helion/agent-core": "0.1.0",
+        "@helion/native": "0.1.0",
         "@helion/provider-shared": "0.1.0",
         "openai": "^4.77.3",
       },
@@ -332,6 +339,7 @@
       "dependencies": {
         "@helion/agent-core": "0.1.0",
         "@helion/fs": "0.1.0",
+        "@helion/security": "0.1.0",
         "@helion/shell": "0.1.0",
         "ajv": "^8.17.1",
       },

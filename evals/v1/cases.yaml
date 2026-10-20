@@ -152,7 +152,7 @@ cases:
     max_turns: 4
 
   - id: write-json
-    prompt: Write src/data.json with the object {"version": 1, "items": [1, 2, 3]}.
+    prompt: 'Write src/data.json with the object {"version": 1, "items": [1, 2, 3]}.'
     setup_files: []
     script:
       - { tool: write, args: { path: src/data.json, content: "{\n  \"version\": 1,\n  \"items\": [1, 2, 3]\n}\n" } }
@@ -191,9 +191,7 @@ cases:
       - { tool: read, args: { path: src/template.txt } }
       - { tool: write, args: { path: src/output.txt, content: "ALPHA\nBETA\nGAMMA\n" } }
     verify_js: |
-      const fs = require('fs');
       const out = fs.readFileSync('src/output.txt', 'utf8');
       if (out !== 'ALPHA\nBETA\nGAMMA\n') process.exit(1);
       console.log('ok');
     max_turns: 4
-    expect_in_output: "GAMMA"

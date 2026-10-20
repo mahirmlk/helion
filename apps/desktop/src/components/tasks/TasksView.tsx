@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import type React from 'react';
-import { Button, EmptyState } from '../../ui/index.js';
-import { deriveAgentTasks, type AgentTask } from '../../state/slices/tasks.js';
+import { type AgentTask, deriveAgentTasks } from '../../state/slices/tasks.js';
 import { sessionDisplayTitle } from '../../state/slices/workspace.js';
 import { useAppStore } from '../../state/store.js';
+import { Button, EmptyState } from '../../ui/index.js';
 import './tasks.css';
 
 function formatElapsed(ms: number): string {
@@ -99,7 +99,11 @@ export function TasksView(): React.ReactElement {
           const group = tasks.filter((t) => t.status === status);
           if (group.length === 0) return null;
           return (
-            <section key={status} className={`tasks-section tasks-section-${status}`} aria-label={STATUS_META[status].label}>
+            <section
+              key={status}
+              className={`tasks-section tasks-section-${status}`}
+              aria-label={STATUS_META[status].label}
+            >
               <div className="tasks-section-label">
                 <span className="tasks-section-glyph" aria-hidden="true">
                   {STATUS_META[status].glyph}

@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { EditorTabs } from './EditorTabs.js';
 import { useAppStore } from '../../state/store.js';
+import { EditorTabs } from './EditorTabs.js';
 
 afterEach(() => cleanup());
 
@@ -92,7 +92,11 @@ describe('EditorTabs', () => {
     fireEvent.keyDown(screen.getByTestId('editor-tabs'), { key: 'ArrowRight' });
     expect(useAppStore.getState().activeTabId).toBe('src/b.ts');
     fireEvent.keyDown(screen.getByTestId('editor-tab-1'), { key: 'ArrowRight', altKey: true });
-    expect(useAppStore.getState().tabs.map((t) => t.path)).toEqual(['src/a.ts', 'src/p.ts', 'src/b.ts']);
+    expect(useAppStore.getState().tabs.map((t) => t.path)).toEqual([
+      'src/a.ts',
+      'src/p.ts',
+      'src/b.ts',
+    ]);
   });
 
   it('reorders tabs via drag and drop', () => {
@@ -100,7 +104,11 @@ describe('EditorTabs', () => {
     fireEvent.dragStart(screen.getByTestId('editor-tab-0'), { dataTransfer: {} });
     fireEvent.dragOver(screen.getByTestId('editor-tab-2'), { dataTransfer: {} });
     fireEvent.drop(screen.getByTestId('editor-tab-2'), { dataTransfer: {} });
-    expect(useAppStore.getState().tabs.map((t) => t.path)).toEqual(['src/b.ts', 'src/p.ts', 'src/a.ts']);
+    expect(useAppStore.getState().tabs.map((t) => t.path)).toEqual([
+      'src/b.ts',
+      'src/p.ts',
+      'src/a.ts',
+    ]);
   });
 
   it('toggles diff mode from the toolbar', () => {

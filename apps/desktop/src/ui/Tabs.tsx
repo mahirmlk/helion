@@ -14,7 +14,13 @@ export type TabsProps = {
   className?: string | undefined;
 };
 
-export function Tabs({ items, value, onChange, className, ...rest }: TabsProps): React.ReactElement {
+export function Tabs({
+  items,
+  value,
+  onChange,
+  className,
+  ...rest
+}: TabsProps): React.ReactElement {
   const listRef = useRef<HTMLDivElement>(null);
 
   const move = (current: number, delta: number): void => {
@@ -70,7 +76,12 @@ export type TabPanelProps = {
   className?: string | undefined;
 };
 
-export function TabPanel({ tabId, active, children, className }: TabPanelProps): React.ReactElement {
+export function TabPanel({
+  tabId,
+  active,
+  children,
+  className,
+}: TabPanelProps): React.ReactElement {
   const classes = ['hl-tab-panel'];
   if (className) classes.push(className);
   return (

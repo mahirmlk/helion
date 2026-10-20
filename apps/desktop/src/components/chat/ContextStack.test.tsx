@@ -1,8 +1,8 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ContextStack } from './ContextStack.js';
-import { ToastHost, ToastProvider } from '../../ui/index.js';
 import { useAppStore } from '../../state/store.js';
+import { ToastHost, ToastProvider } from '../../ui/index.js';
+import { ContextStack } from './ContextStack.js';
 
 type ClipboardStub = { writeText: ReturnType<typeof vi.fn> };
 
@@ -59,7 +59,9 @@ describe('ContextStack copy', () => {
   });
 
   it('shows an error toast instead of success when the clipboard write fails', async () => {
-    const writeText = vi.fn<(text: string) => Promise<void>>().mockRejectedValue(new Error('denied'));
+    const writeText = vi
+      .fn<(text: string) => Promise<void>>()
+      .mockRejectedValue(new Error('denied'));
     setClipboard({ writeText });
     renderStack();
 

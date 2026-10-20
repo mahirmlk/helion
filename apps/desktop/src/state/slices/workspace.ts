@@ -1,6 +1,6 @@
 import type { StateCreator } from 'zustand';
-import { listSessions } from '../ipc.js';
 import { loadJson, saveJson } from '../../lib/persist.js';
+import { listSessions } from '../ipc.js';
 import type { AppStore, ChatMessage, OpenFile, SidebarProject } from '../types.js';
 
 export type SessionEntry = {
@@ -225,7 +225,12 @@ export const createWorkspaceSlice: StateCreator<AppStore, [], [], WorkspaceState
       .sort((a, b) => b.updatedAt - a.updatedAt);
     if (active.length === 0) return;
     const currentIdx = active.findIndex((s) => s.id === id);
-    const nextIdx = currentIdx === -1 ? (delta === 1 ? 0 : active.length - 1) : (currentIdx + delta + active.length) % active.length;
+    const nextIdx =
+      currentIdx === -1
+        ? delta === 1
+          ? 0
+          : active.length - 1
+        : (currentIdx + delta + active.length) % active.length;
     const next = active[nextIdx];
     if (next === undefined || next.id === id) return;
     get().navigate({ name: 'chat', sessionId: next.id });

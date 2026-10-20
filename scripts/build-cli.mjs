@@ -8,11 +8,14 @@
 //   --target <triple>   cross-compile target triple (passed to bun build --compile)
 //   -o, --out <path>    override the output file path
 //   -h, --help          show this help
+//
+// Requires the Bun runtime: the build goes through `Bun.build` so the
+// `react-devtools-core` stub plugin can be applied. See scripts/lib/build.mjs.
 
-import { spawnSync } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { platform } from 'node:process';
+import { buildBinary } from './lib/build.mjs';
 
 const args = process.argv.slice(2);
 let targetTriple = '';
@@ -46,31 +49,18 @@ if (!existsSync(cliEntry)) {
   process.exit(1);
 }
 
-const bunArgs = [
-  'build',
-  '--compile',
-  '--target',
-  targetTriple || defaultTarget(),
-  '--external',
-  'react-devtools-core',
-  cliEntry,
-  '--outfile',
-  outPath,
-  ...(process.env.HELION_MINIFY === '1' ? ['--minify'] : []),
-  ...(process.env.HELION_SOURCEMAP === '1' ? ['--sourcemap=external'] : []),
-];
-console.warn(`[build-cli] bun ${bunArgs.join(' ')}`);
-const r = spawnSync('bun', bunArgs, {
-  cwd: repoRoot,
-  stdio: 'inherit',
-  shell: platform === 'win32',
-});
-if (r.status !== 0) {
-  console.error(`[build-cli] bun build failed (status ${r.status})`);
-  process.exit(r.status ?? 1);
-}
-if (!existsSync(outPath)) {
-  console.error(`[build-cli] binary missing after build: ${outPath}`);
+const target = targetTriple || defaultTarget();
+console.warn(`[build-cli] bun build --compile --target ${target} ${cliEntry} --outfile ${outPath}`);
+try {
+  await buildBinary({
+    entry: cliEntry,
+    outfile: outPath,
+    target,
+    ...(process.env.HELION_MINIFY === '1' ? { minify: true } : {}),
+    ...(process.env.HELION_SOURCEMAP === '1' ? { sourcemap: true } : {}),
+  });
+} catch (err) {
+  console.error(`[build-cli] ${err instanceof Error ? err.message : String(err)}`);
   process.exit(1);
 }
 const st = statSync(outPath);

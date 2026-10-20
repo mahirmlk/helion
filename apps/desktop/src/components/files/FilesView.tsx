@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Button, EmptyState, Input, Select } from '../../ui/index.js';
-import { type DirEntry, listDir } from '../../state/ipc.js';
+import { listDir } from '../../state/ipc.js';
 import { useAppStore } from '../../state/store.js';
+import { Button, EmptyState, Input, Select } from '../../ui/index.js';
 import { FileTree } from './FileTree.js';
 import { openCodeFile } from './open.js';
 import './files.css';
@@ -64,6 +64,7 @@ export function FilesView(): React.ReactElement {
     return () => window.clearTimeout(timer);
   }, [query]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `treeRefreshToken` is an intentional re-run trigger — it re-runs the search when the file tree is refreshed. It is not read in the body, but dropping it would stop the refresh.
   useEffect(() => {
     const trimmed = debouncedQuery.trim();
     if (trimmed.length === 0 || !cwd) {
@@ -156,7 +157,9 @@ export function FilesView(): React.ReactElement {
         />
       </div>
       {searching ? <div className="files-note">{'\u25cb'} Searching files…</div> : null}
-      {searchError !== null ? <div className="files-note files-note-error">{searchError}</div> : null}
+      {searchError !== null ? (
+        <div className="files-note files-note-error">{searchError}</div>
+      ) : null}
       {results !== null && !searching && searchError === null ? (
         results.length > 0 ? (
           <div className="files-results" data-testid="files-search-results">
@@ -172,12 +175,19 @@ export function FilesView(): React.ReactElement {
                   {rel}
                 </span>
                 {changedFiles.includes(rel) ? (
-                  <span className="tree-status-dot" role="status" aria-label="Changed by agent" title="Changed by agent" />
+                  <span
+                    className="tree-status-dot"
+                    role="status"
+                    aria-label="Changed by agent"
+                    title="Changed by agent"
+                  />
                 ) : null}
               </button>
             ))}
             {searchTruncated ? (
-              <div className="files-note">More than {SEARCH_LIMIT} matches — refine the search.</div>
+              <div className="files-note">
+                More than {SEARCH_LIMIT} matches — refine the search.
+              </div>
             ) : null}
           </div>
         ) : (

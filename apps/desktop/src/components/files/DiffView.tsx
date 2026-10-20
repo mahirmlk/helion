@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Button, EmptyState } from '../../ui/index.js';
 import { readFile, statFile } from '../../state/ipc.js';
 import { useAppStore } from '../../state/store.js';
+import { Button, EmptyState } from '../../ui/index.js';
 import { MonacoEditor, languageForPath } from '../MonacoEditor.js';
 import { basename, fullPath } from './format.js';
 import './files.css';
@@ -34,6 +34,7 @@ export function DiffView(): React.ReactElement {
   const [totals, setTotals] = useState<{ added: number; removed: number } | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `runEndedAt` and `reloadToken` are intentional re-run triggers — the effect re-stats the changed files when a run ends or the user asks for a reload. They are not read in the body, but dropping them would stop the refresh.
   useEffect(() => {
     if (!cwd) return;
     let cancelled = false;
@@ -60,6 +61,7 @@ export function DiffView(): React.ReactElement {
     };
   }, [changedFiles, cwd, runEndedAt, reloadToken]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `selected` is an intentional re-run trigger — the cached diff totals belong to the previously selected file and must be dropped when the selection changes.
   useEffect(() => {
     setTotals(null);
   }, [selected]);

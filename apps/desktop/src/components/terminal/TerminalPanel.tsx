@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
-import { EmptyState } from '../../ui/index.js';
-import { IconPlus } from '../../ui/icons.js';
 import { useAppStore } from '../../state/store.js';
+import { IconPlus } from '../../ui/icons.js';
+import { EmptyState } from '../../ui/index.js';
 import './terminal.css';
 
 export function TerminalPanel(): React.ReactElement {
@@ -19,13 +19,22 @@ export function TerminalPanel(): React.ReactElement {
           <button
             key={terminal.id}
             type="button"
-            className={terminal.id === terminals[terminals.length - 1]?.id ? 'terminal-tab terminal-tab-active' : 'terminal-tab'}
+            className={
+              terminal.id === terminals[terminals.length - 1]?.id
+                ? 'terminal-tab terminal-tab-active'
+                : 'terminal-tab'
+            }
             disabled
           >
             {terminal.name}
           </button>
         ))}
-        <button type="button" className="terminal-tab terminal-tab-add" disabled aria-label="New terminal">
+        <button
+          type="button"
+          className="terminal-tab terminal-tab-add"
+          disabled
+          aria-label="New terminal"
+        >
           <IconPlus size={16} />
         </button>
       </div>

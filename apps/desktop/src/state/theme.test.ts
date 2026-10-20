@@ -85,11 +85,15 @@ class FakeMediaQueryList extends EventTarget {
     this.matches = matches;
   }
 
-  addListener(listener: ((this: FakeMediaQueryList, ev: MediaQueryListEvent) => unknown) | null): void {
+  addListener(
+    listener: ((this: FakeMediaQueryList, ev: MediaQueryListEvent) => unknown) | null,
+  ): void {
     if (listener) super.addEventListener('change', listener as EventListener);
   }
 
-  removeListener(listener: ((this: FakeMediaQueryList, ev: MediaQueryListEvent) => unknown) | null): void {
+  removeListener(
+    listener: ((this: FakeMediaQueryList, ev: MediaQueryListEvent) => unknown) | null,
+  ): void {
     if (listener) super.removeEventListener('change', listener as EventListener);
   }
 }

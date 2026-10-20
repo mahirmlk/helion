@@ -13,8 +13,8 @@ vi.mock('@tauri-apps/api/event', () => ({
   listen: (...args: unknown[]) => listenMock(...args),
 }));
 
-import { FilesView } from './FilesView.js';
 import { useAppStore } from '../../state/store.js';
+import { FilesView } from './FilesView.js';
 
 afterEach(() => cleanup());
 
@@ -84,9 +84,7 @@ describe('FilesView', () => {
     fireEvent.change(screen.getByLabelText('Search files'), {
       target: { value: 'nope' },
     });
-    await waitFor(() =>
-      expect(screen.getByText(/No files match/)).toBeDefined(),
-    );
+    await waitFor(() => expect(screen.getByText(/No files match/)).toBeDefined());
   });
 
   it('opening a search result opens a tab and routes to files', async () => {

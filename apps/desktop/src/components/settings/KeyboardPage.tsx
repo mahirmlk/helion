@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import type React from 'react';
 import {
-  beginShortcutCapture,
   DEFAULT_SHORTCUTS,
+  type ShortcutAction,
+  type ShortcutBinding,
+  beginShortcutCapture,
   detectConflict,
   endShortcutCapture,
   loadShortcuts,
   saveShortcuts,
   subscribeShortcuts,
-  type ShortcutAction,
-  type ShortcutBinding,
 } from '../../lib/shortcuts.js';
 import { Button, Dialog, Input, Shortcut } from '../../ui/index.js';
 import { SettingsPage, SettingsSection } from './fields.js';
@@ -157,7 +157,11 @@ export function KeyboardPage(): React.ReactElement {
           </tbody>
         </table>
         <div className="settings-actions">
-          <Button variant="secondary" size="sm" onClick={() => saveShortcuts({ ...DEFAULT_SHORTCUTS })}>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => saveShortcuts({ ...DEFAULT_SHORTCUTS })}
+          >
             Reset all to defaults
           </Button>
         </div>

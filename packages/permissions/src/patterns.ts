@@ -5,6 +5,8 @@ export type Rule = {
   tool: string;
   argPattern: string | null;
   regex: RegExp | null;
+  /** Non-null when the tool name contains `*`/`?` wildcards. */
+  toolRegex: RegExp | null;
 };
 
 export type RuleSet = {
@@ -16,12 +18,15 @@ export type RuleSet = {
 export function parseRule(raw: string): Rule {
   const trimmed = raw.trim();
   if (trimmed === '') {
-    return { raw, tool: '', argPattern: null, regex: null };
+    return { raw, tool: '', argPattern: null, regex: null, toolRegex: null };
   }
   // `[\s\S]*` (not `.*`) so arguments containing newlines still round-trip.
-  const m = trimmed.match(/^([A-Za-z_][\w-]*)(?:\(([\s\S]*)\))?$/);
+  // The tool segment accepts `*`/`?` so documented wildcards such as
+  // `mcp_*` or `mcp_github_*` parse as a tool pattern instead of falling
+  // through to a literal tool name that can never match.
+  const m = trimmed.match(/^([A-Za-z0-9_*?][\w*?.-]*)(?:\(([\s\S]*)\))?$/);
   if (!m) {
-    return { raw, tool: trimmed, argPattern: null, regex: null };
+    return { raw, tool: trimmed, argPattern: null, regex: null, toolRegex: null };
   }
   const tool = m[1] ?? trimmed;
   const argPattern = m[2];
@@ -29,7 +34,27 @@ export function parseRule(raw: string): Rule {
   if (argPattern !== undefined) {
     regex = argPatternToRegex(argPattern);
   }
-  return { raw, tool, argPattern: argPattern ?? null, regex };
+  return { raw, tool, argPattern: argPattern ?? null, regex, toolRegex: toolNameToRegex(tool) };
+}
+
+/**
+ * Build the matcher for a rule's tool name when it contains wildcards.
+ *
+ * `*` matches any run of characters and `?` matches exactly one. The match is
+ * anchored at both ends and case-insensitive, so `mcp_*` matches
+ * `mcp_github_list_issues` but not `not_mcp_github_list_issues`.
+ */
+export function toolNameToRegex(tool: string): RegExp | null {
+  if (!tool.includes('*') && !tool.includes('?')) return null;
+  const escaped = tool
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*/g, '.*')
+    .replace(/\?/g, '.');
+  try {
+    return new RegExp(`^${escaped}$`, 'i');
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -83,11 +108,17 @@ function unquoteArg(s: string): string {
 }
 
 export function matchRule(rule: Rule, action: PermissionAction): boolean {
-  if (rule.tool.toLowerCase() !== actionToolName(action).toLowerCase()) return false;
+  if (!toolNameMatches(rule, actionToolName(action))) return false;
   if (rule.regex === null) return true;
   const arg = actionArgument(action);
   if (arg === null) return false;
   return rule.regex.test(arg);
+}
+
+/** Exact (case-insensitive) match, or a wildcard match when the rule has one. */
+function toolNameMatches(rule: Rule, actionTool: string): boolean {
+  if (rule.toolRegex !== null) return rule.toolRegex.test(actionTool);
+  return rule.tool.toLowerCase() === actionTool.toLowerCase();
 }
 
 export function actionToolName(action: PermissionAction): string {

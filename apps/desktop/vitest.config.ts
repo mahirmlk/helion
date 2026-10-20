@@ -6,6 +6,10 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '..', '..');
 
 export default defineConfig({
+  // Pin the project root to this directory so the config can be used from the
+  // repository root (`vitest run --config apps/desktop/vitest.config.ts`) as
+  // well as from inside `apps/desktop`.
+  root: here,
   resolve: {
     alias: {
       '@helion/agent-core': path.resolve(repoRoot, 'packages/agent-core/src/index.ts'),

@@ -21,7 +21,9 @@ export function EmptyState({
     <div className={classes.join(' ')}>
       {icon !== undefined ? <div className="hl-empty-state-icon">{icon}</div> : null}
       <h3 className="hl-empty-state-title">{title}</h3>
-      {description !== undefined ? <p className="hl-empty-state-description">{description}</p> : null}
+      {description !== undefined ? (
+        <p className="hl-empty-state-description">{description}</p>
+      ) : null}
       {action !== undefined ? <div className="hl-empty-state-action">{action}</div> : null}
     </div>
   );

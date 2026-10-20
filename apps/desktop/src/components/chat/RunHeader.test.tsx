@@ -1,8 +1,8 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RunHeader } from './RunHeader.js';
 import { useAppStore } from '../../state/store.js';
 import type { ChatMessage } from '../../state/types.js';
+import { RunHeader } from './RunHeader.js';
 
 function userMessage(id: string, text: string): ChatMessage {
   return { id, role: 'user', text, createdAt: 1 };
@@ -59,7 +59,9 @@ describe('RunHeader', () => {
   it('toggles the inspect list of agent actions', () => {
     useAppStore.setState({
       error: 'provider exploded',
-      agentActions: [{ id: 't1', toolName: 'bash', label: 'Run npm test', target: null, status: 'done' }],
+      agentActions: [
+        { id: 't1', toolName: 'bash', label: 'Run npm test', target: null, status: 'done' },
+      ],
     });
     render(<RunHeader />);
     expect(screen.queryByText('Run npm test')).toBeNull();

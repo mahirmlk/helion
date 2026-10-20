@@ -42,7 +42,10 @@ export function buildProgram(opts: ProgramOptions): Command {
   program
     .command('run')
     .description('Run a single prompt non-interactively and exit')
-    .requiredOption('-p, --prompt <text>', 'prompt to send to the agent')
+    .option(
+      '-p, --prompt <text>',
+      'prompt to send to the agent (required unless --headless, where the prompt arrives over the transport)',
+    )
     .option('-m, --model <model>', 'initial model to use')
     .option('--cwd <path>', 'working directory', process.cwd())
     .option('--system <prompt>', 'override the system prompt')
@@ -66,7 +69,10 @@ export function buildProgram(opts: ProgramOptions): Command {
       false,
     )
     .action(async (flags) => {
-      const { runRun } = await import('./commands/run-runtime.js');
+      const { runRun, resolveRunPrompt } = await import('./commands/run-runtime.js');
+      // Validate the prompt before loading tools: an invalid invocation
+      // should not spin up MCP servers or other side effects.
+      if (resolveRunPrompt(flags) === null) return;
       await runRun({
         ...flags,
         providerFactory: opts.providerFactory,

@@ -1,8 +1,8 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ActivityView } from './ActivityView.js';
 import { useAppStore } from '../../state/store.js';
 import type { ChatMessage } from '../../state/types.js';
+import { ActivityView } from './ActivityView.js';
 
 afterEach(() => cleanup());
 
@@ -30,11 +30,23 @@ describe('ActivityView', () => {
     const at = Date.now();
     useAppStore.setState({
       agentActions: [
-        { id: 't1', toolName: 'read_file', label: 'Read src/a.ts', target: 'src/a.ts', status: 'done' },
+        {
+          id: 't1',
+          toolName: 'read_file',
+          label: 'Read src/a.ts',
+          target: 'src/a.ts',
+          status: 'done',
+        },
         { id: 't2', toolName: 'bash', label: 'Run npm test', target: null, status: 'running' },
       ],
       messages: [
-        { id: 'm1', role: 'info', text: '\u2699 read_file(...)', toolName: 'read_file', createdAt: at },
+        {
+          id: 'm1',
+          role: 'info',
+          text: '\u2699 read_file(...)',
+          toolName: 'read_file',
+          createdAt: at,
+        },
         { id: 'm2', role: 'info', text: '\u2699 bash(...)', toolName: 'bash', createdAt: at + 1 },
       ],
     });
@@ -50,10 +62,22 @@ describe('ActivityView', () => {
     const at = Date.now();
     useAppStore.setState({
       agentActions: [
-        { id: 't1', toolName: 'read_file', label: 'Read src/a.ts', target: 'src/a.ts', status: 'done' },
+        {
+          id: 't1',
+          toolName: 'read_file',
+          label: 'Read src/a.ts',
+          target: 'src/a.ts',
+          status: 'done',
+        },
       ],
       messages: [
-        { id: 'm1', role: 'info', text: '\u2699 read_file(...)', toolName: 'read_file', createdAt: at },
+        {
+          id: 'm1',
+          role: 'info',
+          text: '\u2699 read_file(...)',
+          toolName: 'read_file',
+          createdAt: at,
+        },
         { id: 'm2', role: 'error', text: 'shell exited 1', createdAt: at + 2 },
       ],
     });
@@ -72,10 +96,22 @@ describe('ActivityView', () => {
     const at = Date.now();
     useAppStore.setState({
       agentActions: [
-        { id: 't1', toolName: 'read_file', label: 'Read src/a.ts', target: 'src/a.ts', status: 'done' },
+        {
+          id: 't1',
+          toolName: 'read_file',
+          label: 'Read src/a.ts',
+          target: 'src/a.ts',
+          status: 'done',
+        },
       ],
       messages: [
-        { id: 'm1', role: 'info', text: '\u2699 read_file(...)', toolName: 'read_file', createdAt: at },
+        {
+          id: 'm1',
+          role: 'info',
+          text: '\u2699 read_file(...)',
+          toolName: 'read_file',
+          createdAt: at,
+        },
       ],
     });
     render(<ActivityView />);
@@ -88,10 +124,22 @@ describe('ActivityView', () => {
     const at = Date.now();
     useAppStore.setState({
       agentActions: [
-        { id: 't1', toolName: 'read_file', label: 'Read src/a.ts', target: 'src/a.ts', status: 'done' },
+        {
+          id: 't1',
+          toolName: 'read_file',
+          label: 'Read src/a.ts',
+          target: 'src/a.ts',
+          status: 'done',
+        },
       ],
       messages: [
-        { id: 'm1', role: 'info', text: '\u2699 read_file(...)', toolName: 'read_file', createdAt: at },
+        {
+          id: 'm1',
+          role: 'info',
+          text: '\u2699 read_file(...)',
+          toolName: 'read_file',
+          createdAt: at,
+        },
       ],
     });
     render(<ActivityView />);

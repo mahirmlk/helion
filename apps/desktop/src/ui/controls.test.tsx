@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SegmentedControl } from './SegmentedControl.js';
 import { Select } from './Select.js';
 import { Slider } from './Slider.js';

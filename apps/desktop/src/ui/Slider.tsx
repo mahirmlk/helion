@@ -1,7 +1,10 @@
 import { useId } from 'react';
 import type React from 'react';
 
-export type SliderProps = Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type' | 'className'> & {
+export type SliderProps = Omit<
+  React.InputHTMLAttributes<HTMLInputElement>,
+  'type' | 'className'
+> & {
   label?: string | undefined;
   className?: string | undefined;
 };

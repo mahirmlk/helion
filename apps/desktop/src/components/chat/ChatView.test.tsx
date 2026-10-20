@@ -1,8 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ChatView } from './ChatView.js';
 import { useAppStore } from '../../state/store.js';
 import type { ChatMessage } from '../../state/types.js';
+import { ChatView } from './ChatView.js';
 
 afterEach(() => cleanup());
 
@@ -32,7 +32,9 @@ describe('ChatView error presentation', () => {
 
     const alert = screen.getByRole('alert');
     expect(
-      within(alert).getByText('Something went wrong while Helion was working. You can retry the last step.'),
+      within(alert).getByText(
+        'Something went wrong while Helion was working. You can retry the last step.',
+      ),
     ).toBeDefined();
     const details = within(alert).getByText('Details').closest('details');
     expect(details).not.toBeNull();
@@ -63,7 +65,9 @@ describe('ChatView error presentation', () => {
   it('does not offer Diagnostics for non-connection errors', () => {
     useAppStore.setState({ error: 'provider exploded mid-run' });
     render(<ChatView />);
-    expect(within(screen.getByRole('alert')).queryByRole('button', { name: 'Diagnostics' })).toBeNull();
+    expect(
+      within(screen.getByRole('alert')).queryByRole('button', { name: 'Diagnostics' }),
+    ).toBeNull();
   });
 
   it('retries by resending the last user message', async () => {

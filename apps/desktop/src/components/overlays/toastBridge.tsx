@@ -1,7 +1,7 @@
 import { useCallback } from 'react';
-import { useToasts, type ToastOptions } from '../../ui/index.js';
 import type { NotificationKind } from '../../state/slices/notifications.js';
 import { useAppStore } from '../../state/store.js';
+import { type ToastOptions, useToasts } from '../../ui/index.js';
 
 export function useOptionalToast(): ((options: ToastOptions) => void) | null {
   try {
@@ -12,7 +12,11 @@ export function useOptionalToast(): ((options: ToastOptions) => void) | null {
   }
 }
 
-export function useNotifier(): (kind: NotificationKind, title: string, options?: ToastOptions) => void {
+export function useNotifier(): (
+  kind: NotificationKind,
+  title: string,
+  options?: ToastOptions,
+) => void {
   const toast = useOptionalToast();
   const recordNotification = useAppStore((s) => s.recordNotification);
   return useCallback(

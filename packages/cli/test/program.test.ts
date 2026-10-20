@@ -92,4 +92,20 @@ describe('buildProgram', () => {
     const out = write.mock.calls.map((c) => c.join('')).join('');
     expect(out).toContain('_helion_completion');
   });
+
+  it('rejects `run` without a prompt', async () => {
+    const program = buildProgram({
+      providerFactory: makeProviderFactory(),
+      toolsLoader: async () => [],
+      systemPrompt: 'p',
+    });
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const previous = process.exitCode;
+    process.exitCode = undefined;
+    await program.parseAsync(['node', 'helion', 'run']);
+    const out = err.mock.calls.map((c) => c.join('')).join('');
+    expect(out).toContain("required option '-p, --prompt <text>' not specified");
+    expect(process.exitCode).toBe(1);
+    process.exitCode = previous;
+  });
 });

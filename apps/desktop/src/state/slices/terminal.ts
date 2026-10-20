@@ -16,7 +16,7 @@ export type TerminalState = {
   setActiveTerminal(id: string): void;
 };
 
-export const createTerminalSlice: StateCreator<AppStore, [], [], TerminalState> = (set, get) => ({
+export const createTerminalSlice: StateCreator<AppStore, [], [], TerminalState> = (set) => ({
   available: false,
   terminals: [],
   activeTerminalId: null,

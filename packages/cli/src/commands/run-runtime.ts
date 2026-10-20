@@ -4,7 +4,11 @@ import { runHeadless } from './headless.js';
 import { runOnce } from './run.js';
 
 export type RunFlags = {
-  prompt: string;
+  /**
+   * The initial prompt. Optional in `--headless` mode, where the prompt
+   * arrives over stdio/IPC instead. Required for every other mode.
+   */
+  prompt?: string;
   model?: string;
   cwd: string;
   system?: string;
@@ -25,7 +29,31 @@ export type RunFlags = {
   systemPrompt: string;
 };
 
+export const MISSING_PROMPT_ERROR = "error: required option '-p, --prompt <text>' not specified";
+
+/**
+ * `--prompt` is required for every mode except `--headless`, where the prompt
+ * is delivered over the transport (stdio JSON-lines or the IPC socket).
+ * Commander can no longer enforce this with `requiredOption`, so the check
+ * lives here and reproduces the same error text and exit code.
+ *
+ * Returns the prompt to use, or `null` when the invocation is invalid (the
+ * error has already been reported and `process.exitCode` set).
+ */
+export function resolveRunPrompt(flags: Pick<RunFlags, 'prompt' | 'headless'>): string | null {
+  const prompt = flags.prompt ?? '';
+  if (!flags.headless && prompt.length === 0) {
+    process.stderr.write(`${MISSING_PROMPT_ERROR}\n`);
+    process.exitCode = 1;
+    return null;
+  }
+  return prompt;
+}
+
 export async function runRun(flags: RunFlags): Promise<void> {
+  const prompt = resolveRunPrompt(flags);
+  if (prompt === null) return;
+
   const provider = await flags.providerFactory(flags.model);
   const env = process.env as Record<string, string>;
 
@@ -45,7 +73,7 @@ export async function runRun(flags: RunFlags): Promise<void> {
       systemPrompt: flags.systemPrompt,
       cwd: flags.cwd,
       env,
-      initialPrompt: flags.prompt,
+      initialPrompt: prompt,
       ...(flags.sessionId ? { sessionId: flags.sessionId } : {}),
       ...(flags.ipc ? { ipc: flags.ipc } : {}),
     });
@@ -57,7 +85,7 @@ export async function runRun(flags: RunFlags): Promise<void> {
     const painter = new StreamPainter();
     painter.start();
     const result = await runOnce({
-      prompt: flags.prompt,
+      prompt,
       provider,
       tools: flags.tools,
       systemPrompt: flags.systemPrompt,
@@ -85,7 +113,7 @@ export async function runRun(flags: RunFlags): Promise<void> {
   }
 
   const result = await runOnce({
-    prompt: flags.prompt,
+    prompt,
     provider,
     tools: flags.tools,
     systemPrompt: flags.systemPrompt,

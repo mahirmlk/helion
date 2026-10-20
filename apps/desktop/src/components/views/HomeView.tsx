@@ -1,10 +1,10 @@
 import type React from 'react';
-import { Badge, Button, EmptyState } from '../../ui/index.js';
-import { basename } from '../files/format.js';
+import { pickProjectFolder } from '../../lib/project-dialog.js';
 import { groupSessions } from '../../state/slices/workspace.js';
 import { useAppStore } from '../../state/store.js';
+import { Badge, Button, EmptyState } from '../../ui/index.js';
 import { Composer } from '../chat/Composer.js';
-import { pickProjectFolder } from '../../lib/project-dialog.js';
+import { basename } from '../files/format.js';
 
 function greetingFor(hour: number): string {
   if (hour < 12) return 'Good morning';
@@ -31,11 +31,7 @@ export function HomeView(): React.ReactElement {
         <EmptyState
           title="No workspace yet"
           description="Open a project to give Helion a place to work."
-          action={
-            <Button onClick={() => void openProject()}>
-              Open project
-            </Button>
-          }
+          action={<Button onClick={() => void openProject()}>Open project</Button>}
         />
       </main>
     );
@@ -82,11 +78,7 @@ export function HomeView(): React.ReactElement {
             className="home-empty"
             title="Ready when you are."
             description="Start a new session or continue recent work."
-            action={
-              <Button onClick={() => void startSession(cwd)}>
-                New session
-              </Button>
-            }
+            action={<Button onClick={() => void startSession(cwd)}>New session</Button>}
           />
         ) : (
           <section className="home-recent" aria-label="Recent work">

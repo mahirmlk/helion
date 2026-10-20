@@ -60,9 +60,12 @@ napi-rs addon will implement.
 `dist/helion.exe`. Added `build:cli` and `bench:cold-start` scripts. Compiled binary
 is self-contained; source still runs via `bun run packages/cli/src/bin/helion.ts`.
 
-**Known issue:** the compiled binary currently fails at runtime with
-`Cannot find package 'react-devtools-core'` — pre-existing and unrelated to perf work;
-the source entry runs cleanly (`--version` → `0.1.0`).
+**Resolved:** the compiled binary used to fail at startup with
+`Cannot find package 'react-devtools-core'`. The build no longer externalizes
+that optional Ink peer dependency — `scripts/lib/build.mjs` resolves it to a
+local stub through a Bun build plugin so the import is bundled. The shipped
+binary now starts cleanly (`--version` → `0.1.0`), verified by
+`bun run smoke:cli`.
 
 ---
 

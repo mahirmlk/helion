@@ -1,15 +1,8 @@
 import { useEffect, useState } from 'react';
 import type React from 'react';
-import {
-  SETTINGS_SECTIONS,
-  type SettingsSection,
-} from '../../state/slices/navigation.js';
+import { SETTINGS_SECTIONS, type SettingsSection } from '../../state/slices/navigation.js';
 import { useAppStore } from '../../state/store.js';
-import {
-  getThemeSetting,
-  subscribeToTheme,
-  type ThemeSetting,
-} from '../../state/theme.js';
+import { type ThemeSetting, getThemeSetting, subscribeToTheme } from '../../state/theme.js';
 import { AboutPage } from '../settings/AboutPage.js';
 import { AdvancedPage } from '../settings/AdvancedPage.js';
 import { AgentPage } from '../settings/AgentPage.js';
@@ -46,7 +39,7 @@ const SECTION_LABEL: Record<SettingsSection, string> = {
 export function SettingsView(): React.ReactElement {
   const route = useAppStore((s) => s.route);
   const navigate = useAppStore((s) => s.navigate);
-  const [theme, setTheme] = useState<ThemeSetting>(() => getThemeSetting());
+  const [, setTheme] = useState<ThemeSetting>(() => getThemeSetting());
 
   useEffect(() => subscribeToTheme(setTheme), []);
 

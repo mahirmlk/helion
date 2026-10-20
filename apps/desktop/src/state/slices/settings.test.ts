@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { loadString, saveString } from '../../lib/persist.js';
-import { loadPersistedSettings } from './settings.js';
 import { useAppStore } from '../../state/store.js';
+import { loadPersistedSettings } from './settings.js';
 
 const STORAGE_KEY = 'helion.settings.v1';
 
@@ -53,11 +53,14 @@ describe('settings slice persistence', () => {
   });
 
   it('loadPersistedSettings sanitizes invalid payloads', () => {
-    saveString(STORAGE_KEY, JSON.stringify({
-      density: 'bogus',
-      prefs: { good: 'yes', bad: { nested: true }, alsoBad: [] },
-      ignoredPaths: ['ok', 42, null],
-    }));
+    saveString(
+      STORAGE_KEY,
+      JSON.stringify({
+        density: 'bogus',
+        prefs: { good: 'yes', bad: { nested: true }, alsoBad: [] },
+        ignoredPaths: ['ok', 42, null],
+      }),
+    );
     const loaded = loadPersistedSettings();
     expect(loaded.density).toBe('comfortable');
     expect(loaded.prefs).toEqual({ good: 'yes' });

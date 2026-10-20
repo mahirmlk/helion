@@ -38,8 +38,8 @@ vi.mock('@monaco-editor/react', () => ({
 }));
 
 import { App } from '../src/App.js';
-import { ToastProvider } from '../src/ui/index.js';
 import { useAppStore } from '../src/state/store.js';
+import { ToastProvider } from '../src/ui/index.js';
 
 beforeEach(() => {
   window.localStorage.clear();

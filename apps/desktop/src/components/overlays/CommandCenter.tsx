@@ -1,12 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import type React from 'react';
-import { Input, Shortcut } from '../../ui/index.js';
-import { SETTINGS_SECTIONS } from '../../state/slices/navigation.js';
-import { getThemeSetting, resolveTheme, setThemeSetting, systemPrefersDark } from '../../state/theme.js';
-import { useAppStore } from '../../state/store.js';
+import { createPortal } from 'react-dom';
 import { pickProjectFolder } from '../../lib/project-dialog.js';
-import { flattenGroups, groupItems, matchItems, type PaletteItem } from './palette.js';
+import { SETTINGS_SECTIONS } from '../../state/slices/navigation.js';
+import { useAppStore } from '../../state/store.js';
+import {
+  getThemeSetting,
+  resolveTheme,
+  setThemeSetting,
+  systemPrefersDark,
+} from '../../state/theme.js';
+import { Input, Shortcut } from '../../ui/index.js';
+import { type PaletteItem, flattenGroups, groupItems, matchItems } from './palette.js';
 
 export type CommandCenterProps = {
   open: boolean;
@@ -65,11 +70,36 @@ export function CommandCenter({ open }: CommandCenterProps): React.ReactElement 
           setThemeSetting(current === 'dark' ? 'light' : 'dark');
         },
       },
-      { id: 'cmd-home', group: 'Commands', label: 'Go home', run: () => navigate({ name: 'home' }) },
-      { id: 'cmd-files', group: 'Commands', label: 'Open files', run: () => navigate({ name: 'files' }) },
-      { id: 'cmd-activity', group: 'Commands', label: 'Open activity', run: () => navigate({ name: 'activity' }) },
-      { id: 'cmd-artifacts', group: 'Commands', label: 'Open artifacts', run: () => navigate({ name: 'artifacts' }) },
-      { id: 'cmd-tasks', group: 'Commands', label: 'Open tasks', run: () => navigate({ name: 'tasks' }) },
+      {
+        id: 'cmd-home',
+        group: 'Commands',
+        label: 'Go home',
+        run: () => navigate({ name: 'home' }),
+      },
+      {
+        id: 'cmd-files',
+        group: 'Commands',
+        label: 'Open files',
+        run: () => navigate({ name: 'files' }),
+      },
+      {
+        id: 'cmd-activity',
+        group: 'Commands',
+        label: 'Open activity',
+        run: () => navigate({ name: 'activity' }),
+      },
+      {
+        id: 'cmd-artifacts',
+        group: 'Commands',
+        label: 'Open artifacts',
+        run: () => navigate({ name: 'artifacts' }),
+      },
+      {
+        id: 'cmd-tasks',
+        group: 'Commands',
+        label: 'Open tasks',
+        run: () => navigate({ name: 'tasks' }),
+      },
       {
         id: 'cmd-switch-model',
         group: 'Models',
@@ -130,12 +160,16 @@ export function CommandCenter({ open }: CommandCenterProps): React.ReactElement 
   const groups = useMemo(() => groupItems(matchItems(items, query)), [items, query]);
   const flat = useMemo(() => flattenGroups(groups), [groups]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `query` is an intentional re-run trigger — the highlighted entry resets to the first match when the query changes. It is not read in the body, but dropping it would leave a stale selection.
   useEffect(() => {
     setActiveIndex(0);
   }, [query]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `groups` is an intentional re-run trigger — the active entry is scrolled into view again when the result list changes. It is not read in the body, but dropping it would stop the scroll.
   useEffect(() => {
-    const active = listRef.current?.querySelector<HTMLElement>(`[data-palette-index="${activeIndex}"]`);
+    const active = listRef.current?.querySelector<HTMLElement>(
+      `[data-palette-index="${activeIndex}"]`,
+    );
     if (active !== null && typeof active?.scrollIntoView === 'function') {
       active.scrollIntoView({ block: 'nearest' });
     }
@@ -161,7 +195,9 @@ export function CommandCenter({ open }: CommandCenterProps): React.ReactElement 
     }
     if (event.key === 'ArrowUp') {
       event.preventDefault();
-      setActiveIndex((current) => (flat.length === 0 ? 0 : (current - 1 + flat.length) % flat.length));
+      setActiveIndex((current) =>
+        flat.length === 0 ? 0 : (current - 1 + flat.length) % flat.length,
+      );
       return;
     }
     if (event.key === 'Enter') {

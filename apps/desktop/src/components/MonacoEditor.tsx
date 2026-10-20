@@ -7,8 +7,8 @@ import Editor, {
 } from '@monaco-editor/react';
 import type { editor } from 'monaco-editor';
 import { useCallback, useSyncExternalStore } from 'react';
-import { subscribeToTheme } from '../state/theme.js';
 import type { DiffTotals } from '../state/slices/editor.js';
+import { subscribeToTheme } from '../state/theme.js';
 
 export type MonacoEditorProps = {
   value: string;
@@ -78,7 +78,7 @@ function defineHelionTheme(monaco: Monaco, dark: boolean): void {
       'editorGutter.background': palette.surfaceRaised,
       'editor.foreground': palette.text,
       'editorLineNumber.foreground': palette.textSecondary,
-      'focusBorder': palette.accent,
+      focusBorder: palette.accent,
       'editor.lineHighlightBackground': palette.accentSoft,
     },
   });
@@ -126,12 +126,14 @@ export function MonacoEditor(props: MonacoEditorProps): React.ReactElement {
         let added = 0;
         let removed = 0;
         for (const change of changes) {
-          removed += change.originalEndLineNumber >= change.originalStartLineNumber
-            ? change.originalEndLineNumber - change.originalStartLineNumber + 1
-            : 0;
-          added += change.modifiedEndLineNumber >= change.modifiedStartLineNumber
-            ? change.modifiedEndLineNumber - change.modifiedStartLineNumber + 1
-            : 0;
+          removed +=
+            change.originalEndLineNumber >= change.originalStartLineNumber
+              ? change.originalEndLineNumber - change.originalStartLineNumber + 1
+              : 0;
+          added +=
+            change.modifiedEndLineNumber >= change.modifiedStartLineNumber
+              ? change.modifiedEndLineNumber - change.modifiedStartLineNumber + 1
+              : 0;
         }
         onDiffComputed({ added, removed });
       };
@@ -156,7 +158,11 @@ export function MonacoEditor(props: MonacoEditorProps): React.ReactElement {
 
   return (
     <div
-      style={{ height: typeof height === 'number' ? `${height}px` : height, width: '100%', position: 'relative' }}
+      style={{
+        height: typeof height === 'number' ? `${height}px` : height,
+        width: '100%',
+        position: 'relative',
+      }}
     >
       {props.diffMode ? (
         <DiffEditor

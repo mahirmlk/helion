@@ -1,8 +1,8 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { PermissionsPage } from './PermissionsPage.js';
 import { loadString } from '../../lib/persist.js';
 import { useAppStore } from '../../state/store.js';
+import { PermissionsPage } from './PermissionsPage.js';
 
 const STORAGE_KEY = 'helion.settings.v1';
 

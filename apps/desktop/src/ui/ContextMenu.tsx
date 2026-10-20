@@ -1,6 +1,6 @@
 import { cloneElement, useEffect, useState } from 'react';
 import type React from 'react';
-import { type MenuEntry, Menu } from './Menu.js';
+import { Menu, type MenuEntry } from './Menu.js';
 
 export type ContextMenuProps = {
   entries: MenuEntry[];
@@ -12,10 +12,16 @@ const ESTIMATED_MENU_WIDTH = 220;
 const ESTIMATED_MENU_ITEM_HEIGHT = 34;
 const ESTIMATED_MENU_PADDING = 10;
 
-function clampToViewport(position: { x: number; y: number }, entryCount: number): { x: number; y: number } {
+function clampToViewport(
+  position: { x: number; y: number },
+  entryCount: number,
+): { x: number; y: number } {
   if (typeof window === 'undefined') return position;
   const maxWidth = Math.max(0, window.innerWidth - ESTIMATED_MENU_WIDTH);
-  const maxHeight = Math.max(0, window.innerHeight - (entryCount * ESTIMATED_MENU_ITEM_HEIGHT + ESTIMATED_MENU_PADDING));
+  const maxHeight = Math.max(
+    0,
+    window.innerHeight - (entryCount * ESTIMATED_MENU_ITEM_HEIGHT + ESTIMATED_MENU_PADDING),
+  );
   return {
     x: Math.min(Math.max(0, position.x), maxWidth),
     y: Math.min(Math.max(0, position.y), maxHeight),

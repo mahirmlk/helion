@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
 import type React from 'react';
-import { Button, Input } from '../../ui/index.js';
+import { createPortal } from 'react-dom';
 import { loadJson, saveJson } from '../../lib/persist.js';
-import { useAppStore } from '../../state/store.js';
 import { pickProjectFolder } from '../../lib/project-dialog.js';
+import { useAppStore } from '../../state/store.js';
+import { Button, Input } from '../../ui/index.js';
 
 export const ONBOARDING_STORAGE_KEY = 'helion.onboarding.v1';
 
@@ -101,9 +101,7 @@ export function Onboarding(): React.ReactElement | null {
       return (
         <>
           <h2 className="onboarding-title">Build with Helion.</h2>
-          <p className="onboarding-description">
-            A calm workspace for autonomous engineering.
-          </p>
+          <p className="onboarding-description">A calm workspace for autonomous engineering.</p>
         </>
       );
     }
@@ -148,7 +146,9 @@ export function Onboarding(): React.ReactElement | null {
           {[0, 1, 2].map((index) => (
             <span
               key={index}
-              className={index <= step ? 'onboarding-step onboarding-step-active' : 'onboarding-step'}
+              className={
+                index <= step ? 'onboarding-step onboarding-step-active' : 'onboarding-step'
+              }
             />
           ))}
         </div>

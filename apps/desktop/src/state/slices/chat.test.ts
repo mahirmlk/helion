@@ -1,6 +1,6 @@
+import type { AgentEvent } from '@helion/agent-core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
-import type { AgentEvent } from '@helion/agent-core';
 import {
   getSession,
   isError,
@@ -14,8 +14,8 @@ import {
   subscribeToAgentEvents,
   subscribeToFileChanges,
 } from '../ipc.js';
-import { useAppStore } from '../store.js';
 import type { SessionFile } from '../ipc.js';
+import { useAppStore } from '../store.js';
 
 vi.mock('../ipc.js', () => ({
   getSession: vi.fn(),
@@ -53,9 +53,30 @@ function sessionFileFor(cwd: string, id: string): SessionFile {
       summary: null,
     },
     messages: [
-      { role: 'user', content: 'hello', toolCallId: null, name: null, toolCalls: null, finishReason: null },
-      { role: 'assistant', content: 'hi there', toolCallId: null, name: null, toolCalls: null, finishReason: 'stop' },
-      { role: 'martian', content: 'weird role', toolCallId: null, name: null, toolCalls: null, finishReason: null },
+      {
+        role: 'user',
+        content: 'hello',
+        toolCallId: null,
+        name: null,
+        toolCalls: null,
+        finishReason: null,
+      },
+      {
+        role: 'assistant',
+        content: 'hi there',
+        toolCallId: null,
+        name: null,
+        toolCalls: null,
+        finishReason: 'stop',
+      },
+      {
+        role: 'martian',
+        content: 'weird role',
+        toolCallId: null,
+        name: null,
+        toolCalls: null,
+        finishReason: null,
+      },
     ],
   };
 }
@@ -193,7 +214,8 @@ describe('startSession force', () => {
 describe('applyEvent', () => {
   beforeEach(() => {
     vi.mocked(isTextDelta).mockImplementation(
-      (ev: AgentEvent): ev is Extract<AgentEvent, { type: 'text_delta' }> => ev.type === 'text_delta',
+      (ev: AgentEvent): ev is Extract<AgentEvent, { type: 'text_delta' }> =>
+        ev.type === 'text_delta',
     );
     vi.mocked(isUsage).mockImplementation(
       (ev: AgentEvent): ev is Extract<AgentEvent, { type: 'usage' }> => ev.type === 'usage',
@@ -273,9 +295,12 @@ describe('applyEvent', () => {
 
   it('updates the tool action label and note on tool_call_end', () => {
     useAppStore.getState().applyEvent({ type: 'tool_call_start', id: 't1', name: 'read_file' });
-    useAppStore
-      .getState()
-      .applyEvent({ type: 'tool_call_end', id: 't1', name: 'read_file', arguments: { path: 'src/a.ts' } });
+    useAppStore.getState().applyEvent({
+      type: 'tool_call_end',
+      id: 't1',
+      name: 'read_file',
+      arguments: { path: 'src/a.ts' },
+    });
 
     const s = useAppStore.getState();
     expect(s.agentActions[0]!.label).toBe('Read src/a.ts');

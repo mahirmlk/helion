@@ -25,7 +25,9 @@ describe('ContextMenu', () => {
   it('opens on right-click, selects, and closes', () => {
     const onSelect = vi.fn();
     render(
-      <ContextMenu entries={ENTRIES.map((entry) => (entry.id === 'delete' ? { ...entry, onSelect } : entry))}>
+      <ContextMenu
+        entries={ENTRIES.map((entry) => (entry.id === 'delete' ? { ...entry, onSelect } : entry))}
+      >
         <div data-testid="target">target</div>
       </ContextMenu>,
     );

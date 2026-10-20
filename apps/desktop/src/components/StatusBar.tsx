@@ -1,9 +1,9 @@
 import { formatTokens } from '@helion/ui';
 import { useEffect, useState } from 'react';
-import { Popover, StatusDot } from '../ui/index.js';
 import { type AppInfo, getAppInfo } from '../state/ipc.js';
 import { deriveAgentStatus } from '../state/slices/workspace.js';
 import { useAppStore } from '../state/store.js';
+import { Popover, StatusDot } from '../ui/index.js';
 
 const STATUS_META = {
   ready: { label: 'Ready', tone: 'success' as const },
@@ -82,7 +82,9 @@ export function StatusBar(): React.ReactElement {
           <span className="status-popover-label">Tokens</span>
           <span>
             {totalTokens !== null ? formatTokens(totalTokens) : '\u2014'}
-            {lastUsage ? ` \u00b7 in ${formatTokens(lastUsage.inputTokens)} / out ${formatTokens(lastUsage.outputTokens)}` : ''}
+            {lastUsage
+              ? ` \u00b7 in ${formatTokens(lastUsage.inputTokens)} / out ${formatTokens(lastUsage.outputTokens)}`
+              : ''}
           </span>
         </div>
         <div className="status-popover-row">

@@ -1,14 +1,7 @@
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-} from 'react';
+import { type ReactNode, createContext, useContext, useEffect, useMemo, useState } from 'react';
 import type React from 'react';
-import { useAppStore } from '../../state/store.js';
 import { scrollIntoViewRespectingMotion } from '../../lib/reduced-motion.js';
+import { useAppStore } from '../../state/store.js';
 import type { ChatMessage } from '../../state/types.js';
 
 export type ChatSearchState = {
@@ -100,7 +93,7 @@ export function ChatSearchProvider({ children }: { children: ReactNode }): React
   const matches = useMemo(() => searchMatches(messages, query.trim()), [messages, query]);
   const total = matches.length;
   const clampedIndex = total === 0 ? 0 : Math.min(activeIndex, total - 1);
-  const activeMessageId = total === 0 ? null : matches[clampedIndex] ?? null;
+  const activeMessageId = total === 0 ? null : (matches[clampedIndex] ?? null);
 
   useEffect(() => {
     if (total > 0 && activeIndex >= total) setActiveIndex(total - 1);

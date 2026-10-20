@@ -25,8 +25,13 @@ export async function* recordReplay(
 ): AsyncIterable<AgentEvent> {
   let start: number | null = null;
   for await (const event of source) {
-    if (start === null) start = Date.now();
-    write(JSON.stringify({ magic: REPLAY_MAGIC, t: Date.now() - start, event }));
+    // Read the clock once per event. Calling `Date.now()` twice (once to set
+    // `start`, once to compute the offset) let a millisecond tick slip in
+    // between the two reads, so the first event could be recorded with a
+    // non-zero offset.
+    const now = Date.now();
+    if (start === null) start = now;
+    write(JSON.stringify({ magic: REPLAY_MAGIC, t: now - start, event }));
     yield event;
   }
 }

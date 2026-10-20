@@ -1,8 +1,8 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { SettingsView } from './SettingsView.js';
-import { useAppStore } from '../../state/store.js';
 import type { SettingsSection } from '../../state/slices/navigation.js';
+import { useAppStore } from '../../state/store.js';
+import { SettingsView } from './SettingsView.js';
 
 const ALL_SECTIONS: SettingsSection[] = [
   'general',
@@ -51,7 +51,9 @@ describe('SettingsView', () => {
     const nav = screen.getByRole('navigation', { name: 'Settings sections' });
     for (const section of ALL_SECTIONS) {
       expect(
-        Array.from(nav.querySelectorAll('button')).some((b) => b.textContent === SECTION_HEADINGS[section]),
+        Array.from(nav.querySelectorAll('button')).some(
+          (b) => b.textContent === SECTION_HEADINGS[section],
+        ),
         `missing nav item for ${section}`,
       ).toBe(true);
     }
@@ -76,7 +78,9 @@ describe('SettingsView', () => {
     expect(appearanceButton.getAttribute('aria-current')).toBeNull();
     fireEvent.click(appearanceButton);
     expect(useAppStore.getState().route).toEqual({ name: 'settings', section: 'appearance' });
-    expect(screen.getByRole('button', { name: 'Appearance' }).getAttribute('aria-current')).toBe('page');
+    expect(screen.getByRole('button', { name: 'Appearance' }).getAttribute('aria-current')).toBe(
+      'page',
+    );
   });
 
   it('falls back to General when the route is not settings', () => {

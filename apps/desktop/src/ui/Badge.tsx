@@ -8,7 +8,11 @@ export type BadgeProps = {
   className?: string | undefined;
 };
 
-export function Badge({ variant = 'neutral', children, className }: BadgeProps): React.ReactElement {
+export function Badge({
+  variant = 'neutral',
+  children,
+  className,
+}: BadgeProps): React.ReactElement {
   const classes = ['hl-badge', `hl-badge-${variant}`];
   if (className) classes.push(className);
   return <span className={classes.join(' ')}>{children}</span>;

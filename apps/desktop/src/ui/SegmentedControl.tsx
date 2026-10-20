@@ -47,7 +47,9 @@ export function SegmentedControl<T extends string>({
             role="radio"
             aria-checked={selected}
             tabIndex={selected ? 0 : -1}
-            className={selected ? 'hl-segmented-item hl-segmented-item-selected' : 'hl-segmented-item'}
+            className={
+              selected ? 'hl-segmented-item hl-segmented-item-selected' : 'hl-segmented-item'
+            }
             onClick={() => onChange(option.value)}
             onKeyDown={(event) => {
               if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {

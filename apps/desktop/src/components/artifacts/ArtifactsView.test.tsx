@@ -10,9 +10,9 @@ vi.mock('@tauri-apps/api/event', () => ({
   listen: vi.fn().mockResolvedValue(() => undefined),
 }));
 
-import { ArtifactsView } from './ArtifactsView.js';
-import { useAppStore } from '../../state/store.js';
 import type { Artifact } from '../../state/slices/artifacts.js';
+import { useAppStore } from '../../state/store.js';
+import { ArtifactsView } from './ArtifactsView.js';
 
 const artifact: Artifact = {
   id: 'artifact-1',
@@ -39,9 +39,7 @@ describe('ArtifactsView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete artifact' }));
 
     const dialog = await screen.findByRole('dialog', { name: 'Delete artifact' });
-    expect(
-      screen.getByText('Delete "Weekly summary"? This cannot be undone.'),
-    ).toBeDefined();
+    expect(screen.getByText('Delete "Weekly summary"? This cannot be undone.')).toBeDefined();
     expect(dialog).toBeDefined();
 
     // Artifact still present before confirming.

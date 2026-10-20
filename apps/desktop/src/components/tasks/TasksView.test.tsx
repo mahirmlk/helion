@@ -1,8 +1,8 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { TasksView } from './TasksView.js';
 import { useAppStore } from '../../state/store.js';
 import type { PendingPermission } from '../../state/types.js';
+import { TasksView } from './TasksView.js';
 
 afterEach(() => cleanup());
 

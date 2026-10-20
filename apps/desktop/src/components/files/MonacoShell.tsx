@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, EmptyState, Spinner } from '../../ui/index.js';
 import { readFile, subscribeToFileChanges } from '../../state/ipc.js';
 import { useAppStore } from '../../state/store.js';
+import { Button, EmptyState, Spinner } from '../../ui/index.js';
 import { MonacoEditor, languageForPath } from '../MonacoEditor.js';
 import { EditorTabs } from './EditorTabs.js';
 import { fullPath, toRelative } from './format.js';
@@ -32,6 +32,7 @@ export function MonacoShell(): React.ReactElement {
     }
   }, [openFile?.path]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `activePath` is an intentional re-run trigger — the diff view is reset whenever the active file changes. It is not read in the body, but dropping it would leave a stale diff selected.
   useEffect(() => {
     useAppStore.getState().setDiffMode(false);
     useAppStore.getState().setDiffTotals(null);
@@ -180,7 +181,9 @@ export function MonacoShell(): React.ReactElement {
                 language={languageForPath(activePath)}
                 readOnly
                 height="100%"
-                {...(diffMode ? { original: content.original, diffMode: true } : { diffMode: false })}
+                {...(diffMode
+                  ? { original: content.original, diffMode: true }
+                  : { diffMode: false })}
                 onDiffComputed={(totals) => {
                   useAppStore.getState().setDiffTotals(totals);
                 }}

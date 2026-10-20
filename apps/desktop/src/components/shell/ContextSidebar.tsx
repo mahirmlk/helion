@@ -1,21 +1,21 @@
 import { useCallback, useEffect, useState } from 'react';
 import type React from 'react';
+import { pickProjectFolder } from '../../lib/project-dialog.js';
+import { deleteSession, listSessions } from '../../state/ipc.js';
+import { type SessionEntry, groupSessions } from '../../state/slices/workspace.js';
+import { useAppStore } from '../../state/store.js';
 import {
   Button,
   ContextMenu,
   Dialog,
-  type MenuEntry,
   IconClose,
   IconEdit,
   IconPin,
+  type MenuEntry,
   Skeleton,
 } from '../../ui/index.js';
-import { deleteSession, listSessions } from '../../state/ipc.js';
-import { groupSessions, type SessionEntry } from '../../state/slices/workspace.js';
-import { useAppStore } from '../../state/store.js';
-import { pickProjectFolder } from '../../lib/project-dialog.js';
-import { RenameDialog } from './RenameDialog.js';
 import { setSessionArchived } from '../sessions/sessionOverrides.js';
+import { RenameDialog } from './RenameDialog.js';
 import '../sessions/sessions.css';
 
 function basename(p: string): string {

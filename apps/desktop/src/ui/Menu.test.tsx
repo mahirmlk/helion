@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
-import { type MenuEntry, Menu } from './Menu.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Menu, type MenuEntry } from './Menu.js';
 
 afterEach(() => {
   cleanup();
@@ -165,7 +165,9 @@ describe('Menu', () => {
           <button type="button" data-testid="trigger" onMouseDown={() => setOpen(true)}>
             trigger
           </button>
-          {open ? <Menu open onClose={() => setOpen(false)} entries={[{ id: 'open', label: 'Open' }]} /> : null}
+          {open ? (
+            <Menu open onClose={() => setOpen(false)} entries={[{ id: 'open', label: 'Open' }]} />
+          ) : null}
         </div>
       );
     }

@@ -61,7 +61,8 @@ export function deriveActivityEvents(input: {
     const toolTimes = times.get(action.toolName);
     const cursor = cursors.get(action.toolName) ?? 0;
     cursors.set(action.toolName, cursor + 1);
-    const at = toolTimes !== undefined && cursor < toolTimes.length ? toolTimes[cursor]! : input.now;
+    const at =
+      toolTimes !== undefined && cursor < toolTimes.length ? toolTimes[cursor]! : input.now;
     const category: ActivityCategory =
       action.status === 'error'
         ? 'errors'

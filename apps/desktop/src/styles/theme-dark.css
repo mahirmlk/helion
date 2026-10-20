@@ -1,4 +1,4 @@
-[data-theme='dark'] {
+[data-theme="dark"] {
   color-scheme: dark;
 
   --hl-bg: #101114;
@@ -35,11 +35,7 @@
 
   --hl-scrim: rgb(6 8 12 / 55%);
 
-  --shadow-popover:
-    0 12px 32px rgb(0 0 0 / 45%),
-    0 2px 8px rgb(0 0 0 / 35%);
-  --shadow-overlay:
-    0 24px 64px rgb(0 0 0 / 55%),
-    0 4px 12px rgb(0 0 0 / 40%);
+  --shadow-popover: 0 12px 32px rgb(0 0 0 / 45%), 0 2px 8px rgb(0 0 0 / 35%);
+  --shadow-overlay: 0 24px 64px rgb(0 0 0 / 55%), 0 4px 12px rgb(0 0 0 / 40%);
   --shadow-panel: 0 1px 2px rgb(0 0 0 / 30%);
 }

@@ -1,6 +1,6 @@
 import { saveJson } from '../../lib/persist.js';
-import { useAppStore } from '../../state/store.js';
 import type { SessionOverride } from '../../state/slices/workspace.js';
+import { useAppStore } from '../../state/store.js';
 
 function overridesStorageKey(cwd: string): string {
   return `helion.sessions.${encodeURIComponent(cwd)}`;

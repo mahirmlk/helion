@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GlobalHeader } from './GlobalHeader.js';
 import { useAppStore } from '../../state/store.js';
+import { GlobalHeader } from './GlobalHeader.js';
 
 afterEach(() => cleanup());
 
@@ -68,7 +68,9 @@ describe('GlobalHeader project-switch guard', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: 'b' }));
     expect(screen.getByText('Switch project?')).toBeDefined();
     expect(screen.getByText('Helion is working in a.')).toBeDefined();
-    expect(screen.getByText('Switching projects will leave this run in the background.')).toBeDefined();
+    expect(
+      screen.getByText('Switching projects will leave this run in the background.'),
+    ).toBeDefined();
     expect(startSession).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Switch anyway' }));
     await waitFor(() => {

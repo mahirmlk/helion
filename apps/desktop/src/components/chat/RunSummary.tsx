@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type React from 'react';
-import { Button } from '../../ui/index.js';
 import { useAppStore } from '../../state/store.js';
+import { Button } from '../../ui/index.js';
 import { useNotifier } from '../overlays/toastBridge.js';
 
 export type RunSummaryData = {

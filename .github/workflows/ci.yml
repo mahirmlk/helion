@@ -19,12 +19,26 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Test
         run: bun run test
+      - name: Desktop tests
+        run: bun run test:desktop
       - name: Lint & format
         run: bun run check
       - name: Typecheck
         run: bun run typecheck
       - name: Typecheck evals
         run: bun run typecheck:evals
+      - name: Deterministic eval suites
+        run: |
+          bun run evals
+          bun run evals:v2
+          bun run evals:v3
+          bun run evals:v4
+      - name: Build CLI
+        run: bun run build:cli
+      - name: CLI smoke test
+        run: bun run smoke:cli
+      - name: Sidecar smoke test
+        run: bun run smoke:sidecar
       - name: Native addon build (fallback-tolerant)
         run: bun --cwd packages/native run build:native
       - name: Provider isolation
@@ -81,7 +95,10 @@ jobs:
       - name: Desktop typecheck
         run: bunx tsc --noEmit -p apps/desktop/tsconfig.json
       - name: Desktop tests
-        run: bunx vitest run apps/desktop
+        # The Desktop suite needs its own `jsdom` project. Running it through
+        # the root (Node) config makes every spec fail with "window is not
+        # defined" — see IMP-001 in UPDATE.md.
+        run: bun run test:desktop
       - name: Desktop biome
         run: bunx @biomejs/biome check apps/desktop packages/ui
       - name: Cargo check (best-effort, non-blocking)

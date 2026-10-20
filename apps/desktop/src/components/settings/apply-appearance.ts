@@ -61,7 +61,12 @@ export function getAccentPreset(id: string): AccentPreset | null {
   return ACCENT_PRESETS.find((preset) => preset.id === id) ?? null;
 }
 
-const ACCENT_PROPERTIES = ['--hl-accent', '--hl-accent-hover', '--hl-accent-soft', '--hl-accent-border'] as const;
+const ACCENT_PROPERTIES = [
+  '--hl-accent',
+  '--hl-accent-hover',
+  '--hl-accent-soft',
+  '--hl-accent-border',
+] as const;
 
 export function applyAccent(preset: AccentPreset | null): void {
   if (typeof document === 'undefined') return;

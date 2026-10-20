@@ -1,10 +1,22 @@
+import { formatTokens } from '@helion/ui';
 import { useEffect, useState } from 'react';
 import type React from 'react';
-import { formatTokens } from '@helion/ui';
+import { useMenuAnchor } from '../../lib/menu-anchor.js';
+import { pickProjectFolder } from '../../lib/project-dialog.js';
+import type { AppInfo } from '../../state/ipc.js';
+import { deriveAgentStatus, sessionDisplayTitle } from '../../state/slices/workspace.js';
+import { useAppStore } from '../../state/store.js';
+import {
+  type ThemeSetting,
+  getThemeSetting,
+  setThemeSetting,
+  subscribeToTheme,
+} from '../../state/theme.js';
 import {
   Badge,
   Button,
   Dialog,
+  IconButton,
   IconChevronDown,
   IconClose,
   IconCommand,
@@ -12,7 +24,6 @@ import {
   IconMoreHorizontal,
   IconPanelRight,
   IconSettings,
-  IconButton,
   Input,
   Menu,
   type MenuEntry,
@@ -20,20 +31,6 @@ import {
   SegmentedControl,
   StatusDot,
 } from '../../ui/index.js';
-import type { AppInfo } from '../../state/ipc.js';
-import {
-  deriveAgentStatus,
-  sessionDisplayTitle,
-} from '../../state/slices/workspace.js';
-import { useAppStore } from '../../state/store.js';
-import {
-  getThemeSetting,
-  setThemeSetting,
-  subscribeToTheme,
-  type ThemeSetting,
-} from '../../state/theme.js';
-import { pickProjectFolder } from '../../lib/project-dialog.js';
-import { useMenuAnchor } from '../../lib/menu-anchor.js';
 import { RenameDialog } from './RenameDialog.js';
 import type { LayoutMode } from './layout.js';
 
@@ -115,7 +112,7 @@ export function GlobalHeader({
     id === null
       ? 'No session'
       : sessionDisplayTitle({ sessionId: id, messages, sessions, overrides });
-  const pinned = id !== null && (overrides[id]?.pinned === true);
+  const pinned = id !== null && overrides[id]?.pinned === true;
 
   const requestProjectSwitch = (path: string): void => {
     if (running) {
@@ -205,7 +202,11 @@ export function GlobalHeader({
   ];
 
   const modelEntries: MenuEntry[] = [
-    { id: 'current-model', label: model ? `Current: ${model}` : 'No model selected', disabled: true },
+    {
+      id: 'current-model',
+      label: model ? `Current: ${model}` : 'No model selected',
+      disabled: true,
+    },
     { kind: 'separator' },
     {
       id: 'switch-model',
@@ -262,10 +263,19 @@ export function GlobalHeader({
         aria-expanded={statusOpen}
         onClick={() => setStatusOpen((open) => !open)}
       >
-        <StatusDot tone={statusMeta.tone} pulse={status === 'working'} label={`Agent status: ${statusMeta.label}`} />
+        <StatusDot
+          tone={statusMeta.tone}
+          pulse={status === 'working'}
+          label={`Agent status: ${statusMeta.label}`}
+        />
         <span>{statusMeta.label}</span>
       </button>
-      <button type="button" className="header-model" aria-haspopup="menu" onClick={modelMenu.openFrom}>
+      <button
+        type="button"
+        className="header-model"
+        aria-haspopup="menu"
+        onClick={modelMenu.openFrom}
+      >
         {model ?? 'Model'}
         <IconChevronDown size={16} />
       </button>
@@ -282,18 +292,73 @@ export function GlobalHeader({
         <IconSettings size={16} />
       </IconButton>
 
-      <Menu open={identityMenu.isOpen} onClose={identityMenu.close} entries={identityEntries} aria-label="Helion menu" style={identityMenu.fixedStyle} />
-      <Menu open={projectMenu.isOpen} onClose={projectMenu.close} entries={projectEntries} aria-label="Project switcher" style={projectMenu.fixedStyle} />
-      <Menu open={sessionMenu.isOpen} onClose={sessionMenu.close} entries={sessionEntries} aria-label="Session actions" style={sessionMenu.fixedStyle} />
-      <Menu open={modelMenu.isOpen} onClose={modelMenu.close} entries={modelEntries} aria-label="Model picker" style={modelMenu.fixedStyle} />
+      <Menu
+        open={identityMenu.isOpen}
+        onClose={identityMenu.close}
+        entries={identityEntries}
+        aria-label="Helion menu"
+        style={identityMenu.fixedStyle}
+      />
+      <Menu
+        open={projectMenu.isOpen}
+        onClose={projectMenu.close}
+        entries={projectEntries}
+        aria-label="Project switcher"
+        style={projectMenu.fixedStyle}
+      />
+      <Menu
+        open={sessionMenu.isOpen}
+        onClose={sessionMenu.close}
+        entries={sessionEntries}
+        aria-label="Session actions"
+        style={sessionMenu.fixedStyle}
+      />
+      <Menu
+        open={modelMenu.isOpen}
+        onClose={modelMenu.close}
+        entries={modelEntries}
+        aria-label="Model picker"
+        style={modelMenu.fixedStyle}
+      />
 
-      <Popover open={statusOpen} onClose={() => setStatusOpen(false)} aria-label="Agent status details" className="header-status-popover">
-        <div className="status-popover-row"><span className="status-popover-label">Sidecar</span><Badge variant={sidecar === 'ready' ? 'success' : sidecar === 'missing' ? 'error' : 'neutral'}>{sidecar}</Badge></div>
-        <div className="status-popover-row"><span className="status-popover-label">Model</span><span>{model ?? '\u2014'}</span></div>
-        <div className="status-popover-row"><span className="status-popover-label">Current tool</span><span>{runningAction?.label ?? '\u2014'}</span></div>
-        <div className="status-popover-row"><span className="status-popover-label">Token usage</span><span>{lastUsage ? `${formatTokens(lastUsage.inputTokens + lastUsage.outputTokens)} (in ${formatTokens(lastUsage.inputTokens)} / out ${formatTokens(lastUsage.outputTokens)})` : '\u2014'}</span></div>
-        <div className="status-popover-row"><span className="status-popover-label">Last event</span><span>{lastEventLabel ?? '\u2014'}</span></div>
-        <div className="status-popover-row"><span className="status-popover-label">Version</span><span>{appInfo ? `helion v${appInfo.version}` : '\u2014'}</span></div>
+      <Popover
+        open={statusOpen}
+        onClose={() => setStatusOpen(false)}
+        aria-label="Agent status details"
+        className="header-status-popover"
+      >
+        <div className="status-popover-row">
+          <span className="status-popover-label">Sidecar</span>
+          <Badge
+            variant={sidecar === 'ready' ? 'success' : sidecar === 'missing' ? 'error' : 'neutral'}
+          >
+            {sidecar}
+          </Badge>
+        </div>
+        <div className="status-popover-row">
+          <span className="status-popover-label">Model</span>
+          <span>{model ?? '\u2014'}</span>
+        </div>
+        <div className="status-popover-row">
+          <span className="status-popover-label">Current tool</span>
+          <span>{runningAction?.label ?? '\u2014'}</span>
+        </div>
+        <div className="status-popover-row">
+          <span className="status-popover-label">Token usage</span>
+          <span>
+            {lastUsage
+              ? `${formatTokens(lastUsage.inputTokens + lastUsage.outputTokens)} (in ${formatTokens(lastUsage.inputTokens)} / out ${formatTokens(lastUsage.outputTokens)})`
+              : '\u2014'}
+          </span>
+        </div>
+        <div className="status-popover-row">
+          <span className="status-popover-label">Last event</span>
+          <span>{lastEventLabel ?? '\u2014'}</span>
+        </div>
+        <div className="status-popover-row">
+          <span className="status-popover-label">Version</span>
+          <span>{appInfo ? `helion v${appInfo.version}` : '\u2014'}</span>
+        </div>
       </Popover>
 
       <RenameDialog
@@ -384,7 +449,12 @@ export function GlobalHeader({
       >
         <div className="quick-settings-row">
           <span>Appearance</span>
-          <SegmentedControl aria-label="Theme" options={THEME_OPTIONS} value={theme} onChange={setThemeSetting} />
+          <SegmentedControl
+            aria-label="Theme"
+            options={THEME_OPTIONS}
+            value={theme}
+            onChange={setThemeSetting}
+          />
         </div>
         <div className="quick-settings-row">
           <span>Model</span>

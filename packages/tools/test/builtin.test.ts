@@ -164,6 +164,15 @@ describe('glob tool', () => {
     expect(stringifyToolResult(out!)).toContain('a/b/c/deep.ts');
   });
 
+  it('matches **/ across zero directories', async () => {
+    await fs.write('src/a.ts', 'a');
+    await fs.write('src/nested/b.ts', 'b');
+    const out = await byName().get('glob')?.execute({ pattern: 'src/**/*.ts' }, ctx);
+    const lines = stringifyToolResult(out!).split('\n');
+    expect(lines).toContain('src/a.ts');
+    expect(lines).toContain('src/nested/b.ts');
+  });
+
   it('matches *.ts at any depth, not just the root', async () => {
     await fs.write('root.ts', 'r');
     await fs.write('src/one.ts', 'o');

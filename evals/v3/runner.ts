@@ -127,6 +127,10 @@ async function runCase(
 ): Promise<{ status: 'pass' | 'fail'; details: string; durationMs: number }> {
   const start = Date.now();
   const workdir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-eval-v3-'));
+  // The session store keeps `helion.db` (plus its `-wal`/`-shm` sidecars)
+  // open. On Windows the open handle makes the temporary directory
+  // undeletable (`EBUSY`), so the store has to be closed before cleanup.
+  let sessionStore: SessionStore | null = null;
   try {
     if (c.setup_files) {
       for (const f of c.setup_files) {
@@ -136,7 +140,7 @@ async function runCase(
       }
     }
     const sessionDir = path.join(workdir, 'sessions');
-    const sessionStore = new SessionStore(sessionDir);
+    sessionStore = new SessionStore(sessionDir);
     await sessionStore.init();
 
     if (c.resume_session_id) {
@@ -236,7 +240,8 @@ async function runCase(
       durationMs: Date.now() - start,
     };
   } finally {
-    await fsp.rm(workdir, { recursive: true, force: true });
+    await sessionStore?.close();
+    await fsp.rm(workdir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 }
 

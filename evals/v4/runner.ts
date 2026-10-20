@@ -14,6 +14,7 @@ import {
 } from '@helion/agent-core';
 import { ApproxTokenizer, ContextManager, DEFAULT_BUDGET } from '@helion/context';
 import { type McpClient, mcpToolToHelion } from '@helion/mcp';
+import { StaticPermissionEngine } from '@helion/permissions';
 import { SessionStore } from '@helion/sessions';
 import { load } from 'js-yaml';
 
@@ -197,6 +198,10 @@ async function runCase(
 ): Promise<{ status: 'pass' | 'fail'; details: string; durationMs: number }> {
   const start = Date.now();
   const workdir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-eval-v4-'));
+  // The session store keeps `helion.db` (plus its `-wal`/`-shm` sidecars)
+  // open. On Windows the open handle makes the temporary directory
+  // undeletable (`EBUSY`), so the store has to be closed before cleanup.
+  let sessionStore: SessionStore | null = null;
   try {
     if (c.setup_files) {
       for (const f of c.setup_files) {
@@ -206,7 +211,7 @@ async function runCase(
       }
     }
     const sessionDir = path.join(workdir, 'sessions');
-    const sessionStore = new SessionStore(sessionDir);
+    sessionStore = new SessionStore(sessionDir);
     await sessionStore.init();
 
     if (c.resume_session_id) {
@@ -235,6 +240,13 @@ async function runCase(
       systemPrompt: 'be brief. prefer mcp_demo_* tools when available.',
       sessionStore,
       sessionId: c.session_id,
+      // Honour the permission rules declared in `cases.yaml`. Without them the
+      // agent falls back to the read-only engine and every MCP tool call is
+      // denied, so the round-trip case could never observe the tool result.
+      permissions: new StaticPermissionEngine({
+        allow: defaults.permissions.allow ?? [],
+        deny: defaults.permissions.deny ?? [],
+      }),
       ...(mgr ? { contextManager: mgr, summarizer } : {}),
       maxSteps: c.max_turns ?? 8,
     });
@@ -266,7 +278,8 @@ async function runCase(
       durationMs: Date.now() - start,
     };
   } finally {
-    await fsp.rm(workdir, { recursive: true, force: true });
+    await sessionStore?.close();
+    await fsp.rm(workdir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 }
 
