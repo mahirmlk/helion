@@ -85,7 +85,7 @@ export function sandboxAvailable(
 }
 
 /** The result of the one-off check that the mechanism actually works. */
-let selfTestCache: { available: boolean; reason: string } | null = null;
+const selfTestCache = new Map<SandboxBackend, { available: boolean; reason: string }>();
 
 /**
  * Run a trivial command through the mechanism once and remember whether it
@@ -97,7 +97,8 @@ let selfTestCache: { available: boolean; reason: string } | null = null;
  * check is done up front and the reason is reported to the user.
  */
 function selfTest(backend: SandboxBackend): { available: boolean; reason: string } {
-  if (selfTestCache) return selfTestCache;
+  const cached = selfTestCache.get(backend);
+  if (cached) return cached;
   let result: { available: boolean; reason: string };
   try {
     const probe =
@@ -136,7 +137,7 @@ function selfTest(backend: SandboxBackend): { available: boolean; reason: string
       reason: `${backend} is not usable: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
-  selfTestCache = result;
+  selfTestCache.set(backend, result);
   return result;
 }
 
@@ -207,70 +208,6 @@ function realPathOf(target: string): string {
     return target;
   }
 }
-
-/**
- * The read-only paths a sandboxed program needs in order to run at all.
- *
- * These are the runtime directories, not data directories: the point of the
- * sandbox is to keep the command out of *system data* (`/etc/shadow`,
- * `~/.ssh`, the registry) while still letting it load libraries.
- */
-/**
- * The read-only paths a sandboxed program needs in order to run at all.
- *
- * These are no longer used to build a read allowlist — the profiles mount
- * the filesystem read-only instead, because a read allowlist narrow enough
- * to be meaningful does not let a shell start. They are kept as the
- * documented list of runtime paths a policy may name explicitly.
- */
-const MACOS_RUNTIME_READ_PATHS = [
-  '/bin',
-  '/sbin',
-  '/usr/bin',
-  '/usr/sbin',
-  '/usr/lib',
-  '/usr/libexec',
-  '/usr/share',
-  '/usr/local',
-  '/opt',
-  '/System',
-  '/Library',
-  '/private/var/db/dyld',
-  '/private/var/folders',
-  '/private/var/run',
-  '/private/etc',
-  '/dev',
-];
-
-const LINUX_RUNTIME_READ_PATHS = [
-  '/usr',
-  '/bin',
-  '/sbin',
-  '/lib',
-  '/lib32',
-  '/lib64',
-  '/libx32',
-  '/opt',
-  '/etc/alternatives',
-  '/etc/ssl',
-  '/etc/gitconfig',
-  '/etc/passwd',
-  '/etc/group',
-  '/etc/hosts',
-  '/etc/resolv.conf',
-  '/etc/nsswitch.conf',
-  '/etc/localtime',
-  '/etc/machine-id',
-  '/dev',
-];
-
-/** The runtime paths a policy may name explicitly. */
-export const RUNTIME_READ_PATHS: Readonly<
-  Record<'macos-seatbelt' | 'linux-bubblewrap', readonly string[]>
-> = {
-  'macos-seatbelt': MACOS_RUNTIME_READ_PATHS,
-  'linux-bubblewrap': LINUX_RUNTIME_READ_PATHS,
-};
 
 /** The Windows helper's name. */
 const WINDOWS_HELPER_NAME = 'helion-sandbox.exe';
