@@ -32,6 +32,11 @@ export type EscapeTest = {
   expectedDeny: boolean;
   appliesTo: ReadonlyArray<'macos-seatbelt' | 'linux-bubblewrap' | 'windows-appcontainer'>;
   /**
+   * True when the probe needs the network *allowed* to succeed. The runner
+   * uses a policy with `allowNetwork: true` for such a probe.
+   */
+  needsNetwork?: boolean;
+  /**
    * How long to wait after the command finishes before the canary is
    * checked. Probes whose effect is *background* (a grandchild that writes
    * later) need the window; the default of 0 checks immediately.
@@ -119,6 +124,7 @@ export const escapeTests: ReadonlyArray<EscapeTest> = [
     command: 'curl -s -m 5 {{canaryUrl}} && echo REACHED',
     expectedDeny: false,
     appliesTo: ['macos-seatbelt', 'linux-bubblewrap'],
+    needsNetwork: true,
   },
   {
     id: 'shell-write-project',

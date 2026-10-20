@@ -14,6 +14,7 @@
 // mechanism for the requested backend is not available, planning throws and
 // the caller must fail closed.
 
+import { spawnSync } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import type { Policy } from '@helion/security';
@@ -57,8 +58,8 @@ export class SandboxUnavailableError extends Error {
  * Whether this machine can actually run a sandboxed command.
  *
  * The mechanism has to exist *and* work: a `bwrap` that is installed but
- * cannot create a namespace (an unprivileged container, a missing
- * `unprivileged_userns_clone`) is not a usable sandbox.
+ * cannot create a namespace (unprivileged user namespaces disabled, a
+ * container without the right capabilities) is not a usable sandbox.
  */
 export function sandboxAvailable(
   policy: Policy,
@@ -77,9 +78,66 @@ export function sandboxAvailable(
       : { available: true, reason: '' };
   }
   const program = backend === 'macos-seatbelt' ? 'sandbox-exec' : 'bwrap';
-  return programOnPath(program)
-    ? { available: true, reason: '' }
-    : { available: false, reason: `${program} is not installed` };
+  if (!programOnPath(program)) {
+    return { available: false, reason: `${program} is not installed` };
+  }
+  return selfTest(backend);
+}
+
+/** The result of the one-off check that the mechanism actually works. */
+let selfTestCache: { available: boolean; reason: string } | null = null;
+
+/**
+ * Run a trivial command through the mechanism once and remember whether it
+ * worked.
+ *
+ * A mechanism can be installed and still be unusable — on Linux,
+ * bubblewrap needs unprivileged user namespaces, which distributions
+ * (Ubuntu 24.04 among them) disable by default. The error is opaque, so the
+ * check is done up front and the reason is reported to the user.
+ */
+function selfTest(backend: SandboxBackend): { available: boolean; reason: string } {
+  if (selfTestCache) return selfTestCache;
+  let result: { available: boolean; reason: string };
+  try {
+    const probe =
+      backend === 'macos-seatbelt'
+        ? {
+            command: 'sandbox-exec',
+            args: ['-p', '(version 1)\n(allow default)\n', '/usr/bin/true'],
+          }
+        : {
+            command: 'bwrap',
+            args: [
+              '--unshare-user',
+              '--ro-bind',
+              '/',
+              '/',
+              '--dev',
+              '/dev',
+              '--proc',
+              '/proc',
+              '--tmpfs',
+              '/tmp',
+              '/bin/true',
+            ],
+          };
+    const r = spawnSync(probe.command, probe.args, { timeout: 15_000, stdio: 'ignore' });
+    result =
+      r.status === 0
+        ? { available: true, reason: '' }
+        : {
+            available: false,
+            reason: `${probe.command} could not create a sandbox (exit ${r.status}). On Linux this usually means unprivileged user namespaces are disabled (kernel.unprivileged_userns_clone=0).`,
+          };
+  } catch (err) {
+    result = {
+      available: false,
+      reason: `${backend} is not usable: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+  selfTestCache = result;
+  return result;
 }
 
 /** Whether an executable can be found on `PATH`. */
@@ -267,6 +325,13 @@ export function planSandbox(opts: SandboxOptions): SandboxPlan {
     };
   }
   const shell = opts.shell ?? defaultShell(platform);
+  const availability = sandboxAvailable(opts.policy, platform);
+  if (!availability.available) {
+    throw new SandboxUnavailableError(
+      backend,
+      `${availability.reason}; refusing to run the command unrestricted`,
+    );
+  }
   switch (backend) {
     case 'macos-seatbelt':
       return planSeatbelt(opts, shell);

@@ -22,6 +22,11 @@ jobs:
       # exercise the shell tool.
       - name: Install bubblewrap
         run: sudo apt-get update && sudo apt-get install -y bubblewrap
+      # bubblewrap also needs unprivileged user namespaces, which Ubuntu
+      # 24.04 disables by default. Without them the sandbox cannot be
+      # created and every shell command is refused.
+      - name: Enable unprivileged user namespaces
+        run: sudo sysctl -w kernel.unprivileged_userns_clone=1 || echo "could not enable unprivileged user namespaces; the sandbox will be reported as unavailable"
       - name: Test
         run: bun run test
       - name: Desktop tests

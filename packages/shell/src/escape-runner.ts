@@ -114,9 +114,12 @@ async function runProbe(
   // escape.
   await fsp.writeFile(canaryFile, 'canary', 'utf8').catch(() => undefined);
 
+  // A probe that checks the *permitted* path needs a policy that permits it.
+  const policy = probe.needsNetwork === true ? { ...opts.policy, allowNetwork: true } : opts.policy;
+
   let plan: SandboxPlan | undefined;
   try {
-    plan = planSandbox({ policy: opts.policy, root: projectDir, command });
+    plan = planSandbox({ policy, root: projectDir, command });
   } catch (err) {
     return {
       id: probe.id,
