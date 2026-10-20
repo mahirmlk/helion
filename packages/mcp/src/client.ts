@@ -1,3 +1,4 @@
+import { assertAllowedUrl, guardedFetch } from '@helion/security';
 import { Client as McpSdkClient } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -151,14 +152,28 @@ export class McpClient {
       return new StdioClientTransport(params);
     }
     const url = new URL(this.server.url);
+    // An MCP server URL comes from configuration, which a project can
+    // influence. Refuse to talk to an internal address: an MCP server
+    // pointed at `http://169.254.169.254/` or `http://localhost:…` would
+    // turn every tool call into an SSRF probe.
+    //
+    // Loopback is allowed only when the operator opted in for this server
+    // (a local MCP server is a legitimate setup) — and that opt-in is only
+    // honoured for trusted configuration sources.
+    const guard = this.server.allowLocalhost === true ? { allowLoopback: true } : {};
+    assertAllowedUrl(url, `mcp server "${this.serverId}" URL`, guard);
     const headers = this.server.headers ?? {};
+    // The guarded fetch also re-validates every redirect destination.
+    const fetchImpl = guardedFetch({ guard });
     if (this.server.type === 'sse') {
       return new SSEClientTransport(url, {
         requestInit: { headers },
+        fetch: fetchImpl,
       });
     }
     return new StreamableHTTPClientTransport(url, {
       requestInit: { headers },
+      fetch: fetchImpl,
     }) as unknown as Transport;
   }
 

@@ -13,7 +13,7 @@ import {
   isGitRepo,
   sessionBranchName,
 } from '../lib/git.js';
-import { shouldStartMcp } from '../lib/mcp-guard.js';
+import { shouldStartMcp, stripUntrustedLocalhostOptIn } from '../lib/mcp-guard.js';
 import { projectSessionsDir } from '../lib/paths.js';
 import { useCliStore } from '../state/store.js';
 import { loadTheme, themeRegistry } from '../theme.js';
@@ -153,7 +153,13 @@ export async function runChat(flags: ChatFlags): Promise<void> {
         allowProjectMcp: ALLOW,
       });
       if (decision.action === 'start') {
-        await registry.startAll(config);
+        // A project config may not opt into loopback MCP servers.
+        const trusted = stripUntrustedLocalhostOptIn(config, {
+          configPath: cfgPath,
+          explicit,
+          cwd: flags.cwd,
+        });
+        await registry.startAll(trusted);
       } else {
         process.stderr.write(`helion: ${decision.reason}\n`);
       }

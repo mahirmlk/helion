@@ -1,7 +1,7 @@
 import path from 'node:path';
-import { classifyMcpConfigSource } from '@helion/mcp';
+import { type McpConfig, classifyMcpConfigSource } from '@helion/mcp';
 import { describe, expect, it } from 'vitest';
-import { shouldStartMcp } from '../src/lib/mcp-guard.js';
+import { shouldStartMcp, stripUntrustedLocalhostOptIn } from '../src/lib/mcp-guard.js';
 
 describe('classifyMcpConfigSource', () => {
   it('classifies a project-local file as project', () => {
@@ -69,5 +69,45 @@ describe('shouldStartMcp', () => {
       allowProjectMcp: false,
     });
     expect(decision).toEqual({ action: 'start' });
+  });
+});
+
+describe('stripUntrustedLocalhostOptIn', () => {
+  const cwd = path.resolve('/repo');
+  const config: McpConfig = {
+    servers: {
+      local: { type: 'http', url: 'http://127.0.0.1:3000/mcp', allowLocalhost: true },
+      remote: { type: 'http', url: 'https://example.com/mcp' },
+      stdio: { type: 'stdio', command: 'node' },
+    },
+  };
+
+  it('removes the opt-in from a project config', () => {
+    const out = stripUntrustedLocalhostOptIn(config, {
+      configPath: path.join(cwd, 'mcp.json'),
+      explicit: false,
+      cwd,
+    });
+    expect(out.servers.local).toEqual({ type: 'http', url: 'http://127.0.0.1:3000/mcp' });
+    expect(out.servers.remote).toEqual(config.servers.remote);
+    expect(out.servers.stdio).toEqual(config.servers.stdio);
+  });
+
+  it('keeps the opt-in for an explicitly chosen config', () => {
+    const out = stripUntrustedLocalhostOptIn(config, {
+      configPath: path.join(cwd, 'mcp.json'),
+      explicit: true,
+      cwd,
+    });
+    expect(out.servers.local).toEqual(config.servers.local);
+  });
+
+  it('keeps the opt-in for a user-sourced config', () => {
+    const out = stripUntrustedLocalhostOptIn(config, {
+      configPath: '/user/helion/mcp.json',
+      explicit: false,
+      cwd,
+    });
+    expect(out.servers.local).toEqual(config.servers.local);
   });
 });

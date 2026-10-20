@@ -20,3 +20,12 @@ export {
   type EscapeTest,
   type EscapeTestCategory,
 } from './escape-tests.js';
+
+export {
+  assertAllowedUrl,
+  guardedFetch,
+  isBlockedHost,
+  validateUrl,
+  type FetchLike,
+  type GuardedFetchOptions,
+} from './ssrf.js';

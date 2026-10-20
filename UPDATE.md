@@ -519,7 +519,7 @@ was run to prove it.
 | Phase | Branch | Status | Evidence |
 |---|---|---|---|
 | Phase 0 — green baseline | `fix/baseline-stability` | ✅ complete | `bun run test` 1454/1454 · `bun run test:desktop` 408/408 · `bun run typecheck` · `bun run check` 0 errors · `bun run evals` 15/15 · `evals:v2` 10/10 · `evals:v3` 4/4 · `evals:v4` 2/2 · `bun run build:cli` · `bun run smoke:cli` · `bun run smoke:sidecar` |
-| Phase 1 — security (in progress) | `fix/security-guardrails` | 🚧 in progress | `IMP-009` ✅ · `IMP-010` ✅ · `IMP-011`–`IMP-020` open |
+| Phase 1 — security (in progress) | `fix/security-guardrails` | 🚧 in progress | `IMP-008` ✅ · `IMP-009` ✅ · `IMP-010` ✅ · `IMP-012` ✅ · `IMP-016` ✅ · `IMP-007`/`IMP-011`/`IMP-013`–`IMP-015`/`IMP-017`–`IMP-020` open |
 
 #### Phase 0 item status
 
@@ -552,6 +552,7 @@ These were not in the register but blocked the Phase 0 gate.
 | `IMP-010` | ✅ | Execution is granted only by an explicitly recognized allow answer. `packages/agent-core/src/permission-decision.ts` owns the closed vocabulary; the agent normalizes the answer before it can grant anything, and an engine decision outside the vocabulary now denies instead of falling through to execution. `InteractivePermissionEngine` no longer returns `undefined` for an unrecognized prompt answer. |
 | `IMP-012` | ✅ | The Desktop Stop button sends the `abort` frame and gives the sidecar a grace period to unwind before the process is killed as a fallback. The abort now takes effect *during* a turn: the abort frame used to be queued and only drained between turns, so a running tool was never cancelled. The abort propagates to shell process trees and to in-flight MCP calls, which now receive the run's abort signal. |
 | `IMP-008` | ✅ | A policy file that cannot be read or parsed now raises `PolicyLoadError` instead of silently degrading to the built-in policy — a typo in the operator's deny rules no longer turns into "no restrictions". A malformed line, an unknown key, an unknown backend, or an unknown default decision is an error rather than a silently ignored line. The policy file is layered *on top of* the environment overrides, so `HELION_SANDBOX` / `HELION_ALLOW_BIN` survive a policy file that does not mention them. The shell tool refuses to run a command when the policy cannot be loaded. |
+| `IMP-016` | ✅ | The MCP HTTP/SSE transports now use the same SSRF blocklist as the `reach` tools, which moved into the dependency-free `@helion/security` package so there is one implementation. A server URL may not point at a loopback, private, link-local, CGNAT, unique-local, or cloud-metadata address in any numeric form, and every redirect is re-checked before it is followed. A local MCP server remains possible through `"allowLocalhost": true`, but only in configuration the operator controls — a project-local `mcp.json` cannot grant itself the opt-in. |
 
 #### Defects found while implementing the Phase 1 items
 

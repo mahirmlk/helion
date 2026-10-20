@@ -54,6 +54,7 @@ The top-level object must have a `servers` map. Each key is a stable id used in 
 | --- | --- | --- | --- |
 | `url` | string | yes | SSE endpoint URL |
 | `headers` | record<string,string> | no | HTTP headers (e.g. for auth) |
+| `allowLocalhost` | boolean | no | Allow a loopback destination. See "Network destinations" below. |
 
 ### `http` — Streamable HTTP (MCP 2025 spec)
 
@@ -66,6 +67,33 @@ The top-level object must have a `servers` map. Each key is a stable id used in 
 ```
 
 Same fields as `sse`. The client auto-detects whether to use the streamable HTTP transport or fall back.
+
+## Network destinations
+
+Helion refuses to connect an HTTP/SSE MCP server to an internal address. The
+client rejects loopback, private (`10/8`, `172.16/12`, `192.168/16`),
+link-local, carrier-grade-NAT, unique-local, and cloud-metadata addresses —
+in every numeric form (`127.1`, `2130706433`, `0x7f000001`, `::ffff:127.0.0.1`).
+Every redirect the server issues is re-checked before it is followed, so a
+public URL cannot bounce the client into the internal network.
+
+A **local** MCP server on `http://127.0.0.1:…` is a legitimate setup, so it
+can be allowed explicitly:
+
+```json
+{
+  "type": "http",
+  "url": "http://127.0.0.1:3000/mcp",
+  "allowLocalhost": true
+}
+```
+
+`allowLocalhost` is only honoured for configuration the operator controls:
+the user-wide `~/.config/helion/mcp.json`, or a file passed explicitly with
+`--mcp-config`. A project-local `mcp.json` cannot grant itself the opt-in —
+a checked-in repository must not be able to point the agent at a service on
+the machine. The metadata endpoint and every non-loopback private range stay
+blocked regardless.
 
 ## Environment interpolation
 

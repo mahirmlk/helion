@@ -167,6 +167,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@helion/agent-core": "0.1.0",
+        "@helion/security": "0.1.0",
         "@modelcontextprotocol/sdk": "^1.0.0",
         "zod": "^3.23.8",
       },
@@ -266,6 +267,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@helion/agent-core": "0.1.0",
+        "@helion/security": "0.1.0",
         "@helion/shell": "0.1.0",
       },
       "devDependencies": {
