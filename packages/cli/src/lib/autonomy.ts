@@ -10,9 +10,12 @@ const EDIT_TOOLS = ['write', 'edit'];
  * - off: read-only tools allowed, everything else asks (engine default).
  * - low: file edits no longer prompt; commands and network still ask.
  * - medium: shell commands no longer prompt; network and subagents still ask.
- * - high: handled by the caller with AutoApprovePermissionEngine (this
- *   function returns a config that allows the known tools, but unknown
- *   `other`-kind tools would still ask under a static engine).
+ * - high: handled by the caller with an auto-approve engine (this function
+ *   returns a config that allows the known tools, but unknown `other`-kind
+ *   tools would still ask under a static engine).
+ *
+ * These are *allow* rules only. The rules loaded from `permissions.json`
+ * are combined with them; a deny rule from any source still wins.
  */
 export function autonomyRulesConfig(level: AutonomyLevel): StaticRuleConfig {
   switch (level) {

@@ -5,6 +5,7 @@ import {
   type AgentEvent,
   type Message,
   type ModelProvider,
+  type PermissionEngine,
   type Tool,
 } from '@helion/agent-core';
 import { IpcServer } from '@helion/daemon';
@@ -36,6 +37,10 @@ export type HeadlessOptions = {
    * to a freshly generated token when that is unset.
    */
   ipcAuthToken?: string;
+  /**
+   * The permission engine for this run. Defaults to a read-only engine.
+   */
+  permissions?: PermissionEngine;
 };
 
 /**
@@ -330,7 +335,7 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
       cwd: opts.cwd,
       env: opts.env,
       abortSignal: acSignal,
-      permissions: new StaticPermissionEngine({}),
+      permissions: opts.permissions ?? new StaticPermissionEngine({}),
       onPermissionRequest: (request, requestId) => {
         void request;
         return new Promise<'allow' | 'deny'>((resolve) => {

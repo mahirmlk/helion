@@ -38,10 +38,29 @@ describe('runDoctor', () => {
     expect(['warn', 'pass']).toContain(models?.status);
   });
 
-  it('warns when no permissions.json is found', async () => {
+  it('reports that no permission rules are configured', async () => {
     const report = await runDoctor({ cwd: tmpRoot });
     const perms = report.results.find((r) => r.name === 'permissions');
-    expect(perms?.status).toBe('warn');
+    expect(perms?.status).toBe('pass');
+    expect(perms?.message).toContain('no permission rules configured');
+  });
+
+  it('reports the project permissions.json as not applied by default', async () => {
+    const { promises: fsp } = await import('node:fs');
+    const path = await import('node:path');
+    await fsp.mkdir(tmpRoot, { recursive: true });
+    await fsp.writeFile(
+      path.join(tmpRoot, 'permissions.json'),
+      JSON.stringify({ allow: ['Bash'] }),
+      'utf8',
+    );
+    try {
+      const report = await runDoctor({ cwd: tmpRoot });
+      const perms = report.results.find((r) => r.name === 'permissions');
+      expect(perms?.details?.join('\n')).toContain('NOT applied');
+    } finally {
+      await fsp.rm(path.join(tmpRoot, 'permissions.json'), { force: true });
+    }
   });
 
   it('reports a passing provider check for fake 200', async () => {

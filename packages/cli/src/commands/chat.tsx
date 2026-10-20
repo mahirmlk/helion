@@ -2,7 +2,6 @@ import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import {
   Agent,
-  AutoApprovePermissionEngine,
   type ContentBlock,
   type Message,
   type ModelProvider,
@@ -14,7 +13,7 @@ import {
   type Tool,
   messageOf,
 } from '@helion/agent-core';
-import { StaticPermissionEngine } from '@helion/permissions';
+import type { StaticRuleConfig } from '@helion/permissions';
 import type { SessionStore } from '@helion/sessions';
 import { loadSubagents } from '@helion/subagents';
 import { Box, Text, useApp, useInput, useStdout } from 'ink';
@@ -45,11 +44,11 @@ import { initKeyBindings, useKeyBindings } from '../hooks/use-keybindings.js';
 import { useTheme } from '../hooks/use-theme.js';
 import type { InkKeyLike } from '../lib/keybindings.js';
 
-import { autonomyRulesConfig } from '../lib/autonomy.js';
 import { formatTokens } from '../lib/format.js';
 import { gitCommit, gitDiff, gitLog, gitStatus } from '../lib/git.js';
 import { clampPanelWidths, loadLayout, saveLayout } from '../lib/layout.js';
 import { getContextWindow } from '../lib/model-context.js';
+import { engineForAutonomy } from '../lib/permissions.js';
 import { createRelatedFilesProvider } from '../lib/related-files.js';
 import type { UndoRedoState } from '../lib/undo-redo.js';
 import { animationLoop, renderCore } from '../render/runtime.js';
@@ -226,6 +225,11 @@ export type ChatAppOptions = {
   plan?: boolean;
   /** When true, permission prompts are auto-approved (matches --yolo). */
   yolo?: boolean;
+  /**
+   * The permission rules loaded from `permissions.json` and the other
+   * config sources. Combined with the autonomy level for each turn.
+   */
+  permissionRules?: StaticRuleConfig;
   /** Builds a live provider for /model switching and model cycling. */
   providerFactory?: (modelHint?: string) => Promise<ModelProvider | null>;
   onExit?: (
@@ -300,13 +304,13 @@ export function ChatApp(opts: ChatAppOptions) {
   /** Synchronous double-submit guard (see handleSubmit). */
   const submitRef = useRef(false);
 
-  /** Permission engine for this turn: the autonomy level mapped to static
-   *  rules. High autonomy and --yolo auto-approve, matching their advertised
-   *  meaning ("allow all actions"). */
+  /** Permission engine for this turn: the autonomy level combined with the
+   *  rules loaded from `permissions.json`. High autonomy and --yolo
+   *  auto-approve, but an explicit deny rule still wins — `--yolo` means
+   *  "do not ask me", not "ignore the policy". */
   const engineForTurn = (): PermissionEngine => {
     const level = useCliStore.getState().autonomy;
-    if (level === 'high' || opts.yolo) return new AutoApprovePermissionEngine();
-    return new StaticPermissionEngine(autonomyRulesConfig(level));
+    return engineForAutonomy(level, opts.permissionRules ?? {}, opts.yolo === true);
   };
 
   const hydratedRef = useRef(false);

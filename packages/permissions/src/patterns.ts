@@ -108,17 +108,54 @@ function unquoteArg(s: string): string {
 }
 
 export function matchRule(rule: Rule, action: PermissionAction): boolean {
-  if (!toolNameMatches(rule, actionToolName(action))) return false;
+  if (!toolNameMatches(rule, action)) return false;
   if (rule.regex === null) return true;
   const arg = actionArgument(action);
   if (arg === null) return false;
   return rule.regex.test(arg);
 }
 
+/**
+ * The tool names a rule may name for this action.
+ *
+ * The originating tool comes first, then the category it belongs to. A rule
+ * naming a specific tool (`Edit(...)`) only matches that tool; a rule naming
+ * the category (`Write(...)`) still covers every tool in the category — a
+ * deny rule for `Write(/etc/*)` must keep covering edits.
+ */
+export function actionToolNames(action: PermissionAction): string[] {
+  const category = actionToolName(action);
+  const specific = actionSpecificToolName(action);
+  if (specific === null) return [category];
+  if (specific.toLowerCase() === category.toLowerCase()) return [category];
+  return [specific, category];
+}
+
+/** The originating tool name, when the action carries one. */
+export function actionSpecificToolName(action: PermissionAction): string | null {
+  switch (action.kind) {
+    case 'file_read':
+      return action.tool ?? null;
+    case 'file_write':
+      return action.tool ?? null;
+    case 'shell':
+      return action.tool ?? null;
+    case 'network':
+      return action.tool ?? null;
+    case 'subagent':
+    case 'other':
+      return action.tool;
+  }
+}
+
 /** Exact (case-insensitive) match, or a wildcard match when the rule has one. */
-function toolNameMatches(rule: Rule, actionTool: string): boolean {
-  if (rule.toolRegex !== null) return rule.toolRegex.test(actionTool);
-  return rule.tool.toLowerCase() === actionTool.toLowerCase();
+function toolNameMatches(rule: Rule, action: PermissionAction): boolean {
+  const names = actionToolNames(action);
+  if (rule.toolRegex !== null) {
+    return names.some((name) => rule.toolRegex!.test(name));
+  }
+  const target = rule.tool.toLowerCase();
+  return names.some((name) => name.toLowerCase() === target);
 }
 
 export function actionToolName(action: PermissionAction): string {

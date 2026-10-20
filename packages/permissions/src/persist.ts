@@ -1,7 +1,14 @@
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import type { PermissionAction } from '@helion/agent-core';
-import { actionArgument, actionToolName, parseRule, quoteRuleArg } from './patterns.js';
+import {
+  actionArgument,
+  actionSpecificToolName,
+  actionToolName,
+  matchRule,
+  parseRule,
+  quoteRuleArg,
+} from './patterns.js';
 
 export type PersistedDecision = {
   rule: string;
@@ -79,7 +86,11 @@ export class PermissionLocalStore {
 const SAFE_ARG = /^[A-Za-z0-9_.\-/:]+$/;
 
 export function actionToRuleString(action: PermissionAction): string {
-  const tool = actionToolName(action);
+  // Prefer the originating tool (`edit`) over the category (`write`) so a
+  // remembered decision keeps its identity and does not silently widen to
+  // every tool in the category.
+  const specific = actionSpecificToolName(action);
+  const tool = specific ?? actionToolName(action);
   const arg = actionArgument(action);
   if (arg === null) return tool;
   // Anchored FULL-string check (audit P2-003: the old unanchored check stored
@@ -101,8 +112,6 @@ export async function isAlreadyAllowed(
 
 export function matchRuleString(ruleStr: string, action: PermissionAction): boolean {
   const rule = parseRule(ruleStr);
-  if (rule.tool.toLowerCase() !== actionToolName(action).toLowerCase()) return false;
-  if (rule.regex === null) return true;
-  const arg = actionArgument(action);
-  return arg !== null && rule.regex.test(arg);
+  if (!matchRule(rule, action)) return false;
+  return true;
 }

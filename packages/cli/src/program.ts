@@ -29,6 +29,10 @@ export function buildProgram(opts: ProgramOptions): Command {
     .option('--plan', 'start in plan mode (agent proposes tools, never executes)')
     .option('--no-git-branches', 'disable git session branches')
     .option('--mcp-config <path>', 'path to an mcp.json file (overrides project + user config)')
+    .option(
+      '--permissions <path>',
+      'path to a permissions.json file (overrides project + user config)',
+    )
     .action(async (flags) => {
       const { runChat } = await import('./commands/chat-runtime.js');
       await runChat({
@@ -54,6 +58,10 @@ export function buildProgram(opts: ProgramOptions): Command {
     .option('--record', 'record all events as a JSONL replay (requires --session-id)', false)
     .option('--plan', 'run in plan mode (agent proposes tools, never executes)')
     .option('--mcp-config <path>', 'path to an mcp.json file (overrides project + user config)')
+    .option(
+      '--permissions <path>',
+      'path to a permissions.json file (overrides project + user config)',
+    )
     .option(
       '--headless',
       'stdio mode: emit AgentEvents as JSON-lines on stdout, accept user_message JSON-lines on stdin',

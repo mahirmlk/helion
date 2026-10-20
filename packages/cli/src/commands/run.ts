@@ -3,6 +3,7 @@ import {
   type AgentEvent,
   type Message,
   type ModelProvider,
+  type PermissionEngine,
   PlanAgent,
   type Tool,
   recordReplay,
@@ -24,6 +25,8 @@ export type RunOptions = {
   plan?: boolean;
   /** Record every AgentEvent as a JSONL replay for deterministic replay. */
   record?: boolean;
+  /** The permission rules that apply to this run. */
+  permissions?: PermissionEngine;
   /** Called for every AgentEvent, e.g. to feed a direct-to-buffer painter. */
   onEvent?: (ev: AgentEvent) => void;
 };
@@ -43,7 +46,7 @@ export async function runOnce(opts: RunOptions): Promise<RunResult> {
     systemPrompt: opts.systemPrompt,
     cwd: opts.cwd,
     env: opts.env,
-    permissions: new StaticPermissionEngine({}),
+    permissions: opts.permissions ?? new StaticPermissionEngine({}),
     onPermissionRequest: () => Promise.resolve('deny' as const),
   });
   const collected: Message[] = [{ role: 'user', content: opts.prompt }];

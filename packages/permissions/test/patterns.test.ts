@@ -96,6 +96,54 @@ describe('matchRule', () => {
   });
 });
 
+describe('matchRule — originating tool identity (IMP-014)', () => {
+  it('an Edit rule does not match a Write action', () => {
+    const r = parseRule('Edit(src/*)');
+    expect(matchRule(r, { kind: 'file_write', path: 'src/a.ts', tool: 'edit' })).toBe(true);
+    expect(matchRule(r, { kind: 'file_write', path: 'src/a.ts', tool: 'write' })).toBe(false);
+  });
+
+  it('a Write rule still covers an Edit action', () => {
+    // A deny rule for `Write(/etc/*)` must keep protecting edits.
+    const r = parseRule('Write(/etc/*)');
+    expect(matchRule(r, { kind: 'file_write', path: '/etc/hosts', tool: 'edit' })).toBe(true);
+    expect(matchRule(r, { kind: 'file_write', path: '/etc/hosts', tool: 'write' })).toBe(true);
+  });
+
+  it('an Edit rule does not match a read action', () => {
+    const r = parseRule('Edit(src/*)');
+    expect(matchRule(r, { kind: 'file_read', path: 'src/a.ts', tool: 'read' })).toBe(false);
+  });
+
+  it('falls back to the category when the action carries no tool', () => {
+    const r = parseRule('Write(/etc/*)');
+    expect(matchRule(r, { kind: 'file_write', path: '/etc/hosts' })).toBe(true);
+  });
+
+  it('matches a specific shell tool by name', () => {
+    const r = parseRule('Bash(git:*)');
+    expect(matchRule(r, { kind: 'shell', command: 'git status', cwd: '/', tool: 'bash' })).toBe(
+      true,
+    );
+    // Every shell tool shares the `bash` category, so a `Bash(...)` rule
+    // covers all of them — a deny rule must not be dodgeable by renaming.
+    expect(matchRule(r, { kind: 'shell', command: 'git status', cwd: '/', tool: 'run' })).toBe(
+      true,
+    );
+  });
+
+  it('does not let a shell tool match a non-shell rule', () => {
+    const r = parseRule('Edit(src/*)');
+    expect(matchRule(r, { kind: 'shell', command: 'ls', cwd: '/', tool: 'bash' })).toBe(false);
+  });
+
+  it('matches an MCP tool by its own name', () => {
+    const r = parseRule('mcp_github_list_issues');
+    expect(matchRule(r, { kind: 'other', tool: 'mcp_github_list_issues' })).toBe(true);
+    expect(matchRule(r, { kind: 'other', tool: 'mcp_github_create_issue' })).toBe(false);
+  });
+});
+
 describe('matchRule — wildcard tool names', () => {
   it('matches an MCP tool with a `mcp_*` rule', () => {
     const r = parseRule('mcp_*');

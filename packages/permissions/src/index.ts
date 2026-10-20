@@ -1,5 +1,6 @@
 export {
   StaticPermissionEngine,
+  AutoApproveWithDeniesEngine,
   rulesToConfig,
   type StaticRuleConfig,
 } from './static.js';
@@ -10,7 +11,10 @@ export {
   argPatternToRegex,
   quoteRuleArg,
   actionToolName,
+  actionToolNames,
+  actionSpecificToolName,
   actionArgument,
+  toolNameToRegex,
   type Rule,
   type RuleSet,
 } from './patterns.js';
@@ -28,3 +32,14 @@ export {
   type PersistedDecision,
   type PermissionLocalFile,
 } from './persist.js';
+export {
+  loadPermissionConfigs,
+  mergePermissionConfigs,
+  parsePermissionConfig,
+  PermissionConfigError,
+  type LoadedPermissionConfig,
+  type LoadPermissionConfigOptions,
+  type PermissionConfigFile,
+  type PermissionConfigSource,
+  type PermissionConfigSourceKind,
+} from './config.js';

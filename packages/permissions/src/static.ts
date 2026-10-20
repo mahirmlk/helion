@@ -10,6 +10,7 @@ import {
   actionArgument,
   actionToolName,
   matchRule,
+  parseRule,
   parseRuleSet,
 } from './patterns.js';
 
@@ -50,6 +51,32 @@ export class StaticPermissionEngine implements PermissionEngine {
     if (tool === 'network') return 'ask';
     return 'ask';
   }
+}
+
+/**
+ * Approves everything except the actions an explicit deny rule matches.
+ *
+ * `--yolo` (and the `high` autonomy level) means "do not ask me" — not
+ * "ignore the policy the operator wrote". A deny rule therefore stays in
+ * force even when everything else is auto-approved.
+ */
+export class AutoApproveWithDeniesEngine implements PermissionEngine {
+  private readonly denyRules: Rule[];
+
+  constructor(denyRules: string[] = []) {
+    this.denyRules = denyRules.map(parseRule);
+  }
+
+  async check(action: PermissionAction): Promise<PermissionDecision> {
+    if (this.denyRules.some((rule) => matchRule(rule, action))) return 'deny';
+    return 'allow';
+  }
+
+  remember(
+    _action: PermissionAction,
+    _decision: PermissionDecision,
+    _scope: PermissionScope,
+  ): void {}
 }
 
 export function rulesToConfig(rules: RuleSet): StaticRuleConfig {

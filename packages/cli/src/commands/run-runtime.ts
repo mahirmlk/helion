@@ -1,4 +1,6 @@
-import type { ModelProvider, Tool } from '@helion/agent-core';
+import type { ModelProvider, PermissionEngine, Tool } from '@helion/agent-core';
+import { StaticPermissionEngine } from '@helion/permissions';
+import { loadRuntimePermissions } from '../lib/permissions.js';
 import { StreamPainter } from '../render/stream-painter.js';
 import { runHeadless } from './headless.js';
 import { runOnce } from './run.js';
@@ -24,6 +26,8 @@ export type RunFlags = {
   record?: boolean;
   /** Stream output directly to the terminal buffer, bypassing React/Ink. */
   stream?: boolean;
+  /** An explicit permissions config file (`--permissions <path>`). */
+  permissionsPath?: string;
   providerFactory: (modelHint?: string) => Promise<ModelProvider | null>;
   tools: Tool[];
   systemPrompt: string;
@@ -54,6 +58,22 @@ export async function runRun(flags: RunFlags): Promise<void> {
   const prompt = resolveRunPrompt(flags);
   if (prompt === null) return;
 
+  // The permission rules that apply to this run. A malformed config is a
+  // hard error: the operator would otherwise believe their rules are in
+  // force when they are not.
+  let permissions: PermissionEngine;
+  try {
+    const loaded = await loadRuntimePermissions({
+      cwd: flags.cwd,
+      ...(flags.permissionsPath !== undefined ? { explicitPath: flags.permissionsPath } : {}),
+    });
+    permissions = new StaticPermissionEngine(loaded.rules);
+  } catch (err) {
+    process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
+    process.exitCode = 1;
+    return;
+  }
+
   const provider = await flags.providerFactory(flags.model);
   const env = process.env as Record<string, string>;
 
@@ -74,6 +94,7 @@ export async function runRun(flags: RunFlags): Promise<void> {
       cwd: flags.cwd,
       env,
       initialPrompt: prompt,
+      permissions,
       ...(flags.sessionId ? { sessionId: flags.sessionId } : {}),
       ...(flags.ipc ? { ipc: flags.ipc } : {}),
     });
@@ -91,6 +112,7 @@ export async function runRun(flags: RunFlags): Promise<void> {
       systemPrompt: flags.systemPrompt,
       cwd: flags.cwd,
       env,
+      permissions,
       ...(flags.sessionId ? { sessionId: flags.sessionId } : {}),
       persist: !!flags.persist,
       ...(flags.plan !== undefined ? { plan: flags.plan } : {}),
@@ -119,6 +141,7 @@ export async function runRun(flags: RunFlags): Promise<void> {
     systemPrompt: flags.systemPrompt,
     cwd: flags.cwd,
     env,
+    permissions,
     ...(flags.sessionId ? { sessionId: flags.sessionId } : {}),
     persist: !!flags.persist,
     ...(flags.plan !== undefined ? { plan: flags.plan } : {}),

@@ -119,11 +119,19 @@ export type Tool = {
   tags?: ReadonlyArray<string>;
 };
 
+/**
+ * The action a tool call is asking for.
+ *
+ * `tool` carries the originating tool name when one is known. It lets a rule
+ * distinguish `Edit(...)` from `Write(...)` while still letting a
+ * category-level rule (`Write(...)`) cover every tool in the category — a
+ * deny rule for `Write(/etc/*)` must keep covering edits.
+ */
 export type PermissionAction =
-  | { kind: 'file_read'; path: string }
-  | { kind: 'file_write'; path: string }
-  | { kind: 'shell'; command: string; cwd: string }
-  | { kind: 'network'; url: string }
+  | { kind: 'file_read'; path: string; tool?: string }
+  | { kind: 'file_write'; path: string; tool?: string }
+  | { kind: 'shell'; command: string; cwd: string; tool?: string }
+  | { kind: 'network'; url: string; tool?: string }
   | { kind: 'subagent'; tool: string; task: string }
   | { kind: 'other'; tool: string };
 

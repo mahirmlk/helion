@@ -1386,19 +1386,19 @@ function toolCallToAction(call: ToolCall, cwd: string): import('./types.js').Per
   const name = call.name.toLowerCase();
   if (READ_ONLY_TOOLS.has(name)) {
     const path = stringArg(call.arguments, 'path');
-    return { kind: 'file_read', path: path ?? call.name };
+    return { kind: 'file_read', path: path ?? call.name, tool: call.name };
   }
   if (WRITE_TOOLS.has(name)) {
     const path = stringArg(call.arguments, 'path');
-    return { kind: 'file_write', path: path ?? call.name };
+    return { kind: 'file_write', path: path ?? call.name, tool: call.name };
   }
   if (SHELL_TOOLS.has(name)) {
     const command = stringArg(call.arguments, 'command');
-    return { kind: 'shell', command: command ?? call.name, cwd };
+    return { kind: 'shell', command: command ?? call.name, cwd, tool: call.name };
   }
   if (NETWORK_TOOLS.has(name)) {
     const url = stringArg(call.arguments, 'url');
-    return { kind: 'network', url: url ?? call.name };
+    return { kind: 'network', url: url ?? call.name, tool: call.name };
   }
   if (SUBAGENT_TOOLS.has(name)) {
     const task = stringArg(call.arguments, 'task') ?? stringArg(call.arguments, 'target');
