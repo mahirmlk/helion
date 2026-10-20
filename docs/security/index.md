@@ -20,11 +20,20 @@ level) only removes the prompt — the command still runs inside the sandbox.
 
 | | macOS (seatbelt) | Linux (bubblewrap) | Windows (Job Object) |
 |---|---|---|---|
-| writes outside the project | denied | denied | **not isolated** |
-| reads outside the project | denied (except the runtime paths) | denied (except the runtime paths) | **not isolated** |
+| writes outside the project | denied | denied (read-only mount) | **not isolated** |
+| reads outside the project | allowed | allowed | allowed |
 | network when the policy denies it | denied | denied | **not isolated** |
 | process tree containment | — | pid/ipc/uts namespaces | job object, killed on exit |
 | process / memory limits | — | — | process count and memory |
+
+Reads are **not** restricted by the OS sandbox on any platform: the
+filesystem is mounted read-only rather than hidden, because a read allowlist
+narrow enough to be meaningful does not let a shell start at all (the
+dynamic loader, the dyld shared cache and the toolchain all live outside
+any fixed set of directories). What the sandbox enforces is the part that
+matters: **nothing outside the project can be changed, and the network is
+denied unless the policy allows it.** Reads stay the business of the
+permission engine and the path jail.
 
 On Windows the Job Object contains the *process tree* — a backgrounded
 grandchild cannot outlive the run, and a process bomb hits the job's limit.

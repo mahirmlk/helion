@@ -757,14 +757,13 @@ Built on **Tauri 2** with React + Vite frontend. Three-pane layout:
   sandbox and launches the command through it. The permission engine decides
   *whether* a command may run; the sandbox decides *what it can reach* once it
   does. They are separate controls and neither replaces the other.
-- **macOS:** `sandbox-exec` with a generated seatbelt profile — writes are
-  limited to the project root, reads to the project root plus the runtime
-  paths a program needs to load, and the network is denied unless the policy
-  allows it.
+- **macOS:** `sandbox-exec` with a generated seatbelt profile — the
+  filesystem is read-only outside the project, writes are limited to the
+  project root, and the network is denied unless the policy allows it.
 - **Linux:** `bwrap` (bubblewrap) with an explicit mount set and namespaces:
-  the project root is the only writable path, the runtime paths are bound
-  read-only, `/proc` and `/dev` are private, and the pid, ipc, uts and cgroup
-  namespaces are unshared.
+  the filesystem is mounted read-only with the project root mounted
+  read-write, `/proc` and `/dev` are private, `/tmp` is a fresh tmpfs, and
+  the pid, ipc, uts and cgroup namespaces are unshared.
 - **Windows:** a Job Object created by `packages/sandbox-helper` — the command
   and its whole process tree are contained, killed when the run ends, and
   bounded by process-count and memory limits. The Job Object does **not**
@@ -772,6 +771,10 @@ Built on **Tauri 2** with React + Vite frontend. Three-pane layout:
   this build does not create. The Windows backend is therefore *process
   containment*, and the filesystem/network escape probes are reported as
   unverified on Windows rather than as passing.
+- Reads are not restricted by the OS sandbox on any platform: the
+  filesystem is mounted read-only rather than hidden, because a read
+  allowlist narrow enough to be meaningful does not let a shell start. Reads
+  remain the business of the permission engine and the path jail.
 - The sandbox is planned per command from the policy, and a failure to plan or
   create it **fails closed**: the command does not run. The only way to run
   without containment is an explicit `backend = "none"` in the policy, which

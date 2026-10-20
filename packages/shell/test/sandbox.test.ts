@@ -105,9 +105,12 @@ describe('seatbelt profile', () => {
     expect(profile).toContain('(allow network*)');
   });
 
-  it('does not grant a blanket read', () => {
+  it('allows reads but limits writes to the project root', () => {
     const profile = buildSeatbeltProfile({ root: '/tmp/proj', allowNetwork: false });
-    expect(profile).not.toContain('(allow file-read*)\n');
+    // Reads are unrestricted: a narrower read allowlist does not let a shell
+    // start. The write restriction is the boundary that matters.
+    expect(profile).toContain('(allow file-read*)');
+    expect(profile).toContain('(deny file-write*)');
   });
 });
 

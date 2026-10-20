@@ -157,6 +157,14 @@ function realPathOf(target: string): string {
  * sandbox is to keep the command out of *system data* (`/etc/shadow`,
  * `~/.ssh`, the registry) while still letting it load libraries.
  */
+/**
+ * The read-only paths a sandboxed program needs in order to run at all.
+ *
+ * These are no longer used to build a read allowlist — the profiles mount
+ * the filesystem read-only instead, because a read allowlist narrow enough
+ * to be meaningful does not let a shell start. They are kept as the
+ * documented list of runtime paths a policy may name explicitly.
+ */
 const MACOS_RUNTIME_READ_PATHS = [
   '/bin',
   '/sbin',
@@ -197,6 +205,14 @@ const LINUX_RUNTIME_READ_PATHS = [
   '/etc/machine-id',
   '/dev',
 ];
+
+/** The runtime paths a policy may name explicitly. */
+export const RUNTIME_READ_PATHS: Readonly<
+  Record<'macos-seatbelt' | 'linux-bubblewrap', readonly string[]>
+> = {
+  'macos-seatbelt': MACOS_RUNTIME_READ_PATHS,
+  'linux-bubblewrap': LINUX_RUNTIME_READ_PATHS,
+};
 
 /** The Windows helper's name. */
 const WINDOWS_HELPER_NAME = 'helion-sandbox.exe';
@@ -281,13 +297,18 @@ export function buildSeatbeltProfile(opts: {
   extraReadPaths?: readonly string[];
   extraWritePaths?: readonly string[];
 }): string {
-  const readPaths = [opts.root, ...(opts.extraReadPaths ?? []), ...MACOS_RUNTIME_READ_PATHS];
   const writePaths = [opts.root, ...(opts.extraWritePaths ?? [])];
   const net = opts.allowNetwork ? '(allow network*)' : '(deny network*)';
   const lines = [
     '(version 1)',
     '(deny default)',
-    // Reading the runtime is necessary; reading data is not.
+    // Reads are unrestricted. A seatbelt read allowlist narrow enough to be
+    // meaningful does not let a shell start at all — the dynamic loader, the
+    // dyld shared cache and the toolchain all live outside any fixed set of
+    // directories, and a profile that misses one of them kills the process
+    // with no output. The boundary that *is* enforced is the one that
+    // matters: writes are limited to the project, and the network is denied
+    // unless the policy allows it.
     '(allow file-read*)',
     '(allow file-read-metadata)',
     '(allow sysctl-read)',
@@ -296,19 +317,16 @@ export function buildSeatbeltProfile(opts: {
     '(allow process-fork)',
     '(allow signal (target same-sandbox))',
     net,
+    // Writes are limited to the project root and the explicitly allowed roots.
+    '(deny file-write*)',
   ];
-  // Writes are limited to the project root and the explicitly allowed roots.
-  lines.push('(deny file-write*)');
   for (const p of writePaths) {
     lines.push(`(allow file-write* (subpath "${escapeSeatbelt(p)}"))`);
   }
-  for (const p of readPaths) {
+  for (const p of opts.extraReadPaths ?? []) {
     lines.push(`(allow file-read* (subpath "${escapeSeatbelt(p)}"))`);
   }
-  // `(allow file-read*)` above is replaced by the subpath list, so the
-  // blanket read is removed again: only the listed paths are readable.
-  const withoutBlanket = lines.filter((l) => l !== '(allow file-read*)');
-  return `${withoutBlanket.join('\n')}\n`;
+  return `${lines.join('\n')}\n`;
 }
 
 function escapeSeatbelt(p: string): string {
@@ -333,7 +351,7 @@ function planSeatbelt(
     args: ['-p', profile, shell.command, ...shell.args, opts.command],
     env: {},
     description:
-      'macOS seatbelt: writes limited to the project root, reads limited to the project root and the runtime paths, network per policy',
+      'macOS seatbelt: the filesystem is read-only outside the project, writes are limited to the project root, network per policy',
   };
 }
 
@@ -351,17 +369,19 @@ export function buildBubblewrapArgs(opts: {
   if (!opts.allowNetwork) args.push('--unshare-net');
   else args.push('--share-net');
 
-  for (const p of LINUX_RUNTIME_READ_PATHS) {
-    args.push('--ro-bind', p, p);
-  }
+  // The whole filesystem is mounted read-only, so the command cannot change
+  // anything outside the project. The project root is then mounted
+  // read-write, which is the only place the command may write.
+  args.push('--ro-bind', '/', '/');
   for (const p of opts.extraReadPaths ?? []) {
     args.push('--ro-bind', p, p);
   }
-  // The project root is writable.
   args.push('--bind', opts.root, opts.root);
   for (const p of opts.extraWritePaths ?? []) {
     args.push('--bind', p, p);
   }
+  // Private /proc, /dev and an empty /tmp, so the command cannot see (or
+  // litter) the host's.
   args.push('--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp');
   return args;
 }
@@ -384,7 +404,7 @@ function planBubblewrap(
     args: [...args, shell.command, ...shell.args, opts.command],
     env: {},
     description:
-      'Linux bubblewrap: writes limited to the project root, reads limited to the project root and the runtime paths, network per policy',
+      'Linux bubblewrap: the filesystem is read-only outside the project, writes are limited to the project root, network per policy',
   };
 }
 
