@@ -27,7 +27,7 @@ MCP servers are programs. When you add one to `mcp.json`, you're giving it permi
 - **Pin versions.** `"command": "npx", "args": ["-y", "@scope/server@1.2.3"]` is much safer than the latest tag.
 - **Audit before installing.** Read the server's source (or the SDK calls it makes) before pointing your agent at it.
 - **Scope tokens tightly.** GitHub tokens should be scoped to a single repo. DB credentials should use a read-only role. Never paste a root token into `mcp.json`.
-- **Sandbox the server.** Run the agent under a sandboxed shell (Phase 7) so an MCP server that tries to escape is contained.
+- **Sandbox the server.** Every shell command runs inside an OS sandbox (seatbelt on macOS, bubblewrap on Linux, a Job Object on Windows), so a server that tries to escape through a shell command is contained. See [the security overview](../security/index.md) for what each platform's mechanism actually enforces.
 - **Use a separate `mcp.json` per project.** Don't grant `mcp_github` blanket access if you only need it for one repo.
 - **Watch `/mcp` on first use.** The first few minutes after adding a server are when you'll spot a tool that's broader than you expected.
 
