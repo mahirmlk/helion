@@ -49,7 +49,6 @@
 
 use std::env;
 use std::ffi::OsString;
-use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -57,6 +56,7 @@ use std::process::ExitCode;
 mod imp {
     use super::*;
     use std::ffi::c_void;
+    use std::os::windows::ffi::OsStrExt;
 
     type BOOL = i32;
     type DWORD = u32;
