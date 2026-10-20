@@ -372,6 +372,120 @@ describe('Agent — echo tool still works under default policies', () => {
   });
 });
 
+describe('Agent — only explicit allow decisions grant execution (IMP-010)', () => {
+  async function runWithAnswer(answer: unknown): Promise<{
+    isError: boolean;
+    output: string;
+  }> {
+    const provider = new NullProvider({
+      scripts: [
+        {
+          toolCalls: [{ id: 'tc_1', name: 'write', arguments: { path: 'a.txt', content: 'x' } }],
+          finishReason: 'tool_use',
+        },
+        { textDeltas: ['done'] },
+      ],
+    });
+    const agent = new Agent({
+      provider,
+      tools: [makeScriptedWrite()],
+      systemPrompt: 'x',
+      permissions: new AskAllPermissionEngine(),
+      // The handler's declared return type is a closed union, but the value
+      // arrives over a trust boundary (IPC frame, stdin line) where the type
+      // system cannot vouch for it.
+      onPermissionRequest: async () => answer as never,
+    });
+    const events = await collect(agent, 'write a.txt');
+    const result = events.find((e) => (e as { type: string }).type === 'tool_result') as
+      | { is_error: boolean; output: string }
+      | undefined;
+    return { isError: result?.is_error === true, output: result?.output ?? '' };
+  }
+
+  it('grants execution for the three explicit allow answers', async () => {
+    for (const answer of ['allow', 'allow_session', 'allow_always'] as const) {
+      const result = await runWithAnswer(answer);
+      expect(result.isError).toBe(false);
+    }
+  });
+
+  it('denies execution for an unrecognized answer', async () => {
+    for (const answer of ['ALLOW', 'allow ', 'yes', 'true', '', 'allow_always ', 'maybe']) {
+      const result = await runWithAnswer(answer);
+      expect(result.isError).toBe(true);
+      expect(result.output).toContain('Denied by user');
+    }
+  });
+
+  it('denies execution for a non-string answer', async () => {
+    for (const answer of [undefined, null, 1, true, {}, []]) {
+      const result = await runWithAnswer(answer);
+      expect(result.isError).toBe(true);
+      expect(result.output).toContain('Denied by user');
+    }
+  });
+
+  it('does not remember a scope for an unrecognized answer', async () => {
+    const provider = new NullProvider({
+      scripts: [
+        {
+          toolCalls: [{ id: 'tc_1', name: 'write', arguments: { path: 'a.txt', content: 'x' } }],
+          finishReason: 'tool_use',
+        },
+        { textDeltas: ['done'] },
+      ],
+    });
+    const engine = new AskAllPermissionEngine();
+    const remembered: unknown[] = [];
+    engine.remember = (action, decision, scope) => {
+      void action;
+      void decision;
+      remembered.push(scope);
+    };
+    const agent = new Agent({
+      provider,
+      tools: [makeScriptedWrite()],
+      systemPrompt: 'x',
+      permissions: engine,
+      onPermissionRequest: async () => 'allow_forever' as never,
+    });
+    await collect(agent, 'write');
+    expect(remembered).toHaveLength(0);
+  });
+});
+
+describe('Agent — an unrecognized engine decision denies (IMP-010)', () => {
+  it('treats a decision outside the vocabulary as a denial', async () => {
+    class BrokenEngine implements PermissionEngine {
+      async check(_action: PermissionAction): Promise<PermissionDecision> {
+        return 'maybe' as PermissionDecision;
+      }
+    }
+    const provider = new NullProvider({
+      scripts: [
+        {
+          toolCalls: [{ id: 'tc_1', name: 'read', arguments: { path: 'a.txt' } }],
+          finishReason: 'tool_use',
+        },
+        { textDeltas: ['done'] },
+      ],
+    });
+    const agent = new Agent({
+      provider,
+      tools: [makeScriptedCall()],
+      systemPrompt: 'x',
+      permissions: new BrokenEngine(),
+    });
+    const events = await collect(agent, 'read a.txt');
+    const result = events.find((e) => (e as { type: string }).type === 'tool_result') as
+      | { is_error: boolean; output: string }
+      | undefined;
+    expect(result?.is_error).toBe(true);
+    expect(result?.output).toContain('unrecognized permission decision');
+  });
+});
+
 describe('Agent — tool result integrity', () => {
   it('synthesizes a failed tool_result when the executor throws before its first event', async () => {
     // A rejecting permission engine makes executeToolCall throw before any

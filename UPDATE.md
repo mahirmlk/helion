@@ -519,6 +519,7 @@ was run to prove it.
 | Phase | Branch | Status | Evidence |
 |---|---|---|---|
 | Phase 0 — green baseline | `fix/baseline-stability` | ✅ complete | `bun run test` 1454/1454 · `bun run test:desktop` 408/408 · `bun run typecheck` · `bun run check` 0 errors · `bun run evals` 15/15 · `evals:v2` 10/10 · `evals:v3` 4/4 · `evals:v4` 2/2 · `bun run build:cli` · `bun run smoke:cli` · `bun run smoke:sidecar` |
+| Phase 1 — security (in progress) | `fix/security-guardrails` | 🚧 in progress | `IMP-010` complete; `IMP-009` partially (decision validation — authentication still open) |
 
 #### Phase 0 item status
 
@@ -543,8 +544,14 @@ These were not in the register but blocked the Phase 0 gate.
 | Replay recorder wrote a non-zero offset for the first event | `recordReplay` read the clock twice per event; a millisecond tick between the reads shifted `t` to 1. The clock is now read once. |
 | Permission rules could not name MCP tools with a wildcard | `parseRule` now accepts `*`/`?` in the tool segment and `matchRule` matches them against the action's tool name, so the documented `mcp_*` form works. The `Edit(...)` identity half of `IMP-014` is still open. |
 
-## 7. Full change register
+#### Phase 1 item status
 
+| ID | Status | Note |
+|---|---|---|
+| `IMP-010` | ✅ | Execution is granted only by an explicitly recognized allow answer. `packages/agent-core/src/permission-decision.ts` owns the closed vocabulary; the agent normalizes the answer before it can grant anything, and an engine decision outside the vocabulary now denies instead of falling through to execution. `InteractivePermissionEngine` no longer returns `undefined` for an unrecognized prompt answer. |
+| `IMP-009` | 🚧 partial | The decision-validation half is done: the headless/IPC transport validates every frame against the protocol, and a `permission_decision` with a missing or unrecognized decision denies that request instead of leaving it pending or being read as an approval. The authentication half — a token on the sidecar handshake, rejecting untrusted connectors, and not handing the event backlog to the first connector — is still open. |
+
+## 7. Full change register
 This index preserves every proposed implementation/documentation change from the verification report. Use the phase sections above for context, order, and acceptance gates. IDs are retained so changes can be tracked individually in pull requests and review notes.
 
 ### Phase 0 — Baseline and packaging

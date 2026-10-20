@@ -3,6 +3,7 @@ export type {
   JSONSchema,
   Message,
   PermissionAction,
+  PermissionAnswer,
   PermissionDecision,
   PermissionEngine,
   PermissionRequestHandler,
@@ -133,6 +134,12 @@ export {
   CallbackPermissionEngine,
   ReadonlyPermissionEngine,
 } from './permissions.js';
+
+export {
+  isAllowAnswer,
+  normalizePermissionAnswer,
+  scopeForAnswer,
+} from './permission-decision.js';
 
 export {
   recordReplay,

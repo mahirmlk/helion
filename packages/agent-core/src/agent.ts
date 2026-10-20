@@ -9,6 +9,7 @@ import type { SessionStore } from '@helion/sessions';
 import type { CacheStrategy } from './cache.js';
 import type { AgentEvent } from './events.js';
 import type { LoopDecision, LoopDetector } from './loop-detector.js';
+import { isAllowAnswer, normalizePermissionAnswer, scopeForAnswer } from './permission-decision.js';
 import { ReadonlyPermissionEngine } from './permissions.js';
 import {
   type CompletionChunk,
@@ -27,6 +28,7 @@ import { validateToolArguments } from './tool-validate.js';
 import { errorResult, isErrorToolResult, stringifyToolResult } from './types.js';
 import type {
   Message,
+  PermissionAnswer,
   PermissionEngine,
   PermissionRequestHandler,
   Tool,
@@ -293,16 +295,14 @@ export class Agent {
       const request = { ...action, reason: `tool call: ${call.name}` };
       const requestId = randomId('perm');
       yield { event: { type: 'permission_required', request, requestId }, message: null };
-      const answer = await this.resolvePermissionRequest(
-        this.onPermissionRequest(request, requestId),
+      // The answer crossed a trust boundary (IPC frame, stdin line, prompt),
+      // so it is validated before it can grant anything: only the explicit
+      // allow answers grant. Anything else denies.
+      const answer = normalizePermissionAnswer(
+        await this.resolvePermissionRequest(this.onPermissionRequest(request, requestId)),
       );
-      const granted = answer !== 'deny' && answer !== 'deny_always';
-      const scope =
-        answer === 'allow_session'
-          ? 'session'
-          : answer === 'allow_always' || answer === 'deny_always'
-            ? 'always'
-            : undefined;
+      const granted = isAllowAnswer(answer);
+      const scope = scopeForAnswer(answer);
       yield {
         event: {
           type: 'permission_resolved',
@@ -319,6 +319,16 @@ export class Agent {
         yield this.toolResult(call, `Denied by user: ${call.name}`, true, Date.now() - start);
         return;
       }
+    } else if (baseDecision !== 'allow') {
+      // An engine returned a decision outside the closed vocabulary. Fail
+      // closed: an unrecognized decision is never permission to execute.
+      yield this.toolResult(
+        call,
+        `Denied by policy: unrecognized permission decision for ${call.name}`,
+        true,
+        Date.now() - start,
+      );
+      return;
     }
 
     // Serve a pre-computed speculative result only after the call is allowed,
@@ -406,24 +416,22 @@ export class Agent {
    */
   private async resolvePermissionRequest(
     request: ReturnType<NonNullable<AgentOptions['onPermissionRequest']>>,
-  ): Promise<'allow' | 'deny' | 'allow_session' | 'allow_always' | 'deny_always'> {
+  ): Promise<PermissionAnswer> {
     if (this.abortSignal.aborted) return 'deny';
-    return new Promise<'allow' | 'deny' | 'allow_session' | 'allow_always' | 'deny_always'>(
-      (resolve, reject) => {
-        const onAbort = (): void => resolve('deny');
-        this.abortSignal.addEventListener('abort', onAbort, { once: true });
-        request.then(
-          (answer) => {
-            this.abortSignal.removeEventListener('abort', onAbort);
-            resolve(answer);
-          },
-          (err) => {
-            this.abortSignal.removeEventListener('abort', onAbort);
-            reject(err);
-          },
-        );
-      },
-    );
+    return new Promise<PermissionAnswer>((resolve, reject) => {
+      const onAbort = (): void => resolve('deny');
+      this.abortSignal.addEventListener('abort', onAbort, { once: true });
+      request.then(
+        (answer) => {
+          this.abortSignal.removeEventListener('abort', onAbort);
+          resolve(answer);
+        },
+        (err) => {
+          this.abortSignal.removeEventListener('abort', onAbort);
+          reject(err);
+        },
+      );
+    });
   }
 
   /**

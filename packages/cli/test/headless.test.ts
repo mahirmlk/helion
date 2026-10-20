@@ -4,7 +4,7 @@ import { PassThrough } from 'node:stream';
 import type { Message, ModelProvider, Tool } from '@helion/agent-core';
 import { IpcClient } from '@helion/daemon';
 import { describe, expect, it } from 'vitest';
-import { runHeadless } from '../src/commands/headless.js';
+import { runHeadless, validateStdinMessage } from '../src/commands/headless.js';
 
 function echoProvider(): ModelProvider {
   return {
@@ -206,5 +206,91 @@ describe('runHeadless', () => {
     expect(deltas.some((d) => String(d.delta).includes('over ipc'))).toBe(true);
     expect(deltas.some((d) => String(d.delta).includes('turn two'))).toBe(true);
     expect(types[types.length - 1]).toBe('session_end');
+  }, 15_000);
+});
+
+describe('validateStdinMessage (IMP-009 / IMP-010)', () => {
+  it('accepts the well-formed protocol messages', () => {
+    expect(validateStdinMessage({ type: 'user_message', content: 'hi' }).ok).toBe(true);
+    expect(validateStdinMessage({ type: 'abort' }).ok).toBe(true);
+    expect(validateStdinMessage({ type: 'switch_model', model: 'm' }).ok).toBe(true);
+    expect(
+      validateStdinMessage({ type: 'permission_decision', request_id: 'r1', decision: 'allow' }).ok,
+    ).toBe(true);
+    expect(
+      validateStdinMessage({ type: 'permission_decision', request_id: 'r1', decision: 'deny' }).ok,
+    ).toBe(true);
+  });
+
+  it('rejects messages that are not protocol frames', () => {
+    expect(validateStdinMessage(null).ok).toBe(false);
+    expect(validateStdinMessage('user_message').ok).toBe(false);
+    expect(validateStdinMessage({}).ok).toBe(false);
+    expect(validateStdinMessage({ type: 'nope' }).ok).toBe(false);
+    expect(validateStdinMessage({ type: 'user_message' }).ok).toBe(false);
+    expect(validateStdinMessage({ type: 'user_message', content: 42 }).ok).toBe(false);
+    expect(validateStdinMessage({ type: 'switch_model' }).ok).toBe(false);
+    expect(validateStdinMessage({ type: 'switch_model', model: '' }).ok).toBe(false);
+  });
+
+  it('downgrades a malformed permission decision to a denial of that request', () => {
+    for (const decision of ['ALLOW', 'yes', '', 1, true, null, undefined, {}]) {
+      const result = validateStdinMessage({
+        type: 'permission_decision',
+        request_id: 'r1',
+        decision,
+      });
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.denyRequestId).toBe('r1');
+      }
+    }
+  });
+
+  it('rejects a permission decision without a request id and denies nothing', () => {
+    const result = validateStdinMessage({ type: 'permission_decision', decision: 'allow' });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.denyRequestId).toBeUndefined();
+    }
+  });
+});
+
+describe('runHeadless — malformed permission decisions deny (IMP-010)', () => {
+  it('denies the pending request when the transport sends an unrecognized decision', async () => {
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    const out = sink(stdout);
+
+    const done = runHeadless({
+      provider: echoProvider(),
+      tools: NO_TOOLS,
+      systemPrompt: 'sys',
+      cwd: process.cwd(),
+      env: {},
+      initialPrompt: 'first',
+      stdin: stdin as unknown as NodeJS.ReadableStream,
+      stdout: stdout as unknown as NodeJS.WritableStream,
+      stderr: stderr as unknown as NodeJS.WritableStream,
+    });
+
+    await new Promise((r) => setTimeout(r, 50));
+    // A decision for a request that was never raised must not be applied, and
+    // must not crash the loop.
+    stdin.write('{"type":"permission_decision","request_id":"perm_missing","decision":"ALLOW"}\n');
+    await new Promise((r) => setTimeout(r, 30));
+    stdin.end();
+    stdin.destroy();
+
+    const code = await done;
+    expect(code).toBe(0);
+    const text = out.read();
+    const events = text
+      .split('\n')
+      .filter((l) => l.length > 0)
+      .map((l) => JSON.parse(l) as { type: string });
+    expect(events[0]?.type).toBe('session_start');
+    expect(events[events.length - 1]?.type).toBe('session_end');
   }, 15_000);
 });

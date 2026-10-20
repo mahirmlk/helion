@@ -34,10 +34,19 @@ export type JSONSchema = {
   description?: string;
 } & Record<string, unknown>;
 
+/**
+ * The answers a permission prompt can return.
+ *
+ * Only `'allow'`, `'allow_session'` and `'allow_always'` grant execution.
+ * Every other value — including anything malformed that arrives over a trust
+ * boundary — denies. See `permission-decision.ts`.
+ */
+export type PermissionAnswer = 'allow' | 'deny' | 'allow_session' | 'allow_always' | 'deny_always';
+
 export type PermissionRequestHandler = (
   request: PermissionAction,
   requestId: string,
-) => Promise<'allow' | 'deny' | 'allow_session' | 'allow_always' | 'deny_always'>;
+) => Promise<PermissionAnswer>;
 
 export type ToolContext = {
   cwd: string;

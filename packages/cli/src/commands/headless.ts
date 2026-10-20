@@ -36,7 +36,6 @@ export type StdinMessage =
   | { type: 'abort' }
   | { type: 'permission_decision'; request_id: string; decision: 'allow' | 'deny' }
   | { type: 'switch_model'; model: string };
-
 export class HeadlessProtocolError extends Error {
   constructor(
     public readonly stdinLine: string,
@@ -65,6 +64,8 @@ function routeMessage(msg: StdinMessage, ctx: RouteContext): void {
   if (msg.type === 'permission_decision') {
     const pending = ctx.pendingPermissions.get(msg.request_id);
     if (pending) {
+      // A decision that reached this point has already been validated by
+      // `isStdinMessage`; the only remaining values are 'allow' and 'deny'.
       pending.resolve(msg.decision);
       ctx.pendingPermissions.delete(msg.request_id);
     } else {
@@ -82,10 +83,70 @@ function routeMessage(msg: StdinMessage, ctx: RouteContext): void {
   ctx.wakeup.notify();
 }
 
-function isStdinMessage(value: unknown): value is StdinMessage {
-  if (typeof value !== 'object' || value === null) return false;
-  const t = (value as { type?: unknown }).type;
-  return typeof t === 'string';
+/** The permission decisions the transport accepts. Anything else denies. */
+const PERMISSION_DECISIONS = new Set<string>(['allow', 'deny']);
+
+export type TransportValidation =
+  | { ok: true; message: StdinMessage }
+  | { ok: false; reason: string; denyRequestId?: string };
+
+/**
+ * Validate a decoded transport frame.
+ *
+ * A frame that does not match the protocol is rejected outright. A
+ * `permission_decision` whose `decision` is missing or unrecognized is
+ * *not* rejected: it is downgraded to a denial, because a malformed decision
+ * must never leave the request unanswered and must never be read as an
+ * approval.
+ */
+export function validateStdinMessage(value: unknown): TransportValidation {
+  if (typeof value !== 'object' || value === null) {
+    return { ok: false, reason: 'not an object' };
+  }
+  const record = value as Record<string, unknown>;
+  const type = record.type;
+  switch (type) {
+    case 'user_message': {
+      if (typeof record.content !== 'string') {
+        return { ok: false, reason: 'user_message without a string content' };
+      }
+      return { ok: true, message: { type: 'user_message', content: record.content } };
+    }
+    case 'abort':
+      return { ok: true, message: { type: 'abort' } };
+    case 'switch_model': {
+      if (typeof record.model !== 'string' || record.model.length === 0) {
+        return { ok: false, reason: 'switch_model without a model' };
+      }
+      return { ok: true, message: { type: 'switch_model', model: record.model } };
+    }
+    case 'permission_decision': {
+      const requestId = record.request_id;
+      if (typeof requestId !== 'string' || requestId.length === 0) {
+        return { ok: false, reason: 'permission_decision without a request_id' };
+      }
+      const decision = record.decision;
+      if (typeof decision === 'string' && PERMISSION_DECISIONS.has(decision)) {
+        return {
+          ok: true,
+          message: {
+            type: 'permission_decision',
+            request_id: requestId,
+            decision: decision as 'allow' | 'deny',
+          },
+        };
+      }
+      // Malformed or unknown decision: deny the request rather than leaving
+      // it pending or treating it as an approval.
+      return {
+        ok: false,
+        reason: `permission_decision with an unrecognized decision: ${JSON.stringify(decision)}`,
+        denyRequestId: requestId,
+      };
+    }
+    default:
+      return { ok: false, reason: `unknown message type: ${JSON.stringify(type)}` };
+  }
 }
 
 export async function runHeadless(opts: HeadlessOptions): Promise<number> {
@@ -123,6 +184,30 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
       },
     });
 
+  /**
+   * Handle one decoded transport frame from either transport (stdio JSON
+   * lines or IPC MessagePack).
+   *
+   * Frames are validated before they reach the agent. A malformed
+   * `permission_decision` is downgraded to a denial so the pending request
+   * is answered instead of hanging, and never read as an approval.
+   */
+  const handleTransportValue = (value: unknown): void => {
+    const result = validateStdinMessage(value);
+    if (result.ok) {
+      route(result.message);
+      return;
+    }
+    stderr.write(`# headless: ignoring malformed message: ${result.reason}\n`);
+    if (result.denyRequestId !== undefined) {
+      const pending = pendingPermissions.get(result.denyRequestId);
+      if (pending) {
+        pending.resolve('deny');
+        pendingPermissions.delete(result.denyRequestId);
+      }
+    }
+  };
+
   // Transport: stdio (JSON lines) by default, IPC (MessagePack frames) when a
   // socket path is provided.
   const ipcServer =
@@ -130,13 +215,7 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
       ? new IpcServer({
           path: opts.ipc,
           onMessage: (value) => {
-            if (!isStdinMessage(value)) {
-              stderr.write(
-                `# headless: ignoring non-message ipc value: ${JSON.stringify(value)}\n`,
-              );
-              return;
-            }
-            route(value);
+            handleTransportValue(value);
           },
           onDisconnect: () => {
             // Host closed the socket (e.g. the Tauri app quit); end the loop.
@@ -164,13 +243,16 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
   if (rl) {
     rl.on('line', (line) => {
       if (line.trim().length === 0) return;
+      let parsed: unknown;
       try {
-        route(JSON.parse(line) as StdinMessage);
+        parsed = JSON.parse(line);
       } catch (err) {
         stderr.write(
           `# headless: bad json on stdin: ${err instanceof Error ? err.message : String(err)}\n`,
         );
+        return;
       }
+      handleTransportValue(parsed);
     });
     rl.on('close', () => {
       queue.push({ type: 'abort' });
