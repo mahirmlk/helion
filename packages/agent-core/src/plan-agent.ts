@@ -13,9 +13,13 @@ type RunLoopFn = typeof runLoop;
 
 export class PlanAgent extends Agent {
   private readonly rationales = new Map<string, string>();
+  /** True once this run has produced its terminal event. */
+  private terminalEmitted = false;
 
   override async *run(messages: Message[]): AsyncIterable<AgentEvent> {
     const { runLoop } = (await import('./agent.js')) as { runLoop: RunLoopFn };
+    // Each run ends once.
+    this.terminalEmitted = false;
     const provider = this.provider;
     const tools = this.tools;
     const systemPrompt = this.systemPrompt;
@@ -66,6 +70,10 @@ export class PlanAgent extends Agent {
       },
       message: null,
     };
+    // The run ends here, and it ends once. A turn with more than one tool
+    // call would otherwise produce a terminal event per call.
+    if (this.terminalEmitted) return;
+    this.terminalEmitted = true;
     yield {
       event: {
         type: 'message_end',
@@ -93,6 +101,7 @@ export class PlanAgent extends Agent {
  */
 export class PlanExecutor extends Agent {
   async *runSteps(planId: string, steps: PlanStep[]): AsyncIterable<AgentEvent> {
+    let failed = 0;
     for (let i = 0; i < steps.length; i++) {
       const step = steps[i]!;
       yield {
@@ -110,6 +119,7 @@ export class PlanExecutor extends Agent {
         if (event.type === 'tool_result') isError = event.is_error;
         yield event;
       }
+      if (isError) failed += 1;
       yield {
         type: 'plan_step_status',
         planId,
@@ -118,5 +128,12 @@ export class PlanExecutor extends Agent {
         status: isError ? 'error' : 'done',
       };
     }
+    // A run has exactly one terminal event. The plan execution ends with
+    // one: the run is over whether the steps succeeded or not.
+    yield {
+      type: 'session_end',
+      reason: failed > 0 ? 'error' : 'completed',
+      ...(failed > 0 ? { message: `${failed} of ${steps.length} plan step(s) failed` } : {}),
+    };
   }
 }

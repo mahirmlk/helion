@@ -2,10 +2,12 @@ import Ajv, { type ValidateFunction } from 'ajv';
 import type { Tool } from './types.js';
 
 /**
- * JSON-Schema validation for tool arguments on the agent hot path. Mirrors
- * the semantics of `@helion/tools` ToolRegistry (`allErrors`, non-strict so
- * extended schema keywords in tool definitions are tolerated), with compiled
- * validators cached per tool object.
+ * JSON-Schema validation for tool arguments on the agent hot path.
+ *
+ * The validators are compiled per tool object and cached, so a tool's
+ * schema is only compiled once. `allErrors` reports every problem rather
+ * than the first, and `strict: false` tolerates the extended schema
+ * keywords tool definitions use.
  */
 const ajv = new Ajv({ allErrors: true, strict: false });
 const compiled = new WeakMap<Tool, ValidateFunction>();

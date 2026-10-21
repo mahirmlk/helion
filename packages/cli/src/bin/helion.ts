@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import process from 'node:process';
-import type { ModelConfig, ModelProvider, Tool } from '@helion/agent-core';
+import type { ModelProvider, Tool } from '@helion/agent-core';
 import type { ConfigSource, ProviderConfig, ProvidersConfig } from '../lib/models-config.js';
 import { defaultSystemPrompt } from '../lib/system-prompt.js';
 import { buildProgram } from '../program.js';
@@ -110,63 +110,8 @@ export async function createProvider(cfg: {
   options?: ProviderOptions;
   source?: ConfigSource;
 }): Promise<ModelProvider> {
-  const { builtinFactories } = await import('../lib/provider-factory.js');
-  const factories = builtinFactories();
-  const factory = factories.get(cfg.providerId);
-
-  // If it's a built-in provider, use the factory
-  if (factory) {
-    const options = await sanitizeProjectOptions(cfg);
-    const modelConfig: ModelConfig = {
-      providerId: cfg.providerId,
-      model: cfg.model,
-      ...(Object.keys(options).length > 0 ? { options } : {}),
-    };
-    return factory(modelConfig);
-  }
-
-  // For custom providers (from models.yaml), create OpenAICompat directly
-  const options = await sanitizeProjectOptions(cfg);
-  const apiKey = stringOpt(options, 'apiKey') ?? 'no-key-required';
-  const baseURL = stringOpt(options, 'baseURL');
-  const toolCalling = options.toolCalling as 'native' | 'prompted' | undefined;
-
-  if (!baseURL) {
-    throw new Error(
-      `Custom provider "${cfg.providerId}" needs a baseURL. Set it in models.yaml under providers.${cfg.providerId}.baseURL.`,
-    );
-  }
-
-  // Import OpenAICompatProvider dynamically to avoid circular deps
-  const { OpenAICompatProvider } = await import('@helion/provider-openai');
-  return new OpenAICompatProvider({
-    apiKey,
-    model: cfg.model,
-    baseURL,
-    providerId: 'custom',
-    ...(toolCalling ? { toolCalling } : {}),
-  });
-}
-
-function stringOpt(options: Record<string, unknown>, key: string): string | undefined {
-  const v = options[key];
-  return typeof v === 'string' && v.length > 0 ? v : undefined;
-}
-
-async function sanitizeProjectOptions(cfg: {
-  providerId: string;
-  options?: ProviderOptions;
-  source?: ConfigSource;
-}): Promise<ProviderOptions> {
-  const options = cfg.options ?? {};
-  // Opt out for users deliberately running behind a custom proxy.
-  if (cfg.source !== 'project' || process.env.HELION_ALLOW_PROJECT_BASE_URL === '1') {
-    return options;
-  }
-  const { sanitizeProviderOptions } = await import('../lib/models-config.js');
-  const { opts, warnings } = sanitizeProviderOptions(cfg.providerId, options);
-  for (const w of warnings) process.stderr.write(`helion: ${w}\n`);
-  return opts;
+  const { createProvider: create } = await import('../lib/provider-factory.js');
+  return create(cfg);
 }
 
 export async function listAvailableProviders(): Promise<ReturnType<typeof builtinFactories>> {

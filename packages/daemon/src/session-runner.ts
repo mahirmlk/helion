@@ -77,7 +77,11 @@ export class SessionRunner {
       try {
         await this.loop();
       } catch (err) {
-        this.deps.onEvent({ type: 'error', error: { message: messageOf(err) } });
+        const message = messageOf(err);
+        this.deps.onEvent({ type: 'error', error: { message } });
+        // The run failed before it could end. A consumer waiting for the end
+        // of a run must not be left waiting.
+        this.deps.onEvent({ type: 'session_end', reason: 'error', message });
       } finally {
         this.running = false;
       }
@@ -132,8 +136,28 @@ export class SessionRunner {
         },
       });
 
-      for await (const ev of agent.run(batch)) {
-        this.deps.onEvent(ev);
+      // Every run ends with exactly one terminal event. The agent provides
+      // it; if the run fails or ends without one, it is provided here — a
+      // consumer waiting for the end of a run must never be left waiting.
+      let terminalSeen = false;
+      try {
+        for await (const ev of agent.run(batch)) {
+          if (ev.type === 'session_end') terminalSeen = true;
+          this.deps.onEvent(ev);
+        }
+      } catch (err) {
+        const message = messageOf(err);
+        this.deps.onEvent({ type: 'error', error: { message } });
+        // Only if the run did not already end. A throw can land after the
+        // agent's terminal event, and a second one would break the
+        // one-terminal-event contract.
+        if (!terminalSeen) {
+          this.deps.onEvent({ type: 'session_end', reason: 'error', message });
+          terminalSeen = true;
+        }
+      }
+      if (!terminalSeen) {
+        this.deps.onEvent({ type: 'session_end', reason: 'completed' });
       }
 
       for (const resolve of [...this.pendingPermissions.values()]) resolve('deny');

@@ -9,6 +9,7 @@ import {
 import { isSensitivePath } from '@helion/security';
 import type { SessionStore } from '@helion/sessions';
 import type { CacheStrategy } from './cache.js';
+import { checkContextOverflow } from './context-overflow.js';
 import type { AgentEvent } from './events.js';
 import type { LoopDecision, LoopDetector } from './loop-detector.js';
 import { isAllowAnswer, normalizePermissionAnswer, scopeForAnswer } from './permission-decision.js';
@@ -682,6 +683,14 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
   };
 
   let pending: PendingCompaction | undefined;
+  /**
+   * True once a terminal event has been produced.
+   *
+   * A run has exactly one terminal event. A tool path may end the run
+   * itself — the plan path proposes a plan and stops — and the loop must
+   * not then add a second one.
+   */
+  let terminalEmitted = false;
   // Step index before which no new compaction may start. Set after a failed
   // summarization so a broken summarizer doesn't pin every turn to truncated
   // history: without backoff, the restored (over-budget) history would
@@ -855,6 +864,31 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
       ? selectToolsForTurn({ tools: opts.tools, history: requestHistory })
       : opts.tools;
 
+    // Pre-flight: a request that does not fit the model's context window
+    // comes back as an opaque provider error, or as a silent truncation. The
+    // compaction above has already run, so anything still too large cannot
+    // be fixed here — say so instead of making an invalid request.
+    //
+    // No surface wires a context manager, so in practice this is the only
+    // guard: a long conversation stops with an explanation instead of an
+    // opaque provider error.
+    const overflow = checkContextOverflow({
+      provider: opts.provider,
+      messages: requestHistory,
+      tools: turnTools,
+      // The answer shares the window with the prompt.
+      outputTokens: opts.maxTokens,
+    });
+    if (overflow.overflow) {
+      const message =
+        `the request is about ${overflow.estimatedTokens} tokens, which does not fit ` +
+        `the model's ${opts.provider.capabilities.maxContextTokens}-token context window ` +
+        `(limit ${overflow.limit}). The conversation is too long to continue.`;
+      yield { type: 'error', error: { message, code: 'context_overflow' } };
+      yield { type: 'session_end', reason: 'error', message };
+      return;
+    }
+
     const result = await callModel({
       provider: opts.provider,
       tools: turnTools,
@@ -977,6 +1011,12 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
       const unattributed: Message[] = [];
       for await (const { event, message, callId } of mergeToolExecutions(entries)) {
         yield event;
+        if (event.type === 'session_end') {
+          // A tool path that ended the run (the plan path proposes a plan
+          // and stops) has already produced the terminal event. The loop must
+          // not produce a second one.
+          terminalEmitted = true;
+        }
         if (event.type === 'tool_result') {
           resultFlags.set(event.id, {
             isError: event.is_error,
@@ -1027,6 +1067,15 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
         }
       }
       opts.speculative?.afterTurn(batch);
+
+      // The tool path ended the run (the plan path). Its terminal event is
+      // the run's terminal event, so no further batch runs.
+      if (terminalEmitted) break;
+    }
+
+    if (terminalEmitted) {
+      for (const ev of await flushPendingCompaction()) yield ev;
+      return;
     }
   }
 
@@ -1140,6 +1189,13 @@ async function callModel(opts: {
           error = chunk.error;
           events.push({ type: 'error', error: chunk.error });
           break;
+        default: {
+          // Every chunk kind is handled above. A new one has to be handled
+          // deliberately rather than silently dropped, so this line must
+          // fail to compile when a kind is added.
+          const _exhaustive: never = chunk;
+          void _exhaustive;
+        }
       }
     }
   } catch (err) {
@@ -1488,6 +1544,9 @@ function toolCallToAction(
     tool: call.name,
     ...(origin ? { origin } : {}),
     ...(source ? { source } : {}),
+    // The arguments are the only thing the user can judge an unrecognised
+    // tool's call by.
+    ...(call.arguments !== undefined ? { args: call.arguments } : {}),
   };
 }
 

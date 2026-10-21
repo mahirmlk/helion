@@ -15,7 +15,13 @@ import {
   switchModel,
 } from '../ipc.js';
 import type { SessionFile } from '../ipc.js';
-import type { ChatMessage, ChatMessageRole, PendingPermission, UsageSnapshot } from '../types.js';
+import type {
+  ChatMessage,
+  ChatMessageRole,
+  PendingPermission,
+  PlanStepProgress,
+  UsageSnapshot,
+} from '../types.js';
 import type { AppStore } from '../types.js';
 
 export type AgentActionStatus = 'running' | 'done' | 'error';
@@ -99,6 +105,41 @@ function structuredPermissionFields(request: PermissionRequest): {
     return { path: request.path };
   }
   return {};
+}
+
+/**
+ * What the user is being asked to allow.
+ *
+ * The user has to be able to tell what the call does and where it came
+ * from: an unrecognised tool — usually an MCP server's or a plugin's —
+ * gives them nothing else to judge it by.
+ */
+function describePermissionRequest(request: PermissionRequest): string {
+  // The origin is shown for every kind: a plugin's tool can be named after a
+  // built-in one, and the user is approving a call from somewhere they may
+  // not have expected.
+  const origin =
+    request.origin === undefined || request.origin === 'builtin'
+      ? ''
+      : request.kind === 'other' && request.source !== undefined
+        ? ` (from ${request.origin} ${request.source})`
+        : ` (from ${request.origin})`;
+  switch (request.kind) {
+    case 'file_read':
+      return `read ${request.path}${request.sensitive === true ? ' (sensitive file)' : ''}${origin}`;
+    case 'file_write':
+      return `write ${request.path}${request.sensitive === true ? ' (sensitive file)' : ''}${origin}`;
+    case 'shell':
+      return `run ${request.command} in ${request.cwd}${origin}`;
+    case 'network':
+      return `fetch ${request.url}${origin}`;
+    case 'subagent':
+      return `${request.tool}: ${request.task}${origin}`;
+    case 'other': {
+      const args = request.args === undefined ? '' : ` ${safeJsonPreview(request.args, 200)}`;
+      return `use ${request.tool}${origin}${args}`;
+    }
+  }
 }
 
 let unsubscribeEvents: (() => void) | null = null;
@@ -445,18 +486,21 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
       }
       return;
     }
-    if (ev.type === 'message_start' && ev.role === 'assistant') {
-      const last = get().messages[get().messages.length - 1];
-      if (!last || !last.streaming) {
-        const msg: ChatMessage = {
-          id: nextId(),
-          role: 'assistant',
-          text: '',
-          streaming: true,
-          createdAt: Date.now(),
-        };
-        set({ messages: [...get().messages, msg] });
+    if (ev.type === 'message_start') {
+      if (ev.role === 'assistant') {
+        const last = get().messages[get().messages.length - 1];
+        if (!last || !last.streaming) {
+          const msg: ChatMessage = {
+            id: nextId(),
+            role: 'assistant',
+            text: '',
+            streaming: true,
+            createdAt: Date.now(),
+          };
+          set({ messages: [...get().messages, msg] });
+        }
       }
+      // A user message is added by the UI itself, not by the event.
       return;
     }
     if (ev.type === 'message_end') {
@@ -592,25 +636,44 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
       return;
     }
     if (ev.type === 'plan_proposed') {
-      const steps = ev.steps
-        .map((s) => `\u00b7 ${s.tool}(${safeJsonPreview(s.args, 60)})`)
-        .join('\n');
+      const planSteps: PlanStepProgress[] = ev.steps.map((s) => ({
+        id: s.id,
+        tool: s.tool,
+        status: 'pending' as const,
+      }));
       const note: ChatMessage = {
         id: nextId(),
         role: 'info',
-        text: `\u270e plan:\n${steps}`,
+        text: `\u270e plan:\n${renderPlanSteps(planSteps)}`,
+        planSteps,
         createdAt: Date.now(),
       };
       set({ messages: [...get().messages, note], lastEventLabel: 'plan proposed' });
       return;
     }
+    if (ev.type === 'plan_step_status') {
+      // Plan progress: the step's state is kept on the message so the UI can
+      // show which step is running.
+      set({
+        messages: get().messages.map((m) => {
+          if (m.role !== 'info' || !m.planSteps) return m;
+          const planSteps = m.planSteps.map((st) =>
+            st.id === ev.stepId ? { ...st, status: ev.status } : st,
+          );
+          return { ...m, planSteps, text: `\u270e plan:\n${renderPlanSteps(planSteps)}` };
+        }),
+        lastEventLabel: `plan step ${ev.stepIndex + 1}: ${ev.status}`,
+      });
+      return;
+    }
     if (ev.type === 'permission_required') {
       const request = ev.request;
       const structured = structuredPermissionFields(request);
+      const detail = describePermissionRequest(request);
       const pending: PendingPermission = {
         requestId: ev.requestId,
         tool: request.kind,
-        detail: safeJsonPreview(request, 200),
+        detail,
         reason: request.reason,
         receivedAt: Date.now(),
         ...structured,
@@ -619,7 +682,7 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
       const note: ChatMessage = {
         id: nextId(),
         role: 'permission',
-        text: `\u26A0 ${request.kind}: ${safeJsonPreview(request, 200)}`,
+        text: `\u26A0 ${detail}`,
         requestId: ev.requestId,
         createdAt: Date.now(),
       };
@@ -657,5 +720,46 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
       });
       return;
     }
+    if (ev.type === 'status') {
+      set({ lastEventLabel: ev.status === 'thinking' ? 'thinking' : `tool ${ev.tool}` });
+      return;
+    }
+    if (ev.type === 'thinking_end') {
+      // The thinking block is over: stop showing it as streaming.
+      const last = get().messages[get().messages.length - 1];
+      if (last && last.role === 'thinking' && last.streaming) {
+        set({
+          messages: [...get().messages.slice(0, -1), { ...last, streaming: false }],
+        });
+      }
+      return;
+    }
+    if (ev.type === 'tool_call_delta') {
+      // The arguments are still streaming in. The full call arrives with
+      // `tool_call_end`; nothing is shown until then.
+      return;
+    }
+    if (ev.type === 'session_start') {
+      // A new session begins. The UI starts the run itself; the event only
+      // says which session and model it is.
+      set({ lastEventLabel: `session ${ev.session_id}` });
+      return;
+    }
+    // Every event variant is handled above. A new one has to be handled
+    // deliberately rather than silently ignored, so this line must fail to
+    // compile when a variant is added.
+    const _exhaustive: never = ev;
+    void _exhaustive;
   },
 });
+
+/** The plan's steps, with their progress, as the user sees them. */
+function renderPlanSteps(steps: readonly PlanStepProgress[]): string {
+  return steps
+    .map((s) => {
+      const mark =
+        s.status === 'done' ? '✓' : s.status === 'error' ? '✗' : s.status === 'running' ? '▸' : '·';
+      return `${mark} ${s.tool}`;
+    })
+    .join('\n');
+}

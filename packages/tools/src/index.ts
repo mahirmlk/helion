@@ -1,12 +1,4 @@
-export {
-  ToolRegistry,
-  ToolNotFoundError,
-  ToolValidationError,
-  type RegisteredTool,
-  type JSONSchema,
-  type Tool,
-  type ToolContext,
-} from './registry.js';
+export type { JSONSchema, Tool, ToolContext, ToolResult } from '@helion/agent-core';
 
 export { EchoTool, NoArgsTool } from './echo.js';
 

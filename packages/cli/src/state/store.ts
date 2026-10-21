@@ -642,6 +642,34 @@ export const useCliStore = create<CliState>((set, get) => ({
       case 'permission_required':
       case 'permission_resolved':
         break;
+      case 'thinking_end':
+        // The CLI accumulates the thinking text as it arrives, so there is
+        // nothing to close.
+        break;
+      case 'edit_ghost': {
+        // A speculative edit preview. It is shown once the search/replace
+        // pair is known, so the user can see what the edit would do.
+        if (!e.ready || !e.preview) break;
+        set({
+          messages: [
+            ...get().messages,
+            {
+              kind: 'info',
+              id: makeId('ghost'),
+              text: `➤ ghost: ${e.name} — ${e.preview.slice(0, 120)}…`,
+              at: Date.now(),
+            },
+          ],
+        });
+        break;
+      }
+      default: {
+        // Every event variant is handled above. A new one has to be handled
+        // deliberately rather than silently ignored, so this line must fail
+        // to compile when a variant is added.
+        const _exhaustive: never = e;
+        void _exhaustive;
+      }
     }
   },
 

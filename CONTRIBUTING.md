@@ -47,7 +47,7 @@ See [`ARCHITECTURE.md`](./ARCHITECTURE.md) for the full design. Quick reference:
 | `packages/agent-core/` | The loop, types, events, usage, cache strategy. **The heart.** |
 | `packages/provider-*/` | Provider adapters (Anthropic, OpenAI-compat, Prompted fallback) |
 | `packages/provider-shared/` | Shared connection pooling (keep-alive agent) shared by provider adapters |
-| `packages/tools/` | Tool registry + built-in tools (Read, Edit, Bash, etc.) |
+| `packages/tools/` | Built-in tools (Read, Edit, Bash, etc.) |
 | `packages/fs/` | FileStore, edit engine, path jail |
 | `packages/shell/` | Sandboxed shell executor |
 | `packages/permissions/` | Static + interactive permission engine |

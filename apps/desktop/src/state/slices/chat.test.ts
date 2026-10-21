@@ -366,4 +366,78 @@ describe('applyEvent', () => {
     expect(s.lastEventLabel).toBe('error');
     expect(s.runEndedAt).not.toBeNull();
   });
+
+  it('shows the plan progress as the steps run (IMP-026)', () => {
+    useAppStore.getState().applyEvent({
+      type: 'plan_proposed',
+      steps: [
+        { id: 's1', tool: 'read', args: { path: 'a.ts' }, rationale: 'read it' },
+        { id: 's2', tool: 'write', args: { path: 'b.ts' }, rationale: 'write it' },
+      ],
+      text: '',
+    });
+
+    const proposed = useAppStore.getState().messages.at(-1);
+    expect(proposed?.planSteps?.map((s) => s.status)).toEqual(['pending', 'pending']);
+
+    useAppStore.getState().applyEvent({
+      type: 'plan_step_status',
+      planId: 'p1',
+      stepId: 's1',
+      stepIndex: 0,
+      status: 'running',
+    });
+    useAppStore.getState().applyEvent({
+      type: 'plan_step_status',
+      planId: 'p1',
+      stepId: 's1',
+      stepIndex: 0,
+      status: 'done',
+    });
+
+    const after = useAppStore.getState().messages.at(-1);
+    expect(after?.planSteps?.map((s) => s.status)).toEqual(['done', 'pending']);
+    // The rendered text shows the progress.
+    expect(after?.text).toContain('read');
+    expect(after?.text).toContain('write');
+  });
+
+  it('shows what the user is approving (IMP-027)', () => {
+    useAppStore.getState().applyEvent({
+      type: 'permission_required',
+      requestId: 'req-1',
+      request: {
+        kind: 'other',
+        tool: 'mcp_github_create_issue',
+        origin: 'mcp',
+        source: 'github',
+        args: { title: 'a bug' },
+        reason: 'the model wants to file an issue',
+      },
+    });
+
+    const pending = useAppStore.getState().pendingPermission;
+    expect(pending?.detail).toContain('mcp_github_create_issue');
+    expect(pending?.detail).toContain('from mcp github');
+    // The arguments are the only thing there is to judge the call by.
+    expect(pending?.detail).toContain('a bug');
+  });
+
+  it('says what a shell permission does (IMP-027)', () => {
+    useAppStore.getState().applyEvent({
+      type: 'permission_required',
+      requestId: 'req-2',
+      request: {
+        kind: 'shell',
+        command: 'rm -rf build',
+        cwd: '/repo',
+        reason: 'cleaning up',
+      },
+    });
+
+    const pending = useAppStore.getState().pendingPermission;
+    expect(pending?.detail).toBe('run rm -rf build in /repo');
+    expect(pending?.command).toBe('rm -rf build');
+    expect(pending?.cwd).toBe('/repo');
+  });
 });

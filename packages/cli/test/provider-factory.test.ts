@@ -67,6 +67,45 @@ describe('builtinFactories', () => {
   });
 });
 
+describe('builtinFactories — the toolCalling capability (IMP-022)', () => {
+  it('uses the prompted protocol when the model has to be asked for a tool call', async () => {
+    const factories = builtinFactories();
+    const factory = factories.get('ollama')!;
+    const provider = await factory({
+      providerId: 'ollama',
+      model: 'qwen2.5-coder:7b',
+      options: { toolCalling: 'prompted' },
+    });
+    // The prompted protocol, not just a capability flag: the endpoint must
+    // not be sent the tools the model cannot use.
+    expect(provider.constructor.name).toBe('PromptedProvider');
+    expect(provider.capabilities.toolCalling).toBe('prompted');
+  });
+
+  it('does not advertise executable tools when tool calling is none', async () => {
+    const factories = builtinFactories();
+    const factory = factories.get('ollama')!;
+    const provider = await factory({
+      providerId: 'ollama',
+      model: 'qwen2.5-coder:7b',
+      options: { toolCalling: 'none' },
+    });
+    expect(provider.capabilities.toolCalling).toBe('none');
+  });
+
+  it('rejects an unknown toolCalling value', async () => {
+    const factories = builtinFactories();
+    const factory = factories.get('ollama')!;
+    await expect(
+      factory({
+        providerId: 'ollama',
+        model: 'qwen2.5-coder:7b',
+        options: { toolCalling: 'magic' },
+      }),
+    ).rejects.toThrow(/toolCalling must be one of/);
+  });
+});
+
 describe('probeEnvProvider', () => {
   it('returns null when no relevant env vars are set', () => {
     process.env.ANTHROPIC_API_KEY = undefined;
