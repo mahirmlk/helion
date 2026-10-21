@@ -55,6 +55,8 @@ beforeEach(() => {
         rustVersion: '1',
         sandboxStatus: {
           backend: 'None',
+          backendName: 'none — OS-level containment is disabled',
+          guarantee: 'no OS-level containment — commands run unrestricted',
           allowNetwork: false,
           policyPath: '',
           policyLoaded: false,
@@ -64,6 +66,8 @@ beforeEach(() => {
     if (cmd === 'get_sandbox_status')
       return {
         backend: 'None',
+        backendName: 'none — OS-level containment is disabled',
+        guarantee: 'no OS-level containment — commands run unrestricted',
         allowNetwork: false,
         policyPath: '',
         policyLoaded: false,
@@ -88,7 +92,9 @@ describe('App', () => {
     expect(screen.getByLabelText('Open settings')).toBeDefined();
     expect(screen.getByLabelText('Message Helion')).toBeDefined();
     expect(screen.getByText(/helion v0\.1\.0/)).toBeDefined();
-    expect(screen.getByText(/None/)).toBeDefined();
+    // The status bar shows the mechanism's name, not a bare enum value: a
+    // user must be able to tell "no containment" from "containment".
+    expect(screen.getAllByText(/OS-level containment is disabled/).length).toBeGreaterThan(0);
   });
 
   it('opens and closes quick settings from the title bar', async () => {

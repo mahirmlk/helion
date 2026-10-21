@@ -965,7 +965,7 @@ These are the rules every PR must respect. Violations are blocking.
 2. **No `any`, no `as unknown as X` casts in `agent-core`**. All type narrowing happens at the boundary.
 3. **Every file mutation goes through `FileStore.applyEdit()`** and is journaled before disk write. No `fs.writeFile` in tool implementations.
 4. **Every tool call is validated against its JSON Schema** before execution.
-5. **Every shell command runs inside the OS sandbox.** No raw `child_process.exec`, and no path that runs a command without a sandbox plan. When the platform's mechanism is unavailable the command is refused — it never falls back to running unrestricted. What each platform's mechanism actually enforces is listed in §7.2; the Windows backend contains the process tree but does not isolate the filesystem or the network.
+5. **Every shell command runs inside the OS sandbox.** No raw `child_process.exec`, and no path that runs a command without a sandbox plan. This covers the shell tool, the project hooks, and the slash-command shell snippets. When the platform's mechanism is unavailable the command is refused — it never falls back to running unrestricted. What each platform's mechanism actually enforces is listed in §7.2; the Windows backend contains the process tree but does not isolate the filesystem or the network.
 6. **Every `AgentEvent` is a tagged union variant.** Adding a new variant is a single-file change but the compiler enforces exhaustive handling.
 7. **The CLI and Desktop consume the same `AsyncIterable<AgentEvent>`.** No UI-specific events in the stream.
 8. **No feature is "Desktop-only" or "CLI-only"** — both surfaces expose parity. (Phase 6 exit criterion.)

@@ -253,41 +253,43 @@ describe('grep tool', () => {
 describe('bash tool', () => {
   // The shell tool runs every command inside the OS sandbox. When the
   // platform's mechanism is not available the command is refused — that is
-  // the fail-closed behaviour, not a test failure. Such a test is reported
-  // as unverified rather than as passing.
+  // the fail-closed behaviour, not a test failure. Such a test is *skipped*
+  // (visible in the report) rather than silently passing.
   const sandbox = sandboxAvailable(defaultPolicy());
 
-  it('runs a simple command and returns exit code', async () => {
-    if (!sandbox.available) return;
+  it.skipIf(!sandbox.available)('runs a simple command and returns exit code', async () => {
     const cmd = process.platform === 'win32' ? 'echo hi' : 'echo hi';
     const out = await byName().get('bash')?.execute({ command: cmd }, ctx);
     expect(stringifyToolResult(out!)).toContain('hi');
     expect(stringifyToolResult(out!)).toContain('exit_code] 0');
   });
 
-  it('captures non-zero exit codes', async () => {
-    if (!sandbox.available) return;
+  it.skipIf(!sandbox.available)('captures non-zero exit codes', async () => {
     const cmd = process.platform === 'win32' ? 'exit 7' : 'exit 7';
     const out = await byName().get('bash')?.execute({ command: cmd }, ctx);
     expect(stringifyToolResult(out!)).toContain('exit_code] 7');
   });
 
-  it('clamps timeout_ms 0 up to the minimum instead of disabling the timeout', async () => {
-    if (!sandbox.available) return;
-    const cmd = process.platform === 'win32' ? 'ping -n 30 127.0.0.1 > NUL' : 'sleep 30';
-    const out = await byName().get('bash')?.execute({ command: cmd, timeout_ms: 0 }, ctx);
-    expect(stringifyToolResult(out!)).toContain('timed out');
-  });
+  it.skipIf(!sandbox.available)(
+    'clamps timeout_ms 0 up to the minimum instead of disabling the timeout',
+    async () => {
+      const cmd = process.platform === 'win32' ? 'ping -n 30 127.0.0.1 > NUL' : 'sleep 30';
+      const out = await byName().get('bash')?.execute({ command: cmd, timeout_ms: 0 }, ctx);
+      expect(stringifyToolResult(out!)).toContain('timed out');
+    },
+  );
 
-  it('clamps max_output_bytes 0 up to the minimum instead of disabling the cap', async () => {
-    if (!sandbox.available) return;
-    const cmd =
-      process.platform === 'win32'
-        ? 'for /L %i in (1,1,2000) do @echo line'
-        : 'for i in $(seq 1 2000); do echo line; done';
-    const out = await byName().get('bash')?.execute({ command: cmd, max_output_bytes: 0 }, ctx);
-    expect(stringifyToolResult(out!)).toContain('truncated');
-  });
+  it.skipIf(!sandbox.available)(
+    'clamps max_output_bytes 0 up to the minimum instead of disabling the cap',
+    async () => {
+      const cmd =
+        process.platform === 'win32'
+          ? 'for /L %i in (1,1,2000) do @echo line'
+          : 'for i in $(seq 1 2000); do echo line; done';
+      const out = await byName().get('bash')?.execute({ command: cmd, max_output_bytes: 0 }, ctx);
+      expect(stringifyToolResult(out!)).toContain('truncated');
+    },
+  );
 
   it('refuses to run when the policy file cannot be loaded (IMP-008)', async () => {
     const previous = process.env.HELION_POLICY_FILE;
@@ -312,17 +314,18 @@ describe('bash tool', () => {
     }
   });
 
-  it('redacts well-known credential shapes from the output (IMP-018)', async () => {
-    if (!sandbox.available) return;
-    const cmd = 'echo sk-abcdefghijklmnopqrstuvwxyz123456';
-    const out = await byName().get('bash')?.execute({ command: cmd }, ctx);
-    const text = stringifyToolResult(out!);
-    expect(text).not.toContain('abcdefghijklmnopqrstuvwxyz123456');
-    expect(text).toContain('[redacted:openai-style-api-key]');
-  });
+  it.skipIf(!sandbox.available)(
+    'redacts well-known credential shapes from the output (IMP-018)',
+    async () => {
+      const cmd = 'echo sk-abcdefghijklmnopqrstuvwxyz123456';
+      const out = await byName().get('bash')?.execute({ command: cmd }, ctx);
+      const text = stringifyToolResult(out!);
+      expect(text).not.toContain('abcdefghijklmnopqrstuvwxyz123456');
+      expect(text).toContain('[redacted:openai-style-api-key]');
+    },
+  );
 
-  it('leaves ordinary output untouched (IMP-018)', async () => {
-    if (!sandbox.available) return;
+  it.skipIf(!sandbox.available)('leaves ordinary output untouched (IMP-018)', async () => {
     const cmd = 'echo hello world';
     const out = await byName().get('bash')?.execute({ command: cmd }, ctx);
     expect(stringifyToolResult(out!)).toContain('hello world');

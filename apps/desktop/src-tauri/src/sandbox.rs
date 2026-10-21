@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 pub enum SandboxBackend {
     MacosSeatbelt,
     LinuxBubblewrap,
-    WindowsAppContainer,
+    WindowsJobObject,
     None,
 }
 
@@ -14,8 +14,28 @@ impl SandboxBackend {
         match self {
             SandboxBackend::MacosSeatbelt => "macOS sandbox-exec",
             SandboxBackend::LinuxBubblewrap => "Linux bubblewrap (bwrap)",
-            SandboxBackend::WindowsAppContainer => "Windows AppContainer (planned)",
-            SandboxBackend::None => "none",
+            SandboxBackend::WindowsJobObject => "Windows Job Object",
+            SandboxBackend::None => "none — OS-level containment is disabled",
+        }
+    }
+
+    /// What the backend actually enforces.
+    ///
+    /// The status bar shows this so the UI does not imply a containment the
+    /// mechanism does not provide. The Windows Job Object contains the
+    /// process tree; it does not isolate the filesystem or the network.
+    pub fn guarantee(self) -> &'static str {
+        match self {
+            SandboxBackend::MacosSeatbelt => {
+                "writes outside the project are denied, the network is denied unless the policy allows it"
+            }
+            SandboxBackend::LinuxBubblewrap => {
+                "writes outside the project are denied, the network is denied unless the policy allows it"
+            }
+            SandboxBackend::WindowsJobObject => {
+                "the process tree is contained and killed with the run; the filesystem and the network are NOT isolated"
+            }
+            SandboxBackend::None => "no OS-level containment — commands run unrestricted",
         }
     }
 
@@ -24,7 +44,7 @@ impl SandboxBackend {
             return match b.as_str() {
                 "macos-seatbelt" => SandboxBackend::MacosSeatbelt,
                 "linux-bubblewrap" => SandboxBackend::LinuxBubblewrap,
-                "windows-appcontainer" => SandboxBackend::WindowsAppContainer,
+                "windows-appcontainer" => SandboxBackend::WindowsJobObject,
                 "none" => SandboxBackend::None,
                 _ => detect_backend(),
             };
@@ -39,7 +59,7 @@ pub fn detect_backend() -> SandboxBackend {
     } else if cfg!(target_os = "linux") {
         SandboxBackend::LinuxBubblewrap
     } else if cfg!(target_os = "windows") {
-        SandboxBackend::WindowsAppContainer
+        SandboxBackend::WindowsJobObject
     } else {
         SandboxBackend::None
     }
@@ -147,25 +167,66 @@ pub fn build_windows_job_object_command(cmd: &[String]) -> Vec<String> {
 #[serde(rename_all = "camelCase")]
 pub struct SandboxStatus {
     pub backend: SandboxBackend,
+    /// The human-readable name of the mechanism.
+    pub backend_name: String,
+    /// What the mechanism actually enforces.
+    pub guarantee: String,
     pub allow_network: bool,
     pub policy_path: String,
     pub policy_loaded: bool,
 }
 
-pub fn collect_status() -> SandboxStatus {
-    let backend = SandboxBackend::from_env();
-    let path = policy_path();
-    let (allow_network, loaded) = match std::fs::read_to_string(&path) {
-        Ok(raw) => {
-            let lower = raw.to_ascii_lowercase();
-            let allow = lower.contains("allownetwork = true") || lower.contains("allow_network = true");
-            (allow, true)
+/// Read a `key = value` setting from a policy file.
+///
+/// The file is TOML; this is a deliberately small reader, because the status
+/// only needs two booleans and must not fail on a file the runtime can
+/// parse.
+fn policy_setting(raw: &str, key: &str) -> Option<String> {
+    for line in raw.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
         }
-        Err(_) => (false, false),
+        let Some((name, value)) = line.split_once('=') else {
+            continue;
+        };
+        if name.trim() != key {
+            continue;
+        }
+        let value = value.trim();
+        let value = value
+            .strip_prefix('"')
+            .and_then(|v| v.strip_suffix('"'))
+            .unwrap_or(value);
+        return Some(value.to_string());
+    }
+    None
+}
+
+pub fn collect_status() -> SandboxStatus {
+    let path = policy_path();
+    let (allow_network, loaded, backend) = match std::fs::read_to_string(&path) {
+        Ok(raw) => {
+            let allow = matches!(policy_setting(&raw, "allowNetwork").as_deref(), Some("true"))
+                || matches!(policy_setting(&raw, "allow_network").as_deref(), Some("true"));
+            // The policy may select the mechanism, or disable it. `auto` means
+            // "the platform's mechanism", which is what the runtime does.
+            let backend = match policy_setting(&raw, "backend").as_deref() {
+                Some("macos-seatbelt") => SandboxBackend::MacosSeatbelt,
+                Some("linux-bubblewrap") => SandboxBackend::LinuxBubblewrap,
+                Some("windows-appcontainer") => SandboxBackend::WindowsJobObject,
+                Some("none") => SandboxBackend::None,
+                _ => SandboxBackend::from_env(),
+            };
+            (allow, true, backend)
+        }
+        Err(_) => (false, false, SandboxBackend::from_env()),
     };
     SandboxStatus {
         backend,
-        allow_network: allow_network,
+        backend_name: backend.display_name().to_string(),
+        guarantee: backend.guarantee().to_string(),
+        allow_network,
         policy_path: path.display().to_string(),
         policy_loaded: loaded,
     }
@@ -174,6 +235,41 @@ pub fn collect_status() -> SandboxStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_windows_backend_does_not_claim_filesystem_isolation() {
+        // The Job Object contains the process tree. It does not isolate the
+        // filesystem or the network, and the status must not imply that it
+        // does.
+        let guarantee = SandboxBackend::WindowsJobObject.guarantee();
+        assert!(guarantee.contains("NOT isolated"));
+        assert!(SandboxBackend::WindowsJobObject
+            .display_name()
+            .contains("Job Object"));
+        assert!(!SandboxBackend::WindowsJobObject
+            .display_name()
+            .contains("AppContainer"));
+    }
+
+    #[test]
+    fn a_disabled_sandbox_says_so() {
+        assert!(SandboxBackend::None.guarantee().contains("no OS-level containment"));
+        assert!(SandboxBackend::None.display_name().contains("disabled"));
+    }
+
+    #[test]
+    fn the_policy_reader_finds_a_setting() {
+        let raw = "# comment\nbackend = \"none\"\nallowNetwork = true\n";
+        assert_eq!(policy_setting(raw, "backend").as_deref(), Some("none"));
+        assert_eq!(policy_setting(raw, "allowNetwork").as_deref(), Some("true"));
+        assert_eq!(policy_setting(raw, "missing"), None);
+    }
+
+    #[test]
+    fn the_policy_reader_ignores_comments_and_blank_lines() {
+        let raw = "\n# backend = \"none\"\n\n  backend = \"auto\"  \n";
+        assert_eq!(policy_setting(raw, "backend").as_deref(), Some("auto"));
+    }
 
     #[test]
     fn seatbelt_profile_includes_root_and_default_deny() {

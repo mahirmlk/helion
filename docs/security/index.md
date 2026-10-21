@@ -48,6 +48,15 @@ or no sandbox helper on Windows — the command is **refused**. It is never
 run unrestricted as a fallback. The one way to run without containment is an
 explicit `backend = "none"` in the policy, and the status reports it.
 
+Every shell command goes through the sandbox: the shell tool, the project
+hooks, and the shell snippets in slash commands. A snippet that comes from a
+project's markdown is still a command the project can influence, so it gets
+the same boundary.
+
+A policy file cannot set `backend = "none"` — a policy file may live inside
+the directory the agent can write to, and disabling containment is an
+operator's decision, made through `HELION_SANDBOX`.
+
 The default policy lives in
 [`packages/security/policy/default.toml`](https://github.com/helion-ai/helion/blob/main/packages/security/policy/default.toml):
 

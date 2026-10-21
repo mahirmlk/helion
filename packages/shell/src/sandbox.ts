@@ -32,8 +32,6 @@ export type SandboxPlan = {
   command: string;
   /** Its arguments. */
   args: string[];
-  /** Extra environment for the sandboxed child. */
-  env: Record<string, string>;
   /** A short description of what the sandbox enforces. */
   description: string;
   /**
@@ -64,6 +62,7 @@ export class SandboxUnavailableError extends Error {
 export function sandboxAvailable(
   policy: Policy,
   platform: NodeJS.Platform = process.platform,
+  helperPath?: string,
 ): { available: boolean; reason: string } {
   const backend = detectSandboxBackend(policy, platform);
   if (backend === null) {
@@ -73,7 +72,7 @@ export function sandboxAvailable(
     return { available: false, reason: 'the policy disables the sandbox' };
   }
   if (backend === 'windows-appcontainer') {
-    return findWindowsSandboxHelper(undefined, platform) === null
+    return findWindowsSandboxHelper(helperPath, platform) === null
       ? { available: false, reason: 'the Windows sandbox helper is not built' }
       : { available: true, reason: '' };
   }
@@ -209,6 +208,22 @@ function realPathOf(target: string): string {
   }
 }
 
+/**
+ * Resolve the policy's write paths against the project root.
+ *
+ * A relative path in the policy (`.`, `build`, `out`) is relative to the
+ * *project*, not to whatever directory the process happens to be in.
+ */
+function resolveAgainst(paths: readonly string[] | undefined, root: string): string[] {
+  if (!paths) return [];
+  const out: string[] = [];
+  for (const p of paths) {
+    const resolved = path.isAbsolute(p) ? p : path.resolve(root, p);
+    if (!out.includes(resolved)) out.push(resolved);
+  }
+  return out;
+}
+
 /** The Windows helper's name. */
 const WINDOWS_HELPER_NAME = 'helion-sandbox.exe';
 
@@ -256,13 +271,12 @@ export function planSandbox(opts: SandboxOptions): SandboxPlan {
       backend: 'none',
       command: shell.command,
       args: [...shell.args, opts.command],
-      env: {},
       description: 'no OS sandbox — the policy explicitly disables containment',
       contained: false,
     };
   }
   const shell = opts.shell ?? defaultShell(platform);
-  const availability = sandboxAvailable(opts.policy, platform);
+  const availability = sandboxAvailable(opts.policy, platform, opts.helperPath);
   if (!availability.available) {
     throw new SandboxUnavailableError(
       backend,
@@ -344,14 +358,13 @@ function planSeatbelt(
     root,
     allowNetwork: opts.policy.allowNetwork,
     extraReadPaths: [...(opts.policy.allowReadPaths ?? []), ...(opts.toolPaths ?? [])],
-    extraWritePaths: opts.policy.allowWritePaths,
+    extraWritePaths: resolveAgainst(opts.policy.allowWritePaths, root),
   });
   return {
     contained: true,
     backend: 'macos-seatbelt',
     command: 'sandbox-exec',
     args: ['-p', profile, shell.command, ...shell.args, opts.command],
-    env: {},
     description:
       'macOS seatbelt: the filesystem is read-only outside the project, writes are limited to the project root, network per policy',
   };
@@ -380,19 +393,25 @@ export function buildBubblewrapArgs(opts: {
   else args.push('--share-net');
 
   // The whole filesystem is mounted read-only, so the command cannot change
-  // anything outside the project. The project root is then mounted
-  // read-write, which is the only place the command may write.
+  // anything outside the project.
   args.push('--ro-bind', '/', '/');
   for (const p of opts.extraReadPaths ?? []) {
     args.push('--ro-bind', p, p);
   }
+  // Private /proc, /dev and an empty /tmp, so the command cannot see (or
+  // litter) the host's.
+  //
+  // These come *before* the project bind: bubblewrap applies the mounts in
+  // argument order, so a tmpfs mounted at /tmp afterwards would shadow the
+  // project when the project lives under /tmp — the command would run in an
+  // empty directory instead of the project.
+  args.push('--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp');
+  // The project root is mounted read-write: the only place the command may
+  // write.
   args.push('--bind', opts.root, opts.root);
   for (const p of opts.extraWritePaths ?? []) {
     args.push('--bind', p, p);
   }
-  // Private /proc, /dev and an empty /tmp, so the command cannot see (or
-  // litter) the host's.
-  args.push('--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp');
   return args;
 }
 
@@ -405,14 +424,13 @@ function planBubblewrap(
     root,
     allowNetwork: opts.policy.allowNetwork,
     extraReadPaths: [...(opts.policy.allowReadPaths ?? []), ...(opts.toolPaths ?? [])],
-    extraWritePaths: opts.policy.allowWritePaths,
+    extraWritePaths: resolveAgainst(opts.policy.allowWritePaths, root),
   });
   return {
     contained: true,
     backend: 'linux-bubblewrap',
     command: 'bwrap',
     args: [...args, shell.command, ...shell.args, opts.command],
-    env: {},
     description:
       'Linux bubblewrap: the filesystem is read-only outside the project, writes are limited to the project root, network per policy',
   };
@@ -431,7 +449,11 @@ export function findWindowsSandboxHelper(
   explicit?: string,
   platform: NodeJS.Platform = process.platform,
 ): string | null {
-  if (explicit !== undefined && existsSync(explicit)) return explicit;
+  if (explicit !== undefined) {
+    // An explicit path is taken as given: falling through to another
+    // candidate would run a different binary than the caller asked for.
+    return existsSync(explicit) ? explicit : null;
+  }
   const fromEnv = process.env.HELION_SANDBOX_HELPER;
   if (fromEnv !== undefined && fromEnv.length > 0 && existsSync(fromEnv)) return fromEnv;
   if (platform !== 'win32') return null;
@@ -443,12 +465,17 @@ export function findWindowsSandboxHelper(
   ]) {
     if (existsSync(candidate)) return candidate;
   }
-  // In the repository, during development.
-  for (const candidate of [
-    path.join(process.cwd(), 'packages', 'sandbox-helper', 'bin', WINDOWS_HELPER_NAME),
-    path.resolve(exeDir, '..', '..', 'packages', 'sandbox-helper', 'bin', WINDOWS_HELPER_NAME),
-  ]) {
-    if (existsSync(candidate)) return candidate;
+  // In the Helion source tree, during development. The marker file makes this
+  // safe: a user's project directory must contain a full Helion checkout for
+  // this to resolve, so a planted `helion-sandbox.exe` is not picked up.
+  for (const base of [process.cwd(), path.resolve(exeDir, '..', '..')]) {
+    const candidate = path.join(base, 'packages', 'sandbox-helper', 'bin', WINDOWS_HELPER_NAME);
+    if (
+      existsSync(candidate) &&
+      existsSync(path.join(base, 'packages', 'sandbox-helper', 'native', 'Cargo.toml'))
+    ) {
+      return candidate;
+    }
   }
   return null;
 }
@@ -471,15 +498,14 @@ function planWindows(
     command: helper,
     args: [
       '--root',
-      opts.root,
+      realPathOf(opts.root),
       ...(opts.policy.allowNetwork ? [] : ['--no-network']),
       '--',
       shell.command,
       ...shell.args,
       opts.command,
     ],
-    env: {},
     description:
-      'Windows Job Object + restricted token: the process tree is contained and cannot escape the job, privileges are reduced, and writes outside the project root are denied',
+      'Windows Job Object: the command and its whole process tree are contained, killed when the run ends, and bounded by process-count and memory limits. The filesystem and the network are NOT isolated.',
   };
 }

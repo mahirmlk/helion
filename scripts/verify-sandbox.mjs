@@ -50,4 +50,17 @@ console.warn(
 );
 
 await fsp.rm(projectDir, { recursive: true, force: true });
-process.exit(failures.length > 0 ? 1 : 0);
+
+if (failures.length > 0) {
+  process.exit(1);
+}
+if (verified.length === 0) {
+  // Nothing was verified. The sandbox may be missing, unusable, or disabled
+  // — reporting success here would claim a verification that never happened.
+  console.error(
+    '[sandbox] nothing was verified: no probe could run on this machine. ' +
+      'The sandbox is not being exercised.',
+  );
+  process.exit(1);
+}
+process.exit(0);

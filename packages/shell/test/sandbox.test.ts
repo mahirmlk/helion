@@ -131,44 +131,39 @@ describe('bubblewrap arguments', () => {
 });
 
 describe('the sandbox on this machine', () => {
-  it('runs a command inside the real sandbox', async () => {
-    const policy = { ...defaultPolicy(), backend: 'auto' as const };
-    const availability = sandboxAvailable(policy);
-    if (!availability.available) {
-      // The mechanism is not available here: unverified, not passed.
-      expect(availability.reason.length).toBeGreaterThan(0);
-      return;
-    }
+  const policy = { ...defaultPolicy(), backend: 'auto' as const };
+  const availability = sandboxAvailable(policy);
+
+  it.skipIf(!availability.available)('runs a command inside the real sandbox', async () => {
     const plan = planSandbox({ policy, root: tmp, command: 'echo sandboxed' });
     const result = await exec('echo sandboxed', { cwd: tmp, sandbox: plan });
     expect(result.stdout).toContain('sandboxed');
   });
 
-  it('leaves no process running after the abort (IMP-012, sandboxed)', async () => {
-    const policy = { ...defaultPolicy(), backend: 'auto' as const };
-    if (!sandboxAvailable(policy).available) {
-      // The mechanism is not available here: unverified, not passed.
-      return;
-    }
-    // The command schedules a marker file two seconds out. If the process
-    // tree is really torn down — the sandbox included — the marker never
-    // appears.
-    const marker = path.join(tmp, 'survivor.txt');
-    const script = `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(
-      marker,
-    )}, 'alive'), 2000)`;
-    const command = `node -e ${JSON.stringify(script)}`;
-    const plan = planSandbox({ policy, root: tmp, command });
-    const controller = new AbortController();
-    setTimeout(() => controller.abort(), 150);
-    await exec(command, { cwd: tmp, signal: controller.signal, sandbox: plan });
+  it.skipIf(!availability.available)(
+    'leaves no process running after the abort (IMP-012, sandboxed)',
+    async () => {
+      // The command schedules a marker file two seconds out. If the process
+      // tree is really torn down — the sandbox included — the marker never
+      // appears.
+      const marker = path.join(tmp, 'survivor.txt');
+      const script = `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(
+        marker,
+      )}, 'alive'), 2000)`;
+      const command = `node -e ${JSON.stringify(script)}`;
+      const plan = planSandbox({ policy, root: tmp, command });
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), 150);
+      await exec(command, { cwd: tmp, signal: controller.signal, sandbox: plan });
 
-    // Wait past the marker's deadline.
-    await new Promise((r) => setTimeout(r, 3_000));
-    const exists = await fsp
-      .access(marker)
-      .then(() => true)
-      .catch(() => false);
-    expect(exists).toBe(false);
-  }, 30_000);
+      // Wait past the marker's deadline.
+      await new Promise((r) => setTimeout(r, 3_000));
+      const exists = await fsp
+        .access(marker)
+        .then(() => true)
+        .catch(() => false);
+      expect(exists).toBe(false);
+    },
+    30_000,
+  );
 });

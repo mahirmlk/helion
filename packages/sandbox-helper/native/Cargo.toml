@@ -2,7 +2,7 @@
 name = "helion-sandbox"
 version = "0.1.0"
 edition = "2021"
-description = "Windows sandbox helper for Helion: Job Object containment plus a reduced-privilege token"
+description = "Windows sandbox helper for Helion: Job Object containment of a sandboxed command's process tree"
 license = "MIT"
 
 [[bin]]

@@ -208,6 +208,16 @@ function applyTomlKey(policy: Policy, key: string, value: string): void {
           `unknown backend "${backend}" (expected one of ${SANDBOX_BACKENDS.join(', ')})`,
         );
       }
+      if (backend === 'none') {
+        // A policy file may be inside the directory the agent can write to.
+        // If the file could turn the sandbox off, an agent that can write it
+        // could turn the sandbox off. Disabling containment is therefore an
+        // environment-level decision, made by the operator.
+        throw new PolicyLoadError(
+          '<inline>',
+          'a policy file cannot set backend = "none" — use the HELION_SANDBOX environment variable to disable OS-level containment',
+        );
+      }
       policy.backend = backend;
       return;
     }
@@ -321,6 +331,19 @@ export function matchesPattern(pattern: string, target: string): boolean {
     // (C:\...) or drive-relative (C:...) — are never in-project.
     if (target.startsWith('/') || target.startsWith('\\')) return false;
     if (/^[A-Za-z]:/.test(target)) return false;
+    // A relative path that climbs out of the project is not in-project
+    // either: `../secret` is outside, whatever the pattern says. A path
+    // that climbs and comes back (`src/../src/a.ts`) still is.
+    let depth = 0;
+    for (const segment of target.replace(/\\/g, '/').split('/')) {
+      if (segment === '' || segment === '.') continue;
+      if (segment === '..') {
+        depth -= 1;
+        if (depth < 0) return false;
+        continue;
+      }
+      depth += 1;
+    }
     return true;
   }
   if (pattern.endsWith('/*')) {

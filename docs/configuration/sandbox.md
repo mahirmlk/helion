@@ -23,6 +23,11 @@ is unavailable, the command is **refused** rather than run unrestricted. A
 policy file that cannot be read or parsed is an error, and the command is
 refused too.
 
+**A policy file cannot set `backend = "none"`.** A policy file may live
+inside the directory the agent can write to; if it could turn the sandbox
+off, so could the agent. Disabling containment is an environment-level
+decision, made by the operator through `HELION_SANDBOX`.
+
 See [the security overview](../security/index.md) for what each mechanism
 actually enforces, and [escape tests](../security/escape-tests.md) for how the
 containment is verified.

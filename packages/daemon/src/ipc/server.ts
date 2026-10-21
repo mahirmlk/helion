@@ -76,10 +76,15 @@ export class IpcServer {
 
   private onSocket(socket: Socket): void {
     if (this.client) {
-      // Only one client at a time; reject stragglers. An unauthenticated
-      // stranger must never be able to displace the real host.
-      socket.destroy();
-      return;
+      if (this.clientAuthenticated) {
+        // The real host is connected: reject the stranger.
+        socket.destroy();
+        return;
+      }
+      // The slot is held by a socket that has not authenticated. A local
+      // process that connects first must not be able to lock the host out:
+      // the host wins, and the unauthenticated socket is dropped.
+      this.dropClient();
     }
     this.client = socket;
     this.clientAuthenticated = false;

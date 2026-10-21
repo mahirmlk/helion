@@ -74,6 +74,13 @@ describe('matchesPattern', () => {
     expect(matchesPattern('.', 'C:\\Windows\\x')).toBe(false);
     expect(matchesPattern('.', 'src/foo.ts')).toBe(true);
   });
+  it('rejects a relative path that climbs out of the project', () => {
+    // `../secret` is outside the project, whatever the pattern says.
+    expect(matchesPattern('.', '../secret')).toBe(false);
+    expect(matchesPattern('.', 'a/../../secret')).toBe(false);
+    expect(matchesPattern('.', '..\\secret')).toBe(false);
+    expect(matchesPattern('.', 'src/../src/foo.ts')).toBe(true);
+  });
 });
 
 describe('windows deny paths', () => {
@@ -116,10 +123,20 @@ describe('parsePolicyToml', () => {
   it('ignores comments and blank lines', () => {
     const p = parsePolicyToml(`
       # a comment
-      backend = "none"
+      backend = "auto"
       # another comment
     `);
-    expect(p.backend).toBe('none');
+    expect(p.backend).toBe('auto');
+  });
+
+  it('refuses a policy file that disables the sandbox', () => {
+    // A policy file may live inside the directory the agent can write to.
+    // If it could turn the sandbox off, so could the agent.
+    expect(() =>
+      parsePolicyToml(`
+        backend = "none"
+      `),
+    ).toThrow(/HELION_SANDBOX/);
   });
 });
 

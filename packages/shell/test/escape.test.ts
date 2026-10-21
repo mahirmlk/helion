@@ -14,9 +14,10 @@ afterEach(async () => {
 });
 
 describe('escape probes against the real sandbox (IMP-019)', () => {
+  const policy = { ...defaultPolicy(), backend: 'auto' as const, allowNetwork: false };
+  const availability = sandboxAvailable(policy);
+
   it('every verifiable probe behaves as the policy requires', async () => {
-    const policy = { ...defaultPolicy(), backend: 'auto' as const, allowNetwork: false };
-    const availability = sandboxAvailable(policy);
     const results = await runEscapeProbes({ policy, projectDir: tmp });
 
     expect(results.length).toBeGreaterThan(0);

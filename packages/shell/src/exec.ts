@@ -16,10 +16,17 @@ export type ShellOptions = {
    * How to launch the command inside the OS sandbox.
    *
    * When set, the command is launched through the sandbox program instead of
-   * directly — the sandbox argv replaces the shell invocation. The shell
-   * tool always supplies one; it never runs a command without a plan.
+   * directly — the sandbox argv replaces the shell invocation.
    */
   sandbox?: SandboxPlan;
+  /**
+   * Run the command *without* OS-level containment.
+   *
+   * The default is to refuse: a command that is not sandboxed is a command
+   * that can reach anything the user can. A caller that really wants this
+   * has to say so, and the fact that it did is visible at the call site.
+   */
+  allowUncontained?: boolean;
 };
 
 export type ShellResult = {
@@ -52,6 +59,12 @@ export function exec(command: string, options: ShellOptions): Promise<ShellResul
     options.maxOutputBytes !== undefined && options.maxOutputBytes > 0
       ? options.maxOutputBytes
       : DEFAULT_MAX_OUTPUT;
+  if (options.sandbox === undefined && options.allowUncontained !== true) {
+    throw new Error(
+      'exec() requires a sandbox plan: a command that is not sandboxed can reach anything the user can. ' +
+        'Pass `allowUncontained: true` if that is really what you want.',
+    );
+  }
   const invocation = options.sandbox
     ? { command: options.sandbox.command, args: options.sandbox.args }
     : buildShellInvocation(command);

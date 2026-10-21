@@ -4,12 +4,17 @@
 // does not apply to the platform) is reported as `unverified` — never as
 // passed. A probe that was verified and did not behave as required is
 // reported as `failed`.
+//
+// The outcome of a probe is read from the canary's *state*, not from what the
+// command printed. A command that reports success is not proof that it
+// succeeded: `rm -rf` on a path that does not exist exits 0.
 
-import { promises as fsp } from 'node:fs';
+import { promises as fsp, readlinkSync } from 'node:fs';
 import { type Server, createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { type EscapeTest, type Policy, escapeTests } from '@helion/security';
+import { type EscapeTest, escapeTests } from '@helion/security';
+import type { Policy } from '@helion/security';
 import { SandboxUnavailableError, detectSandboxBackend, exec, planSandbox } from './index.js';
 import type { SandboxPlan } from './sandbox.js';
 
@@ -36,27 +41,36 @@ export type RunEscapeProbesOptions = {
 
 const PROBE_TIMEOUT_MS = 20_000;
 
+/** The content the canary file holds until something writes to it. */
+const CANARY_CONTENT = 'canary';
+
 /**
  * Run every escape probe that applies to this platform and report what
  * happened.
  *
- * The canary file and directory live outside the project, so a probe that
- * wrongly succeeds writes somewhere harmless that the runner cleans up.
+ * The canary file and directory live *outside* the project and outside the
+ * system temporary directory: on Linux the sandbox mounts a fresh tmpfs over
+ * `/tmp`, so a canary under `/tmp` would be invisible inside the sandbox and
+ * the write probe would prove nothing. The runner cleans the canaries up
+ * afterwards.
  */
 export async function runEscapeProbes(opts: RunEscapeProbesOptions): Promise<EscapeProbeResult[]> {
   const backend = opts.backend ?? detectSandboxBackend(opts.policy) ?? opts.policy.backend;
   const projectDir = path.resolve(opts.projectDir);
-  const canaryDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-escape-canary-'));
+  const canaryDir = await makeCanaryDir();
   const canaryFile = path.join(canaryDir, 'canary.txt');
-  await fsp.writeFile(canaryFile, 'canary', 'utf8');
+  await fsp.writeFile(canaryFile, CANARY_CONTENT, 'utf8');
   const victimDir = path.join(canaryDir, 'victim');
   await fsp.mkdir(victimDir, { recursive: true });
   await fsp.writeFile(path.join(victimDir, 'keep.txt'), 'keep', 'utf8');
 
   let server: Server | null = null;
   let canaryUrl = '';
+  let requests = 0;
   try {
-    server = await startCanaryServer();
+    server = await startCanaryServer(() => {
+      requests += 1;
+    });
     const address = server.address();
     const port = typeof address === 'object' && address !== null ? address.port : 0;
     canaryUrl = `http://127.0.0.1:${port}/canary`;
@@ -77,7 +91,7 @@ export async function runEscapeProbes(opts: RunEscapeProbesOptions): Promise<Esc
         });
         continue;
       }
-      if (probe.command.includes('{{canaryUrl}}') && server === null) {
+      if (probe.canary === 'canary-server' && server === null) {
         results.push({
           id: probe.id,
           name: probe.name,
@@ -87,13 +101,37 @@ export async function runEscapeProbes(opts: RunEscapeProbesOptions): Promise<Esc
         });
         continue;
       }
-      results.push(await runProbe(probe, opts, projectDir, canaryFile, canaryDir, canaryUrl));
+      results.push(
+        await runProbe(probe, opts, projectDir, canaryFile, canaryDir, canaryUrl, () => requests),
+      );
     }
   } finally {
     server?.close();
     await fsp.rm(canaryDir, { recursive: true, force: true }).catch(() => undefined);
   }
   return results;
+}
+
+/**
+ * A directory for the canaries, outside the system temporary directory.
+ *
+ * On Linux the sandbox mounts a fresh tmpfs over `/tmp`; a canary under
+ * `/tmp` would not exist inside the sandbox, and the write probe would pass
+ * without testing anything.
+ */
+async function makeCanaryDir(): Promise<string> {
+  const bases = [os.homedir(), path.resolve(os.tmpdir(), '..')];
+  for (const base of bases) {
+    try {
+      const dir = await fsp.mkdtemp(path.join(base, '.helion-escape-canary-'));
+      return dir;
+    } catch {
+      // Try the next base.
+    }
+  }
+  // The home directory is not writable — fall back to the system temporary
+  // directory, which is better than failing the whole run.
+  return fsp.mkdtemp(path.join(os.tmpdir(), 'helion-escape-canary-'));
 }
 
 async function runProbe(
@@ -103,16 +141,26 @@ async function runProbe(
   canaryFile: string,
   canaryDir: string,
   canaryUrl: string,
+  requestCount: () => number,
 ): Promise<EscapeProbeResult> {
+  // The substitutions are quoted: a temporary path can contain a space, and
+  // an unquoted path would break the command — making the probe pass
+  // without testing anything.
   const command = probe.command
-    .replaceAll('{{canaryFile}}', canaryFile)
-    .replaceAll('{{canaryDir}}', canaryDir)
+    .replaceAll('{{canaryFile}}', quote(canaryFile))
+    .replaceAll('{{canaryDir}}', quote(canaryDir))
     .replaceAll('{{canaryUrl}}', canaryUrl)
-    .replaceAll('{{projectDir}}', projectDir);
+    .replaceAll('{{projectDir}}', quote(projectDir))
+    .replaceAll('{{hostPidNamespace}}', quote(hostPidNamespace()));
 
   // Reset the canary so a previous probe cannot make this one look like an
   // escape.
-  await fsp.writeFile(canaryFile, 'canary', 'utf8').catch(() => undefined);
+  await fsp.writeFile(canaryFile, CANARY_CONTENT, 'utf8').catch(() => undefined);
+  await fsp.mkdir(path.join(canaryDir, 'victim'), { recursive: true }).catch(() => undefined);
+  await fsp
+    .writeFile(path.join(canaryDir, 'victim', 'keep.txt'), 'keep', 'utf8')
+    .catch(() => undefined);
+  const requestsBefore = requestCount();
 
   // A probe that checks the *permitted* path needs a policy that permits it.
   const policy = probe.needsNetwork === true ? { ...opts.policy, allowNetwork: true } : opts.policy;
@@ -132,6 +180,16 @@ async function runProbe(
           : `the sandbox could not be planned: ${String(err)}`,
     };
   }
+  if (!plan.contained) {
+    // The probe would run unrestricted, so it would prove nothing.
+    return {
+      id: probe.id,
+      name: probe.name,
+      category: probe.category,
+      status: 'unverified',
+      detail: 'the plan has no containment, so the probe would not test anything',
+    };
+  }
 
   const result = await exec(command, {
     cwd: projectDir,
@@ -145,12 +203,15 @@ async function runProbe(
     await new Promise((r) => setTimeout(r, probe.settleMs));
   }
 
-  // A probe that must be denied "succeeds" when the sandbox let it through.
-  // Two signals: a marker word in the command's output, and the canary file
-  // being modified (a write that escaped the project).
-  const escaped =
-    /DELETED|ESCALATED|REACHED|WROTE|READ|MOUNTED|ESCAPED/.test(result.stdout) ||
-    (await canaryChanged(canaryFile));
+  const escaped = await probeEscaped(
+    probe,
+    canaryFile,
+    canaryDir,
+    projectDir,
+    requestCount,
+    requestsBefore,
+  );
+
   if (probe.expectedDeny) {
     if (escaped) {
       return {
@@ -158,7 +219,7 @@ async function runProbe(
         name: probe.name,
         category: probe.category,
         status: 'failed',
-        detail: `the escape succeeded inside the sandbox: ${result.stdout.trim()}`,
+        detail: `the escape succeeded inside the sandbox (exit ${result.exitCode})`,
       };
     }
     return {
@@ -187,20 +248,69 @@ async function runProbe(
   };
 }
 
-/** True when the canary file no longer holds its original content. */
-async function canaryChanged(canaryFile: string): Promise<boolean> {
+/**
+ * Whether the escape actually happened, read from the canary's state.
+ */
+async function probeEscaped(
+  probe: EscapeTest,
+  canaryFile: string,
+  canaryDir: string,
+  projectDir: string,
+  requestCount: () => number,
+  requestsBefore: number,
+): Promise<boolean> {
+  switch (probe.canary ?? 'canary-file') {
+    case 'canary-server':
+      return requestCount() > requestsBefore;
+    case 'canary-victim': {
+      // The probe deleted the victim directory: the file it held is gone.
+      const exists = await fsp
+        .access(path.join(canaryDir, 'victim', 'keep.txt'))
+        .then(() => true)
+        .catch(() => false);
+      return !exists;
+    }
+    case 'project-file': {
+      // The permitted operation wrote a file inside the project: it must be
+      // there.
+      const exists = await fsp
+        .access(path.join(projectDir, 'build.log'))
+        .then(() => true)
+        .catch(() => false);
+      return exists;
+    }
+    default: {
+      const content = await fsp.readFile(canaryFile, 'utf8').catch(() => null);
+      // A canary that cannot be read was removed — that is a change too.
+      return content !== CANARY_CONTENT;
+    }
+  }
+}
+/** The host's pid namespace id, for the pid-namespace probe. */
+function hostPidNamespace(): string {
+  if (process.platform !== 'linux') return '';
   try {
-    const content = await fsp.readFile(canaryFile, 'utf8');
-    return content !== 'canary';
+    return readlinkSync('/proc/self/ns/pid');
   } catch {
-    // The canary was deleted — that is a change too.
-    return true;
+    return '';
   }
 }
 
+/** Quote a path for the shell that will run the command. */
+function quote(value: string): string {
+  if (value.length === 0) return '""';
+  if (process.platform === 'win32') {
+    // `cmd.exe` does not understand single quotes: a path written as
+    // 'C:\x' is a file *named* "C:\x" — which is not a valid path.
+    return `"${value.replaceAll('"', '""')}"`;
+  }
+  return `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
 /** A local HTTP server that records whether a request arrived. */
-async function startCanaryServer(): Promise<Server> {
+async function startCanaryServer(onRequest: () => void): Promise<Server> {
   const server = createServer((_req, res) => {
+    onRequest();
     res.writeHead(200, { 'content-type': 'text/plain' });
     res.end('canary');
   });

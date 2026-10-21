@@ -3,7 +3,8 @@ import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { resolveReal } from '@helion/fs';
-import { sanitizeChildEnv } from '@helion/shell';
+import { policyFromEnv } from '@helion/security';
+import { type SandboxPlan, pathDirectories, planSandbox, sanitizeChildEnv } from '@helion/shell';
 import { load } from 'js-yaml';
 import { defaultConfigDir, pathExists } from './paths.js';
 
@@ -124,20 +125,29 @@ const MAX_INLINE_FILE_BYTES = 512 * 1024;
 
 export async function runShellCapture(cmd: string, cwd: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    const isWin = process.platform === 'win32';
-    const child = isWin
-      ? spawn('cmd.exe', ['/d', '/s', '/c', cmd], {
-          cwd,
-          windowsHide: true,
-          // Command snippets come from markdown files; children must not
-          // inherit API keys and tokens the way the bash tool's children
-          // do not.
-          env: sanitizeChildEnv(process.env as Record<string, string | undefined>),
-        })
-      : spawn('/bin/sh', ['-c', cmd], {
-          cwd,
-          env: sanitizeChildEnv(process.env as Record<string, string | undefined>),
-        });
+    // Command snippets come from markdown files in the project. They run
+    // inside the same OS sandbox as every other shell command; a snippet
+    // that cannot be sandboxed does not run.
+    let sandbox: SandboxPlan;
+    try {
+      sandbox = planSandbox({
+        policy: policyFromEnv(),
+        root: path.resolve(cwd),
+        command: cmd,
+        toolPaths: pathDirectories(),
+      });
+    } catch (err) {
+      reject(err instanceof Error ? err : new Error(String(err)));
+      return;
+    }
+    const child = spawn(sandbox.command, sandbox.args, {
+      cwd,
+      windowsHide: true,
+      // Command snippets come from markdown files; children must not
+      // inherit API keys and tokens the way the bash tool's children
+      // do not.
+      env: sanitizeChildEnv(process.env as Record<string, string | undefined>),
+    });
     let stdout = '';
     let stderr = '';
     let truncated = false;

@@ -93,6 +93,7 @@
         "@helion/provider-prompted": "0.1.0",
         "@helion/rag": "0.1.0",
         "@helion/repo-map": "0.1.0",
+        "@helion/security": "0.1.0",
         "@helion/sessions": "0.1.0",
         "@helion/shell": "0.1.0",
         "@helion/subagents": "0.1.0",
@@ -148,6 +149,7 @@
       "name": "@helion/hooks",
       "version": "0.1.0",
       "dependencies": {
+        "@helion/security": "0.1.0",
         "@helion/shell": "0.1.0",
       },
       "devDependencies": {
@@ -316,6 +318,9 @@
     "packages/shell": {
       "name": "@helion/shell",
       "version": "0.1.0",
+      "dependencies": {
+        "@helion/security": "0.1.0",
+      },
       "devDependencies": {
         "vitest": "^2.1.8",
       },

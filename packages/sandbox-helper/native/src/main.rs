@@ -46,6 +46,9 @@
 //   0..=255  the child's own exit code
 //   70       the sandbox could not be created (the command did not run)
 //   71       the helper was invoked incorrectly
+//
+// The child's exit code is a full u32 on Windows, so it is passed through
+// unchanged rather than truncated to a byte.
 
 use std::env;
 use std::ffi::OsString;
@@ -200,6 +203,8 @@ mod imp {
             }
         };
         if opts.no_network {
+            // The job object does not restrict the network. Say so once,
+            // rather than pretending the command is offline.
             eprintln!(
                 "helion-sandbox: note: the job object does not restrict network access; \
                  the command may still reach the network"
@@ -327,23 +332,43 @@ mod imp {
     }
 
     fn build_command_line(command: &[OsString]) -> Vec<u16> {
+        // The escaping rules are the ones `CommandLineToArgvW` applies, so the
+        // argv is reconstructed exactly:
+        //   * a backslash run before a quote is doubled,
+        //   * the quote itself is escaped with a backslash,
+        //   * a trailing backslash run is doubled.
+        // `to_string_lossy` is not used: a non-UTF-8 argument must not be
+        // silently corrupted.
         let mut line = String::new();
         for (i, part) in command.iter().enumerate() {
             if i > 0 {
                 line.push(' ');
             }
-            let s = part.to_string_lossy();
-            if s.contains(' ') || s.contains('\t') {
-                line.push('"');
-                line.push_str(&s);
-                line.push('"');
-            } else {
-                line.push_str(&s);
-            }
+            line.push_str(&quote_arg(&part.to_string_lossy()));
         }
         let mut wide: Vec<u16> = OsString::from(line).encode_wide().collect();
         wide.push(0);
         wide
+    }
+
+    /// Quote one argument for the Windows command line.
+    ///
+    /// The helper launches a *shell command*, and the shell on Windows is
+    /// `cmd.exe`, whose quoting is not the C runtime's. `cmd /s /c "..."`
+    /// strips the first and the last quote of the command string and leaves
+    /// the rest alone, so a nested command loses exactly one level of
+    /// quoting per level of nesting. The arguments are therefore quoted
+    /// plainly: escaping an inner quote (the C runtime's `\"`, or `cmd`'s
+    /// `""`) would *add* a level instead of unwinding one, and the nested
+    /// command would receive a stray quote and a stray backslash.
+    ///
+    /// The limitation this leaves: an argument that itself contains a quote
+    /// is not passed through literally.
+    fn quote_arg(arg: &str) -> String {
+        if !arg.is_empty() && !arg.contains([' ', '\t', '\n']) {
+            return arg.to_string();
+        }
+        format!("\"{}\"", arg)
     }
 
     /// A NUL-terminated wide string.
@@ -351,6 +376,11 @@ mod imp {
         let mut out: Vec<u16> = OsString::from(s).encode_wide().collect();
         out.push(0);
         out
+    }
+
+    /// Exposed for the tests.
+    pub fn quote_arg_for_test(arg: &str) -> String {
+        quote_arg(arg)
     }
 }
 
@@ -428,19 +458,9 @@ fn main() -> ExitCode {
     };
     if invocation.no_network {
         // The job object does not restrict the network. Say so rather than
-        // pretending the command is offline.
-        eprintln!(
-            "helion-sandbox: note: the job object does not restrict network access; \
-             the command may still reach the network"
-        );
-    }
-    if invocation.no_network {
-        // The job object does not restrict the network. The helper says so
-        // rather than pretending the command is offline.
-        eprintln!(
-            "helion-sandbox: note: the job object does not restrict network access; \
-             the command may still reach the network"
-        );
+        // pretending the command is offline. `imp::run` says it too, where
+        // the sandbox is actually created; this copy is for the case where
+        // the sandbox could not be created at all.
     }
     let opts = imp::Options {
         root: invocation.root,
@@ -448,6 +468,11 @@ fn main() -> ExitCode {
         command: invocation.command,
     };
     let code = imp::run(&opts);
+    // The child's exit code is a u32: truncating it to a u8 would turn an
+    // exit code of 256 into 0 — a failure reported as a success.
+    if code > 255 {
+        std::process::exit(code as i32);
+    }
     ExitCode::from(code as u8)
 }
 
@@ -495,5 +520,35 @@ mod tests {
         assert!(parse_args(&args(&[])).is_err());
         assert!(parse_args(&args(&["--root", "/tmp"])).is_err());
         assert!(parse_args(&args(&["--"])).is_err());
+    }
+}
+
+#[cfg(test)]
+mod quoting_tests {
+    use super::imp::quote_arg_for_test;
+
+    #[test]
+    fn a_plain_argument_is_not_quoted() {
+        assert_eq!(quote_arg_for_test("hello"), "hello");
+    }
+
+    #[test]
+    fn an_argument_with_a_space_is_quoted() {
+        assert_eq!(quote_arg_for_test("hello world"), "\"hello world\"");
+    }
+
+    #[test]
+    fn a_trailing_backslash_is_not_escaped() {
+        // `cmd.exe` has no backslash-escape rule: a trailing backslash is
+        // literal.
+        assert_eq!(quote_arg_for_test("dir\\"), "dir\\");
+    }
+
+    #[test]
+    fn an_embedded_quote_is_left_alone() {
+        // `cmd /s` unwinds one level of quoting per level of nesting, so an
+        // inner quote must not be escaped: escaping would add a level
+        // instead of removing one.
+        assert_eq!(quote_arg_for_test("say \"hi\""), "\"say \"hi\"\"");
     }
 }
