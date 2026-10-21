@@ -15,7 +15,7 @@
 // the caller must fail closed.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import type { Policy } from '@helion/security';
 
@@ -80,7 +80,33 @@ export function sandboxAvailable(
   if (!programOnPath(program)) {
     return { available: false, reason: `${program} is not installed` };
   }
+  const blocked = blockedByTheKernel(backend);
+  if (blocked !== null) {
+    return { available: false, reason: blocked };
+  }
   return selfTest(backend);
+}
+
+/**
+ * Why the kernel would refuse the mechanism, or `null` if it should work.
+ *
+ * On Linux, bubblewrap needs unprivileged user namespaces. Distributions
+ * disable them by default (Ubuntu 24.04 among them), and the failure is
+ * opaque: bubblewrap reports "loopback: Failed RTM_NEWADDR". The setting is
+ * readable, so it is checked first.
+ */
+function blockedByTheKernel(backend: SandboxBackend): string | null {
+  if (backend !== 'linux-bubblewrap' || process.platform !== 'linux') return null;
+  try {
+    const value = readFileSync('/proc/sys/kernel/unprivileged_userns_clone', 'utf8').trim();
+    if (value === '0') {
+      return 'unprivileged user namespaces are disabled (kernel.unprivileged_userns_clone=0), so bubblewrap cannot create a sandbox';
+    }
+  } catch {
+    // The setting is not readable (an unusual kernel). Let the self-test
+    // decide.
+  }
+  return null;
 }
 
 /** The result of the one-off check that the mechanism actually works. */
@@ -123,7 +149,8 @@ function selfTest(backend: SandboxBackend): { available: boolean; reason: string
             ],
           };
     const r = spawnSync(probe.command, probe.args, {
-      timeout: 5_000,
+      timeout: 3_000,
+      killSignal: 'SIGKILL',
       encoding: 'utf8',
       stdio: ['ignore', 'ignore', 'pipe'],
     });
