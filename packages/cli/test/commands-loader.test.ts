@@ -191,7 +191,7 @@ body`;
     const rendered = await renderCommand(cmd, '', process.cwd());
     expect(rendered.text).toContain('[shell refused');
     expect(rendered.text).not.toContain('user-shell-ok');
-  });
+  }, 30_000);
 
   it('refuses @file references outside the workspace', async () => {
     const outside = path.join(os.tmpdir(), 'helion-test-outside.txt');

@@ -123,7 +123,7 @@ function selfTest(backend: SandboxBackend): { available: boolean; reason: string
             ],
           };
     const r = spawnSync(probe.command, probe.args, {
-      timeout: 15_000,
+      timeout: 5_000,
       encoding: 'utf8',
       stdio: ['ignore', 'ignore', 'pipe'],
     });

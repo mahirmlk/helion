@@ -55,6 +55,27 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+/// Quote one argument for the Windows command line.
+///
+/// The helper launches a *shell command*, and the shell on Windows is
+/// `cmd.exe`, whose quoting is not the C runtime's. `cmd /s /c "..."` strips
+/// the first and the last quote of the command string and leaves the rest
+/// alone, so a nested command loses exactly one level of quoting per level
+/// of nesting. The arguments are therefore quoted plainly: escaping an
+/// inner quote (the C runtime's `\"`, or `cmd`'s `""`) would *add* a level
+/// instead of unwinding one, and the nested command would receive a stray
+/// quote and a stray backslash.
+///
+/// The limitation this leaves: an argument that itself contains a quote is
+/// not passed through literally.
+#[allow(dead_code)] // only the Windows implementation uses it
+fn quote_arg(arg: &str) -> String {
+    if !arg.is_empty() && !arg.contains([' ', '\t', '\n']) {
+        return arg.to_string();
+    }
+    format!("\"{}\"", arg)
+}
+
 #[cfg(windows)]
 mod imp {
     use super::*;
@@ -351,36 +372,11 @@ mod imp {
         wide
     }
 
-    /// Quote one argument for the Windows command line.
-    ///
-    /// The helper launches a *shell command*, and the shell on Windows is
-    /// `cmd.exe`, whose quoting is not the C runtime's. `cmd /s /c "..."`
-    /// strips the first and the last quote of the command string and leaves
-    /// the rest alone, so a nested command loses exactly one level of
-    /// quoting per level of nesting. The arguments are therefore quoted
-    /// plainly: escaping an inner quote (the C runtime's `\"`, or `cmd`'s
-    /// `""`) would *add* a level instead of unwinding one, and the nested
-    /// command would receive a stray quote and a stray backslash.
-    ///
-    /// The limitation this leaves: an argument that itself contains a quote
-    /// is not passed through literally.
-    fn quote_arg(arg: &str) -> String {
-        if !arg.is_empty() && !arg.contains([' ', '\t', '\n']) {
-            return arg.to_string();
-        }
-        format!("\"{}\"", arg)
-    }
-
     /// A NUL-terminated wide string.
     fn wide(s: &str) -> Vec<u16> {
         let mut out: Vec<u16> = OsString::from(s).encode_wide().collect();
         out.push(0);
         out
-    }
-
-    /// Exposed for the tests.
-    pub fn quote_arg_for_test(arg: &str) -> String {
-        quote_arg(arg)
     }
 }
 
@@ -525,7 +521,7 @@ mod tests {
 
 #[cfg(test)]
 mod quoting_tests {
-    use super::imp::quote_arg_for_test;
+    use super::quote_arg as quote_arg_for_test;
 
     #[test]
     fn a_plain_argument_is_not_quoted() {
