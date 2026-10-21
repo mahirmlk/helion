@@ -9,6 +9,7 @@ import {
 import { isSensitivePath } from '@helion/security';
 import type { SessionStore } from '@helion/sessions';
 import type { CacheStrategy } from './cache.js';
+import { checkContextOverflow } from './context-overflow.js';
 import type { AgentEvent } from './events.js';
 import type { LoopDecision, LoopDetector } from './loop-detector.js';
 import { isAllowAnswer, normalizePermissionAnswer, scopeForAnswer } from './permission-decision.js';
@@ -682,6 +683,14 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
   };
 
   let pending: PendingCompaction | undefined;
+  /**
+   * True once a terminal event has been produced.
+   *
+   * A run has exactly one terminal event. A tool path may end the run
+   * itself — the plan path proposes a plan and stops — and the loop must
+   * not then add a second one.
+   */
+  let terminalEmitted = false;
   // Step index before which no new compaction may start. Set after a failed
   // summarization so a broken summarizer doesn't pin every turn to truncated
   // history: without backoff, the restored (over-budget) history would
@@ -855,6 +864,25 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
       ? selectToolsForTurn({ tools: opts.tools, history: requestHistory })
       : opts.tools;
 
+    // Pre-flight: a request that does not fit the model's context window
+    // comes back as an opaque provider error, or as a silent truncation. The
+    // compaction above has already run, so anything still too large cannot
+    // be fixed here — say so instead of making an invalid request.
+    const overflow = checkContextOverflow({
+      provider: opts.provider,
+      messages: requestHistory,
+      tools: turnTools,
+    });
+    if (overflow.overflow) {
+      const message =
+        `the request is about ${overflow.estimatedTokens} tokens, which does not fit ` +
+        `the model's ${opts.provider.capabilities.maxContextTokens}-token context window ` +
+        `(limit ${overflow.limit}). The conversation is too long to continue.`;
+      yield { type: 'error', error: { message, code: 'context_overflow' } };
+      yield { type: 'session_end', reason: 'error', message };
+      return;
+    }
+
     const result = await callModel({
       provider: opts.provider,
       tools: turnTools,
@@ -977,6 +1005,12 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
       const unattributed: Message[] = [];
       for await (const { event, message, callId } of mergeToolExecutions(entries)) {
         yield event;
+        if (event.type === 'session_end') {
+          // A tool path that ended the run (the plan path proposes a plan
+          // and stops) has already produced the terminal event. The loop must
+          // not produce a second one.
+          terminalEmitted = true;
+        }
         if (event.type === 'tool_result') {
           resultFlags.set(event.id, {
             isError: event.is_error,
@@ -1027,6 +1061,13 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
         }
       }
       opts.speculative?.afterTurn(batch);
+    }
+
+    // The tool path ended the run (the plan path). Its terminal event is
+    // the run's terminal event.
+    if (terminalEmitted) {
+      for (const ev of await flushPendingCompaction()) yield ev;
+      return;
     }
   }
 

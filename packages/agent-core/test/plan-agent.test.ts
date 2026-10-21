@@ -114,6 +114,32 @@ describe('PlanAgent', () => {
       expect(end.reason).toBe('plan');
     }
   });
+
+  it('emits exactly one terminal event (IMP-024)', async () => {
+    const provider = makeProvider(async function* () {
+      yield { type: 'message_start' };
+      yield { type: 'tool_call_start', id: 'c1', name: 'noop' };
+      yield { type: 'tool_call_end', id: 'c1', name: 'noop', arguments: {} };
+      yield { type: 'message_end', finish_reason: 'tool_use' };
+    });
+    const agent = new PlanAgent({
+      provider,
+      tools: [
+        {
+          name: 'noop',
+          description: 'n',
+          parameters: { type: 'object' },
+          execute: async () => '',
+        },
+      ],
+      systemPrompt: 's',
+    });
+    const events = await collectEvents(agent.run([{ role: 'user', content: 'go' }]));
+    const ends = events.filter((e) => e.type === 'session_end');
+    expect(ends).toHaveLength(1);
+    // The terminal event is the last one.
+    expect(events[events.length - 1]?.type).toBe('session_end');
+  });
 });
 
 describe('PlanExecutor', () => {
@@ -203,5 +229,43 @@ describe('PlanExecutor', () => {
       .filter((e) => e.type === 'tool_call_start')
       .map((e) => (e.type === 'tool_call_start' ? e.name : null));
     expect(starts).toEqual(['noop']);
+  });
+
+  it('ends the run with exactly one terminal event (IMP-024)', async () => {
+    const executor = new PlanExecutor({
+      permissions: new AutoApprovePermissionEngine(),
+      provider: makeProvider(async function* () {}),
+      tools,
+      systemPrompt: 's',
+    });
+    const events = await collectEvents(
+      executor.runSteps('plan4', [{ id: 'p1', tool: 'noop', args: {}, rationale: 'x' }]),
+    );
+    const ends = events.filter((e) => e.type === 'session_end');
+    expect(ends).toHaveLength(1);
+    expect(events[events.length - 1]?.type).toBe('session_end');
+    const end = ends[0];
+    if (end?.type === 'session_end') {
+      expect(end.reason).toBe('completed');
+    }
+  });
+
+  it('reports a failed step in the terminal event (IMP-024)', async () => {
+    const executor = new PlanExecutor({
+      permissions: new AutoApprovePermissionEngine(),
+      provider: makeProvider(async function* () {}),
+      tools,
+      systemPrompt: 's',
+    });
+    const events = await collectEvents(
+      executor.runSteps('plan5', [{ id: 'p1', tool: 'boom', args: {}, rationale: 'fails' }]),
+    );
+    const ends = events.filter((e) => e.type === 'session_end');
+    expect(ends).toHaveLength(1);
+    const end = ends[0];
+    if (end?.type === 'session_end') {
+      expect(end.reason).toBe('error');
+      expect(end.message).toContain('failed');
+    }
   });
 });
