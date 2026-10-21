@@ -519,7 +519,7 @@ was run to prove it.
 | Phase | Branch | Status | Evidence |
 |---|---|---|---|
 | Phase 0 — green baseline | `fix/baseline-stability` | ✅ complete | `bun run test` 1454/1454 · `bun run test:desktop` 408/408 · `bun run typecheck` · `bun run check` 0 errors · `bun run evals` 15/15 · `evals:v2` 10/10 · `evals:v3` 4/4 · `evals:v4` 2/2 · `bun run build:cli` · `bun run smoke:cli` · `bun run smoke:sidecar` |
-| Phase 1 — security (in progress) | `fix/security-guardrails` | 🚧 in progress | `IMP-008` ✅ · `IMP-009` ✅ · `IMP-010` ✅ · `IMP-011` ✅ · `IMP-012` ✅ · `IMP-013` ✅ · `IMP-014` ✅ · `IMP-015` ✅ · `IMP-016` ✅ · `IMP-017` ✅ · `IMP-018` ✅ · `IMP-007` ✅ (Windows is process containment only) · `IMP-019` ✅ · `IMP-020` ✅ |
+| Phase 1 — security | `fix/security-guardrails` | ✅ complete (merged as PR #2, `63615a5`) | `IMP-008` ✅ · `IMP-009` ✅ · `IMP-010` ✅ · `IMP-011` ✅ · `IMP-012` ✅ · `IMP-013` ✅ · `IMP-014` ✅ · `IMP-015` ✅ · `IMP-016` ✅ · `IMP-017` ✅ · `IMP-018` ✅ · `IMP-007` ✅ (Windows is process containment only) · `IMP-019` ✅ · `IMP-020` ✅ · `DOC-001` ✅ — `bun run test` 1595/1595 · `bun run test:desktop` 408/408 · `cargo test` (desktop) 23/23 · `cargo test` (sandbox helper) 8/8 · `bun run typecheck` · `bun run check` 0 errors · `bun run evals` 15/15 · `evals:v2` 10/10 · `evals:v3` 4/4 · `evals:v4` 2/2 · `bun run smoke:cli` · `bun run smoke:sidecar` · `bun run verify:sandbox` — macOS 7 verified / 0 failed, Linux 8 verified / 0 failed, Windows 2 verified / 0 failed |
 
 #### Phase 0 item status
 
