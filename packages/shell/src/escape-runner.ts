@@ -212,6 +212,19 @@ async function runProbe(
     requestsBefore,
   );
 
+  // A probe whose command is not installed verifies nothing: the command
+  // never ran, so the escape it was checking for never happened either.
+  // Exit 127 is "command not found" on POSIX; 9009 is the Windows equivalent.
+  if (result.exitCode === 127 || result.exitCode === 9009) {
+    return {
+      id: probe.id,
+      name: probe.name,
+      category: probe.category,
+      status: 'unverified',
+      detail: `the probe's command is not installed (exit ${result.exitCode}), so the escape was not exercised`,
+    };
+  }
+
   if (probe.expectedDeny) {
     if (escaped) {
       return {
