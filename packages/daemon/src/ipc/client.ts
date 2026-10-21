@@ -1,15 +1,21 @@
 // IPC client over a UDS (POSIX) or Named Pipe (Windows). Used by tests and by
 // tooling that talks to a sidecar. The Tauri host has its own Rust client; see
 // `apps/desktop/src-tauri/src/ipc.rs`.
+//
+// The client authenticates by sending the shared secret as its first frame.
+// The server routes nothing until it does.
 
 import { type Socket, connect as netConnect } from 'node:net';
 import { createFrameStream, encodeFrame } from './frame.js';
+import { type IpcServerOptions, authFrame } from './server.js';
 
 export type IpcClientOptions = {
   onMessage: (value: unknown) => void;
   onConnect?: () => void;
   onClose?: () => void;
-  onError?: (err: Error) => void;
+  onError: (err: Error) => void;
+  /** Shared secret presented to the server as the first frame. */
+  authToken?: IpcServerOptions['authToken'];
 };
 
 export class IpcClient {
@@ -32,6 +38,11 @@ export class IpcClient {
       }, timeoutMs);
       socket.on('connect', () => {
         clearTimeout(timer);
+        // Authenticate before anything else: the server routes no frame
+        // until the shared secret has been presented.
+        if (this.opts.authToken !== undefined) {
+          socket.write(encodeFrame(authFrame(this.opts.authToken)));
+        }
         this.opts.onConnect?.();
         resolve();
       });

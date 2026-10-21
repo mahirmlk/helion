@@ -4,22 +4,19 @@
   "private": true,
   "description": "Helion headless agent runtime: the loop, types, event stream, provider abstraction",
   "type": "module",
-  "main": "./dist/index.js",
-  "types": "./dist/index.d.ts",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
   "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
-    }
+    ".": "./src/index.ts"
   },
   "scripts": {
-    "build": "tsc -b",
-    "typecheck": "tsc -b --noEmit",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest"
   },
   "dependencies": {
     "@helion/context": "0.1.0",
+    "@helion/security": "0.1.0",
     "@helion/sessions": "0.1.0",
     "ajv": "^8.17.1"
   },

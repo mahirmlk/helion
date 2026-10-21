@@ -1,7 +1,20 @@
+import path from 'node:path';
 import type { JSONSchema, Tool } from '@helion/agent-core';
 import { errorResult, textResult } from '@helion/agent-core';
-import { type Policy, evaluateBinary, evaluatePath, policyFromEnv } from '@helion/security';
-import { type ShellResult, exec } from '@helion/shell';
+import {
+  type Policy,
+  evaluateBinary,
+  evaluatePath,
+  policyFromEnv,
+  redactSecrets,
+} from '@helion/security';
+import {
+  type SandboxPlan,
+  type ShellResult,
+  exec,
+  pathDirectories,
+  planSandbox,
+} from '@helion/shell';
 import { extractDiagnostics, formatDiagnosticsBlock } from './bash-diagnostics.js';
 
 export const BashToolParameters: JSONSchema = {
@@ -34,16 +47,19 @@ export type BashToolOptions = {
    * take effect without rebuilding the tool.
    */
   policy?: Policy;
+  /** Where the Windows sandbox helper lives. */
+  sandboxHelperPath?: string;
 };
 
 const clampInt = (value: number, min: number, max: number): number =>
   Math.min(max, Math.max(min, Math.round(value)));
 
 /**
- * Soft sandbox gate for shell commands (no OS-level seatbelt/bwrap — the
- * permission engine remains the primary control). Returns a denial message
- * when the policy denies the invoked binary or an absolute path literal in
- * the command; `ask`/allow decisions proceed to the permission flow.
+ * The policy gate for shell commands: it rejects the command when the
+ * policy denies the invoked binary or an absolute path literal in the
+ * command. `ask`/allow decisions proceed to the permission flow and then
+ * to the OS sandbox, which is the boundary that actually contains the
+ * command — this gate is a second, cheaper check on the command's text.
  */
 function checkSandboxPolicy(policy: Policy, command: string): string | null {
   const bin = firstBinary(command);
@@ -102,8 +118,36 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
         timeout_ms?: number;
         max_output_bytes?: number;
       };
-      const denial = checkSandboxPolicy(options.policy ?? policyFromEnv(), command);
+      // A policy that cannot be loaded must not degrade into "no
+      // restrictions": the command is refused instead of running unchecked.
+      let policy: Policy;
+      try {
+        policy = options.policy ?? policyFromEnv();
+      } catch (err) {
+        return errorResult(`Denied by policy: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      const denial = checkSandboxPolicy(policy, command);
       if (denial) return errorResult(denial);
+      // The OS sandbox is the second, independent boundary. It is planned
+      // per call (so a policy change takes effect immediately), and a failure
+      // to plan it fails closed — the command does not run unrestricted.
+      let sandbox: SandboxPlan;
+      try {
+        sandbox = planSandbox({
+          policy,
+          root: path.resolve(ctx.cwd),
+          command,
+          // The command has to be able to find the programs it runs.
+          toolPaths: pathDirectories(ctx.env as NodeJS.ProcessEnv),
+          ...(options.sandboxHelperPath !== undefined
+            ? { helperPath: options.sandboxHelperPath }
+            : {}),
+        });
+      } catch (err) {
+        return errorResult(
+          `Denied by sandbox: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
       const result: ShellResult = await exec(command, {
         cwd: ctx.cwd,
         env: ctx.env,
@@ -112,16 +156,27 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
         timeoutMs: clampInt(timeout_ms ?? defaultTimeout, 1_000, 600_000),
         maxOutputBytes: clampInt(max_output_bytes ?? defaultMaxOutput, 1_024, 10_000_000),
         signal: ctx.abortSignal,
+        sandbox,
       });
       const parts: string[] = [];
       if (result.stdout) parts.push(`[stdout]\n${result.stdout}`);
       if (result.stderr) parts.push(`[stderr]\n${result.stderr}`);
       parts.push(`[exit_code] ${result.exitCode}${result.timedOut ? ' (timed out)' : ''}`);
       parts.push(`[duration_ms] ${result.durationMs}`);
+      // Say so when the command ran without OS-level containment. The
+      // transcript is the place a reader looks for what actually happened.
+      if (!sandbox.contained) {
+        parts.push(`[sandbox] ${sandbox.description}`);
+      }
       const base = parts.join('\n');
       const diags = extractDiagnostics(base);
       const block = formatDiagnosticsBlock(diags);
-      return textResult(block ? `${base}${block}` : base);
+      // Redact well-known credential shapes from the command output. The
+      // output goes to the model, to the terminal, and into the session
+      // transcript, so a credential printed by a command would otherwise be
+      // persisted in all three.
+      const redacted = redactSecrets(block ? `${base}${block}` : base);
+      return textResult(redacted.text);
     },
   };
 }

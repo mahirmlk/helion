@@ -3,22 +3,22 @@ import type React from 'react';
 import type { Density } from '../../state/slices/settings.js';
 import { useAppStore } from '../../state/store.js';
 import {
+  type ThemeSetting,
   getThemeSetting,
   setThemeSetting,
   subscribeToTheme,
-  type ThemeSetting,
 } from '../../state/theme.js';
 import { SegmentedControl, Slider, Toggle } from '../../ui/index.js';
-import { SettingsPage, SettingsRow, SettingsSection } from './fields.js';
 import {
   ACCENT_PRESETS,
+  DEFAULT_ACCENT,
   applyAccent,
   applyDensity,
   applyFontScale,
   applyMotion,
-  DEFAULT_ACCENT,
   getAccentPreset,
 } from './apply-appearance.js';
+import { SettingsPage, SettingsRow, SettingsSection } from './fields.js';
 import { prefBool, prefNumber, prefString } from './prefs.js';
 import './settings.css';
 
@@ -84,7 +84,10 @@ export function AppearancePage(): React.ReactElement {
             onChange={setThemeSetting}
           />
         </SettingsRow>
-        <SettingsRow title="Accent" description="Accent color for buttons, focus rings, and highlights.">
+        <SettingsRow
+          title="Accent"
+          description="Accent color for buttons, focus rings, and highlights."
+        >
           <div className="settings-swatch-row" role="radiogroup" aria-label="Accent color">
             <button
               type="button"
@@ -167,10 +170,7 @@ export function AppearancePage(): React.ReactElement {
             onChange={(checked) => setPref('rememberPanes', checked)}
           />
         </SettingsRow>
-        <SettingsRow
-          title="Remember open tabs"
-          description="Editor tabs are restored on launch."
-        >
+        <SettingsRow title="Remember open tabs" description="Editor tabs are restored on launch.">
           <Toggle
             checked={prefBool(prefs, 'rememberTabs', true)}
             onChange={(checked) => setPref('rememberTabs', checked)}
@@ -185,7 +185,9 @@ export function AppearancePage(): React.ReactElement {
             onChange={(checked) => setPref('rememberUtility', checked)}
           />
         </SettingsRow>
-        <p className="settings-hint">Layout consumers restore these values as panel persistence lands.</p>
+        <p className="settings-hint">
+          Layout consumers restore these values as panel persistence lands.
+        </p>
       </SettingsSection>
     </SettingsPage>
   );

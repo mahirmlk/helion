@@ -2,6 +2,7 @@ import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { sanitizeChildEnv } from './env.js';
 import { isWindows } from './platform.js';
 import { buildShellInvocation } from './platform.js';
+import type { SandboxPlan } from './sandbox.js';
 import { truncatePair } from './truncate.js';
 
 export type ShellOptions = {
@@ -11,6 +12,21 @@ export type ShellOptions = {
   timeoutMs?: number;
   maxOutputBytes?: number;
   signal?: AbortSignal;
+  /**
+   * How to launch the command inside the OS sandbox.
+   *
+   * When set, the command is launched through the sandbox program instead of
+   * directly — the sandbox argv replaces the shell invocation.
+   */
+  sandbox?: SandboxPlan;
+  /**
+   * Run the command *without* OS-level containment.
+   *
+   * The default is to refuse: a command that is not sandboxed is a command
+   * that can reach anything the user can. A caller that really wants this
+   * has to say so, and the fact that it did is visible at the call site.
+   */
+  allowUncontained?: boolean;
 };
 
 export type ShellResult = {
@@ -20,6 +36,8 @@ export type ShellResult = {
   timedOut: boolean;
   durationMs: number;
   signal: string | null;
+  /** True when the output was cut at the cap. */
+  truncated: boolean;
 };
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -43,7 +61,15 @@ export function exec(command: string, options: ShellOptions): Promise<ShellResul
     options.maxOutputBytes !== undefined && options.maxOutputBytes > 0
       ? options.maxOutputBytes
       : DEFAULT_MAX_OUTPUT;
-  const invocation = buildShellInvocation(command);
+  if (options.sandbox === undefined && options.allowUncontained !== true) {
+    throw new Error(
+      'exec() requires a sandbox plan: a command that is not sandboxed can reach anything the user can. ' +
+        'Pass `allowUncontained: true` if that is really what you want.',
+    );
+  }
+  const invocation = options.sandbox
+    ? { command: options.sandbox.command, args: options.sandbox.args }
+    : buildShellInvocation(command);
   const start = Date.now();
 
   return new Promise<ShellResult>((resolve) => {
@@ -117,6 +143,7 @@ export function exec(command: string, options: ShellOptions): Promise<ShellResul
         timedOut,
         durationMs: Date.now() - start,
         signal,
+        truncated: stdoutBytes >= maxOutput || stderrBytes >= maxOutput,
       });
     };
 
@@ -148,6 +175,7 @@ export function exec(command: string, options: ShellOptions): Promise<ShellResul
         timedOut,
         durationMs: Date.now() - start,
         signal: null,
+        truncated: stdoutBytes >= maxOutput || stderrBytes >= maxOutput,
       });
     });
 

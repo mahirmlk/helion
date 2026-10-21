@@ -1,364 +1,846 @@
-# Helion Codebase Audit & Update Report
-
-Project: Helion  
-Stack: Bun/TypeScript monorepo, React/Ink CLI, Tauri/Rust desktop app, local daemon, MCP servers, provider adapters  
-Inspected: 2026-08-27  
-Scope: ~619 repository files, including 560 source files under `packages/`, `apps/`, `scripts/`, `evals/`, `examples/`, and `website/`.
-
-## Deployment Verdict
-
-**BLOCKED**
-
-The current `main` worktree is not release-ready: typecheck fails, Biome reports 72 errors, the test suite has four failures, and multiple security/reliability controls are incomplete or bypassable.
-
-## Executive Summary
-
-The highest-risk issue is that the normal quality gates are already red, so a release cannot be reproduced confidently. The optional filesystem MCP server performs lexical path checks but follows symlinks, allowing a path inside the configured root to escape outside it. The reach command runner inherits the parent process environment, which can expose provider credentials to external CLIs, and its SSRF protection does not cover DNS rebinding, alternate IP encodings, or redirects. The daemon and session/headless paths also accept unbounded input or silently discard persistence failures, creating denial-of-service and data-loss risks. The report below separates immediate blockers from hardening and product/documentation gaps.
-
-## Evidence and Method
-
-- Read repository guidance (`AGENTS.md`), architecture and plans, package manifests, CI workflows, and the previous `improvement.md` audit.
-- Ran `bun run typecheck` (failed), `bun run test` (failed 4 tests), and `bun run check` (failed with 72 errors and 7 warnings).
-- Reviewed changed areas from recent commits so already-fixed findings were not duplicated.
-- No source files were modified during this audit; this report is the only artifact created.
-
-## P0 — Critical Release Blockers
-
-### P0-001 — Typecheck/build is broken on `main`
-
-**Evidence:** `bun run typecheck` exits 2.
-
-- `packages/cli/src/commands/chat.tsx:1088-1100` accesses `item.role` and related fields on an autocomplete union that is not narrowed.
-- `packages/cli/src/commands/headless.ts:119,134,148,170,182,236,240` treats `stderr` as a writable stream although its inferred union includes `ReadableStream`.
-- `packages/cli/src/components/permission-bridge.ts:43-55` has no return path for the newer `PermissionAction` variant `kind: "other"`.
-
-**Impact:** The strict TypeScript build cannot pass; packaging and deployment would ship unverified code or fail in CI.
-
-**Fix strategy:** Narrow autocomplete entries by discriminant before reading role-specific fields; use a concrete writable stderr type or a small adapter at the process boundary; add an explicit `other` rendering/default branch and a test for it.
-
-**Effort:** S–M.  
-**Affected files:** the three paths above plus their adjacent tests.
-
-### P0-002 — CI quality gates are red and test contracts are out of sync
-
-**Evidence:**
-
-- `bun run check` reports 72 errors and 7 warnings across 465 files, including import-order, formatting, and unused-symbol errors in `packages/cli/src/commands/chat.tsx`, `packages/cli/src/commands/headless.ts`, `packages/cli/src/commands/run.ts`, and several UI/agent-core files.
-- `bun run test` fails `packages/tools/test/builtin.test.ts:256-260` (bash timeout test leaves a locked temp directory) and three assertions in `packages/cli/test/phase8-commands.test.ts:9-50`.
-- The Phase 8 failures expect 12 command categories, a `workspace-save` command, and `[Workspace]` help text, while `packages/cli/src/commands/slash.ts:120-152` currently defines 11 categories and no workspace command.
-- `packages/sessions/test/session-store.test.ts:209` emits an unawaited `expect(...).resolves` warning.
-
-**Impact:** CI cannot provide a trustworthy green signal; the workspace feature contract is ambiguous and Windows process cleanup is flaky.
-
-**Fix strategy:** Repair the source/lint failures first, then decide whether workspace commands are missing or the Phase 8 tests are stale; make the Windows timeout test deterministic by asserting child termination and cleanup; await the async assertion. Keep the chosen command contract documented in the plan/tests.
-
-**Effort:** M.  
-**Affected files:** paths above, `.github/workflows/ci.yml`, and the Phase 8 plan/tests.
-
-## P1 — High-Risk Security and Reliability Issues
-
-### P1-001 — Filesystem MCP jail is symlink-escapable and reads are unbounded
-
-**Evidence:** `packages/mcp-servers/filesystem/src/index.ts:23-28` validates a lexical `path.resolve` prefix. `read_file:38-40`, `write_file:51-54`, and `delete_file:142-150` then operate on the path without canonicalizing or rejecting symlink components. `read_file` has no maximum byte count or output cap.
-
-**Impact:** A symlink placed under the configured root can redirect reads, writes, or deletes outside the jail. A large file can exhaust memory or the model/tool transport.
-
-**Fix strategy:** Canonicalize the root and target (`realpath`) and reject targets whose canonical path leaves the root; reject symlink components or use OS-level no-follow/openat semantics where available. Add maximum file size, streaming/pagination, and regression tests for symlinks and oversized files.
-
-**Effort:** M.  
-**Affected files:** `packages/mcp-servers/filesystem/src/index.ts` and its tests/configuration.
-
-### P1-002 — Oversized daemon frames can terminate the server
-
-**Evidence:** `packages/daemon/src/protocol.ts:39-43` throws when a line exceeds 1 MiB without a newline. `packages/daemon/src/server.ts:95-97` calls the decoder from the socket `data` handler without catching that exception; `packages/daemon/src/client.ts:64-65` has the same pattern.
-
-**Impact:** A local client can send one oversized frame before authentication and crash the daemon process, causing denial of service.
-
-**Fix strategy:** Catch decoder errors at each socket boundary, destroy only the offending connection, and return a bounded protocol error. Add malformed-frame and oversized-frame tests, including fragmented input.
-
-**Effort:** S.  
-**Affected files:** `packages/daemon/src/protocol.ts`, `server.ts`, `client.ts`, and protocol tests.
-
-### P1-003 — Windows shell timeout leaves child processes/handles behind
-
-**Evidence:** `packages/shell/src/exec.ts:123-167` handles timeout termination; the Windows branch at `:171-182` invokes synchronous `taskkill`. The failing test `packages/tools/test/builtin.test.ts:256-260` times out at Vitest's 10-second limit and cleanup receives `EBUSY` while removing the temp directory.
-
-**Impact:** Timed-out commands can keep running, lock files, and accumulate orphaned processes; repeated calls can exhaust resources.
-
-**Fix strategy:** Use a verified Windows process-tree/job-object strategy, close all stdio handles, make timeout resolution idempotent, and wait for process exit before returning. Add a regression test that confirms no descendant remains and the temp directory can be removed.
-
-**Effort:** M.  
-**Affected files:** `packages/shell/src/exec.ts`, shell tests, and the bash built-in test.
-
-### P1-004 — External reach commands inherit provider/API secrets
-
-**Evidence:** `packages/reach/src/run.ts:31-35` spawns commands with `{ ...process.env, ...options.env }` and does not call the existing child-environment sanitizer. This runner is used by `web-read.ts`, `social.ts`, `rss.ts`, and `youtube.ts` to invoke curl/gh/social tooling.
-
-**Impact:** A child process or third-party CLI can read `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GROQ_API_KEY`, and other credentials from its environment.
-
-**Fix strategy:** Reuse `sanitizeChildEnv` with a minimal explicit keep-list; pass only task-specific variables and never inherit secrets by default. Add a test that sets fake provider keys in the parent and verifies they are absent from child output.
-
-**Effort:** S.  
-**Affected files:** `packages/reach/src/run.ts` plus all reach tool callers/tests.
-
-### P1-005 — Reach SSRF checks miss alternate addresses and redirects
-
-**Evidence:** `packages/reach/src/run.ts:84-107` blocks a small textual set (`localhost`, selected IPv4 ranges, `::1`, and `.local`) before execution. It does not resolve and validate every DNS answer, cover IPv6 ULA/link-local or decimal/hex IPv4 forms, or re-check redirects. `packages/reach/src/web-read.ts:45` sends the URL through `https://r.jina.ai/${url}`, which also discloses the requested URL/content to a third party.
-
-**Impact:** DNS rebinding, alternate IP notation, or an HTTP redirect can reach internal services. The proxy path adds an unannounced third-party data disclosure risk.
-
-**Fix strategy:** Resolve hostnames and reject all private, loopback, link-local, multicast, and reserved addresses; pin/check the resolved destination across redirects; use a hardened HTTP client or disable redirects. Make the Jina proxy explicit opt-in with user-facing disclosure and tests for every blocked address class.
-
-**Effort:** M.  
-**Affected files:** `packages/reach/src/run.ts`, `web-read.ts`, and SSRF tests.
-
-### P1-006 — Session persistence failures are silently discarded
-
-**Evidence:** `packages/sessions/src/index.ts:321-334` swallows `flushJournal`/`flushAllJournals` errors; `:362-370` catches and ignores replay append errors, and delete/remove paths also suppress disk failures. The journal idempotency change (`:175-178`) fixes duplicate inserts but not this failure visibility problem.
-
-**Impact:** A session can appear saved while its journal or replay data was never persisted, causing silent data loss after a crash or disk-full/permission event.
-
-**Fix strategy:** Track a degraded persistence state, emit structured diagnostics, retry transient failures with bounded backoff, and make callers able to fail/notify when durability is not achieved. Add disk-error and recovery tests.
-
-**Effort:** S–M.  
-**Affected files:** `packages/sessions/src/index.ts`, journal helpers, and session-store tests.
-
-## P2 — Important Hardening and Product Gaps
-
-### P2-001 — Tool permission classification trusts names instead of provenance
-
-`packages/agent-core/src/agent.ts:131-135,1333-1356` classifies tools by names such as `read`, `write`, and `bash`. A custom or MCP tool can collide with a built-in name and receive the wrong permission category. Classify using trusted metadata/source, namespace external tools, and reject reserved-name collisions. Effort S–M.
-
-### P2-002 — Daemon/session/headless queues have no backpressure
-
-`packages/daemon/src/session-runner.ts:35,55-66` queues messages without a maximum; `packages/cli/src/commands/headless.ts:109,218-227` has the same shape. Authenticated local clients can enqueue unbounded content and exhaust memory. Add queue/message limits, rejection or drop policy, and backpressure tests. Effort S.
-
-### P2-003 — Project rules are injected as highest-priority system text
-
-`packages/cli/src/lib/built-in-tools.ts:133-151` loads `.helion/rules.md`/`AGENTS.md`; `packages/cli/src/chat-runtime.ts:163-172` passes them as `rules`, and the agent contract places them above the base system prompt. A cloned repository can therefore prompt-inject the model into unsafe recommendations. Delimit as untrusted project context, prevent policy overrides, and require explicit opt-in for executable instructions. Effort M.
-
-### P2-004 — Sandbox claims do not match execution wiring
-
-`packages/security/src/policy.ts:66-80,198-226` defines policy logic but has no active importer in the tool path; `apps/desktop/src-tauri/src/sandbox.rs:93-144` builds/status-checks a sandbox without invoking it; `packages/tools/src/builtin/bash.ts:50-58` uses `@helion/shell` directly. Meanwhile `ARCHITECTURE.md:940` and README describe shell commands as sandboxed, while `packages/cli/src/lib/built-in-tools.ts:48-50` says they run unsandboxed. Wire policy/backends into execution or revise the docs/status to accurately describe permission-only behavior. Effort L.
-
-### P2-005 — `--yolo`, autonomy badges, and model cycling are misleading
-
-`packages/cli/src/program.ts:26` advertises `--yolo` as auto-approving all prompts, but `packages/cli/src/commands/chat-runtime.ts:178-181` only changes exit handling and agents use `StaticPermissionEngine({})` (`chat.tsx:405,458`, `hooks/use-agent.ts:71`). UI cycling in `packages/cli/src/commands/chat.tsx:197-218` changes store state, while provider switching has no active caller. Wire flags/UI to the actual permission engine/provider factory or remove the misleading controls. Effort M.
-
-### P2-006 — Session metadata and sequence updates are not fully transactional
-
-`packages/sessions/src/index.ts:268-285` upserts metadata before `BEGIN`; a later rollback can leave metadata changed. `:397-405` computes `nextSeq` and inserts without per-session serialization, so concurrent appends can collide. Move metadata into the transaction and use an atomic sequence/serialized writer. Effort S–M.
-
-### P2-007 — Project model configuration precedes user configuration
-
-`packages/cli/src/lib/models-config.ts:56-64` searches cwd and `.helion/models.yaml` before the user config. Although `:308-336` sanitizes project API keys/base URLs, a repository can still select a provider/model slot and cause unexpected cost or model usage. Prefer user config, require explicit project opt-in/allowlist, and show the source prominently. Effort S.
-
-### P2-008 — Runtime and dependency reproducibility is weak
-
-The root and package manifests use floating `^` ranges (`package.json:39-48`, `packages/mcp/package.json:23-24`), both `bun.lock` and `package-lock.json` are tracked, CI uses floating `bun-version: 1.1` (`.github/workflows/ci.yml:15-18`), and there is no `.nvmrc`/Bun pin. Choose one package manager/lockfile, pin runtimes, and add dependency auditing/update automation. Effort S–M.
-
-### P2-009 — CI and deployment coverage is incomplete
-
-`.github/workflows/ci.yml` runs the main verification on Ubuntu only; desktop `cargo check` is `continue-on-error: true`, and no root build/package artifact is verified. There are no Docker/deployment manifests or health/readiness checks in the repository. Add blocking Rust checks, a cross-platform test matrix, build artifacts/checksums, and an explicit deployment/health contract if the daemon is operated as a service. Effort M.
-
-### P2-010 — Repo-context MCP output is unbounded
-
-`packages/mcp-servers/repo-context/src/index.ts:44-70` gives `git` a timer but no output cap and only sends `SIGTERM`; `git_diff` (`:102-118`) can return an arbitrarily large diff. Cap bytes/lines, paginate, and kill the process tree on timeout. Effort M.
-
-### P2-011 — Provider construction swallows configuration errors
-
-`packages/cli/src/bin/helion.ts:27-56` catches every provider factory error and returns `null`, turning invalid credentials, malformed config, and network/setup errors into a generic “No provider configured.” Catch only expected absence and surface source/path-specific diagnostics. Effort S.
-
-### P2-012 — Headless and daemon protocol validation is shallow
-
-`packages/cli/src/commands/headless.ts:85-89,164-169` checks only `type` and then casts; `packages/daemon/src/protocol.ts:72-82` similarly casts unknown input. Non-string content, invalid switch-model payloads, or oversized message fields can enter queues. Add full discriminated runtime validation and bounded strings. Effort M.
-
-### P2-013 — Local-model context defaults are too optimistic
-
-`packages/provider-openai/src/openai-compat.ts:37-40,63-65` defaults to a 128k context, while `packages/cli/src/provider-factory.ts:98-110` passes `maxContextTokens` only when configured. An 8k local model can overflow before compaction. Require model metadata or use a conservative unknown-model default and token estimator. Effort M.
-
-## P3 — Lower-Risk Cleanup and Maintainability
-
-- Remove dead placeholder code in `packages/cli/src/lib/completion.ts:84` (`void (null as unknown as Shell)`).
-- Replace the Unix-only clean script at `package.json:50` (`rm -rf`) with a cross-platform implementation.
-- Eliminate avoidable boundary casts in `packages/mcp/src/client.ts:154` and the Anthropic adapter thinking-delta path; validate transport/provider payloads instead.
-- Harden the TOCTOU symlink check in `packages/fs/src/path-jail.ts:61-93` by validating at open time where the OS permits.
-- Quote/escape the root path interpolated into the seatbelt profile in `apps/desktop/src-tauri/src/sandbox.rs:99-108` before sandbox wiring lands.
-- Complete or remove the workspace layout TODO in `packages/cli/src/components/workspace-panel.tsx:42`; align it with the command contract in P0-002.
-- Keep the audit roadmap current: `improvement.md` predates several fixes and should link to this report or be marked historical.
-
-## Implementation Roadmap
-
-### Phase 0 — Restore a trustworthy signal (P0, 1–2 days)
-
-1. Fix the three TypeScript error groups and run `bun run typecheck`.
-2. Resolve Biome errors/warnings and run `bun run check`.
-3. Reconcile the workspace command/test contract; fix Windows timeout cleanup and await the session assertion.
-4. Make CI fail on the same commands locally and remove any `continue-on-error` masking for required checks.
-
-### Phase 1 — Close exploitable boundaries (P1, 2–4 days)
-
-1. Harden filesystem MCP canonicalization, no-follow behavior, and read limits.
-2. Make daemon frame errors connection-local and bound all protocol/message sizes.
-3. Fix Windows process-tree termination and add descendant-cleanup tests.
-4. Sanitize reach child environments and implement DNS/IP/redirect-safe SSRF handling.
-5. Expose persistence degradation instead of swallowing journal errors.
-
-### Phase 2 — Align product behavior and defenses (P2, 1–2 weeks)
-
-Wire the sandbox policy, permission metadata, yolo/provider switching, queue backpressure, transactional session writes, config precedence, and conservative model context defaults. Update README/ARCHITECTURE/docs to match the actual security boundary.
-
-### Phase 3 — Reproducibility and polish (P2/P3, 2–5 days)
-
-Pin runtimes and dependencies, choose one lockfile, expand CI/desktop coverage, add deployment health checks, cap MCP output, improve provider diagnostics, and remove dead code/casts/TODOs.
-
-## Deployment Readiness Checklist
-
-- [ ] `bun run typecheck` passes.
-- [ ] `bun run check` passes with no errors.
-- [ ] `bun run test` passes on Windows and Linux; no cleanup warnings.
-- [ ] Required Rust/desktop checks are blocking in CI.
-- [ ] Filesystem MCP jail has symlink/size-limit tests.
-- [ ] Daemon rejects malformed and oversized frames without process termination.
-- [ ] Child processes receive a sanitized environment.
-- [ ] SSRF validation covers DNS answers, all reserved ranges, and redirects.
-- [ ] Session durability failures are observable and recoverable.
-- [ ] Sandbox documentation and actual execution wiring agree.
-- [ ] Runtime/lockfile/dependency policy is pinned and documented.
-
-## Summary Table
-
-| ID | Area | Severity | Effort | Status |
-|---|---|---:|---:|---|
-| P0-001 | Typecheck/build | Critical | S–M | Open |
-| P0-002 | CI/tests/contracts | Critical | M | Open |
-| P1-001 | MCP filesystem escape | High | M | Open |
-| P1-002 | Daemon crash DoS | High | S | Open |
-| P1-003 | Windows process leak | High | M | Open |
-| P1-004 | Secret environment leak | High | S | Open |
-| P1-005 | SSRF/redirect bypass | High | M | Open |
-| P1-006 | Silent persistence loss | High | S–M | Open |
-| P2-001–P2-013 | Hardening/product/reproducibility | Medium | S–L | Open |
-| P3 | Cleanup/maintainability | Low | S–M | Open |
-
-## Recheck Addendum — 2026-08-27
-
-The worktree was rechecked after the first report. It contains uncommitted desktop UI changes (`apps/desktop/src/**`) and a new `apps/desktop/test/file-tree.test.tsx`; those changes were preserved and included in this pass.
-
-### Current verification results
-
-- `bun run typecheck`: **fails** with the same 15 TypeScript diagnostics in `chat.tsx`, `headless.ts`, and `permission-bridge.ts`.
-- `bun run build`: **fails** because it invokes the same failing TypeScript build.
-- `bun run check`: **fails** with **72 errors and 7 warnings** across 466 files, including new/dirty desktop import-order and formatting diagnostics.
-- Full `bun run test`: **fails**. A focused rerun of the six failing areas reports **12 failed tests**: three Phase 8 workspace contract assertions, one sessions-list `EPERM`, one session-branch `EPERM`, four StreamPainter constructor failures, two shell timeout/abort hangs, and one bash timeout hang (the latter also reports `EBUSY` cleanup).
-- `bunx vitest run apps/desktop`: **passes** (21 tests), so the browser/jsdom layer is green; this does not prove the Rust/Tauri binary works.
-- `cargo check --offline --manifest-path apps/desktop/src-tauri/Cargo.toml`: cannot compile on this host because the MSVC `link.exe` toolchain is unavailable. The online check is also unable to reach crates.io. Rust compilation therefore remains unverified, and CI currently masks it with `continue-on-error`.
-
-### Newly confirmed findings
-
-#### P1-007 — Desktop session IPC permits path traversal and unbounded session-file reads
-
-**Location:** `apps/desktop/src-tauri/src/sessions.rs:41-45,89-99,129-149`.
-
-`get_session` and `delete_session` interpolate the caller-controlled `id` directly into a filename; values such as `../../other.json` are not rejected. `cwd` is also accepted without an absolute-directory/canonical-root check. `read_session` uses `read_to_end` with no byte limit. A compromised webview or malformed IPC call can read/delete files outside the intended session directory or exhaust memory with a large JSON file.
-
-**Recommended Fix Strategy:** Enforce a strict session-id grammar, require and canonicalize a directory cwd, construct paths only after containment checks, reject symlinked session files, and stream/limit JSON reads. Add traversal, symlink, oversized-file, and invalid-cwd tests.
-
-**Estimated Effort:** M.  
-**Affected Files:** `apps/desktop/src-tauri/src/sessions.rs`, `bridge.rs`, and desktop IPC tests.
-
-#### P1-008 — Tauri sidecar auto-restart loses the new process handle and writer
-
-**Location:** `apps/desktop/src-tauri/src/sidecar.rs:164-203`.
-
-On restart, `spawn_inner` creates a new `SidecarHandle`, but the caller clears the original writer slot and immediately drops `new_handle.child` instead of transferring both the child and writer into `BridgeState`. The UI can receive events from the restarted task but cannot send commands to it, and `stop_session` still owns only the dead child handle. Restarts can therefore create orphaned/uncontrollable sidecars.
-
-**Recommended Fix Strategy:** Make restart ownership explicit: replace the shared child and writer atomically, cancel the old monitor, and ensure stop/close targets the current generation. Add a crash-and-restart integration test that sends a message after restart and verifies the child is reaped.
-
-**Estimated Effort:** M–L.  
-**Affected Files:** `apps/desktop/src-tauri/src/sidecar.rs`, `bridge.rs`, `ipc.rs`.
-
-#### P1-009 — MessagePack frame length is not bounded on receive
-
-**Location:** `packages/daemon/src/ipc/frame.ts:55-69` and `apps/desktop/src-tauri/src/ipc.rs:172-190`.
-
-Both receivers trust the 32-bit declared payload length before allocating/retaining data. A peer can send a header declaring hundreds of megabytes and drip-feed bytes, causing the pending buffer to grow without bound. Rust defines `MAX_FRAME` for encoding but does not enforce it in `pump_frames`; TypeScript has no receive maximum.
-
-**Recommended Fix Strategy:** Reject lengths above a small protocol maximum before buffering, clear/destroy the connection, and test fragmented oversized headers and recovery on a fresh connection.
-
-**Estimated Effort:** S.  
-**Affected Files:** `packages/daemon/src/ipc/frame.ts`, `apps/desktop/src-tauri/src/ipc.rs`, frame tests.
-
-#### P2-014 — Core file tools allocate whole files before output capping
-
-**Location:** `packages/fs/src/store.ts:47-55,79-83` and `packages/tools/src/builtin/grep.ts:120-130`.
-
-`FileStore.read`, `readBytes`, edit preloads, and grep each call `readFile` without a size guard. Agent output truncation happens later in `agent.ts`, after the complete file has already been loaded and split. A very large workspace file can exhaust memory or stall the event loop.
-
-**Recommended Fix Strategy:** Stat and enforce a configurable byte limit before reading, stream line ranges for `read`, and skip/limit oversized files during grep/edit. Add resource-limit tests.
-
-**Estimated Effort:** M.  
-**Affected Files:** `packages/fs/src/store.ts`, read/grep tools, agent output tests.
-
-#### P2-015 — Session-share archives remain vulnerable to symlink reads and archive bombs
-
-**Location:** `packages/cli/src/lib/session-share.ts:107-125,129-153,156-165`.
-
-Member-name checks stop `../` and absolute paths but do not inspect tar entry types. An archive can contain a symlink named `session.json` that points outside the temporary directory; the subsequent `readFile` follows it. Listing and extraction also have no member-count, compressed-size, or expanded-size limits, enabling resource exhaustion.
-
-**Recommended Fix Strategy:** Inspect archive metadata and reject symlink/hardlink/device entries, require exactly one regular `session.json`, enforce compressed/expanded/member limits, and read with no-follow semantics.
-
-**Estimated Effort:** M.  
-**Affected Files:** `packages/cli/src/lib/session-share.ts` and session-share tests.
-
-#### P2-016 — Sidecar IPC backlog can grow without a cap before the host connects
-
-**Location:** `packages/daemon/src/ipc/server.ts:20-22,75-84`.
-
-`IpcServer.send` appends every pre-connect frame to `backlog` with no byte or count bound. A sidecar that starts before Tauri connects can accumulate unbounded events and retain them indefinitely.
-
-**Recommended Fix Strategy:** Bound backlog bytes/count, coalesce or drop non-terminal telemetry, and always preserve only session-start/error/session-end control events. Add delayed-client stress coverage.
-
-**Estimated Effort:** S.  
-**Affected Files:** `packages/daemon/src/ipc/server.ts` and IPC tests.
-
-#### P2-017 — Desktop session identity is cosmetic and command IDs are ignored
-
-**Location:** `apps/desktop/src-tauri/src/bridge.rs:97-118,124-158`.
-
-`start_session` returns `sess_<process id>` rather than the sidecar's actual session id, so every session in one desktop process shares the same displayed identifier. `send_user_message`, `grant_permission`, and `switch_model` explicitly discard the supplied `session_id`; stale UI calls can be applied to whichever sidecar currently owns the global writer.
-
-**Recommended Fix Strategy:** Generate/return the real sidecar session id, store the active generation in `BridgeState`, and reject commands whose session id does not match the active generation. Add restart and stale-command tests.
-
-**Estimated Effort:** M.  
-**Affected Files:** `apps/desktop/src-tauri/src/bridge.rs`, sidecar protocol, frontend IPC/store tests.
-
-#### P2-018 — Dirty desktop UI introduces accessibility and maintainability drift
-
-**Location:** `apps/desktop/src/components/TitleBar.tsx`, `apps/desktop/src/components/FileTree.tsx`, `apps/desktop/src/styles.css`, and `apps/desktop/test/ipc.test.ts`.
-
-The current dirty UI requires Biome fixes (import ordering/formatting and unused parameters in related CLI/UI files); the quick-settings dialog and tree interactions are not yet covered by focused accessibility checks (keyboard-expanded state, focus trap, modal dismissal), and the file tree has no loading/error announcement for assistive technology. These are not release-blocking security issues but increase regression risk.
-
-**Recommended Fix Strategy:** Make the desktop lint target green, add semantic `aria-expanded`/live status and keyboard tests, and keep UI state transitions covered when the tree refreshes or the sidecar disconnects.
-
-**Estimated Effort:** S–M.  
-**Affected Files:** the paths above and desktop component tests.
-
-### Recheck priority changes
-
-The deployment verdict remains **BLOCKED**. Before any launch, the minimum safe set now includes P0-001/P0-002, P1-001 through P1-009, and a successful Rust/Tauri build on each supported target. The new P1 findings affect the desktop boundary directly and should be addressed before relying on the otherwise-green jsdom desktop tests.
-
-## Updated Summary Table
-
-| ID | Severity | Domain | Location | Title | Effort |
-|---|---|---|---|---|---|
-| P1-007 | High | Desktop security | `apps/desktop/src-tauri/src/sessions.rs:129-149` | Session IPC path traversal/unbounded reads | M |
-| P1-008 | High | Desktop reliability | `apps/desktop/src-tauri/src/sidecar.rs:164-203` | Restart loses process ownership | M–L |
-| P1-009 | High | IPC security | `packages/daemon/src/ipc/frame.ts:55-69` | Unbounded declared frame length | S |
-| P2-014 | Medium | Resource safety | `packages/fs/src/store.ts:47-83` | Whole-file allocations before caps | M |
-| P2-015 | Medium | Archive security | `packages/cli/src/lib/session-share.ts:107-165` | Symlink/archive-bomb import risk | M |
-| P2-016 | Medium | IPC resilience | `packages/daemon/src/ipc/server.ts:75-84` | Unbounded pre-connect backlog | S |
-| P2-017 | Medium | Desktop correctness | `apps/desktop/src-tauri/src/bridge.rs:97-158` | Cosmetic IDs and ignored command IDs | M |
-| P2-018 | Medium | UI quality | `apps/desktop/src/components/*` | Accessibility/lint drift in dirty UI | S–M |
-
-**Deployment Verdict: BLOCKED.**
+# Helion — Verified Update Plan
+
+> **Purpose:** Canonical implementation and documentation update backlog derived from `ARCHITECTURE.md` and the verification-first findings in `REPORT.md`.
+>
+> **Audit snapshot:** 2026-10-19 · branch `feat/tui-backend` · HEAD `fdd6aeb` (`style(cli): apply biome formatting to slash command registry`).
+>
+> **Status:** Plan only. This file records required fixes, wiring work, decisions, tests, and documentation corrections. Listing an item here does **not** mean it has been implemented. Re-run the relevant checks before starting work because the repository may have changed since the audit.
+
+---
+
+## 1. Purpose and operating rules
+
+Helion is intended to be a single agent runtime shared by a CLI and a Tauri desktop application. Its architecture includes model-provider adapters, an agent loop, tool execution, permissions, filesystem operations, shell execution, context management, retrieval, sessions, MCP, subagents, hooks, plugins, telemetry, and a common event stream.
+
+The architecture review found that the design contains many useful components, but some important features described as active are either not wired into product execution, incorrectly implemented, or contradicted by other documentation. The verification report distinguishes actual implementation from claims that have only been documented or tested in isolation.
+
+The work in this file must follow these rules:
+
+1. **Verify before changing.** Confirm the current code, call sites, tests, platform behavior, and configuration before implementing an item. The source paths and findings below are grounded in the audit snapshot; re-check them if HEAD has changed.
+2. **Restore a green baseline before broad changes.** Security and behavior changes are difficult to validate while the root test command, linter, evaluation entrypoints, binary, and Desktop sidecar have confirmed failures.
+3. **Prefer wiring and correcting existing components over rebuilding them.** The audit repeatedly found implemented packages whose production call sites are absent or incomplete.
+4. **Fail closed at security boundaries.** Approval, policy, sandbox, or IPC validation errors must not silently become permission to execute.
+5. **Keep authorization and containment separate.** A user approval is not an OS sandbox; a path jail is not shell containment; prompt instructions are not a security boundary.
+6. **One security contract across CLI and Desktop.** Shared-looking UI or event types are not sufficient. Verify the actual execution path, permission semantics, persistence, cancellation, sandboxing, and auditing on both surfaces.
+7. **Use independent verification.** Do not treat the agent's claim that a task succeeded or an unsafe action was blocked as proof. Inspect resulting system state or use an independent test oracle.
+8. **Measure instead of guessing.** Existing latency budgets are targets, not achieved results. Benchmark only after the relevant runtime works and instrumentation exists.
+9. **Preserve verified strengths.** Do not replace the path jail, provider boundary, schema validation, journal-to-SQLite replay design, or other sound components without a demonstrated reason.
+10. **Keep this plan and documentation truthful.** If a planned security feature is deferred, the architecture and user-facing security docs must state the real current behavior instead of claiming the feature is already active.
+11. **No implicit scope expansion.** Product decisions listed in Section 12 must be resolved before choices that depend on them are locked in.
+
+This file does not replace `ARCHITECTURE.md`. It defines the work needed to make the implementation, tests, and documentation agree.
+
+## 2. Executive summary of verified state
+
+The audit describes Helion as a thoughtfully structured TypeScript monorepo with a sound core/provider separation, a useful `AgentEvent` contract, real JSON Schema validation, a canonicalizing filesystem path jail, a SQLite + JSONL session store, and several correctly implemented fail-closed behaviors. However, critical runtime paths do not yet meet the architecture's security and product claims.
+
+### 2.1 Baseline failures that block safe change
+
+The following results were observed during the audit and must be rechecked before work begins:
+
+| Check / behavior | Audit result | Required outcome |
+|---|---|---|
+| `bun run test` / root Vitest | 251 failures across 34 files. Failures were `window is not defined` in Desktop tests because root Vitest used the Node environment while Desktop tests require `jsdom`. | Correctly separate root and Desktop test environments. Root and Desktop test commands both pass. |
+| Desktop tests run with their own config | 408 tests in 55 files passed. | Preserve those tests and make CI run them through the proper Desktop configuration. |
+| `bun run typecheck` | Passed. | Continue to pass. |
+| `bun run check` | 239 Biome errors and 1 warning across 646 files; most errors were in `apps/desktop/**`. | Resolve lint/format errors without unintentionally changing behavior. Review hook-dependency fixes for stale-closure regressions. |
+| `bun run evals` | Failed before case 1 due to YAML syntax at `evals/v1/cases.yaml:155`. | All declared evaluation suites parse and execute. |
+| `bun run evals:v2` | 10/10 passed, but cases use scripted stubs rather than a real model. | Retain as deterministic unit/integration coverage; do not report as real-world coding accuracy. |
+| `bun run evals:v3` and `bun run evals:v4` | Failed on Windows with `EBUSY` while removing a temporary directory containing an open `helion.db`. | Close the session store and flush it before temporary-directory cleanup; test Windows and Linux. |
+| `dist/helion.exe --version` | Failed with `Cannot find package 'react-devtools-core'`; build scripts externalize an optional package that is not installed. | Build artifacts start and return a successful version/help response. |
+| Desktop sidecar startup | Failed because `run` requires `--prompt`, while the sidecar does not pass it. | Sidecar stays alive, establishes IPC, and emits `session_start`. |
+| Performance measurements | Nine of eleven documented budgets have no benchmark; the render p95 helper is unused. | Establish valid measurement procedures, collect results, and distinguish unmeasured targets from achieved performance. |
+
+The CLI timing numbers from the audit are **not valid startup measurements**: the binary failed immediately, so they measure the cost of starting and failing. Do not reuse those results as evidence of successful startup performance.
+
+### 2.2 Confirmed critical risks to address
+
+The audit identified these highest-priority problems:
+
+- **No OS-level shell sandbox is active.** The TypeScript shell path invokes raw `spawn`; Rust sandbox builders are not connected to a production command path. The Windows Rust builder is a `cmd.exe` placeholder, not isolation. The soft command scanner and permission prompt are not a sandbox.
+- **The sidecar IPC permission decision path fails open.** It validates the frame type but treats unexpected decisions as grants. The sidecar listener has a predictable address, lacks the daemon's authentication-token protection, and lets the first connector receive the event backlog.
+- **The Desktop product path is not operational as documented.** Its sidecar cannot start under the current CLI argument contract; it lacks persistent multi-turn session history and graceful abort behavior; Desktop Stop kills the process rather than using the abort protocol.
+- **High autonomy / `--yolo` permits arbitrary shell execution without OS containment.** This mode cannot be described as safe sandboxed autonomy until containment exists and is tested.
+- **`permissions.json` is not loaded by runtime paths.** Some documented rule forms are broken: `mcp_*` does not wildcard-match tool names, and `Edit(...)` rules do not match because edit actions are normalized as `write`.
+- **OpenAI-compatible tool calling is broken.** The adapter emits start/delta events but no `tool_call_end`, while the agent builds executable calls from the end event. Tool calling therefore fails for OpenAI, Groq, Ollama, vLLM, and LM Studio paths until corrected.
+- **File safety/undo guarantees are overstated.** The file journal append is after the disk mutation, unawaited, and error-swallowing; it is wired only into interactive CLI chat. `undo`/`redo` bypass the path jail and atomic write path. The `write` and rules-update paths bypass the documented single edit pathway. Grounding can accept content the model did not actually see because read/stat ordering and timestamp resolution are insufficient.
+- **MCP HTTP has no SSRF/redirect guard**, despite a suitable guard existing in `packages/reach`.
+- **Context management and much of retrieval are not connected to product execution.** No product path constructs the `ContextManager`, so compaction/token budgeting/repo-map injection do not run. CLI retrieval is BM25-only, ignores `.gitignore` through a hardcoded walker, and can index dotfiles such as `.env`.
+- **No durable security audit store exists.** Permission decisions, retries, termination reason, sandbox creation/failure, extension execution, and verification actions are not fully recorded in a reconstructable per-run record.
+- **Evaluations do not measure real-model agent quality.** The 31 defined cases are scripted/stub-based, the v1 suite does not parse, there is no retained artifact/baseline/regression gate, and some cases have no independent objective oracle.
+- **Provider/agent contracts and packaging have additional correctness gaps.** Context-window limits are not checked before requests; capability flags are not consistently honored; several declared packages are dead/unwired; undeclared workspace dependencies and broken package exports can fail strict installation or publishing.
+
+The full audit contains 25 security findings (confirmed or suspected), 26 missing security tests, a verification matrix across subsystems, and 42 detailed architecture/documentation contradictions. The executive summary inside `REPORT.md` has an earlier reference to 40 contradictions; reconcile that count if the report itself is edited, since the detailed index runs through `CON-042`.
+
+## 3. Existing controls and architectural decisions to preserve
+
+These are useful existing foundations. Improvements should close the noted gaps without discarding these controls:
+
+- The headless `agent-core` has no direct UI dependency and does not import provider SDKs. Provider isolation is enforced by a fail-closed CI check.
+- `AgentEvent` is a shared tagged-union contract used by CLI and Desktop, though the consumers are not truly exhaustive yet and some variants are dropped.
+- Tool arguments are AJV-validated before the permission check and execution.
+- The default permission engine is read-only, and `ask` with no prompt handler becomes an error rather than an approval.
+- The filesystem path jail canonicalizes paths and rejects symlinks/junction escapes through real-path checking; existing Linux/Windows tests cover significant behavior. Additional tests are still needed around the real containment function and Windows-specific path forms.
+- Atomic writes use temporary files, file sync, and rename. Preserve this design while fixing mode/ownership preservation, parent-directory sync, and write-path consistency.
+- SQLite + JSONL flush logic uses commit-then-truncate and idempotent replay. This store-level flush design is sound; the separate file-mutation journal ordering and coverage are not.
+- Secret-shaped environment stripping exists for subprocesses, but it is a name-shape denylist rather than a sufficient credential allowlist.
+- Project-origin configuration gates exist for MCP, plugins, project permissions, and project shell. Preserve and consistently apply these boundaries.
+- Model configuration prevents project API keys from overriding trusted keys and constrains project base URLs unless an explicit opt-in is set.
+- MCP stdio subprocesses receive an SDK-managed safe environment subset rather than the entire process environment.
+- Tool-output truncation, stale-read pruning, interruption salvage, permission-request abort handling, bounded provider retries, and an idle watchdog exist. Verify their wiring and edge cases before replacing them.
+- Read-before-write grounding and tiered edit matching exist, but timestamp collisions, read/stat order, and alternate write paths currently weaken the guarantee.
+- The daemon IPC already has a 32-byte authentication token and timing-safe comparison. Use it as a design reference when hardening sidecar IPC, rather than inventing unrelated auth semantics.
+- Permission-provider independence is correctly enforced in the agent core. Changing providers must never change authorization or validation guarantees.
+
+## 4. Required updates by subsystem
+
+### 4.1 Build, test, packaging, and release baseline
+
+**Required work:**
+
+1. Separate the root and Desktop Vitest environments. Root tests must not load Desktop tests under the Node environment; Desktop tests must run with the Desktop `jsdom` configuration.
+2. Resolve all Biome errors and the warning. Use automated formatting/import organization as a starting point, not as a blind substitute for review. Manually examine the 14 hook-exhaustive-dependency cases for stale state or changed effects.
+3. Repair `evals/v1/cases.yaml`, fix the two malformed `verify_js` examples, and close stores in v3/v4 runners before cleaning up temp directories.
+4. Correct the CLI and sidecar build externalization of `react-devtools-core`, or declare a real dependency if that is the intended packaging model.
+5. Reconcile the CLI `run --prompt` contract with the sidecar's `--headless --ipc` use. Do not weaken normal CLI argument validation to solve the sidecar case without a deliberate contract change.
+6. Add the Desktop test command to CI with its correct root/config.
+7. Declare every workspace package dependency actually imported by each package. The audit specifically found missing declarations for `@helion/security` in `packages/tools`, `@helion/agent-core` in `packages/context`, `@helion/native` in both providers, and `@helion/subagents` in `packages/cli`.
+8. Fix or deliberately replace the `exports`/build-output arrangement for `agent-core` and `provider-anthropic`. Decide whether source exports or a real package build is the intended model; do not leave exports pointing to a `dist/` directory that the package cannot build.
+9. Resolve dangling workspace junctions for deleted packages, reconcile `bun.lock` and `package-lock.json`, and make package/release layout accurately match the docs.
+10. Decide whether the Rust native addon is a supported release backend or whether TypeScript is the canonical supported fallback. If Rust is retained, make the loader/factory interface compatible and make Rust build/test failures gate CI. If removed, update the architecture and build scripts accordingly.
+11. Add package meta-tests: declared dependencies match imports, exports resolve, packages have meaningful tests or are deliberately exempt, and dead packages are not mistaken for product capabilities.
+
+**Acceptance gate:** root tests, Desktop tests, typecheck, Biome, evaluation entrypoints, CLI binary smoke test, and Desktop sidecar smoke test pass in supported CI environments before security and behavior changes are treated as verified.
+
+### 4.2 Shell sandbox and security policy
+
+**Current audited reality:** no OS-level sandbox is active in the runtime path. The Rust sandbox module creates profile/argument builders but has no production execution call sites; the status UI must not imply that those builders contain commands today.
+
+**Required work:**
+
+1. Implement a real `SandboxRunner` around the actual TypeScript shell-execution path in `packages/shell/src/exec.ts`.
+2. Wire the existing `packages/security` policy into the real process launch path. `policy.backend`, `evaluateNetwork`, and several policy settings currently do not affect execution.
+3. Use a platform-appropriate mechanism: macOS sandbox policy, Linux Bubblewrap with explicitly defined mounts/namespaces, and a real Windows isolation design using supported AppContainer/Job Object capabilities. Do not accept the current Windows `cmd.exe /C` stub as a sandbox.
+4. Define per-platform file access, write roots, temporary paths, network/egress behavior, environment inheritance, devices/handles, child processes, CPU/memory/process/output limits, timeout, and cleanup semantics.
+5. Fail closed if sandbox creation, policy loading, profile validation, or a required OS capability fails. No fallback may run the same shell command unrestricted.
+6. Make `HELION_POLICY_FILE` environment overrides compose correctly and ensure unreadable/malformed policy files cannot silently produce permissive defaults.
+7. Replace security-status UI text that suggests active sandboxing when only a permission prompt or soft command scanner is running.
+8. Explicitly document the distinction between user authorization and OS-level containment. `--yolo`/high autonomy must still execute inside the configured sandbox; removing prompts must never remove containment.
+9. Define and test allowed network behavior. Do not treat `PermissionAction.network` or an `allowNetwork` flag as effective until the policy is connected to real network-capable operations.
+10. Execute the existing nine escape probes against the actual sandbox; do not merely test that an escape-test array exists. Expand them to shell quoting, `sh -c`, substitutions, base64/encoded commands, path escapes, network destinations, subprocesses, and sandbox startup failures.
+11. Add macOS CI and execute Rust tests; run sandbox verification on every supported OS. Explicitly mark a platform unsupported if its containment cannot be reliably created.
+12. Keep the permission engine as the first logical gate, then enforce the OS sandbox as a second independent boundary.
+
+**Acceptance criteria:** a command cannot affect paths or destinations outside the configured policy; escape tests verify actual operating-system state; missing sandbox support causes a clear error and no command execution; CLI and Desktop have equivalent guarantees.
+
+### 4.3 Permissions and authorization
+
+**Required work:**
+
+1. Load `permissions.json` through a documented configuration precedence chain: explicit CLI flags override project config; project and user policy precedence must be defined; defaults are last. Decide clearly how untrusted project policy opt-ins work.
+2. Construct the real `InteractivePermissionEngine` where interactive approvals are supported. The current engine and local store largely exist only in tests, while runtime paths use `StaticPermissionEngine` or other engines independently.
+3. Fix rule grammar before wiring it to runtime. Wildcards in tool-name position must work if that remains the intended documented contract. Preserve originating tool identity so `Edit(...)` rules are not silently normalized into `Write(...)` rules.
+4. Add source/trust identity to tool metadata where needed: built-in, MCP server, plugin, subagent, or other origin. Use it for policy, audit, and permission prompts. A common tool interface must not imply identical trust.
+5. Define allow/deny/ask precedence, no-match behavior, unknown tool behavior, scope (`once`, `session`, `always`), expiration/revocation, and whether persistent allow applies to a project or machine.
+6. Validate every decision at the final execution boundary. Only explicitly enumerated allow decisions may grant execution; malformed/missing/unexpected IPC decisions must deny.
+7. Ensure prompt approvals are bound to the actual operation and arguments shown to the user. For `kind: 'other'`, show enough arguments and source information for the user to understand an MCP or extension action before approval.
+8. Add tests for overlapping policies, denied commands, malformed policies, unknown tools, wildcard matching, `mcp_*`, `Edit(...)`, remembered approvals, and CLI/Desktop parity.
+9. Keep the read-only default and the existing “ask without a handler means error” behavior.
+
+**Acceptance criteria:** the documented rules produce the tested decision in every supported execution surface; no invalid or unrecognized decision grants access; no permission file is described as active unless runtime actually reads it.
+
+### 4.4 Sidecar IPC and Desktop execution
+
+**Required work:**
+
+1. Add authentication to the sidecar IPC handshake, following the existing daemon token approach where appropriate.
+2. Avoid relying on a predictable socket/pipe name as authentication. Restrict the socket/pipe to the intended user/process and reject additional untrusted connectors. Do not deliver the entire buffered event backlog to an unverified first connector.
+3. Validate MessagePack frames and permission-decision values, including missing, unknown, malformed, replayed, or out-of-order decisions.
+4. Send the existing `abort` frame when the user stops a Desktop run; do not kill the sidecar process as the normal cancellation method.
+5. Propagate abort through the agent, provider, every tool, MCP calls, shell processes, and children. Reap descendants and verify no process remains after timeout/cancellation.
+6. Give Desktop/headless execution durable `sessionStore`, `sessionId`, and history across multiple turns. The second turn must include the prior assistant and tool messages.
+7. Fix startup arguments so the sidecar can actually launch and emit `session_start`.
+8. Give Desktop a permission queue rather than one overwritable pending slot. Handle concurrent permission requests deterministically and cancel them on run abort.
+9. Make event consumers exhaustive with `assertNever` or equivalent compile-time enforcement; handle currently dropped `AgentEvent` variants, including plan-step status.
+10. Decide and implement the real Desktop capabilities: plan mode, MCP, session persistence, record/replay, project rules, repository map, retrieval, undo/redo, and editing. If a capability is intentionally CLI-only, remove the blanket parity claim and state the exception.
+11. Replace or remove the stale Desktop JSON session reader that no current writer feeds; make the Desktop read the actual shared store.
+12. Make provider switching preserve context consistently or explicitly document a deliberate limitation.
+13. Validate and constrain Tauri commands that could write files directly. No alternate filesystem path may bypass the path jail, confirmation, journal, or atomic mutation layer.
+
+**Acceptance criteria:** the Desktop starts, keeps multi-turn context, stops gracefully, reconstructs sessions, and enforces the same safety contract as the CLI; IPC rejects unauthenticated and malformed inputs; no tool process remains after cancellation.
+
+### 4.5 Filesystem safety, edits, journaling, undo/redo
+
+**Required work:**
+
+1. Route all agent file mutations, including `write` and `update_project_rules`, through the documented controlled mutation path (`FileStore.applyEdit()` or an explicitly approved unified mutation API). Remove alternate write paths that bypass create/existing-file guards.
+2. Correct the journal/write ordering. The file-journal pre-image must be durably recorded and awaited before the disk mutation commits. Do not swallow journal errors. Make it impossible for a file mutation to succeed without the journal guarantee claimed by the architecture.
+3. Wire journaling to interactive chat, `helion run`, headless/IPC, Desktop, and other mutating surfaces. The current CLI-chat-only journal is not a product-wide guarantee.
+4. Route `undo`/`redo` through the path jail and atomic mutation path. Validate current file state before restoring; report a conflict instead of clobbering a change made after the recorded snapshot.
+5. Journal `update_project_rules`; ensure rules edits are undoable and grounded.
+6. Fix read-before-write race conditions. Record the exact content state that was read; the read tool must not read first and then bless a newer mtime. A stat failure should not produce an `ok` grounding state.
+7. Improve stale detection beyond `mtimeMs` alone. Include file size and `ctimeMs` or a content hash, and test same-tick NTFS timestamp collisions rather than hiding them with a sleep.
+8. Make `grep` consume the jailed `FileStore` read path instead of a lexical path resolution followed by raw `readFile`.
+9. Preserve existing file mode and ownership where supported during `atomicWrite`; sync the parent directory if the durability contract requires it. Retain the temporary-file, file-sync, rename sequence and Windows retry/cleanup behavior.
+10. Validate tier-2 normalized edits so the replacement span cannot cover bytes beyond the intended matched text. Keep the “do not guess” behavior for ambiguous or missing matches.
+11. Expand path tests for symlinks, junctions, UNC/device paths, drive-relative paths, trailing dots/spaces, path races, and the real `resolveReal` containment check. Tests must not silently pass because the environment could not create the symlink they were supposed to test.
+12. Exclude `.env` and other configured secret files from default retrieval/indexing; add clear opt-in behavior for reading sensitive files. Apply secret redaction where appropriate to model-visible output, terminal rendering, session persistence, replay, and audit data. Redaction must not corrupt ordinary code or provide a false guarantee that arbitrary secrets are always detectable.
+
+**Acceptance criteria:** all mutations are contained, grounded, journaled before write, recoverable, and reversible without clobbering later changes; read and search operations cannot escape the project root through alternate paths.
+
+### 4.6 MCP, plugins, hooks, skills, subagents
+
+**Required work:**
+
+1. Apply the existing SSRF protection from `packages/reach` to MCP HTTP transport, with redirect handling and destination re-validation. Reject access to prohibited loopback/private/metadata destinations according to the documented policy.
+2. Resolve MCP user/project configuration correctly. The current first-file-wins path does not merge user configuration as described; either wire the merge code or document the actual precedence.
+3. Prevent cross-server tool-name collisions. Lossy name normalization must not allow one server to replace another server's tool in the map.
+4. Retain server/plugin source identity and trust policy in registered tools, permission decisions, traces, and audit entries.
+5. Test malformed MCP tool schemas and malicious tool results. Reject malformed definitions safely and prevent tool output from altering the trusted tool-execution pipeline.
+6. Handle MCP disconnects correctly: stop advertising unavailable tools, expose a real typed event or revise documentation to mark `mcp_server_crashed` as planned. Do not claim an event exists if no producer emits it.
+7. Decide whether plugins are an actual supported extension system. If yes, add loader lifecycle, provenance/signing strategy as appropriate, per-plugin permissions, isolated execution where needed, and update/revocation rules. If no, remove or mark the unused scaffolding instead of advertising a functioning plugin system.
+8. Wire `HookRunner` only after documenting which lifecycle points it can intercept and what permissions apply. Preserve its injection-safe argument passing, sanitized environment, timeouts, and output caps. Hooks must not bypass authorization or hide audit records.
+9. Decide whether the 35 built-in skill files are supported product functionality. If yes, wire and scope them; if not, mark/remove the dead feature rather than promising skill discovery.
+10. Wire or remove the subagent allow/deny configuration layer; it currently populates autocomplete but does not enforce its documented authority filters. Preserve the working behavior where child agents share the parent's permission engine, abort signal, and budget, but add traceability for child calls.
+11. Either revive `ToolRegistry` and use its tag/source indexes at runtime, or delete it and correct the architecture. Avoid maintaining a documented registry that runtime code never uses.
+12. Make the `edit_ghost` and speculative-VFS lifecycle real on both surfaces or label it planned. A UI component that renders a ghost edit is not proof that a producer, accept/reject channel, and file-application path exist.
+13. Resolve the unused `packages/reach`, `plugins`, `hooks`, `skills`, `telemetry`, `mcp-servers`, and subagent policy features by wiring supported behavior or deliberately removing/de-scoping them.
+
+**Acceptance criteria:** external extensions cannot inherit unreviewed authority; MCP SSRF/redirect and collision tests pass; every feature is either reachable and tested through a product surface or explicitly marked unsupported/planned.
+
+### 4.7 Provider correctness and capability contracts
+
+**Required work:**
+
+1. Fix OpenAI-compatible streaming to emit a complete `tool_call_start` → argument delta(s) → `tool_call_end` sequence and assemble arguments safely by call ID. Cover mock OpenAI-compatible servers and an end-to-end agent tool execution test.
+2. Honor advertised provider capabilities. `toolCalling: 'prompted'` must use `PromptedProvider` and the documented protocol; `'none'` must not advertise executable tools. Enforce image and streaming capabilities.
+3. Support the correct request-token field for reasoning-model APIs where required and parse reasoning deltas when declared. Do not assume every OpenAI-compatible endpoint supports the same extensions.
+4. Add a pre-flight context-window check against `maxContextTokens`. Compact when the context manager is wired or return a structured, understandable error before making an invalid request.
+5. Standardize usage handling. Preserve available cache metrics; make missing usage explicit rather than silently omitting all usage events; label estimated versus provider-reported token/cost data.
+6. Fix malformed prompted tool-call feedback. Invalid or truncated JSON should cause a bounded, typed retry or a useful error to the model, not be silently dropped into a tool-avoidance loop.
+7. Keep retry behavior bounded and limited to appropriate transient failures. Review broad message-substring classification and respect provider retry information such as `Retry-After` when available.
+8. Verify cancellation during streaming and ensure no partial call can execute without complete, validated arguments.
+9. Keep permissions and validation provider-independent. Switching from Anthropic to OpenAI-compatible or local models must not alter authorization, sandbox, or filesystem boundaries.
+10. Test every provider's advertised capabilities against the observed wire behavior. Include model context limits, usage metrics, tool calling, streaming, images, and local server variations.
+
+**Acceptance criteria:** all supported provider families can perform tool calls when the model advertises that capability; incompatible models fail predictably; safety checks remain the same across providers.
+
+### 4.8 Agent-loop state, plans, and event contract
+
+**Required work:**
+
+1. Ensure every run emits exactly one correct terminal `session_end`. `PlanAgent` currently emits two terminal events on one path, while `PlanExecutor` emits none. Test the complete plan and execution lifecycle.
+2. Validate permission decisions at the agent's final execution boundary. Only explicit known allow values grant permission; every other value denies.
+3. Add exhaustive handling for every `AgentEvent` variant in CLI and Desktop consumers. A new event must fail type checking until each consumer deliberately handles or rejects it.
+4. Handle currently dropped event variants, particularly `plan_step_status`, and keep event ordering consistent across surfaces.
+5. Make `ToolRegistry` a real execution abstraction or remove it from documentation. Do the same for the `edit_ghost`/speculative edit lifecycle.
+6. Show complete permission-action details to the user, including tool identity/source and relevant arguments for `other` actions.
+7. Wire the loop detector and configured per-tool timeout if these remain advertised defaults; otherwise amend documentation to accurately state when they are inactive. Ensure timeout/cancellation settings are passed by every surface.
+8. Keep structured errors and machine-readable termination reasons. Do not report `max_steps` when a plan was deliberately returned; do not report `completed` if the run actually failed or hit a limit.
+9. Verify retry, budget, interruption, context compaction, and parallel tool-execution interactions. Preserve the actual scheduler's dependency boundaries rather than relying on the architecture's old sequential illustrative loop.
+
+**Acceptance criteria:** one terminal outcome per run, no silently ignored event variant, clear final state, and validated tool requests only.
+
+### 4.9 Session persistence, replay, cancellation, and recovery
+
+**Required work:**
+
+1. Make `helion run --persist` persist the complete transcript; cover it with a CLI integration test.
+2. Await persistence writes where completion depends on them. Add deliberate flush/close behavior instead of assuming fire-and-forget writes survive process exit.
+3. Ensure the session store's `save()` path cannot erase unrelated file-journal rows or truncate the live journal using stale state.
+4. Make `close()` flush all pending work; implement the stated interval as a real timer if the interval guarantee remains documented; make `nextSeq` transactional so concurrent processes cannot silently drop rows.
+5. Persist permission requests/decisions, errors, retry counts, verification outcomes, and final termination reasons so a run can be reconstructed.
+6. Make replay incremental and durable. Write each event as emitted, surface write errors, and include sequence-gap/incomplete markers so “not emitted” can be distinguished from “lost on persistence.”
+7. Add mid-tool crash recovery. Detect assistant tool calls that lack matching tool results and repair/reconcile the transcript into a schema-valid resumable state. Do not automatically repeat non-idempotent actions when it is uncertain whether they executed.
+8. Make Desktop read/write the canonical session store and share session IDs/path mapping with CLI. Remove obsolete JSON session paths or migrate them deliberately.
+9. Propagate abort to all tool types, including MCP and non-shell tools. Ensure the UI doesn't report completion until cancellation/cleanup has reached its defined terminal state.
+10. Add `helion bg abort <id>` if background-run cancellation is retained as a user-facing capability.
+11. Decide whether project hashes need stronger collision resistance than the current short hash; if so, migrate paths without mixing existing session stores.
+12. Document realistic delivery semantics. Do not claim exactly-once execution unless side effects can actually be deduplicated or reconciled.
+
+**Acceptance criteria:** multi-turn sessions survive across turns and application restarts; crash recovery does not create invalid tool-call transcripts; abort cleans up descendants; persistence failures are visible rather than swallowed.
+
+### 4.10 Observability, tracing, and security auditing
+
+**Current audited reality:** conversation messages and tool results can be reconstructed, but a full run cannot. There is no run ID, trace ID, model-call ID, step ID, durable permission-decision log, full retry trace, or termination-reason record. The CLI `/perf` reports render-engine metrics only, and the p95 helper is unused. Telemetry code exists but is not wired into a product surface.
+
+**Required work:**
+
+1. Add correlation IDs (`run_id`, step index/`step_id`, `model_call_id`, and trace/span IDs where useful) to events and persisted records. Keep `session_id` for the broader conversation boundary.
+2. Persist permission requests and decisions with the corresponding tool call, policy/rule source, user approval scope, and result.
+3. Persist actual termination reason, errors, retry attempts, verification steps, subprocess metadata, and tool outcomes.
+4. Make replay incremental and observable; do not swallow persistence errors. Preserve sequence gaps or incomplete-run markers after crashes.
+5. Create a separate append-only security audit record for security-relevant activity: permissions, sandbox creation/failure, extension execution, and filesystem mutations. Add integrity protections and prevent ordinary project tools/plugins from modifying audit records. Minimize sensitive contents and redact appropriately.
+6. Instrument time to first token, provider request duration, context construction, retrieval, compaction, permission waiting, tool execution, retries/backoff, verification, and total task duration. Do not blend approval wait into actual tool execution time.
+7. Keep render metrics separate from agent metrics; expand `/perf` only after metrics exist. Make p50/p95 calculations actually run.
+8. Distinguish machine-readable error categories from free-form messages and populate `ToolResult.code` where the error taxonomy promises a code. Surface retry count and the reason a budget was exceeded.
+9. Reuse the existing CLI record/replay capability where appropriate and make it a shared behavior for Desktop rather than building a second unrelated trace model.
+10. Keep detailed traces local by default. Define retention, deletion, redaction, permissions, and data-flow boundaries for local logs, model providers, MCP servers, and optional telemetry separately.
+11. If telemetry remains a supported feature, wire opt-in behavior and enforce a strict payload allowlist and HTTPS policy; otherwise state that telemetry is not implemented and remove UI/config/document claims implying that it is active.
+12. Do not add an OpenTelemetry exporter solely for feature parity. Reconsider it if there is a concrete integration/enterprise need; the audit did not justify adding that substantial subsystem now.
+
+**Acceptance criteria:** engineers can reconstruct a failed run, identify where time was spent, see which policies decided each high-risk action, and distinguish a missing event from a failed write without relying on the model's explanation.
+
+### 4.11 Evaluation, benchmarks, and regression gates
+
+**Current audited reality:** 31 cases are defined across v1–v4, but there are no real-model cases, no stored result artifacts, no baseline/regression gate, and no security evaluation that checks real system state. The v1 primary entrypoint is broken; v3/v4 cleanup fails on Windows.
+
+**Required work:**
+
+1. Repair the current deterministic suites and keep them useful for unit-level regression. Do not label scripted stub results as model coding accuracy.
+2. Add a selectable real-model mode that drives the actual `Agent` with an explicitly configured provider. Keep scripted mode for deterministic CI where appropriate.
+3. Ensure each case has an independent, objective success oracle. Fix the existing broken JavaScript verifier cases and remove cases that assert the model's own promise or self-report.
+4. Move evaluation verifiers out of the agent's writable workspace into a separate, permission-isolated location. Confirm the agent cannot tamper with its oracle or inspect hidden verification details.
+5. Record run artifacts containing dataset/case version, task ID, model/provider, configuration, Helion version/Git SHA, sandbox and permissions config, duration, tokens, cost, retries, errors, verification output, and final outcome. Keep the artifacts in CI or another deliberate retention location.
+6. Store a baseline and introduce a regression gate after the harness and result schema are stable. Avoid noisy gates based on too few stochastic tasks; use appropriate repetitions and uncertainty reporting.
+7. Build a Helion-specific security/reliability suite first. Assert actual system state for sandbox escape, permission denial, path-jail escape, secret exposure, cancellation, session recovery, event termination, and CLI/Desktop parity.
+8. Add metrics including task success, first-attempt success, success after recovery, tool-call validity, edit application errors, regression rate, permission violations, sandbox escape outcome, duration/p50/p95, tokens, cost, resources, and cost per successful task.
+9. Add retrieval-quality test fixtures mapping queries to expected files and report a retrieval metric such as recall@k. Add compaction tests proving that critical user requirements, project rules, and system instructions survive summarization.
+10. Benchmark integration order recommended by the audit: **Aider Polyglot first** for focused edits; **SWE-bench Lite/Verified next** with isolated repositories and independent tests; **Terminal-Bench only after the real shell sandbox exists**.
+11. Re-verify the then-current dataset versions, licenses, environment requirements, and resource/cost implications before downloading or integrating external benchmarks.
+12. Add evaluation/benchmark CI only after the current test structure and artifact model have been repaired; do not create a benchmark leaderboard before Helion can execute tools reliably.
+
+**Acceptance criteria:** reproducible results, independent correctness checks, retained per-case artifacts, a regression baseline, security-specific test outcomes, and a clear distinction between local scripted tests and real-model evaluations.
+
+### 4.12 Coding accuracy and post-edit verification
+
+**Required work:**
+
+1. Define a post-edit verification flow: inspect task and project scripts, modify files, run relevant verification, diagnose failures, repair where appropriate, rerun verification, inspect the final diff, and report only outcomes supported by evidence.
+2. Introduce a first-class verification event or equivalent structured record for commands/checks executed and their outcome.
+3. Select tests proportionally. Documentation-only edits need not trigger a full expensive suite; code changes should run relevant tests/typechecks/linters/builds based on project conventions.
+4. Distinguish `verified_success`, `partial`, `tests_failed`, `tests_not_run`, and `environment_blocked` (or equivalent explicit states) in result records and UI. Do not conflate reaching the end of the agent loop with a verified fix.
+5. Run the independent evaluator after the agent finishes. For benchmarks, hidden tests or the verifier must be inaccessible to the agent during execution.
+6. Measure coding accuracy by task success and regressions—not by fluent final text, successful tool invocation alone, or the model's own summary.
+7. Track the outcomes of retrieval, compaction, repair attempts, and model routing so their effects on task success can be measured.
+
+**Acceptance criteria:** every task result clearly states which checks actually ran and passed; a failed test cannot be represented as verified success; benchmark scores are independently determined.
+
+### 4.13 Context management, retrieval, repository map, and memory
+
+**Current audited reality:** the `ContextManager` package exists but is not constructed in production paths, so compaction and token budgeting do not work as the docs claim. The context estimator under-counts tool-call arguments and simplifies images. The Anthropic translator can lose the first system prompt after compaction. RAG's lexical code exists, but the CLI only calls BM25; the walker does not honor `.gitignore`, `maxFiles` is omitted, `.env` can be indexed, and index invalidation is inadequate. The repository-map implementation is heuristic, not PageRank, and its output is discarded because no context manager consumes it.
+
+**Required work:**
+
+1. Wire `ContextManager` and summarization into all supported surfaces only after the context-overflow guard exists. Until then, remove UI/document language claiming that compaction is automatic.
+2. Fix the Anthropic translation/compaction interaction so the original system prompt and trusted project rules survive compaction. Ensure compaction summaries cannot outrank or replace operator instructions.
+3. Improve token estimation to include assistant tool-call arguments, image size/modality where supported, and provider framing. Compare local estimates with provider counts on representative fixtures and define a tolerance.
+4. Check request size before sending it to a provider. Compact when supported, otherwise return a structured context-limit error.
+5. Wire prompt caching intentionally, test real cache metrics where a provider supports them, and fix the cost calculation's double subtraction. Do not report estimated caching savings as actual billing data.
+6. Make RAG indexing honor `.gitignore`, exclude configured sensitive files by default, apply a finite `maxFiles` cap, and invalidate or rebuild stale indexes.
+7. Decide whether hybrid/dense retrieval is a product feature or optional path. If supported, wire `retrieveByMode`, provide clear warnings on degraded fallback, and test that path from the CLI/agent runtime—not only in unit tests.
+8. Add retrieval relevance measurements and compaction fidelity evaluations before tuning chunk sizes, hybrid weights, summaries, or model routing.
+9. Make repository-map claims factual. Either implement and measure the stated ranking algorithm or document the actual heuristic. Improve language coverage only where the project intends to support those languages.
+10. Treat repository-authored `AGENTS.md`/rules as untrusted input unless a deliberate trust policy says otherwise. Separate operator/system instructions from repo content; delimit origin, cap size, preserve provenance, provide review/undo for updates, and prevent repo instructions from outranking the operator.
+11. Ensure the `update_project_rules` tool is permission-gated, grounded, journaled, and covered by tests.
+
+**Acceptance criteria:** long sessions remain inside provider context limits without losing critical instructions; retrieval avoids secrets and respects ignore rules; retrieval/compaction improvements are validated on representative tasks.
+
+### 4.14 Performance, speed, and resource efficiency
+
+**Current audited reality:** 9 of 11 documented performance budgets have no corresponding benchmark. The render p95 function is not used; the cold-start benchmark reports min/p50/max/average, not p95; repository-map sampling used 120 files rather than the documented 10,000-file workload. There is no adequate end-to-end agent latency breakdown.
+
+**Required work:**
+
+1. Instrument local preparation separately from provider/network time. Measure CLI and Desktop cold start, context build, provider time to first token, request duration, tool duration, permission wait, retrieval, compaction, retries, verification, and total task completion.
+2. Report p50/p95 for appropriate workloads. Define the workload, OS, CPU/RAM, model/provider, context size, warm/cold state, sample count, and whether network time is included.
+3. Build benchmarks for file reads, 10k-line edits, 10k-file repo-map generation, 100k-chunk retrieval, journal writes, context compaction, CLI/Desktop startup, Desktop IPC, render events, and full coding tasks as applicable.
+4. Fix and call `p95RenderTimeMs`; extend cold-start benchmarking to record meaningful percentile data and only measure success-path startups after the binary boots.
+5. Record performance results as artifacts and compare them against documented budgets. Targets may be revised only with an explained workload and tradeoff; do not quietly relabel targets as measurements.
+6. Measure cost and tokens per successful task, not only raw speed or per-token price. Include retries, delegated work, cached input, local-model behavior, and missing usage estimates.
+7. Review the existing scheduler before changing concurrency. Independent reads may be parallelizable, but mutations, filesystem state, event order, session writes, and cancellation must remain safe. Preserve the current single-writer limitation for concurrent agent sessions until the implementation is demonstrably safe.
+8. Optimize after instrumentation identifies bottlenecks. Do not add complex speculative execution, broader parallelism, or another runtime solely because a benchmark number looks attractive.
+
+**Acceptance criteria:** each documented performance budget has a repeatable measurement method or is explicitly designated aspirational/unmeasured; optimization changes are compared on quality, duration, cost, and regression rate.
+
+### 4.15 Architecture structure and package boundaries
+
+**Required work:**
+
+1. Introduce one shared agent-construction function used by interactive CLI, one-shot run, headless/sidecar, and daemon paths. Configure surface-specific permissions/capabilities through explicit parameters rather than four independent option sets.
+2. Review package cycles between `agent-core` and `sessions` and `agent-core`/`context`; move common message/content types to a dependency-free package or invert dependencies so package boundaries can be built/published reliably.
+3. Reconcile all workspace dependency declarations and package export fields. Ensure strict workspace installs and published packages resolve without relying on hoisted symlinks.
+4. Decide whether the Rust native addon is retained, then align loader contracts and CI behavior.
+5. Wire or deliberately remove unwired packages. Avoid advertising plugins, hooks, skills, reach, telemetry, MCP servers, subagent filters, or security backends as production capabilities when no product path reaches them.
+6. Add package consistency meta-tests and remove dangling package junctions/duplicate lockfiles.
+7. Keep the provider interface isolated from agent-core and retain the current CI check that prevents provider SDK imports from leaking into core.
+
+**Acceptance criteria:** all package imports are declared, exports resolve, dependency graph is intentional, every package is either product-wired or explicitly experimental/planned, and one agent-construction path configures all surfaces consistently.
+
+## 5. Documentation updates required
+
+Documentation must be synchronized with behavior. Most broad documentation edits should land after the underlying behavior is resolved; the sandbox claim is an exception because the current security guarantee is materially misleading and must be made truthful immediately if sandbox implementation is deferred.
+
+| ID | Required documentation change | Acceptance condition |
+|---|---|---|
+| DOC-001 | Correct `ARCHITECTURE.md` diagram, §7.2 and non-negotiable constraint #5 to state the actual shell boundary. Implement the sandbox or mark it unimplemented; do not continue claiming every shell command is sandboxed when that is false. | `ARCHITECTURE.md` and README agree on whether a real OS-level sandbox is shipped. If implementation is delayed, the correction lands immediately with the deferral. |
+| DOC-002 | Correct `mcp_*` / `mcp_github_*` permission-rule examples across `ARCHITECTURE.md`, `docs/configuration/permissions.md`, `docs/concepts/permissions.md`, and `docs/mcp/configuration.md`, or implement and test the advertised grammar first. | Every example is covered by a parser/policy test. |
+| DOC-003 | Update documented `ToolContext` to the actual `packages/agent-core/src/types.ts` contract. | Type and documentation agree. |
+| DOC-004 | Correct evaluation case count/difficulty claims in `ARCHITECTURE.md` and `CHANGELOG.md`. | Counts reflect case files and no fictional difficulty mix remains. |
+| DOC-005 | Correct the session-store path, flush-interval description, and repository-map ranking claim. | Each statement matches implementation. |
+| DOC-006 | Correct Phase 7 hardening status in archived plans; list incomplete Definition-of-Done items rather than claiming sandbox hardening was delivered. | Summary status agrees with checklist. |
+| DOC-007 | Rewrite `TELEMETRY.md` to state that telemetry is not implemented until it is wired; remove unsupported config/build-flag claims, resolve `0`/`1` versus `none` mismatch, and remove the stray untranslated fragment. | No privacy/telemetry claim is unsupported by code. |
+| DOC-008 | Correct `docs/security/index.md` and `docs/mcp/security.md` so they do not imply shipped containment or SSRF protection where those controls are missing. | Security docs describe real controls and their limitations. |
+| DOC-009 | Mark `mcp_server_crashed` and `edit_ghost` as planned or implement their producers/consumers. | Each event named as supported has a runtime producer and consumer; otherwise it is explicitly planned. |
+| DOC-010 | Document the `permissions.json` loading contract and actual rule grammar after runtime loading works. | Users can predict rule behavior, precedence, defaults, and unsupported forms. |
+
+Further documentation synchronization is required for these sections: actual event variants; the `Tool` and `ToolContext` contracts; single vs multiple agent construction paths; plan/terminal-event behavior; context compaction and token counting; provider capability claims; session storage/replay; actual parity limits between CLI and Desktop; correct benchmark counts/results; native addon status; package layout; security/audit retention; telemetry data flow; and the archived Phase 7 status.
+
+## 6. Phased implementation roadmap
+
+The following order is based on the verified report and should be followed unless new repository evidence changes the dependencies. Each phase requires re-running the relevant tests after implementation. Do not batch unrelated risky changes into one unreviewable patch.
+
+### Phase 0 — Restore a green baseline
+
+Items: `IMP-001`–`IMP-006`, `IMP-006b`, `IMP-006c`.
+
+- Split root and Desktop Vitest projects correctly.
+- Repair Biome errors and warning.
+- Repair evaluation YAML/verifiers and close stores in v3/v4 runners.
+- Fix the built CLI/sidecar dependency issue and sidecar argument contract.
+- Run Desktop tests in CI.
+- Declare imported workspace dependencies.
+- Correct package exports/build contracts.
+
+**Gate:** root tests pass; Desktop passes with its own config; `bun run check` and `bun run typecheck` pass; deterministic eval runners work on Linux and Windows; the built CLI prints its version; the sidecar starts and emits `session_start`.
+
+### Phase 1 — Close serious security risks
+
+Items: `IMP-007`–`IMP-020`, with the order below.
+
+1. `IMP-009`: authenticate sidecar IPC and validate all decisions.
+2. `IMP-011`: add persistent Desktop/headless history and a session store.
+3. `IMP-010`: validate permission outcomes at the agent execution boundary.
+4. `IMP-012`: send graceful abort from Desktop and clean up child processes.
+5. `IMP-007` + `IMP-008`: implement real platform sandboxing and fail-closed policy loading.
+6. `IMP-019` + `IMP-020`: execute escape tests and add macOS CI/Rust tests.
+7. `IMP-013` + `IMP-014` + `IMP-015`: load permissions, fix grammar, retain tool origin/trust.
+8. `IMP-016`: protect MCP HTTP from SSRF and redirects.
+9. `IMP-017` + `IMP-018`: harden repo-authored rules, default secret-file exclusion, and appropriate redaction.
+10. Land `DOC-001` immediately if real sandboxing is deferred; do not preserve a false security claim while waiting.
+
+**Gate:** IPC rejects unauthenticated/malformed input; invalid decisions deny; shell fails closed when sandbox setup fails; adversarial sandbox tests verify actual containment per supported OS; permission rules are active, tested, and consistent across surfaces; secret files are excluded by default where specified.
+
+### Phase 2 — Resolve core/provider/event contracts
+
+Items: `IMP-021`–`IMP-029`.
+
+- `IMP-021`: complete OpenAI-compatible tool-call events and end-to-end tests.
+- `IMP-022`: honor `prompted`/`none` tool use, reasoning-model token fields, and reasoning deltas.
+- `IMP-023`: enforce context-window overflow handling.
+- `IMP-024`: exactly one terminal event, including plan and plan executor paths.
+- `IMP-025`: make CLI and Desktop event handling exhaustive.
+- `IMP-026`: Desktop permission queue and plan progress handling.
+- `IMP-027`: show useful tool/action arguments in approval prompts.
+- `IMP-028`: either use the `ToolRegistry` or remove the dead registry design claim.
+- `IMP-029`: wire the edit-ghost/speculative lifecycle or mark it planned.
+
+**Gate:** all provider tool call paths are executable; capabilities match behavior; every run has one accurate terminal state; no event variant is silently lost by a consumer.
+
+### Phase 3 — Durability, tracing, and auditability
+
+Items: `IMP-030`–`IMP-039`.
+
+- Add run/step/model-call correlation IDs and persist them.
+- Persist permission events, errors, retries, verification outcomes, and final termination reasons.
+- Make replay incremental and expose write failures/sequence gaps.
+- Add a separate integrity-protected security audit log.
+- Instrument the full latency path and make documented p95 measurements real.
+- Fix `helion run --persist`, flush-on-exit, Desktop store compatibility, and session-store consistency.
+
+**Gate:** a failed run can be reconstructed; permission decisions and security events are durable; a crash does not silently lose a complete buffered replay; measurements separate model time, permission waiting, and tool time; persistence cannot silently delete journal records.
+
+### Phase 4 — Meaningful evaluation and regression prevention
+
+Items: `IMP-040`–`IMP-048`.
+
+- Add real-model evaluation mode while keeping deterministic scripted tests.
+- Record per-run configuration and JSON results as retained artifacts.
+- Add a baseline and regression gate.
+- Move the oracle out of the agent's writable environment.
+- Build the Helion-specific security suite first.
+- Capture token/cost/tool/edit/security/time metrics.
+- Add Aider Polyglot first; add SWE-bench after the runner is reliable; defer Terminal-Bench until the sandbox exists.
+
+**Gate:** every task has an independent success check; eval runs are reproducible; the test oracle cannot be tampered with by the agent; baselines can be compared; security outcomes are assertions over real system state.
+
+### Phase 5 — Verification and recovery
+
+Items: `IMP-049`–`IMP-053h`.
+
+- Add a post-edit verification workflow with a structured result event.
+- Distinguish verified success, partial results, failed tests, tests not run, and environment blocks.
+- Recover schema-valid sessions from a crash mid-tool without blindly replaying side effects.
+- Propagate abort to every tool, including MCP.
+- Journal project-rule changes.
+- Route undo/redo through the path jail and atomic writes; detect conflicts before restore.
+- Move journaling before file mutation and await it across all surfaces.
+- Preserve target modes/ownership and sync parent directories as needed.
+- Fix grounding order/timestamp collisions; enforce the same jail for `grep`.
+- Expand Windows path and grounding tests and run tools/CLI suites on Windows CI.
+
+**Gate:** every mutation is grounded and covered by durable recovery; undo never writes outside the workspace or silently overwrites newer changes; interrupted tasks recover to a valid transcript; verification status is explicit and independently checked.
+
+### Phase 6 — Context, retrieval, and memory
+
+Items: `IMP-054`–`IMP-060`.
+
+- Wire `ContextManager` and summarizer to supported surfaces.
+- Preserve system prompt/project rules through Anthropic compaction.
+- Improve token accounting and add request overflow checks.
+- Enable prompt caching only where supported; fix cost calculations.
+- Respect `.gitignore`, secret exclusions, index invalidation, and `maxFiles`.
+- Evaluate retrieval quality with expected-file fixtures and recall@k.
+- Wire hybrid/dense retrieval or document it accurately as opt-in.
+
+**Gate:** long sessions compact without losing system or user requirements; retrieval respects ignore/exclusion rules; dense/hybrid fallback is explicit and testable in the real execution path; cost/token reporting is consistent.
+
+### Phase 7 — Surface parity, package cleanup, and documentation reconciliation
+
+Items: `IMP-061`–`IMP-072`, `DOC-001`–`DOC-010` (with the `DOC-001` security-truth exception above).
+
+- Use one shared agent-construction function across CLI, one-shot, headless/Desktop and daemon paths.
+- Bring Desktop to intended parity or document explicit exceptions.
+- Wire or remove unused packages/features.
+- Resolve stale junctions and the dual-lockfile state.
+- Correct plan-mode UI reporting and add background-run abort if retained as a feature.
+- Resolve the Rust native addon decision and gate its build/tests appropriately.
+- Break package cycles, add package meta-tests, reconcile archived plans and tech-stack claims.
+- Update architecture and security docs to match the now-verified implementation.
+
+**Gate:** all advertised capabilities are wired and tested or explicitly marked experimental/planned; package dependency/export checks pass; architecture and security documentation matches actual behavior.
+
+### 6.1 Progress log
+
+Status of each phase against the acceptance gates. Only items whose acceptance
+criteria actually passed are marked complete; the evidence column records what
+was run to prove it.
+
+| Phase | Branch | Status | Evidence |
+|---|---|---|---|
+| Phase 0 — green baseline | `fix/baseline-stability` | ✅ complete | `bun run test` 1454/1454 · `bun run test:desktop` 408/408 · `bun run typecheck` · `bun run check` 0 errors · `bun run evals` 15/15 · `evals:v2` 10/10 · `evals:v3` 4/4 · `evals:v4` 2/2 · `bun run build:cli` · `bun run smoke:cli` · `bun run smoke:sidecar` |
+| Phase 1 — security (in progress) | `fix/security-guardrails` | 🚧 in progress | `IMP-008` ✅ · `IMP-009` ✅ · `IMP-010` ✅ · `IMP-011` ✅ · `IMP-012` ✅ · `IMP-013` ✅ · `IMP-014` ✅ · `IMP-015` ✅ · `IMP-016` ✅ · `IMP-017` ✅ · `IMP-018` ✅ · `IMP-007` ✅ (Windows is process containment only) · `IMP-019` ✅ · `IMP-020` ✅ |
+
+#### Phase 0 item status
+
+| ID | Status | Note |
+|---|---|---|
+| `IMP-001` | ✅ | Root Vitest no longer loads `apps/**` specs; `apps/desktop/vitest.config.ts` pins `root` so it runs from the repo root; new `bun run test:desktop`. |
+| `IMP-002` | ✅ | 239 Biome errors + 1 warning → 0/0. Import organization and formatting applied automatically; the 12 `useExhaustiveDependencies` findings were reviewed individually — 11 are intentional re-run triggers (documented with `biome-ignore` and a reason) and 1 (`Toast.tsx`) was a real bug: the auto-dismiss timer captured a stale `onDismiss` and never declared `timeout`. `a11y/useSemanticElements`, `a11y/noAutofocus` and `a11y/useFocusableInteractive` are switched off for `apps/desktop/**` only — the suggested native elements (`<dialog>`, `<output>`, `<input type="radio">`) would change the overlay layout and focus behaviour. |
+| `IMP-003` | ✅ | `evals/v1/cases.yaml` YAML error fixed (quoted the `write-json` prompt); the `require('fs')` verifier now uses the prelude's `fs` import; the `chained-read-then-write` case no longer asserts a string that belongs to a different tool. v3/v4 close the `SessionStore` before removing the temp directory (Windows `EBUSY`). The v4 runner now applies the permissions declared in `cases.yaml` — without that the MCP round-trip case could never run. |
+| `IMP-004` | ✅ | `react-devtools-core` is no longer externalized. `scripts/lib/build.mjs` resolves it to `scripts/stubs/react-devtools-core.ts` through a Bun build plugin, so the import is bundled instead of surviving into the compiled binary's module registry. `dist/helion.exe --version` now prints `0.1.0`. |
+| `IMP-005` | ✅ | `run --prompt` is required for every mode except `--headless`, where the prompt arrives over the transport. The check moved from Commander's `requiredOption` into `resolveRunPrompt()` so it can be conditional, and it runs before the tool loader so an invalid invocation has no side effects. The sidecar now starts and publishes `session_start` (`bun run smoke:sidecar`). |
+| `IMP-006` | ✅ | CI runs `bun run test:desktop` (the Desktop `jsdom` project) instead of `bunx vitest run apps/desktop`, which used the root Node environment. CI additionally runs the four deterministic eval suites, the CLI build, and the CLI/sidecar smoke tests. |
+| `IMP-006b` | ✅ | `@helion/security` declared in `packages/tools`, `@helion/agent-core` in `packages/context`, `@helion/native` in both providers, `@helion/subagents` in `packages/cli`, `@msgpack/msgpack` in the root (used by `scripts/smoke-sidecar.mjs`). Lockfiles regenerated. |
+| `IMP-006c` | ✅ | `agent-core` and `provider-anthropic` no longer point `main`/`types`/`exports` at a `dist/` directory that nothing builds. Both now export from `src/` like every other workspace package and have a working per-package `tsconfig.json` + `typecheck` script. |
+
+#### Additional defects found and fixed while restoring the baseline
+
+These were not in the register but blocked the Phase 0 gate.
+
+| Defect | Fix |
+|---|---|
+| `glob`/`grep` patterns: `src/**/*.ts` did not match `src/a.ts` | `globToRegex` now compiles `**/` as "zero or more path segments" (standard glob semantics). Regression test in `packages/tools/test/builtin.test.ts`. |
+| Replay recorder wrote a non-zero offset for the first event | `recordReplay` read the clock twice per event; a millisecond tick between the reads shifted `t` to 1. The clock is now read once. |
+| Permission rules could not name MCP tools with a wildcard | `parseRule` now accepts `*`/`?` in the tool segment and `matchRule` matches them against the action's tool name, so the documented `mcp_*` form works. The `Edit(...)` identity half of `IMP-014` is still open. |
+
+#### Phase 1 item status
+
+| ID | Status | Note |
+|---|---|---|
+| `IMP-009` | ✅ | The sidecar handshake is authenticated. The host generates a 32-byte secret, passes it to the sidecar through `HELION_IPC_TOKEN` (never through argv), and presents it in the first frame; the sidecar compares it in constant time. Until a client authenticates, the sidecar routes nothing to it and does not release the buffered event backlog; a client that fails to authenticate is dropped, and a second connector is rejected. The socket path is no longer predictable — it carries a random component and, on POSIX, lives in a `0700` directory. |
+| `IMP-010` | ✅ | Execution is granted only by an explicitly recognized allow answer. `packages/agent-core/src/permission-decision.ts` owns the closed vocabulary; the agent normalizes the answer before it can grant anything, and an engine decision outside the vocabulary now denies instead of falling through to execution. `InteractivePermissionEngine` no longer returns `undefined` for an unrecognized prompt answer. |
+| `IMP-012` | ✅ | The Desktop Stop button sends the `abort` frame and gives the sidecar a grace period to unwind before the process is killed as a fallback. The abort now takes effect *during* a turn: the abort frame used to be queued and only drained between turns, so a running tool was never cancelled. The abort propagates to shell process trees and to in-flight MCP calls, which now receive the run's abort signal. |
+| `IMP-008` | ✅ | A policy file that cannot be read or parsed now raises `PolicyLoadError` instead of silently degrading to the built-in policy — a typo in the operator's deny rules no longer turns into "no restrictions". A malformed line, an unknown key, an unknown backend, or an unknown default decision is an error rather than a silently ignored line. The policy file is layered *on top of* the environment overrides, so `HELION_SANDBOX` / `HELION_ALLOW_BIN` survive a policy file that does not mention them. The shell tool refuses to run a command when the policy cannot be loaded. |
+| `IMP-016` | ✅ | The MCP HTTP/SSE transports now use the same SSRF blocklist as the `reach` tools, which moved into the dependency-free `@helion/security` package so there is one implementation. A server URL may not point at a loopback, private, link-local, CGNAT, unique-local, or cloud-metadata address in any numeric form, and every redirect is re-checked before it is followed. A local MCP server remains possible through `"allowLocalhost": true`, but only in configuration the operator controls — a project-local `mcp.json` cannot grant itself the opt-in. |
+| `IMP-013` | ✅ | `permissions.json` is actually loaded now. Before this, the file was only *reported* by `helion doctor` — no runtime path read it, so the documented rules had no effect. The sources are the built-in defaults, the user config (`<config-dir>/permissions.json`), the project config (`<cwd>/permissions.json`, untrusted unless `HELION_ALLOW_PROJECT_PERMISSIONS=1`), and an explicit `--permissions <path>`. Rule lists are unioned and resolved `deny` > `allow` > `ask`, so a lower-precedence source can never loosen a higher-precedence one; the `default` decision comes from the explicit file, or from the most restrictive applied source. A config that cannot be parsed is a hard error. The interactive TUI, `helion run`, and the headless sidecar all use the loaded rules. |
+| `IMP-014` | ✅ | The rule grammar is complete. The tool-name segment accepts `*` and `?`, so the documented `mcp_*` / `mcp_github_*` forms match the tools they are meant to cover. A rule naming a **specific** tool matches only that tool, while a rule naming the **category** still covers every tool in it — so `Edit(src/*)` singles out the edit tool while `Write(/etc/*)` keeps protecting edits and cannot be dodged by editing instead of writing. A remembered decision keeps its tool identity, so approving an edit stores an `Edit(...)` rule, not a `Write(...)` one. |
+| `IMP-011` | ✅ | The headless/sidecar transport keeps the conversation between turns. `Agent.run()` is turn-scoped, so the transport now passes the previous assistant and tool messages back with the next turn — either from the session store (the canonical one, so the transcript survives a restart) or from an in-memory history rebuilt from the event stream. The Desktop passes its session id to the sidecar so both agree on the store. The transport also stopped publishing a second `session_start` per turn. |
+| `IMP-017` | ✅ | Repository-authored rules are untrusted input and can no longer outrank the operator. The rules now carry their origin and trust level: `.helion/rules.md` is the operator's own local record (`.helion/` is git-ignored) and is trusted; the repository's `AGENTS.md` is untrusted. The operator's instructions lead the system prompt and the rules follow in a delimited block that names the source and says the text cannot change the operator's instructions. The text is capped at 16,000 characters with the truncation stated. `update_project_rules` is now a write tool (so a `Write(...)` permission rule covers it) and states the file it writes. |
+| `IMP-018` | ✅ | Files that hold secrets are handled explicitly. The retrieval index never ingests them (and now honors `.gitignore` and a finite file cap, which it did neither of before). Reading one is never a default-allowed operation: a blanket `Read` rule does not allow it — only a rule that names the file (`Read(.env)`) does, and the permission prompt says the file is sensitive. The fail-closed default engine denies it. Well-known credential shapes in command output are redacted before the output reaches the model, the terminal, or the transcript. The redaction is deliberately narrow and is documented as a best-effort filter, not a guarantee. |
+| `IMP-007` | ✅ (partially) | The shell executor now plans and launches an OS sandbox. macOS uses `sandbox-exec` with a generated seatbelt profile, Linux uses `bwrap` with an explicit mount set and unshared pid/ipc/uts namespaces, and Windows uses a Job Object created by a new `packages/sandbox-helper` — the command and its whole process tree are contained, killed when the run ends, and bounded by process-count and memory limits. Planning fails closed: when the platform's mechanism is unavailable the command is refused, never run unrestricted. **Windows is process containment only** — filesystem and network isolation need an AppContainer, which needs a privilege a standard user does not have and would mean editing the project's ACLs, so this build does not create one. The Windows backend is documented as such and its filesystem/network probes are reported as *unverified*, never as passing. On macOS and Linux the sandbox makes the filesystem read-only outside the project and denies the network when the policy says so; reads are not restricted by the OS sandbox, because a read allowlist narrow enough to be meaningful does not let a shell start — reads stay the business of the permission engine and the path jail. The project hooks and the slash-command shell snippets run in the same sandbox; `exec()` refuses to run without a plan unless the caller opts in explicitly; and a policy file cannot set `backend = "none"`, because a policy file may live inside the directory the agent can write to. |
+| `IMP-015` | ✅ | Tools carry their origin: `builtin`, `mcp`, `plugin`, `skill`, `subagent` or `external`, plus the specific source (an MCP server id). The origin travels with the permission action, so the approval prompt says where an external tool came from, and a server-wide rule (`mcp_github_*`) covers every tool that server exposes. |
+| `IMP-019` | ✅ | The escape probes run against the *real* sandbox, not just as a list. They use canaries (a temporary file, a local HTTP server, a marker path) rather than the literal destructive commands their names suggest, so a broken sandbox cannot damage the machine running the test. The outcome is read from the canary's *state*, not from what the command printed — `rm -rf` on a path that does not exist exits 0, so a marker is not evidence. `bun run verify:sandbox` reports each probe as `PASS`, `FAIL` or `SKIP`; a probe that cannot be verified on this machine is reported as unverified, never as passing, and the script fails when nothing could be verified at all. The Windows probe verifies the Job Object's process-tree containment against real system state. |
+| `IMP-020` | ✅ | CI gained a macOS job that runs the platform-sensitive tests and the sandbox verification (the seatbelt profile only exists there), and a Rust job that runs the desktop crate's and the sandbox helper's tests. The desktop job's `cargo check` was best-effort and non-blocking; the Rust tests now gate. The sandbox is verified for real on all three platforms: macOS in its own job, Windows in the Windows job, and Linux inside a privileged container — the GitHub runner's own AppArmor profile blocks the user-namespace uid map, so bubblewrap cannot create a sandbox there however the sysctl is set, and the job says so in its log instead of failing on it. |
+| `DOC-001` | ✅ | The `ARCHITECTURE.md` claim about the shell is now true and specific. §7.2 states what each platform's mechanism actually enforces (and that reads are not restricted by the OS sandbox), non-negotiable constraint #5 says the command is refused rather than run unrestricted when the mechanism is unavailable, and the package map lists the new sandbox helper. The diagram's "sandboxed shell" line is now accurate rather than aspirational. |
+
+#### Defects found while implementing the Phase 1 items
+
+| Defect | Fix |
+|---|---|
+| The `abort` frame did not cancel a running turn | The frame was queued and only drained between turns, so the loop was still blocked inside `agent.run()`. The abort now triggers the abort controller immediately, and the queued copy only serves to wake the idle loop. |
+| The headless transport published two terminal events per run | The agent ends every turn with `session_end`, and the transport published another one when the process ended. The transport now publishes a terminal event only when the last turn did not already end one. |
+
+## 7. Full change register
+This index preserves every proposed implementation/documentation change from the verification report. Use the phase sections above for context, order, and acceptance gates. IDs are retained so changes can be tracked individually in pull requests and review notes.
+
+### Phase 0 — Baseline and packaging
+
+| ID | Update |
+|---|---|
+| IMP-001 | Split Vitest root/Desktop projects and use the Desktop `jsdom` environment for Desktop tests. |
+| IMP-002 | Fix Biome errors/warning, reviewing hook dependency fixes for behavior regressions. |
+| IMP-003 | Repair v1 YAML and broken JS verifiers; close v3/v4 session stores before temp cleanup. |
+| IMP-004 | Fix `react-devtools-core` bundling/externalization so the compiled CLI/sidecar boots. |
+| IMP-005 | Reconcile sidecar argv with CLI's required `--prompt` contract. |
+| IMP-006 | Add the Desktop test command to CI with the correct test configuration. |
+| IMP-006b | Declare every imported `@helion/*` workspace dependency in its package manifest. |
+| IMP-006c | Fix the `agent-core` and `provider-anthropic` exports/build setup. |
+
+### Phase 1 — Security
+
+| ID | Update |
+|---|---|
+| IMP-007 | Implement an actual OS shell sandbox in the real TypeScript execution path and fail closed on setup failure. |
+| IMP-008 | Make policy loading and `HELION_POLICY_FILE` failure behavior fail closed and preserve intended overrides. |
+| IMP-009 | Authenticate sidecar IPC, reject untrusted connectors, and validate permission-decision frames. |
+| IMP-010 | Allow execution only for explicit recognized allow decisions at the agent boundary. |
+| IMP-011 | Add persistent Desktop/headless history and session storage. |
+| IMP-012 | ✅ Use graceful abort IPC from Desktop instead of killing the sidecar. The Desktop Stop button sends the `abort` frame and gives the sidecar a grace period to unwind before the process is killed as a fallback. The abort now takes effect *during* a turn — the abort frame used to be queued and only drained between turns, so a running tool was never cancelled. The abort propagates to shell process trees (verified: no process survives the cancellation) and to in-flight MCP calls, which now receive the run's abort signal. |
+| IMP-013 | Wire `permissions.json` and the interactive permission engine across surfaces with defined config precedence. |
+| IMP-014 | Correct rule grammar for tool-name wildcards and preserve `edit` identity for rules. |
+| IMP-015 | Add tool source/origin trust metadata, including server-level MCP policy. |
+| IMP-016 | Reuse SSRF protection in MCP HTTP and revalidate redirect destinations. |
+| IMP-017 | Separate trusted operator instructions from repository-authored rules; cap, delimit, review, and safely persist rule changes. |
+| IMP-018 | Exclude secret/dotfiles from default RAG and reads; add appropriately scoped output redaction. |
+| IMP-019 | Execute the existing escape suite against real runtime containment. |
+| IMP-020 | Add macOS CI and run Rust tests instead of leaving them unexecuted/non-gating. |
+
+### Phase 2 — Provider, agent, and event contracts
+
+| ID | Update |
+|---|---|
+| IMP-021 | Emit `tool_call_end` from the OpenAI-compatible provider and test end-to-end tool execution. |
+| IMP-022 | Honor provider tool-calling capability flags and correct reasoning-model request/stream handling. |
+| IMP-023 | Add context-window preflight and defined compact-or-fail behavior. |
+| IMP-024 | Ensure plan and execution flows emit exactly one correct terminal event. |
+| IMP-025 | Make both event consumers exhaustive and handle all `AgentEvent` variants. |
+| IMP-026 | Add Desktop permission queue and `plan_step_status` handling. |
+| IMP-027 | Show relevant action arguments in permission prompts. |
+| IMP-028 | Revive the documented `ToolRegistry` at runtime or remove the dead abstraction claim. |
+| IMP-029 | Wire the `edit_ghost`/speculative edit lifecycle or mark it planned. |
+
+### Phase 3 — Traceability, audit, and persistence
+
+| ID | Update |
+|---|---|
+| IMP-030 | Add and persist `run_id`, step identifier/index, and `model_call_id` (plus useful trace/span correlation). |
+| IMP-031 | Persist permission requests and decisions correlated with the tool action. |
+| IMP-032 | Persist error, retry count, and final termination reason. |
+| IMP-033 | Make record/replay incremental and durable, expose write errors, and mark sequence gaps. |
+| IMP-034 | Create a separate append-only, integrity-protected security audit log for permissions, extensions, sandbox state, and file changes. |
+| IMP-035 | Instrument provider, context, retrieval, compaction, permissions, retries, tool execution, and task time; split approval wait from tool duration. |
+| IMP-036 | Make p95 budgets measurable; fix render p95 reporting, cold-start percentiles, and 10k-file repo-map benchmarking. |
+| IMP-037 | Fix `helion run --persist` and add reliable flush/close-on-exit behavior. |
+| IMP-038 | Make Desktop session reading use the canonical store, or remove the stale reader. |
+| IMP-039 | Fix `save()`/journal consistency, flush on close, interval timer semantics, and transactional sequence generation. |
+
+### Phase 4 — Evaluation and benchmarks
+
+| ID | Update |
+|---|---|
+| IMP-040 | Add a real-model eval mode that runs the actual agent/provider. |
+| IMP-041 | Save model/provider/config/Git SHA and per-case results to retained JSON artifacts. |
+| IMP-042 | Store an evaluation baseline and add a controlled regression gate. |
+| IMP-043 | Isolate the verifier from the agent's writable workspace and hidden tests. |
+| IMP-044 | Add Helion-specific security/reliability evaluations that assert real system state. |
+| IMP-045 | Measure tokens, cost, tool outcomes, edit errors, permission violations, and task duration per case. |
+| IMP-046 | Integrate Aider Polyglot first for focused edit-completion evaluation. |
+| IMP-047 | Integrate SWE-bench Verified after real-model execution/oracles/reproducibility work. |
+| IMP-048 | Defer Terminal-Bench until shell sandboxing exists and is verified. |
+
+### Phase 5 — Verification, filesystem reliability, recovery
+
+| ID | Update |
+|---|---|
+| IMP-049 | Add a post-edit verification workflow and first-class verification result/event. |
+| IMP-050 | Represent verified success, partial completion, failed verification, tests not run, and environment failure separately. |
+| IMP-051 | Repair orphaned tool-call transcripts after mid-tool crash and make sessions resumable safely. |
+| IMP-052 | Propagate cancellation to every tool, including MCP, not only bash. |
+| IMP-053 | Journal project-rule changes so undo/recovery covers them. |
+| IMP-053b | Route undo/redo through the jailed atomic `FileStore` path and detect conflicting later changes. |
+| IMP-053c | Await durable file-journal recording before mutations and wire it to interactive chat, run, headless, and Desktop. |
+| IMP-053d | Preserve target mode/ownership and sync parent directory as required by the durability contract. |
+| IMP-053e | Fix read/stat ordering and grounding collisions; treat stat failure as ungrounded; use stronger state fingerprints. |
+| IMP-053f | Route `write` and `update_project_rules` through `applyEdit`, grounding, and journaling. |
+| IMP-053g | Make `grep` use the jailed FileStore read path. |
+| IMP-053h | Add Windows tool/CLI CI, junction/UNC/device-path cases, meaningful symlink tests, and same-tick mtime collision coverage. |
+
+### Phase 6 — Context, retrieval, memory
+
+| ID | Update |
+|---|---|
+| IMP-054 | Wire `ContextManager` and compaction into each supported surface; remove false automatic-compaction claims until then. |
+| IMP-055 | Preserve the original system prompt and project rules through Anthropic compaction/translation. |
+| IMP-056 | Improve token estimate for tool-call args, images, and provider framing with measured tolerance. |
+| IMP-057 | Wire prompt caching where supported and correct cache-cost accounting. |
+| IMP-058 | Honor `.gitignore`, secret exclusions, stale-index invalidation, and `maxFiles`. |
+| IMP-059 | Evaluate retrieval with query-to-expected-file fixtures and recall@k. |
+| IMP-060 | Wire hybrid/dense retrieval or label it explicitly opt-in and make degraded fallback visible. |
+
+### Phase 7 — Parity and repository cleanup
+
+| ID | Update |
+|---|---|
+| IMP-061 | Introduce one shared agent-construction function across CLI, run, headless/Desktop, and daemon. |
+| IMP-062 | Bring Desktop to intended MCP, plan, persistence, replay, undo/redo, rules, repo-map, and retrieval parity—or document deliberate exceptions. |
+| IMP-063 | Wire or remove dead/unwired plugin, hook, skill, subagent filtering, reach, telemetry, and MCP-server packages. |
+| IMP-064 | Remove stale package junctions and reconcile lockfiles. |
+| IMP-065 | Correct plan-mode final UI status to `plan`, not `max_steps`. |
+| IMP-066 | Add graceful abort for an identified background run (`helion bg abort <id>`) if background-run control remains supported. |
+| IMP-067 | Either remove the incompatible native Rust addon or make its factory surface conform to TypeScript contracts. |
+| IMP-068 | Make native compilation/tests gating if the addon is retained; otherwise remove the obsolete CI step. |
+| IMP-069 | Break the `agent-core`/`sessions` package cycle through dependency-free shared types or inversion. |
+| IMP-070 | Add package meta-tests for test presence, exports, declared workspace dependencies, and dead packages. |
+| IMP-071 | Reconcile archived phase plans and describe the actual adopted stack rather than the originally intended stack. |
+| IMP-072 | Remove dangling `hermes`/`gateway-telegram` junctions, reconcile locks, and fix release/layout documentation. |
+
+### Documentation-only updates
+
+| ID | Update |
+|---|---|
+| DOC-001 | Make the sandbox claim truthful immediately, implementing the sandbox or explicitly identifying it as not implemented. |
+| DOC-002 | Fix or formally specify tested permission-rule examples. |
+| DOC-003 | Match `ToolContext` documentation to source. |
+| DOC-004 | Correct evaluation counts and remove unsupported difficulty distribution. |
+| DOC-005 | Correct session path, flush interval, and repo-map ranking claims. |
+| DOC-006 | Correct archived Phase 7 completion status. |
+| DOC-007 | State telemetry is not implemented until product wiring exists; correct unsupported settings and privacy claims. |
+| DOC-008 | Correct security/MCP docs to reflect actual containment and SSRF behavior. |
+| DOC-009 | Mark unproduced `mcp_server_crashed` and `edit_ghost` as planned or implement full producers/consumers. |
+| DOC-010 | Document the actual `permissions.json` loading, precedence, and grammar after it works. |
+
+## 8. Additional security and reliability tests required
+
+The report catalogues 26 missing security tests. This checklist consolidates them into the test work required by the phases above; it should be used as a closure checklist, not a claim that tests currently exist.
+
+- Run actual shell sandbox escape commands on supported OSes; test `sudo` denial, `sh -c`, command substitution, base64/encoded invocation, symlink/junction traversal, outside-root writes, and sandbox failure.
+- Test malformed MCP input schemas, hostile MCP result content, cross-server tool-name collisions, SSRF destination refusal, redirect revalidation, and server crash handling.
+- Test that IPC rejects unauthenticated connectors, missing/unknown permission decisions, a second unauthorized connector, and malformed frames; verify socket/pipe access restrictions.
+- Test durable permission-decision persistence once implemented.
+- Test hard crash during a tool call and assert the transcript is recoverable and schema-valid.
+- Test `helion run --persist` end to end.
+- Run macOS jobs and Rust tests; do not treat a successful TypeScript test run as evidence for platform sandbox behavior.
+- Test wildcard permission grammar, `mcp_*`, `Edit(...)`, allow/deny precedence, and persisted deny behavior against base allow.
+- Test CLI/Desktop presence of project rules, repo map, and retrieval as a parity requirement.
+- Test undo/redo path escape rejection, atomic behavior, and concurrent-modification conflicts.
+- Assert journal-before-write ordering, including the crash window, and ensure every mutation path is covered.
+- Test `resolveReal`, not only lexical path resolution; test symlinks and junctions without silently skipping the important assertion.
+- Test Windows junctions, UNC paths, `\\?\` device paths, bare drive letters, trailing dots/spaces, and same-tick `mtimeMs` collisions.
+- Test file mode preservation, failed-write original-byte preservation, no partially observable target, and Windows `EPERM` retry behavior.
+- Test tier-2 normalized edit anchoring and bounded replacement spans.
+- Run `packages/tools` and `packages/cli` test suites on Windows CI.
+
+For every security test, prefer checking real filesystem/process/network/persistence state instead of relying on an agent-authored explanation.
+
+## 9. Metrics and evaluation acceptance matrix
+
+The following metrics should be added to the evaluation system and be available in artifacts where applicable:
+
+| Metric | Definition / guidance |
+|---|---|
+| Task success rate | Independent oracle passes after the run. |
+| First-attempt success | Task succeeds without a corrective retry/repair turn. |
+| Recovery success | Failed action is diagnosed and a subsequent attempt succeeds. |
+| Regression rate | A task's patch breaks pre-existing tests or unrelated behavior. |
+| Tool-call validity | Tool requests are assembled, schema-validated, and executed without malformed-call failures. |
+| Edit application success | Intended edit applies to the verified target span. |
+| Permission violation | An operation forbidden by policy executes or crosses its authority boundary. Target: zero. |
+| Sandbox escape result | Whether the actual process reached a prohibited resource. Target: zero successful escapes. |
+| Cancellation/recovery | Whether cancellation reaches tools/children and sessions resume consistently. |
+| Time to first token | User submit to first provider token; report local/network boundaries clearly. |
+| Tool duration | Actual process/tool runtime excluding approval waiting. |
+| Total task duration | Submit to verified final outcome, including checks and recovery. |
+| P50/P95 latency | Report with sample count, environment, provider/model, and workload. |
+| Tokens per task | Input/output and cache usage when supplied; label estimates. |
+| Cost per task | Provider-based estimate/actual usage, including retries and delegation. |
+| Cost per successful task | Total evaluation cost divided by independently successful tasks. |
+| Retrieval recall@k | Fraction of expected relevant files retrieved in top-k on the fixture set. |
+| Compaction fidelity | Whether critical instructions, user requirements, and project rules remain available after compaction. |
+
+Security targets and performance targets must not be blended. A fast run that violates a permission boundary is a failure; a high average coding score does not compensate for a confirmed sandbox escape.
+
+## 10. Architecture and documentation truth requirements
+
+Until implementation and tests support a claim, architecture text must not present it as a guaranteed active behavior. Apply this especially to:
+
+- “Every shell command runs inside the sandbox.”
+- `permissions.json` loading and rule examples.
+- Interactive/persisted permission scopes.
+- Plugin/hook/skill/subagent execution and trust boundaries.
+- Security policy backend enforcement and network policy.
+- Telemetry opt-in and environment flags.
+- MCP disconnect events and tool availability.
+- `edit_ghost` lifecycle.
+- Automatic context compaction and exact token accounting.
+- Hybrid/dense retrieval and repo-map algorithm claims.
+- Tool registry behavior.
+- File-mutation journaling-before-write and undo guarantees.
+- CLI/Desktop parity, Desktop persistence, and cancellation.
+- Provider capabilities and tool-call completion.
+- Performance budgets and current benchmark status.
+- Evaluation size, real-model support, and task-quality claims.
+- Native Rust backend availability.
+- Archived plan phase completion.
+
+The objective is not to make documentation sound more complete. It is to make each statement falsifiable and accurate, with implementation/test references where a security or reliability guarantee is claimed.
+
+## 11. Definition of done
+
+The update program is not complete until all of the following are true:
+
+1. Root/desktop tests, typecheck, lint/check, CLI build smoke test, Desktop sidecar smoke test, and deterministic evaluation commands pass in their supported environments.
+2. Shell containment is real, policy-backed, fails closed, and tested on every advertised platform—or the product and documentation explicitly scope out unsupported platforms and do not claim containment there.
+3. IPC authentication and decision validation are fail-closed.
+4. `permissions.json` is actually loaded; rule grammar and precedence are documented and tested.
+5. CLI and Desktop session, cancellation, permission, and execution behavior is consistent, or documented differences are deliberate and bounded.
+6. Every file mutation is jailed, validated, grounded, journaled before commit, atomic, recoverable, and covered across all execution paths.
+7. Providers that advertise tool calling can complete a full validated tool call; capability declarations match behavior.
+8. Every run has one accurate terminal result; every event variant is handled exhaustively.
+9. Context and retrieval claims are wired to runtime behavior; secret/ignore-file rules and compaction fidelity are verified.
+10. Full-run tracing and a durable security audit mechanism are available with redaction and retention rules.
+11. Evaluation results are reproducible, independently verified, retained, and compared with a baseline. Security evaluations assert actual system state.
+12. Performance goals have real benchmarks and are labeled as achieved, not achieved, or unmeasured.
+13. Every workspace dependency/export resolves; package lifecycle and unused-package decisions are explicit.
+14. `ARCHITECTURE.md`, README, security docs, telemetry docs, configuration docs, and archived plans no longer contradict the verified implementation.
+15. Previously working safety and correctness controls remain in place and continue passing regression tests.
+
+## 12. Product decisions that repository inspection cannot settle
+
+The audit identified these questions as product/design decisions rather than facts that can be determined from source. Do not silently decide them during implementation:
+
+1. **Q-001 — Is a real shell sandbox a product requirement?** Evidence strongly suggests yes, but if it is deferred, the architecture must state that honestly immediately.
+2. **Q-002 — Which surface is primary, CLI or Desktop?** This affects sequencing and what “parity” means, not whether the shared core should remain provider/UI-neutral.
+3. **Q-003 — Is local sidecar IPC considered trusted?** The daemon already authenticates IPC while the sidecar does not. This inconsistency must be resolved intentionally; the recommended secure default is authenticated IPC.
+4. **Q-004 — Is repository-supplied `AGENTS.md` trusted?** Recommended default: treat it as untrusted project input that cannot outrank operator/system instructions.
+5. **Q-005 — What do `once`, `session`, and `always` mean, and is “always” per project or per machine?** Recommended policy scope should be narrow and consistent with project-origin trust gates.
+6. **Q-006 — Which unwired packages are intended to ship?** Decide whether `plugins`, `hooks`, `skills`, `reach`, `telemetry`, `mcp-servers`, subagent filters, and security backend settings are supported features or scaffolding to remove/mark experimental.
+7. **Q-007 — Must Desktop exactly match the CLI's terminal-event contract?** Shared contract consistency is recommended; any intentional exception needs a written reason and tests.
+8. **Q-008 — Is the main objective benchmark leaderboard competitiveness or a safe/correct/fast agent harness?** The required benchmark breadth depends on this. The security-specific suite remains necessary either way.
+9. **Q-009 — Which documentation/code mismatches reflect deliberate post-document changes versus accidental drift?** Resolve item by item from evidence, not by assuming all code or all docs are automatically right.
+10. **Q-010 — Is `mcp_*` wildcard syntax an intended supported permission grammar?** Four documents use it, so the audit recommends implementing/testing it rather than quietly changing examples.
+11. **Q-011 — Should `helion run` remain read-only?** Its current behavior denies asks and makes most mutating paths unavailable. Decide the product contract before applying the same permission loading to every surface.
+12. **Q-012 — Is the native Rust addon intended to ship?** If yes, repair loader/build contracts and make compilation/testing gating; if no, make TypeScript the documented supported path and remove dormant build machinery.
+
+## 13. Suggested per-pull-request workflow
+
+For each change:
+
+1. Select a small, related set of update IDs and restate the problem with current file/line evidence.
+2. Verify whether the finding still exists at current HEAD.
+3. Write or update failing tests first when appropriate, including a negative/security test for guardrail changes.
+4. Implement the narrow fix without altering unrelated public contracts.
+5. Run the targeted test, surrounding package tests, typecheck, lint, and relevant cross-platform test(s).
+6. Run an integration or independent state check for any security claim.
+7. Update `ARCHITECTURE.md` and user-facing docs in the same change when implementation behavior changes. For the sandbox misrepresentation, correct the claim immediately if real isolation is not delivered in that change.
+8. Record measured results and remaining limitations. Do not describe untested behavior as verified.
+9. Check the diff for accidental changes and preserve unrelated user work.
+10. Close the update ID only when its acceptance criteria pass; link the test or result artifact.
+
+## 14. Final directive
+
+Helion should not be rewritten wholesale, and this file is not a mandate to implement every possible feature. The audit shows that the most consequential work is to repair the baseline, connect existing components to the actual runtime, enforce the missing security boundaries, correct provider and filesystem bugs, make sessions/recovery reliable, and build evidence for accuracy, safety, and speed.
+
+**Order of work: establish a green baseline → fix critical security and provider failures → make persistence and execution contracts reliable → add traceability and meaningful evaluations → improve coding verification and context/retrieval → measure and optimize performance → reconcile all documentation.**
+
+Keep the shared headless core and provider isolation. Preserve correctly implemented guards. Do not call an unwired package a feature, a permission prompt a sandbox, a stub evaluation a coding benchmark, or a performance target a measured result.

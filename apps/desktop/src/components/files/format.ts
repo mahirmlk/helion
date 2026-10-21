@@ -20,7 +20,8 @@ export function fullPath(cwd: string, relativePath: string): string {
 }
 
 export function formatModified(modifiedMs: unknown): string | null {
-  if (typeof modifiedMs !== 'number' || !Number.isFinite(modifiedMs) || modifiedMs <= 0) return null;
+  if (typeof modifiedMs !== 'number' || !Number.isFinite(modifiedMs) || modifiedMs <= 0)
+    return null;
   const delta = Date.now() - modifiedMs;
   if (delta < 60_000) return 'just now';
   if (delta < 3_600_000) return `${Math.floor(delta / 60_000)}m ago`;

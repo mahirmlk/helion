@@ -102,7 +102,15 @@ describe('deriveAgentTasks', () => {
       queued,
     });
     expect(tasks).toEqual([
-      { id: 'run:s1', title: 'Refactor auth', status: 'running', sessionId: 's1', prompt: undefined, currentAction: undefined, startedAt: undefined },
+      {
+        id: 'run:s1',
+        title: 'Refactor auth',
+        status: 'running',
+        sessionId: 's1',
+        prompt: undefined,
+        currentAction: undefined,
+        startedAt: undefined,
+      },
       queued[0],
     ]);
   });

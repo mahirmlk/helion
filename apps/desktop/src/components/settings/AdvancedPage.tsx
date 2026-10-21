@@ -3,9 +3,9 @@ import type React from 'react';
 import { remove } from '../../lib/persist.js';
 import { useAppStore } from '../../state/store.js';
 import { Button, Dialog, Select, Toggle } from '../../ui/index.js';
-import { useAppInfo } from './useAppInfo.js';
 import { DisabledControl, SettingsPage, SettingsRow, SettingsSection } from './fields.js';
 import { prefBool, prefString } from './prefs.js';
+import { useAppInfo } from './useAppInfo.js';
 
 const LOG_LEVEL_OPTIONS = [
   { value: 'error', label: 'Error' },
@@ -28,7 +28,7 @@ function helionStorageKeys(): string[] {
     const keys: string[] = [];
     for (let i = 0; i < window.localStorage.length; i += 1) {
       const key = window.localStorage.key(i);
-      if (key !== null && key.startsWith('helion.')) keys.push(key);
+      if (key?.startsWith('helion.')) keys.push(key);
     }
     return keys;
   } catch {
@@ -76,10 +76,7 @@ export function AdvancedPage(): React.ReactElement {
       </SettingsSection>
 
       <SettingsSection title="Developer">
-        <SettingsRow
-          title="Developer mode"
-          description="Show extra diagnostics in the interface."
-        >
+        <SettingsRow title="Developer mode" description="Show extra diagnostics in the interface.">
           <Toggle
             checked={prefBool(prefs, 'devMode', false)}
             onChange={(checked) => setPref('devMode', checked)}

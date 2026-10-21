@@ -7,6 +7,7 @@ export {
   matchesPattern,
   parsePolicyToml,
   policyFromEnv,
+  PolicyLoadError,
   type Policy,
   type PolicyDecision,
   type PolicyRule,
@@ -19,3 +20,19 @@ export {
   type EscapeTest,
   type EscapeTestCategory,
 } from './escape-tests.js';
+
+export {
+  assertAllowedUrl,
+  guardedFetch,
+  isBlockedHost,
+  validateUrl,
+  type FetchLike,
+  type GuardedFetchOptions,
+} from './ssrf.js';
+
+export {
+  isSensitivePath,
+  SENSITIVE_FILE_PATTERNS,
+} from './sensitive.js';
+
+export { redactSecrets, type RedactionKind, type RedactionResult } from './redact.js';

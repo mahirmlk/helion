@@ -1,9 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ContextSidebar } from './ContextSidebar.js';
+import { type SessionMetadata, deleteSession, listSessions } from '../../state/ipc.js';
 import { startOfDay } from '../../state/slices/workspace.js';
 import { useAppStore } from '../../state/store.js';
-import { deleteSession, listSessions, type SessionMetadata } from '../../state/ipc.js';
+import { ContextSidebar } from './ContextSidebar.js';
 
 vi.mock('../../state/ipc.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../state/ipc.js')>();

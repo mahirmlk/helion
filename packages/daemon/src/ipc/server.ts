@@ -2,7 +2,23 @@
 // (Windows). The sidecar binds this socket; the Tauri host connects as a
 // client. Node's `node:net` treats `\\.\pipe\<name>` as a Named Pipe on
 // Windows and any other absolute path as a UNIX socket on POSIX.
+//
+// Authentication
+// --------------
+// The socket path is not a secret: it is derived from the process id and can
+// be listed by any local process. A client that connects must therefore
+// prove it is the intended peer by presenting a shared secret in its first
+// frame (see `authFrame`). Until it does, the server:
+//
+//   - routes nothing to the application,
+//   - does not release the buffered event backlog,
+//   - and drops the connection if the secret does not match.
+//
+// The comparison is constant-time, and a client that fails to authenticate
+// within `authTimeoutMs` is dropped so an unauthenticated socket cannot be
+// held open indefinitely.
 
+import { timingSafeEqual } from 'node:crypto';
 import { unlinkSync } from 'node:fs';
 import { type Server, type Socket, createServer } from 'node:net';
 import { createFrameStream, encodeFrame } from './frame.js';
@@ -10,23 +26,49 @@ import { createFrameStream, encodeFrame } from './frame.js';
 /** Max pre-connect frames to buffer; oldest are dropped beyond this. */
 export const MAX_BACKLOG_FRAMES = 1000;
 
+/** Default time a client has to authenticate before it is dropped. */
+export const DEFAULT_AUTH_TIMEOUT_MS = 5_000;
+
 export type IpcServerOptions = {
   /** Socket path: `/path/to.sock` on POSIX, `\\.\pipe\name` on Windows. */
   path: string;
+  /**
+   * Shared secret the client must present in its first frame. Required: the
+   * server never serves an unauthenticated client.
+   */
+  authToken: string;
   /** Called for every decoded incoming MessagePack value. */
   onMessage: (value: unknown) => void;
   onClient?: () => void;
   onDisconnect?: () => void;
   onError?: (err: Error) => void;
+  /** How long an unauthenticated client may stay connected. */
+  authTimeoutMs?: number;
 };
+
+/** The frame a client must send first to authenticate. */
+export function authFrame(token: string): { type: 'auth'; token: string } {
+  return { type: 'auth', token };
+}
+
+/** Constant-time comparison; a length mismatch fails fast. */
+export function tokenMatches(presented: unknown, expected: string): boolean {
+  if (typeof presented !== 'string') return false;
+  const a = Buffer.from(presented, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
 
 export class IpcServer {
   private server: Server;
   private client: Socket | null = null;
+  private clientAuthenticated = false;
+  private authTimer: NodeJS.Timeout | null = null;
   /** Frames queued before a client connects (e.g. session_start). */
   private backlog: Buffer[] = [];
   private backlogDropped = 0;
-  private connectHandler = createFrameStream((value) => this.opts.onMessage(value));
+  private connectHandler = createFrameStream((value) => this.onFrame(value));
 
   constructor(private readonly opts: IpcServerOptions) {
     this.server = createServer((socket) => this.onSocket(socket));
@@ -34,13 +76,20 @@ export class IpcServer {
 
   private onSocket(socket: Socket): void {
     if (this.client) {
-      // Only one client at a time; reject stragglers.
-      socket.end();
-      return;
+      if (this.clientAuthenticated) {
+        // The real host is connected: reject the stranger.
+        socket.destroy();
+        return;
+      }
+      // The slot is held by a socket that has not authenticated. A local
+      // process that connects first must not be able to lock the host out:
+      // the host wins, and the unauthenticated socket is dropped.
+      this.dropClient();
     }
     this.client = socket;
+    this.clientAuthenticated = false;
     this.connectHandler.reset();
-    socket.on('data', (chunk) => this.connectHandler.push(chunk));
+    socket.on('data', (chunk: Buffer) => this.connectHandler.push(chunk));
     socket.on('error', () => this.dropClient());
     socket.on('close', () => {
       if (this.client === socket) {
@@ -48,15 +97,57 @@ export class IpcServer {
         this.opts.onDisconnect?.();
       }
     });
-    if (this.backlog.length > 0) {
-      for (const frame of this.backlog) socket.write(frame);
-      this.backlog = [];
+    // An unauthenticated socket is not allowed to linger.
+    this.authTimer = setTimeout(() => {
+      if (this.client === socket && !this.clientAuthenticated) {
+        this.opts.onError?.(new Error('IPC client failed to authenticate in time'));
+        socket.destroy();
+      }
+    }, this.opts.authTimeoutMs ?? DEFAULT_AUTH_TIMEOUT_MS);
+    this.authTimer.unref?.();
+  }
+
+  /**
+   * Handle one decoded frame from the connected client.
+   *
+   * The first frame must be the authentication frame. Anything else is
+   * dropped and the connection is closed — the application never sees a
+   * message from an unauthenticated peer.
+   */
+  private onFrame(value: unknown): void {
+    if (!this.clientAuthenticated) {
+      const presented =
+        typeof value === 'object' && value !== null
+          ? (value as { type?: unknown; token?: unknown })
+          : null;
+      if (presented?.type !== 'auth' || !tokenMatches(presented.token, this.opts.authToken)) {
+        this.opts.onError?.(new Error('IPC client failed to authenticate'));
+        this.client?.destroy();
+        return;
+      }
+      this.clientAuthenticated = true;
+      if (this.authTimer) {
+        clearTimeout(this.authTimer);
+        this.authTimer = null;
+      }
+      // Only now may the buffered backlog be released.
+      if (this.backlog.length > 0) {
+        for (const frame of this.backlog) this.client?.write(frame);
+        this.backlog = [];
+      }
+      this.opts.onClient?.();
+      return;
     }
-    this.opts.onClient?.();
+    this.opts.onMessage(value);
   }
 
   private dropClient(): void {
     this.client = null;
+    this.clientAuthenticated = false;
+    if (this.authTimer) {
+      clearTimeout(this.authTimer);
+      this.authTimer = null;
+    }
   }
 
   async listen(): Promise<void> {
@@ -78,13 +169,13 @@ export class IpcServer {
   }
 
   get connected(): boolean {
-    return this.client !== null;
+    return this.client !== null && this.clientAuthenticated;
   }
 
   /** Encode a value and write it to the connected client (or buffer it). */
   send(value: unknown): void {
     const frame = encodeFrame(value);
-    if (this.client) {
+    if (this.client && this.clientAuthenticated) {
       this.client.write(frame);
     } else {
       // Cap the pre-connect backlog so a long session with no subscriber
@@ -101,6 +192,11 @@ export class IpcServer {
     return new Promise((resolve) => {
       const client = this.client;
       this.client = null;
+      this.clientAuthenticated = false;
+      if (this.authTimer) {
+        clearTimeout(this.authTimer);
+        this.authTimer = null;
+      }
       // Force the connected client closed so server.close() resolves even when
       // a peer is still attached (e.g. the session was aborted server-side).
       client?.destroy();

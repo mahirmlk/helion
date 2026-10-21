@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { NewSessionSheet } from './NewSessionSheet.js';
 import { useAppStore } from '../../state/store.js';
+import { NewSessionSheet } from './NewSessionSheet.js';
 
 afterEach(() => cleanup());
 
@@ -19,7 +19,10 @@ beforeEach(() => {
   });
 });
 
-function setSpores(): { startSession: ReturnType<typeof vi.fn>; navigate: ReturnType<typeof vi.fn> } {
+function setSpores(): {
+  startSession: ReturnType<typeof vi.fn>;
+  navigate: ReturnType<typeof vi.fn>;
+} {
   const startSession = vi.fn(async () => undefined);
   const navigate = vi.fn();
   useAppStore.setState({ startSession, navigate });
@@ -34,9 +37,15 @@ describe('NewSessionSheet', () => {
     expect((screen.getByLabelText('Project') as HTMLSelectElement).value).toBe('/proj');
     expect((screen.getByLabelText('Model') as HTMLSelectElement).value).toBe('test-model');
     expect((screen.getByLabelText('Empty') as HTMLInputElement).disabled).toBe(false);
-    expect((screen.getByLabelText('Continue from current') as HTMLInputElement).disabled).toBe(false);
-    expect((screen.getByLabelText('Review project (not yet available)') as HTMLInputElement).disabled).toBe(true);
-    expect((screen.getByLabelText('Fix failing tests (not yet available)') as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText('Continue from current') as HTMLInputElement).disabled).toBe(
+      false,
+    );
+    expect(
+      (screen.getByLabelText('Review project (not yet available)') as HTMLInputElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByLabelText('Fix failing tests (not yet available)') as HTMLInputElement).disabled,
+    ).toBe(true);
   });
 
   it('creates a session in the selected project with the current model', async () => {
@@ -68,7 +77,9 @@ describe('NewSessionSheet', () => {
     const { startSession, navigate } = setSpores();
     render(<NewSessionSheet open onClose={() => undefined} />);
     fireEvent.click(screen.getByLabelText('Continue from current'));
-    expect(screen.getByText('No recent session to continue — a new session will be created.')).toBeDefined();
+    expect(
+      screen.getByText('No recent session to continue — a new session will be created.'),
+    ).toBeDefined();
     fireEvent.click(screen.getByRole('button', { name: 'Create session' }));
     expect(startSession).toHaveBeenCalledWith('/proj', 'test-model');
     expect(navigate).not.toHaveBeenCalled();

@@ -1,9 +1,9 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { AppearancePage } from './AppearancePage.js';
 import { loadString } from '../../lib/persist.js';
 import { useAppStore } from '../../state/store.js';
 import { THEME_STORAGE_KEY } from '../../state/theme.js';
+import { AppearancePage } from './AppearancePage.js';
 
 beforeEach(() => {
   window.localStorage.clear();
@@ -43,9 +43,7 @@ describe('AppearancePage', () => {
     const slider = screen.getByRole('slider', { name: 'Font size' });
     fireEvent.change(slider, { target: { value: '1.1' } });
     expect(useAppStore.getState().prefs.fontScale).toBe(1.1);
-    expect(
-      document.documentElement.style.getPropertyValue('--user-font-scale'),
-    ).toBe('1.1');
+    expect(document.documentElement.style.getPropertyValue('--user-font-scale')).toBe('1.1');
   });
 
   it('accent swatch selection persists the preset', () => {

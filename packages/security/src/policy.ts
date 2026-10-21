@@ -3,12 +3,31 @@ import { createRequire } from 'node:module';
 const nodeRequire = createRequire(import.meta.url);
 
 export type SandboxBackend =
+  | 'auto'
   | 'macos-seatbelt'
   | 'linux-bubblewrap'
   | 'windows-appcontainer'
   | 'none';
 
 export type PolicyDecision = 'allow' | 'deny' | 'ask';
+
+/**
+ * Raised when a policy file cannot be read or parsed.
+ *
+ * A policy that cannot be loaded is never replaced by a permissive default:
+ * the caller must fail closed, because silently falling back to the built-in
+ * policy discards the operator's deny rules.
+ */
+export class PolicyLoadError extends Error {
+  constructor(
+    public readonly filePath: string,
+    message: string,
+    options?: { cause?: unknown },
+  ) {
+    super(`failed to load policy file ${filePath}: ${message}`, options);
+    this.name = 'PolicyLoadError';
+  }
+}
 
 export type PolicyRule = {
   pattern: string;
@@ -31,6 +50,17 @@ export type Policy = {
 };
 
 const TOML_LINE = /^\s*(?<key>[a-zA-Z0-9_.\-[\]"]+)\s*=\s*(?<value>[^#\n]*?)\s*(?:#.*)?$/;
+
+/** The backends a policy may select. Anything else is rejected. */
+const SANDBOX_BACKENDS: readonly SandboxBackend[] = [
+  'auto',
+  'macos-seatbelt',
+  'linux-bubblewrap',
+  'windows-appcontainer',
+  'none',
+];
+
+const POLICY_DECISIONS: readonly PolicyDecision[] = ['allow', 'deny', 'ask'];
 
 function stripQuotes(v: string): string {
   const trimmed = v.trim();
@@ -69,7 +99,10 @@ function tomlValueToStringArray(value: string): string[] {
 
 export function defaultPolicy(): Policy {
   return {
-    backend: 'none',
+    // `auto` picks the platform's mechanism. `none` is an explicit opt-out
+    // and is *not* the same thing: the runtime never silently degrades to
+    // "no containment" when a mechanism is unavailable.
+    backend: 'auto',
     allowNetwork: false,
     allowProjectWrites: true,
     allowOutsideReads: false,
@@ -94,11 +127,28 @@ export function defaultPolicy(): Policy {
   };
 }
 
+/**
+ * Build the policy described by the environment.
+ *
+ * `HELION_POLICY_FILE` is layered *on top of* the environment overrides, not
+ * instead of them: a policy file that does not mention `backend` must not
+ * silently reset `HELION_SANDBOX`.
+ *
+ * Throws `PolicyLoadError` when the policy file cannot be read or parsed.
+ * Callers must fail closed — a policy that cannot be loaded is never
+ * replaced by a permissive default.
+ */
 export function policyFromEnv(env: NodeJS.ProcessEnv = process.env): Policy {
   const policy = defaultPolicy();
-  if (env.HELION_SANDBOX === 'macos-seatbelt') policy.backend = 'macos-seatbelt';
-  else if (env.HELION_SANDBOX === 'linux-bubblewrap') policy.backend = 'linux-bubblewrap';
-  else if (env.HELION_SANDBOX === 'windows-appcontainer') policy.backend = 'windows-appcontainer';
+  if (
+    env.HELION_SANDBOX === 'auto' ||
+    env.HELION_SANDBOX === 'macos-seatbelt' ||
+    env.HELION_SANDBOX === 'linux-bubblewrap' ||
+    env.HELION_SANDBOX === 'windows-appcontainer' ||
+    env.HELION_SANDBOX === 'none'
+  ) {
+    policy.backend = env.HELION_SANDBOX;
+  }
   if (env.HELION_ALLOW_NETWORK === '1') policy.allowNetwork = true;
   if (env.HELION_ALLOW_BIN) {
     policy.allowBinaries = env.HELION_ALLOW_BIN.split(',')
@@ -116,14 +166,31 @@ export function policyFromEnv(env: NodeJS.ProcessEnv = process.env): Policy {
   return policy;
 }
 
-export function parsePolicyToml(raw: string): Policy {
-  const policy = defaultPolicy();
+/**
+ * Parse a policy file.
+ *
+ * A line that is not a `key = value` assignment, an unknown key, or a value
+ * outside the allowed vocabulary is an error: silently ignoring it would
+ * leave the operator believing a rule is in force when it is not.
+ */
+export function parsePolicyToml(raw: string, base: Policy = defaultPolicy()): Policy {
+  const policy: Policy = {
+    ...base,
+    allowBinaries: [...base.allowBinaries],
+    denyBinaries: [...base.denyBinaries],
+    denyPaths: [...base.denyPaths],
+    allowReadPaths: [...base.allowReadPaths],
+    allowWritePaths: [...base.allowWritePaths],
+    rules: [...base.rules],
+  };
   const lines = raw.split(/\r?\n/);
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
     const trimmed = line.trim();
     if (trimmed.length === 0 || trimmed.startsWith('#')) continue;
     const m = TOML_LINE.exec(line);
-    if (!m || !m.groups) continue;
+    if (!m || !m.groups) {
+      throw new PolicyLoadError('<inline>', `malformed line ${index + 1}: ${trimmed}`);
+    }
     const key = m.groups.key ?? '';
     const value = m.groups.value ?? '';
     applyTomlKey(policy, key, value);
@@ -133,9 +200,27 @@ export function parsePolicyToml(raw: string): Policy {
 
 function applyTomlKey(policy: Policy, key: string, value: string): void {
   switch (key) {
-    case 'backend':
-      policy.backend = stripQuotes(value) as SandboxBackend;
+    case 'backend': {
+      const backend = stripQuotes(value) as SandboxBackend;
+      if (!SANDBOX_BACKENDS.includes(backend)) {
+        throw new PolicyLoadError(
+          '<inline>',
+          `unknown backend "${backend}" (expected one of ${SANDBOX_BACKENDS.join(', ')})`,
+        );
+      }
+      if (backend === 'none') {
+        // A policy file may be inside the directory the agent can write to.
+        // If the file could turn the sandbox off, an agent that can write it
+        // could turn the sandbox off. Disabling containment is therefore an
+        // environment-level decision, made by the operator.
+        throw new PolicyLoadError(
+          '<inline>',
+          'a policy file cannot set backend = "none" — use the HELION_SANDBOX environment variable to disable OS-level containment',
+        );
+      }
+      policy.backend = backend;
       return;
+    }
     case 'allowNetwork':
     case 'allow_network':
       policy.allowNetwork = asBoolean(value);
@@ -168,32 +253,74 @@ function applyTomlKey(policy: Policy, key: string, value: string): void {
     case 'allow_write_paths':
       policy.allowWritePaths = tomlValueToStringArray(value);
       return;
-    case 'default':
-      policy.default = stripQuotes(value) as PolicyDecision;
+    case 'default': {
+      const decision = stripQuotes(value) as PolicyDecision;
+      if (!POLICY_DECISIONS.includes(decision)) {
+        throw new PolicyLoadError(
+          '<inline>',
+          `unknown default decision "${decision}" (expected one of ${POLICY_DECISIONS.join(', ')})`,
+        );
+      }
+      policy.default = decision;
       return;
+    }
     default:
-      return;
+      throw new PolicyLoadError('<inline>', `unknown policy key "${key}"`);
   }
 }
 
-export function loadPolicy(filePath: string): Promise<Policy> {
-  return import('node:fs/promises').then(async (fsp) => {
-    const raw = await fsp.readFile(filePath, 'utf8');
-    return parsePolicyToml(raw);
-  });
+/**
+ * Read and parse a policy file.
+ *
+ * Throws `PolicyLoadError` when the file cannot be read or parsed. There is
+ * deliberately no fallback to a default policy: a policy the operator
+ * wrote must not degrade into "no restrictions" because of a typo.
+ */
+export async function loadPolicy(
+  filePath: string,
+  base: Policy = defaultPolicy(),
+): Promise<Policy> {
+  const fsp = await import('node:fs/promises');
+  let raw: string;
+  try {
+    raw = await fsp.readFile(filePath, 'utf8');
+  } catch (err) {
+    throw new PolicyLoadError(filePath, err instanceof Error ? err.message : String(err), {
+      cause: err,
+    });
+  }
+  try {
+    return parsePolicyToml(raw, base);
+  } catch (err) {
+    if (err instanceof PolicyLoadError) {
+      throw new PolicyLoadError(filePath, err.message, { cause: err });
+    }
+    throw new PolicyLoadError(filePath, err instanceof Error ? err.message : String(err), {
+      cause: err,
+    });
+  }
 }
 
-function loadPolicySync(filePath: string, fallback: Policy): Policy {
+function loadPolicySync(filePath: string, base: Policy): Policy {
+  let raw: string;
   try {
     // createRequire (not a bare require) so this stays loadable under ESM/Bun.
     const fs = nodeRequire('node:fs') as typeof import('node:fs');
-    const raw = fs.readFileSync(filePath, 'utf8');
-    return parsePolicyToml(raw);
+    raw = fs.readFileSync(filePath, 'utf8');
   } catch (err) {
-    console.warn(
-      `[helion] failed to load policy file ${filePath}: ${(err as Error)?.message ?? String(err)}; using built-in defaults`,
-    );
-    return fallback;
+    throw new PolicyLoadError(filePath, err instanceof Error ? err.message : String(err), {
+      cause: err,
+    });
+  }
+  try {
+    return parsePolicyToml(raw, base);
+  } catch (err) {
+    if (err instanceof PolicyLoadError) {
+      throw new PolicyLoadError(filePath, err.message, { cause: err });
+    }
+    throw new PolicyLoadError(filePath, err instanceof Error ? err.message : String(err), {
+      cause: err,
+    });
   }
 }
 
@@ -204,6 +331,19 @@ export function matchesPattern(pattern: string, target: string): boolean {
     // (C:\...) or drive-relative (C:...) — are never in-project.
     if (target.startsWith('/') || target.startsWith('\\')) return false;
     if (/^[A-Za-z]:/.test(target)) return false;
+    // A relative path that climbs out of the project is not in-project
+    // either: `../secret` is outside, whatever the pattern says. A path
+    // that climbs and comes back (`src/../src/a.ts`) still is.
+    let depth = 0;
+    for (const segment of target.replace(/\\/g, '/').split('/')) {
+      if (segment === '' || segment === '.') continue;
+      if (segment === '..') {
+        depth -= 1;
+        if (depth < 0) return false;
+        continue;
+      }
+      depth += 1;
+    }
     return true;
   }
   if (pattern.endsWith('/*')) {

@@ -29,6 +29,10 @@ export function buildProgram(opts: ProgramOptions): Command {
     .option('--plan', 'start in plan mode (agent proposes tools, never executes)')
     .option('--no-git-branches', 'disable git session branches')
     .option('--mcp-config <path>', 'path to an mcp.json file (overrides project + user config)')
+    .option(
+      '--permissions <path>',
+      'path to a permissions.json file (overrides project + user config)',
+    )
     .action(async (flags) => {
       const { runChat } = await import('./commands/chat-runtime.js');
       await runChat({
@@ -42,15 +46,25 @@ export function buildProgram(opts: ProgramOptions): Command {
   program
     .command('run')
     .description('Run a single prompt non-interactively and exit')
-    .requiredOption('-p, --prompt <text>', 'prompt to send to the agent')
+    .option(
+      '-p, --prompt <text>',
+      'prompt to send to the agent (required unless --headless, where the prompt arrives over the transport)',
+    )
     .option('-m, --model <model>', 'initial model to use')
     .option('--cwd <path>', 'working directory', process.cwd())
     .option('--system <prompt>', 'override the system prompt')
-    .option('--session-id <id>', 'persist results to a specific session id')
+    .option(
+      '--session-id <id>',
+      'session id to use — also the transcript store for --headless, so the history survives a restart',
+    )
     .option('--persist', 'persist messages to the session store', false)
     .option('--record', 'record all events as a JSONL replay (requires --session-id)', false)
     .option('--plan', 'run in plan mode (agent proposes tools, never executes)')
     .option('--mcp-config <path>', 'path to an mcp.json file (overrides project + user config)')
+    .option(
+      '--permissions <path>',
+      'path to a permissions.json file (overrides project + user config)',
+    )
     .option(
       '--headless',
       'stdio mode: emit AgentEvents as JSON-lines on stdout, accept user_message JSON-lines on stdin',
@@ -66,7 +80,10 @@ export function buildProgram(opts: ProgramOptions): Command {
       false,
     )
     .action(async (flags) => {
-      const { runRun } = await import('./commands/run-runtime.js');
+      const { runRun, resolveRunPrompt } = await import('./commands/run-runtime.js');
+      // Validate the prompt before loading tools: an invalid invocation
+      // should not spin up MCP servers or other side effects.
+      if (resolveRunPrompt(flags) === null) return;
       await runRun({
         ...flags,
         providerFactory: opts.providerFactory,

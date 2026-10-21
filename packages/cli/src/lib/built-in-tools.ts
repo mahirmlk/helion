@@ -1,6 +1,6 @@
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
-import type { Tool, ToolContext } from '@helion/agent-core';
+import type { AgentRules, Tool, ToolContext } from '@helion/agent-core';
 import { createReviewTool, createSubagentTool } from '@helion/agent-core';
 import { FileStore, GroundingTracker, IgnoreMatcher, defaultIgnoreRules } from '@helion/fs';
 import {
@@ -15,6 +15,7 @@ import {
   createBuiltinTools,
   createUpdateRulesTool,
 } from '@helion/tools';
+import { loadProjectRules as loadProjectRuleSourceRules } from './project-rules.js';
 
 export type ToolSource =
   | 'file_read'
@@ -132,23 +133,14 @@ export async function listBuiltInTools(opts: ListBuiltInToolsOptions): Promise<T
 
 /**
  * Episodic project memory: `.helion/rules.md` first, then the repo's
- * `AGENTS.md` (first found wins). Returned text is placed at the top of the
- * system prompt so persistent conventions lead every session.
+ * `AGENTS.md` (first found wins).
+ *
+ * The origin and trust level are preserved — see `lib/project-rules.ts` for
+ * why `AGENTS.md` is untrusted — and the rules are placed after the
+ * operator's instructions, not before them.
  */
-export async function loadProjectRules(cwd: string): Promise<string | undefined> {
-  const root = path.resolve(cwd);
-  const candidates = ['.helion/rules.md', 'AGENTS.md'];
-  for (const rel of candidates) {
-    const abs = path.join(root, rel);
-    try {
-      const content = await fsp.readFile(abs, 'utf8');
-      const trimmed = content.trim();
-      if (trimmed.length > 0) return trimmed;
-    } catch {
-      // not present — try the next candidate
-    }
-  }
-  return undefined;
+export async function loadProjectRules(cwd: string): Promise<AgentRules | undefined> {
+  return loadProjectRuleSourceRules(cwd);
 }
 
 export function listBuiltInToolSpecs(): BuiltInToolSpec[] {

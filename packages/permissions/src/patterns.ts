@@ -5,6 +5,8 @@ export type Rule = {
   tool: string;
   argPattern: string | null;
   regex: RegExp | null;
+  /** Non-null when the tool name contains `*`/`?` wildcards. */
+  toolRegex: RegExp | null;
 };
 
 export type RuleSet = {
@@ -16,12 +18,15 @@ export type RuleSet = {
 export function parseRule(raw: string): Rule {
   const trimmed = raw.trim();
   if (trimmed === '') {
-    return { raw, tool: '', argPattern: null, regex: null };
+    return { raw, tool: '', argPattern: null, regex: null, toolRegex: null };
   }
   // `[\s\S]*` (not `.*`) so arguments containing newlines still round-trip.
-  const m = trimmed.match(/^([A-Za-z_][\w-]*)(?:\(([\s\S]*)\))?$/);
+  // The tool segment accepts `*`/`?` so documented wildcards such as
+  // `mcp_*` or `mcp_github_*` parse as a tool pattern instead of falling
+  // through to a literal tool name that can never match.
+  const m = trimmed.match(/^([A-Za-z0-9_*?][\w*?.-]*)(?:\(([\s\S]*)\))?$/);
   if (!m) {
-    return { raw, tool: trimmed, argPattern: null, regex: null };
+    return { raw, tool: trimmed, argPattern: null, regex: null, toolRegex: null };
   }
   const tool = m[1] ?? trimmed;
   const argPattern = m[2];
@@ -29,7 +34,27 @@ export function parseRule(raw: string): Rule {
   if (argPattern !== undefined) {
     regex = argPatternToRegex(argPattern);
   }
-  return { raw, tool, argPattern: argPattern ?? null, regex };
+  return { raw, tool, argPattern: argPattern ?? null, regex, toolRegex: toolNameToRegex(tool) };
+}
+
+/**
+ * Build the matcher for a rule's tool name when it contains wildcards.
+ *
+ * `*` matches any run of characters and `?` matches exactly one. The match is
+ * anchored at both ends and case-insensitive, so `mcp_*` matches
+ * `mcp_github_list_issues` but not `not_mcp_github_list_issues`.
+ */
+export function toolNameToRegex(tool: string): RegExp | null {
+  if (!tool.includes('*') && !tool.includes('?')) return null;
+  const escaped = tool
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*/g, '.*')
+    .replace(/\?/g, '.');
+  try {
+    return new RegExp(`^${escaped}$`, 'i');
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -83,11 +108,54 @@ function unquoteArg(s: string): string {
 }
 
 export function matchRule(rule: Rule, action: PermissionAction): boolean {
-  if (rule.tool.toLowerCase() !== actionToolName(action).toLowerCase()) return false;
+  if (!toolNameMatches(rule, action)) return false;
   if (rule.regex === null) return true;
   const arg = actionArgument(action);
   if (arg === null) return false;
   return rule.regex.test(arg);
+}
+
+/**
+ * The tool names a rule may name for this action.
+ *
+ * The originating tool comes first, then the category it belongs to. A rule
+ * naming a specific tool (`Edit(...)`) only matches that tool; a rule naming
+ * the category (`Write(...)`) still covers every tool in the category — a
+ * deny rule for `Write(/etc/*)` must keep covering edits.
+ */
+export function actionToolNames(action: PermissionAction): string[] {
+  const category = actionToolName(action);
+  const specific = actionSpecificToolName(action);
+  if (specific === null) return [category];
+  if (specific.toLowerCase() === category.toLowerCase()) return [category];
+  return [specific, category];
+}
+
+/** The originating tool name, when the action carries one. */
+export function actionSpecificToolName(action: PermissionAction): string | null {
+  switch (action.kind) {
+    case 'file_read':
+      return action.tool ?? null;
+    case 'file_write':
+      return action.tool ?? null;
+    case 'shell':
+      return action.tool ?? null;
+    case 'network':
+      return action.tool ?? null;
+    case 'subagent':
+    case 'other':
+      return action.tool;
+  }
+}
+
+/** Exact (case-insensitive) match, or a wildcard match when the rule has one. */
+function toolNameMatches(rule: Rule, action: PermissionAction): boolean {
+  const names = actionToolNames(action);
+  if (rule.toolRegex !== null) {
+    return names.some((name) => rule.toolRegex!.test(name));
+  }
+  const target = rule.tool.toLowerCase();
+  return names.some((name) => name.toLowerCase() === target);
 }
 
 export function actionToolName(action: PermissionAction): string {

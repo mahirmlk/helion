@@ -15,7 +15,9 @@ export function AboutPage(): React.ReactElement {
           A dual-interface AI agent harness for cloud and local models.
         </p>
         <p className="settings-prose">
-          <Badge variant="accent">{appInfo !== null ? `helion v${appInfo.version}` : 'helion'}</Badge>
+          <Badge variant="accent">
+            {appInfo !== null ? `helion v${appInfo.version}` : 'helion'}
+          </Badge>
         </p>
       </SettingsSection>
 
@@ -48,7 +50,12 @@ export function AboutPage(): React.ReactElement {
           <a className="hl-link" href={REPO_URL} target="_blank" rel="noreferrer">
             GitHub
           </a>
-          <a className="hl-link" href={`${REPO_URL}/blob/main/LICENSE`} target="_blank" rel="noreferrer">
+          <a
+            className="hl-link"
+            href={`${REPO_URL}/blob/main/LICENSE`}
+            target="_blank"
+            rel="noreferrer"
+          >
             License
           </a>
         </div>

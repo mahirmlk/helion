@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import type React from 'react';
-import { Input } from '../../ui/index.js';
-import { useAppStore } from '../../state/store.js';
+import { createPortal } from 'react-dom';
 import { scrollIntoViewRespectingMotion } from '../../lib/reduced-motion.js';
-import { flattenGroups, groupItems, type PaletteItem } from './palette.js';
+import { useAppStore } from '../../state/store.js';
+import { Input } from '../../ui/index.js';
+import { type PaletteItem, flattenGroups, groupItems } from './palette.js';
 
 export type GlobalSearchProps = {
   open: boolean;
@@ -95,16 +95,33 @@ export function GlobalSearch({ open }: GlobalSearchProps): React.ReactElement | 
         run: () => navigate({ name: 'artifacts' }),
       }));
     return groupItems([...sessionItems, ...fileItems, ...messageItems, ...artifactItems]);
-  }, [open, trimmed, lowerQuery, sessions, overrides, messages, id, tabs, openFile, artifacts, navigate, openTab]);
+  }, [
+    open,
+    trimmed,
+    lowerQuery,
+    sessions,
+    overrides,
+    messages,
+    id,
+    tabs,
+    openFile,
+    artifacts,
+    navigate,
+    openTab,
+  ]);
 
   const flat = useMemo(() => flattenGroups(groups), [groups]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `query` is an intentional re-run trigger — the highlighted entry resets to the first match when the query changes. It is not read in the body, but dropping it would leave a stale selection.
   useEffect(() => {
     setActiveIndex(0);
   }, [query]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `groups` is an intentional re-run trigger — the active entry is scrolled into view again when the result list changes. It is not read in the body, but dropping it would stop the scroll.
   useEffect(() => {
-    const active = listRef.current?.querySelector<HTMLElement>(`[data-palette-index="${activeIndex}"]`);
+    const active = listRef.current?.querySelector<HTMLElement>(
+      `[data-palette-index="${activeIndex}"]`,
+    );
     if (active !== null && typeof active?.scrollIntoView === 'function') {
       active.scrollIntoView({ block: 'nearest' });
     }
@@ -130,7 +147,9 @@ export function GlobalSearch({ open }: GlobalSearchProps): React.ReactElement | 
     }
     if (event.key === 'ArrowUp') {
       event.preventDefault();
-      setActiveIndex((current) => (flat.length === 0 ? 0 : (current - 1 + flat.length) % flat.length));
+      setActiveIndex((current) =>
+        flat.length === 0 ? 0 : (current - 1 + flat.length) % flat.length,
+      );
       return;
     }
     if (event.key === 'Enter') {

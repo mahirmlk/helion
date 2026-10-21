@@ -1,6 +1,6 @@
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
-import { MonacoShell } from './MonacoShell.js';
 import { FilesView } from './FilesView.js';
+import { MonacoShell } from './MonacoShell.js';
 import './files.css';
 
 export function FilesWorkspace(): React.ReactElement {

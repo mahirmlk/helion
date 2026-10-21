@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { HomeView } from './HomeView.js';
 import { useAppStore } from '../../state/store.js';
+import { HomeView } from './HomeView.js';
 
 afterEach(() => cleanup());
 
@@ -18,9 +18,7 @@ describe('HomeView', () => {
   it('renders the no-project empty state with an actionable next step', () => {
     render(<HomeView />);
     expect(screen.getByText('No workspace yet')).toBeDefined();
-    expect(
-      screen.getByText('Open a project to give Helion a place to work.'),
-    ).toBeDefined();
+    expect(screen.getByText('Open a project to give Helion a place to work.')).toBeDefined();
     expect(screen.getByRole('button', { name: 'Open project' })).toBeDefined();
   });
 
@@ -36,9 +34,7 @@ describe('HomeView', () => {
     useAppStore.setState({ cwd: '/proj', sessions: [] });
     render(<HomeView />);
     expect(screen.getByText('Ready when you are.')).toBeDefined();
-    expect(
-      screen.getByText('Start a new session or continue recent work.'),
-    ).toBeDefined();
+    expect(screen.getByText('Start a new session or continue recent work.')).toBeDefined();
     expect(screen.getByRole('button', { name: 'New session' })).toBeDefined();
   });
 

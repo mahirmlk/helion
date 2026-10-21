@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Button, Dialog } from '../ui/index.js';
 import { useAppStore } from '../state/store.js';
+import { Button, Dialog } from '../ui/index.js';
 
 export function PermissionModal(): React.ReactElement | null {
   const pending = useAppStore((s) => s.pendingPermission);

@@ -46,6 +46,9 @@ See [models.yaml](../configuration/models-yaml) for the full schema.
 
 ## Project rules
 
-Drop a `.helion/rules.md` into the project root and Helion loads it at the top of every
-session's system prompt — persistent conventions the agent should follow. The agent can
-also add to it from inside a session (see [Project Rules & Episodic Memory](../concepts/rules)).
+Drop a `.helion/rules.md` into the project root and Helion loads it on every
+session — persistent conventions the agent should follow. The agent can also
+add to it from inside a session (see [Project Rules & Episodic Memory](../concepts/rules)).
+
+A repository's `AGENTS.md` is loaded too, but as untrusted content: it may
+describe conventions, and it can never change what you asked for.

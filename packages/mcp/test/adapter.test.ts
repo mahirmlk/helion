@@ -188,4 +188,39 @@ describe('mcpToolToHelion', () => {
     );
     expect(seen[0]).toEqual({ name: 'echo', timeout: 1234 });
   });
+
+  it('forwards the run abort signal so an aborted run cancels the call (IMP-012)', async () => {
+    const descriptor: McpToolDescriptor = {
+      name: 'slow',
+      description: 'slow',
+      inputSchema: { type: 'object' },
+    };
+    const seen: Array<{ signal?: AbortSignal }> = [];
+    const tool = mcpToolToHelion({
+      client: {
+        callTool: async (
+          _name: string,
+          _args: unknown,
+          _timeoutMs?: number,
+          signal?: AbortSignal,
+        ) => {
+          seen.push({ signal });
+          return { content: [{ type: 'text', text: 'ok' }], isError: false };
+        },
+      } as unknown as McpClient,
+      descriptor,
+      serverId: 'demo',
+    });
+    const controller = new AbortController();
+    await tool.execute(
+      {},
+      {
+        cwd: process.cwd(),
+        env: {},
+        abortSignal: controller.signal,
+        permissions: { check: async () => 'allow' },
+      },
+    );
+    expect(seen[0]?.signal).toBe(controller.signal);
+  });
 });

@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { UtilityPanel, useUtilityPanelState } from './UtilityPanel.js';
 import { useAppStore } from '../../state/store.js';
+import { UtilityPanel, useUtilityPanelState } from './UtilityPanel.js';
 
 afterEach(() => cleanup());
 
@@ -74,9 +74,7 @@ describe('UtilityPanel', () => {
   });
 
   it('renders the terminal honest-unavailable state and marks the terminal unavailable', () => {
-    render(
-      <UtilityPanel tab="terminal" onTabChange={() => {}} onCollapse={() => {}} />,
-    );
+    render(<UtilityPanel tab="terminal" onTabChange={() => {}} onCollapse={() => {}} />);
     expect(screen.getByText('Terminal requires sidecar support (not yet available)')).toBeDefined();
     expect(useAppStore.getState().available).toBe(false);
     expect(

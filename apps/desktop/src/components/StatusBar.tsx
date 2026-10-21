@@ -1,9 +1,9 @@
 import { formatTokens } from '@helion/ui';
 import { useEffect, useState } from 'react';
-import { Popover, StatusDot } from '../ui/index.js';
 import { type AppInfo, getAppInfo } from '../state/ipc.js';
 import { deriveAgentStatus } from '../state/slices/workspace.js';
 import { useAppStore } from '../state/store.js';
+import { Popover, StatusDot } from '../ui/index.js';
 
 const STATUS_META = {
   ready: { label: 'Ready', tone: 'success' as const },
@@ -66,7 +66,7 @@ export function StatusBar(): React.ReactElement {
           error: {error}
         </span>
       ) : null}
-      <span className="status-bar-end">{`helion v${appInfo?.version ?? '\u2014'} \u00b7 ${appInfo?.sandboxStatus?.backend ?? 'unknown'}`}</span>
+      <span className="status-bar-end">{`helion v${appInfo?.version ?? '\u2014'} \u00b7 ${appInfo?.sandboxStatus?.backendName ?? 'unknown'}`}</span>
       <Popover
         open={detailsOpen}
         onClose={() => setDetailsOpen(false)}
@@ -82,7 +82,9 @@ export function StatusBar(): React.ReactElement {
           <span className="status-popover-label">Tokens</span>
           <span>
             {totalTokens !== null ? formatTokens(totalTokens) : '\u2014'}
-            {lastUsage ? ` \u00b7 in ${formatTokens(lastUsage.inputTokens)} / out ${formatTokens(lastUsage.outputTokens)}` : ''}
+            {lastUsage
+              ? ` \u00b7 in ${formatTokens(lastUsage.inputTokens)} / out ${formatTokens(lastUsage.outputTokens)}`
+              : ''}
           </span>
         </div>
         <div className="status-popover-row">
@@ -95,7 +97,11 @@ export function StatusBar(): React.ReactElement {
         </div>
         <div className="status-popover-row">
           <span className="status-popover-label">Sandbox</span>
-          <span>{appInfo?.sandboxStatus?.backend ?? 'unknown'}</span>
+          <span>{appInfo?.sandboxStatus?.backendName ?? 'unknown'}</span>
+        </div>
+        <div className="status-popover-row">
+          <span className="status-popover-label">Containment</span>
+          <span>{appInfo?.sandboxStatus?.guarantee ?? 'unknown'}</span>
         </div>
         <div className="status-popover-row">
           <span className="status-popover-label">Version</span>

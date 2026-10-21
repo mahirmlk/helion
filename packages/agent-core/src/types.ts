@@ -34,10 +34,37 @@ export type JSONSchema = {
   description?: string;
 } & Record<string, unknown>;
 
+/**
+ * The answers a permission prompt can return.
+ *
+ * Only `'allow'`, `'allow_session'` and `'allow_always'` grant execution.
+ * Every other value — including anything malformed that arrives over a trust
+ * boundary — denies. See `permission-decision.ts`.
+ */
+export type PermissionAnswer = 'allow' | 'deny' | 'allow_session' | 'allow_always' | 'deny_always';
+
 export type PermissionRequestHandler = (
   request: PermissionAction,
   requestId: string,
-) => Promise<'allow' | 'deny' | 'allow_session' | 'allow_always' | 'deny_always'>;
+) => Promise<PermissionAnswer>;
+
+/**
+ * Rules that are injected into the system prompt.
+ *
+ * `trusted` distinguishes the operator's own project rules from content the
+ * *repository* wrote. Repository content is untrusted input: it may describe
+ * conventions, but it must not be able to change what the operator asked
+ * for, so it is placed after the operator's instructions and clearly
+ * marked.
+ */
+export type AgentRules = {
+  /** The rule text. */
+  content: string;
+  /** Where the rules came from (a file path, usually). */
+  source: string;
+  /** False for repository-authored rules. */
+  trusted: boolean;
+};
 
 export type ToolContext = {
   cwd: string;
@@ -102,21 +129,50 @@ export function isErrorToolResult(result: ToolResult | string): boolean {
   return typeof result !== 'string' && result.type === 'error';
 }
 
+/**
+ * Where a tool came from.
+ *
+ * A tool that arrives from outside the process — an MCP server, a plugin, a
+ * subagent — is not the same thing as a built-in, even though they share one
+ * interface. The origin travels with the tool so the permission engine, the
+ * approval prompt and the audit record can tell them apart.
+ */
+export type ToolOrigin = 'builtin' | 'mcp' | 'plugin' | 'skill' | 'subagent' | 'external';
+
 export type Tool = {
   name: string;
   description: string;
   parameters: JSONSchema;
   execute: (args: unknown, ctx: ToolContext) => Promise<ToolResult>;
   tags?: ReadonlyArray<string>;
+  /** Where the tool came from. Defaults to `builtin`. */
+  origin?: ToolOrigin;
+  /**
+   * The specific source it came from — an MCP server id, a plugin name.
+   * Together with the tool name this identifies the provider of a call.
+   */
+  source?: string;
 };
 
+/**
+ * The action a tool call is asking for.
+ *
+ * `tool` carries the originating tool name when one is known. It lets a rule
+ * distinguish `Edit(...)` from `Write(...)` while still letting a
+ * category-level rule (`Write(...)`) cover every tool in the category — a
+ * deny rule for `Write(/etc/*)` must keep covering edits.
+ *
+ * `sensitive` marks a file action on a file that conventionally holds a
+ * secret (`.env`, a private key, …). Such an action is never allowed by
+ * default: it has to be named explicitly.
+ */
 export type PermissionAction =
-  | { kind: 'file_read'; path: string }
-  | { kind: 'file_write'; path: string }
-  | { kind: 'shell'; command: string; cwd: string }
-  | { kind: 'network'; url: string }
-  | { kind: 'subagent'; tool: string; task: string }
-  | { kind: 'other'; tool: string };
+  | { kind: 'file_read'; path: string; tool?: string; sensitive?: boolean; origin?: ToolOrigin }
+  | { kind: 'file_write'; path: string; tool?: string; sensitive?: boolean; origin?: ToolOrigin }
+  | { kind: 'shell'; command: string; cwd: string; tool?: string; origin?: ToolOrigin }
+  | { kind: 'network'; url: string; tool?: string; origin?: ToolOrigin }
+  | { kind: 'subagent'; tool: string; task: string; origin?: ToolOrigin }
+  | { kind: 'other'; tool: string; origin?: ToolOrigin; source?: string };
 
 export type PermissionDecision = 'allow' | 'deny' | 'ask';
 export type PermissionScope = 'once' | 'session' | 'always';

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
-import { createPortal } from 'react-dom';
 import type React from 'react';
+import { createPortal } from 'react-dom';
 
 export type PopoverProps = {
   open: boolean;
@@ -46,7 +46,14 @@ export function Popover({
   if (className) classes.push(className);
 
   return createPortal(
-    <div ref={ref} role="dialog" aria-modal="false" className={classes.join(' ')} style={style} {...rest}>
+    <div
+      ref={ref}
+      role="dialog"
+      aria-modal="false"
+      className={classes.join(' ')}
+      style={style}
+      {...rest}
+    >
       {children}
     </div>,
     document.body,

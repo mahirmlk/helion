@@ -1,18 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
 import type React from 'react';
+import type { Artifact } from '../../state/slices/artifacts.js';
+import { useAppStore } from '../../state/store.js';
 import {
   Button,
   Dialog,
   EmptyState,
+  IconButton,
   IconCopy,
   IconExternalLink,
   IconFiles,
   IconTrash,
-  IconButton,
   Input,
 } from '../../ui/index.js';
-import type { Artifact } from '../../state/slices/artifacts.js';
-import { useAppStore } from '../../state/store.js';
 import './artifacts.css';
 
 function formatArtifactTime(at: number): string {
@@ -29,7 +29,7 @@ function artifactMatches(artifact: Artifact, query: string): boolean {
   if (lowered.length === 0) return true;
   return (
     artifact.title.toLowerCase().includes(lowered) ||
-    (artifact.path !== undefined && artifact.path.toLowerCase().includes(lowered))
+    artifact.path?.toLowerCase().includes(lowered) === true
   );
 }
 
@@ -110,7 +110,9 @@ export function ArtifactsView(): React.ReactElement {
                 {artifact.title}
               </div>
               <div className="artifact-session">
-                {artifact.sessionId !== undefined ? `Session ${artifact.sessionId.slice(0, 8)}` : 'This session'}
+                {artifact.sessionId !== undefined
+                  ? `Session ${artifact.sessionId.slice(0, 8)}`
+                  : 'This session'}
               </div>
               <div className="artifact-actions">
                 <IconButton
@@ -120,10 +122,7 @@ export function ArtifactsView(): React.ReactElement {
                 >
                   <IconExternalLink size={16} />
                 </IconButton>
-                <IconButton
-                  label="Reveal in folder (not yet available)"
-                  disabled
-                >
+                <IconButton label="Reveal in folder (not yet available)" disabled>
                   <IconFiles size={16} />
                 </IconButton>
                 <IconButton
@@ -145,16 +144,10 @@ export function ArtifactsView(): React.ReactElement {
                 >
                   Jump to session
                 </Button>
-                <IconButton
-                  label="Export artifact (not yet available)"
-                  disabled
-                >
+                <IconButton label="Export artifact (not yet available)" disabled>
                   <IconExternalLink size={16} />
                 </IconButton>
-                <IconButton
-                  label="Delete artifact"
-                  onClick={() => setDeleting(artifact)}
-                >
+                <IconButton label="Delete artifact" onClick={() => setDeleting(artifact)}>
                   <IconTrash size={16} />
                 </IconButton>
               </div>

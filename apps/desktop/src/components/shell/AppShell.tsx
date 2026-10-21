@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
-import { Drawer, IconButton, ToastHost } from '../../ui/index.js';
-import { IconPanelRight } from '../../ui/icons.js';
 import {
   getShortcutsSnapshot,
   isCapturing,
@@ -11,17 +9,19 @@ import {
 import { type AppInfo, getAppInfo, ping } from '../../state/ipc.js';
 import type { Route } from '../../state/slices/navigation.js';
 import { useAppStore } from '../../state/store.js';
-import { ChatView } from '../chat/ChatView.js';
-import { FilesWorkspace } from '../files/FilesWorkspace.js';
+import { IconPanelRight } from '../../ui/icons.js';
+import { Drawer, IconButton, ToastHost } from '../../ui/index.js';
 import { PermissionModal } from '../PermissionModal.js';
 import { StatusBar } from '../StatusBar.js';
+import { ActivityView } from '../activity/ActivityView.js';
+import { ArtifactsView } from '../artifacts/ArtifactsView.js';
+import { ChatView } from '../chat/ChatView.js';
+import { FilesWorkspace } from '../files/FilesWorkspace.js';
+import { OverlayHost } from '../overlays/OverlayHost.js';
+import { TasksView } from '../tasks/TasksView.js';
 import { HomeView } from '../views/HomeView.js';
 import { ProjectsView } from '../views/PlaceholderViews.js';
 import { SettingsView } from '../views/SettingsView.js';
-import { ActivityView } from '../activity/ActivityView.js';
-import { ArtifactsView } from '../artifacts/ArtifactsView.js';
-import { TasksView } from '../tasks/TasksView.js';
-import { OverlayHost } from '../overlays/OverlayHost.js';
 import { ContextSidebar } from './ContextSidebar.js';
 import { GlobalHeader } from './GlobalHeader.js';
 import { NavigationRail } from './NavigationRail.js';
@@ -203,10 +203,9 @@ function MainWorkspace({ route }: { route: Route }): React.ReactElement {
 function SidecarMissingBanner({ info }: { info: AppInfo | null }): React.ReactElement {
   return (
     <div data-testid="sidecar-missing-banner" className="sidecar-banner">
-      <strong>Helion sidecar not found.</strong> Build it with{' '}
-      <code>bun run build:sidecar</code> and restart the desktop, or set the{' '}
-      <code>HELION_SIDECAR_PATH</code> env var.{' '}
-      {info?.sandboxStatus?.backend ? `(${info.sandboxStatus.backend} sandbox detected.)` : ''}
+      <strong>Helion sidecar not found.</strong> Build it with <code>bun run build:sidecar</code>{' '}
+      and restart the desktop, or set the <code>HELION_SIDECAR_PATH</code> env var.{' '}
+      {info?.sandboxStatus?.backendName ? `(${info.sandboxStatus.backendName} available.)` : ''}
     </div>
   );
 }

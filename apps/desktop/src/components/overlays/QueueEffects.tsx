@@ -11,6 +11,7 @@ export function QueueEffects(): React.ReactElement | null {
   const prevRunning = useRef(false);
   const prevPermissionId = useRef<string | null>(null);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `error` is an intentional re-run trigger — the "did the run end cleanly?" decision is re-evaluated when the error state changes. It is read from the store rather than the closure, but dropping it would stop that re-evaluation.
   useEffect(() => {
     if (prevRunning.current && !running) {
       const state = useAppStore.getState();

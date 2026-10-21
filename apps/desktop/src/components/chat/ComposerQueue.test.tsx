@@ -1,9 +1,9 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Composer } from './Composer.js';
-import { QueueEffects } from '../overlays/QueueEffects.js';
-import { useAppStore } from '../../state/store.js';
 import type { QueuedMessage } from '../../state/slices/composer.js';
+import { useAppStore } from '../../state/store.js';
+import { QueueEffects } from '../overlays/QueueEffects.js';
+import { Composer } from './Composer.js';
 
 function queued(text: string): QueuedMessage {
   return { id: `q_${text}`, text, createdAt: 0 };

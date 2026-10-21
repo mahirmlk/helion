@@ -12,19 +12,22 @@ MCP servers are programs. When you add one to `mcp.json`, you're giving it permi
 
 **T4. Stdio servers can be replaced.** If a server dies and Helion auto-reconnects, a process with the same name on `$PATH` could be picked up.
 
+**T5. A server URL is used to reach internal services.** An `mcp.json` that points at `http://169.254.169.254/` or `http://10.0.0.5/` turns every tool call into a request against the machine's internal network.
+
 ## Mitigations Helion applies
 
 - **Path-jail for the bundled filesystem server.** Every operation rejects paths that escape the configured root.
 - **Per-server supervisor.** Stdio processes are spawned with explicit `command` and `args`. The supervisor logs the exact spawn line so unexpected replacements are visible.
 - **Permission engine integration.** MCP tools go through the same `permissions.json` rules as built-in tools. A `mcp_github_create_issue` rule is checked before every call.
 - **Crash visibility.** A crashed server is reported as `error` in `/mcp`. The model can't call its tools; you'll see a `mcp_server_crashed` event in the session log.
+- **SSRF guard on HTTP/SSE servers.** A server URL may not point at a loopback, private, link-local, CGNAT, unique-local, or cloud-metadata address, in any numeric form. Every redirect is re-checked before it is followed. A local server is possible with `"allowLocalhost": true`, but only in configuration the operator controls — a project-local `mcp.json` cannot grant itself that opt-in. See [`configuration.md`](./configuration.md#network-destinations).
 
 ## Mitigations you should apply
 
 - **Pin versions.** `"command": "npx", "args": ["-y", "@scope/server@1.2.3"]` is much safer than the latest tag.
 - **Audit before installing.** Read the server's source (or the SDK calls it makes) before pointing your agent at it.
 - **Scope tokens tightly.** GitHub tokens should be scoped to a single repo. DB credentials should use a read-only role. Never paste a root token into `mcp.json`.
-- **Sandbox the server.** Run the agent under a sandboxed shell (Phase 7) so an MCP server that tries to escape is contained.
+- **Sandbox the server.** Every shell command runs inside an OS sandbox (seatbelt on macOS, bubblewrap on Linux, a Job Object on Windows), so a server that tries to escape through a shell command is contained. See [the security overview](../security/index.md) for what each platform's mechanism actually enforces.
 - **Use a separate `mcp.json` per project.** Don't grant `mcp_github` blanket access if you only need it for one repo.
 - **Watch `/mcp` on first use.** The first few minutes after adding a server are when you'll spot a tool that's broader than you expected.
 

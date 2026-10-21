@@ -1,8 +1,8 @@
 import { useCallback, useState } from 'react';
 import type React from 'react';
-import { EmptyState, IconButton } from '../../ui/index.js';
-import { IconPanelRight } from '../../ui/icons.js';
 import { loadJson, saveJson } from '../../lib/persist.js';
+import { IconPanelRight } from '../../ui/icons.js';
+import { EmptyState, IconButton } from '../../ui/index.js';
 import { DiffView } from '../files/DiffView.js';
 import { FilesView } from '../files/FilesView.js';
 import { TerminalPanel } from '../terminal/TerminalPanel.js';
@@ -82,7 +82,11 @@ export type UtilityPanelProps = {
   onCollapse: () => void;
 };
 
-export function UtilityPanel({ tab, onTabChange, onCollapse }: UtilityPanelProps): React.ReactElement {
+export function UtilityPanel({
+  tab,
+  onTabChange,
+  onCollapse,
+}: UtilityPanelProps): React.ReactElement {
   return (
     <div className="utility-panel" data-testid="utility-panel">
       <div className="utility-tab-bar" role="tablist" aria-label="Utility panel">
@@ -97,7 +101,15 @@ export function UtilityPanel({ tab, onTabChange, onCollapse }: UtilityPanelProps
             data-testid={`utility-tab-${id}`}
             onClick={() => onTabChange(id)}
           >
-            {id === 'files' ? 'Files' : id === 'preview' ? 'Preview' : id === 'diff' ? 'Diff' : id === 'terminal' ? 'Terminal' : 'Inspector'}
+            {id === 'files'
+              ? 'Files'
+              : id === 'preview'
+                ? 'Preview'
+                : id === 'diff'
+                  ? 'Diff'
+                  : id === 'terminal'
+                    ? 'Terminal'
+                    : 'Inspector'}
           </button>
         ))}
         <span className="utility-tab-end">

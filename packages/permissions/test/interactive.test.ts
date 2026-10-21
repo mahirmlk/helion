@@ -113,6 +113,39 @@ describe('InteractivePermissionEngine', () => {
     expect(second).toBe('allow');
   });
 
+  it('denies when the prompt returns an unrecognized answer (IMP-010)', async () => {
+    // The prompt's answer crossed a trust boundary. An unrecognized value
+    // must deny — it must never fall through the switch and surface as
+    // `undefined`, which the agent would have read as "not denied".
+    for (const answer of ['ALLOW', 'yes', '', 'allow ', undefined, null, 1]) {
+      const engine = new InteractivePermissionEngine({
+        base: {},
+        prompt: async () => answer as never,
+      });
+      const result = await engine.check(shell('git pull'));
+      expect(result).toBe('deny');
+    }
+  });
+
+  it('does not remember a session rule for an unrecognized answer', async () => {
+    const engine = new InteractivePermissionEngine({
+      base: {},
+      prompt: async () => 'allow_forever' as never,
+    });
+    expect(await engine.check(shell('git pull'))).toBe('deny');
+    // The malformed answer must not have been remembered as a session allow.
+    let prompted = 0;
+    const second = new InteractivePermissionEngine({
+      base: {},
+      prompt: async () => {
+        prompted += 1;
+        return 'deny' as const;
+      },
+    });
+    expect(await second.check(shell('git pull'))).toBe('deny');
+    expect(prompted).toBe(1);
+  });
+
   it('prompt answer allow_session remembers for the session without prompting again', async () => {
     const engine = new InteractivePermissionEngine({
       base: {},

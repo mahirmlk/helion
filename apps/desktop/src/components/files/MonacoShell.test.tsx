@@ -1,9 +1,9 @@
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
-import { MonacoShell } from './MonacoShell.js';
 import { readFile, subscribeToFileChanges } from '../../state/ipc.js';
 import { useAppStore } from '../../state/store.js';
+import { MonacoShell } from './MonacoShell.js';
 import { fullPath } from './format.js';
 
 vi.mock('../../state/ipc.js', () => ({

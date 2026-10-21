@@ -1,6 +1,8 @@
-import { memo } from 'react';
 import { Markdown } from '@helion/ui';
+import { memo } from 'react';
 import type React from 'react';
+import { useAppStore } from '../../state/store.js';
+import type { ChatMessage } from '../../state/types.js';
 import {
   IconButton,
   IconCopy,
@@ -9,15 +11,16 @@ import {
   IconPanelRight,
   IconSend,
 } from '../../ui/index.js';
-import { useAppStore } from '../../state/store.js';
-import type { ChatMessage } from '../../state/types.js';
 
 export type AssistantMessageProps = {
   message: ChatMessage;
   lastUserText: string;
 };
 
-function AssistantMessageImpl({ message, lastUserText }: AssistantMessageProps): React.ReactElement {
+function AssistantMessageImpl({
+  message,
+  lastUserText,
+}: AssistantMessageProps): React.ReactElement {
   const sendUserMessage = useAppStore((s) => s.sendUserMessage);
 
   const copy = (): void => {

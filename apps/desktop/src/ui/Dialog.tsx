@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef } from 'react';
-import { createPortal } from 'react-dom';
 import type React from 'react';
+import { createPortal } from 'react-dom';
 
 export type DialogProps = {
   open: boolean;
@@ -39,7 +39,8 @@ export function Dialog({
 
   useEffect(() => {
     if (!open) return;
-    restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    restoreFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     focusFirst();
     return () => {
       restoreFocusRef.current?.focus();

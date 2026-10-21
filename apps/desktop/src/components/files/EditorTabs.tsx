@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react';
 import type React from 'react';
-import { ContextMenu, IconButton, Menu, type MenuEntry } from '../../ui/index.js';
-import { IconClose, IconDiff, IconMoreHorizontal, IconPin, IconSplit } from '../../ui/icons.js';
 import { useAppStore } from '../../state/store.js';
+import { IconClose, IconDiff, IconMoreHorizontal, IconPin, IconSplit } from '../../ui/icons.js';
+import { ContextMenu, IconButton, Menu, type MenuEntry } from '../../ui/index.js';
 import { basename, fullPath } from './format.js';
 import './files.css';
 
@@ -119,7 +119,11 @@ export function EditorTabs(): React.ReactElement | null {
         onKeyDown={handleKeyDown}
       >
         {tabs.map((tab, index) => (
-          <ContextMenu key={tab.id} entries={tabMenuEntries(tab.id, tab.pinned)} aria-label="Tab actions">
+          <ContextMenu
+            key={tab.id}
+            entries={tabMenuEntries(tab.id, tab.pinned)}
+            aria-label="Tab actions"
+          >
             <button
               type="button"
               role="tab"
@@ -208,7 +212,7 @@ export function EditorTabs(): React.ReactElement | null {
             <span className="monaco-shell-diffstat-removed">&minus;{diffTotals.removed}</span>
           </span>
         ) : null}
-        {activeTab && activeTab.pinned ? <span className="editor-tab-pin">Pinned</span> : null}
+        {activeTab?.pinned ? <span className="editor-tab-pin">Pinned</span> : null}
       </div>
       <Menu
         open={menuAnchor !== null}

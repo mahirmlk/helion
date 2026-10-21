@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
-import { Dialog } from './Dialog.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Button } from './Button.js';
+import { Dialog } from './Dialog.js';
 
 afterEach(() => {
   cleanup();
@@ -39,7 +39,9 @@ describe('Dialog', () => {
       </Dialog>,
     );
     expect(screen.getByRole('dialog', { name: 'Delete session' })).toBeDefined();
-    expect(screen.getByRole('dialog', { name: 'Delete session' }).getAttribute('aria-modal')).toBe('true');
+    expect(screen.getByRole('dialog', { name: 'Delete session' }).getAttribute('aria-modal')).toBe(
+      'true',
+    );
   });
 
   it('closes on Escape', () => {

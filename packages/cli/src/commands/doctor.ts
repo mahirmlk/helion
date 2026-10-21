@@ -1,6 +1,7 @@
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadPermissionConfigs } from '@helion/permissions';
 import pc from 'picocolors';
 
 export type CheckResult = {
@@ -33,7 +34,7 @@ export async function runDoctor(opts: DoctorOptions = {}): Promise<DoctorReport>
   results.push(await checkHelionDataDir(opts.dataDir));
   results.push(await checkHelionConfigDir(opts.configDir));
   results.push(await checkModelsConfig(opts.modelsConfigPath));
-  results.push(await checkPermissions(cwd));
+  results.push(await checkPermissions(cwd, opts.configDir));
   results.push(await checkSessions(opts.dataDir, cwd));
   results.push(await checkMcpConfig(cwd));
 
@@ -109,31 +110,54 @@ async function checkModelsConfig(p?: string | null): Promise<CheckResult> {
   };
 }
 
-async function checkPermissions(cwd: string): Promise<CheckResult> {
-  const p = path.join(cwd, 'permissions.json');
+/**
+ * Report which permission config sources apply to this directory.
+ *
+ * The doctor is the place where a user finds out *why* a rule is (or is
+ * not) in force — a project `permissions.json` that is ignored by default
+ * is exactly the kind of surprise this should surface.
+ */
+async function checkPermissions(cwd: string, configDir?: string): Promise<CheckResult> {
+  let loaded: Awaited<ReturnType<typeof loadPermissionConfigs>>;
   try {
-    const raw = await fsp.readFile(p, 'utf8');
-    const parsed = JSON.parse(raw) as unknown;
-    if (typeof parsed !== 'object' || parsed === null) {
-      return { name: 'permissions', status: 'warn', message: `${p} is not an object` };
-    }
-    return { name: 'permissions', status: 'pass', message: p };
+    loaded = await loadPermissionConfigs({
+      cwd,
+      ...(configDir !== undefined ? { configDir } : {}),
+    });
   } catch (err) {
-    const e = err as NodeJS.ErrnoException;
-    if (e.code === 'ENOENT') {
-      return {
-        name: 'permissions',
-        status: 'warn',
-        message: 'no permissions.json — using built-in defaults',
-      };
-    }
     return {
       name: 'permissions',
       status: 'fail',
-      message: p,
-      details: [e.message],
+      message: 'permissions config could not be loaded',
+      details: [err instanceof Error ? err.message : String(err)],
     };
   }
+  const details: string[] = [];
+  for (const source of loaded.sources) {
+    if (source.kind === 'defaults') continue;
+    if (source.applied) {
+      details.push(
+        `${source.kind}: ${source.path ?? 'built-in'}${source.reason ? ` (${source.reason})` : ''}`,
+      );
+    } else {
+      details.push(
+        `${source.kind}: ${source.path ?? 'built-in'} — NOT applied (${source.reason ?? 'untrusted source'})`,
+      );
+    }
+  }
+  const ruleCount =
+    (loaded.rules.allow?.length ?? 0) +
+    (loaded.rules.deny?.length ?? 0) +
+    (loaded.rules.ask?.length ?? 0);
+  return {
+    name: 'permissions',
+    status: 'pass',
+    message:
+      ruleCount === 0
+        ? 'no permission rules configured — using built-in defaults'
+        : `${ruleCount} rule(s) active (default: ${loaded.defaultDecision})`,
+    details,
+  };
 }
 
 async function checkSessions(dataDir: string | undefined, cwd: string): Promise<CheckResult> {

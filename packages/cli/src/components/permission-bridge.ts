@@ -43,9 +43,9 @@ export function resolvePermissionViaUI(request: PermissionAction): Promise<Permi
 export function describePermission(action: PermissionAction): string {
   switch (action.kind) {
     case 'file_read':
-      return `read ${action.path}`;
+      return `read ${action.path}${action.sensitive === true ? ' (sensitive file)' : ''}`;
     case 'file_write':
-      return `write ${action.path}`;
+      return `write ${action.path}${action.sensitive === true ? ' (sensitive file)' : ''}`;
     case 'shell':
       return `run ${action.command} in ${action.cwd}`;
     case 'network':
@@ -53,6 +53,16 @@ export function describePermission(action: PermissionAction): string {
     case 'subagent':
       return `${action.tool}: ${action.task}`;
     case 'other':
-      return `use ${action.tool}`;
+      // An unknown tool is usually an MCP server or a plugin. The user has to
+      // know which one before they approve it.
+      return `use ${action.tool}${describeOrigin(action)}`;
   }
+}
+
+/** The origin of an action, when it is not a built-in. */
+function describeOrigin(action: PermissionAction): string {
+  if (action.origin === undefined || action.origin === 'builtin') return '';
+  const source = action.kind === 'other' ? action.source : undefined;
+  const from = source === undefined ? action.origin : `${action.origin} ${source}`;
+  return ` (from ${from})`;
 }

@@ -1,14 +1,8 @@
 import type React from 'react';
-import { IconClose } from '../../ui/index.js';
-import { useAppStore } from '../../state/store.js';
 import { sessionDisplayTitle } from '../../state/slices/workspace.js';
+import { useAppStore } from '../../state/store.js';
+import { IconClose } from '../../ui/index.js';
 import { useNotifier } from '../overlays/toastBridge.js';
-
-function basename(path: string): string {
-  const norm = path.replace(/\\/g, '/').replace(/\/+$/, '');
-  const slash = norm.lastIndexOf('/');
-  return slash === -1 ? norm : norm.slice(slash + 1);
-}
 
 export type ContextChipModel = {
   key: string;
@@ -34,10 +28,20 @@ export function deriveContextChips(input: {
     });
   }
   if (input.sessionTitle !== null) {
-    chips.push({ key: 'chip-session', label: `session: ${input.sessionTitle}`, copyValue: null, removable: false });
+    chips.push({
+      key: 'chip-session',
+      label: `session: ${input.sessionTitle}`,
+      copyValue: null,
+      removable: false,
+    });
   }
   if (input.openFilePath !== null) {
-    chips.push({ key: 'chip-file', label: input.openFilePath, copyValue: input.openFilePath, removable: true });
+    chips.push({
+      key: 'chip-file',
+      label: input.openFilePath,
+      copyValue: input.openFilePath,
+      removable: true,
+    });
   }
   input.extraChips.forEach((chip, index) => {
     chips.push({ key: `chip-extra-${index}`, label: chip, copyValue: chip, removable: true });
@@ -59,7 +63,8 @@ export function ContextStack(): React.ReactElement | null {
   const notify = useNotifier();
 
   const projectName = projects.find((p) => p.path === cwd)?.name ?? null;
-  const sessionTitle = id !== null ? sessionDisplayTitle({ sessionId: id, messages, sessions, overrides }) : null;
+  const sessionTitle =
+    id !== null ? sessionDisplayTitle({ sessionId: id, messages, sessions, overrides }) : null;
 
   const chips = deriveContextChips({
     cwd,

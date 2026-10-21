@@ -2,7 +2,9 @@ export type {
   ContentBlock,
   JSONSchema,
   Message,
+  AgentRules,
   PermissionAction,
+  PermissionAnswer,
   PermissionDecision,
   PermissionEngine,
   PermissionRequestHandler,
@@ -55,6 +57,7 @@ export {
 export {
   Agent,
   type AgentOptions,
+  composeSystemPrompt,
   runLoop,
   LOOP_WARNING_MESSAGE,
   LOOP_STOP_MESSAGE,
@@ -133,6 +136,12 @@ export {
   CallbackPermissionEngine,
   ReadonlyPermissionEngine,
 } from './permissions.js';
+
+export {
+  isAllowAnswer,
+  normalizePermissionAnswer,
+  scopeForAnswer,
+} from './permission-decision.js';
 
 export {
   recordReplay,

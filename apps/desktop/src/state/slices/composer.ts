@@ -133,7 +133,9 @@ export const createComposerSlice: StateCreator<AppStore, [], [], ComposerState> 
   addContextChip(value) {
     const trimmed = value.trim();
     if (trimmed.length === 0) return;
-    set((s) => (s.contextChips.includes(trimmed) ? {} : { contextChips: [...s.contextChips, trimmed] }));
+    set((s) =>
+      s.contextChips.includes(trimmed) ? {} : { contextChips: [...s.contextChips, trimmed] },
+    );
   },
 
   removeContextChip(value) {

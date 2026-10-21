@@ -12,6 +12,16 @@ export type McpHttpServer = {
   type: 'sse' | 'http';
   url: string;
   headers?: Record<string, string>;
+  /**
+   * Allow a loopback destination (`http://127.0.0.1:…`).
+   *
+   * A local MCP server is a legitimate setup, but a *project* config must
+   * not be able to opt into it — that would let a checked-in `mcp.json`
+   * point the agent at an internal service. The opt-in is therefore only
+   * honoured for trusted configuration sources (the user's own config, or
+   * one passed explicitly with `--mcp-config`).
+   */
+  allowLocalhost?: boolean;
 };
 
 export type McpServer = McpStdioServer | McpHttpServer;
@@ -102,6 +112,7 @@ function validateServer(name: string, raw: unknown): McpServer {
     env?: unknown;
     url?: unknown;
     headers?: unknown;
+    allowLocalhost?: unknown;
   };
   if (typeof s.type !== 'string') {
     throw new McpConfigError(`mcp server "${name}" must have a "type" field (stdio | sse | http)`);
@@ -169,6 +180,7 @@ function validateServer(name: string, raw: unknown): McpServer {
     }
     const out: McpHttpServer = { type: s.type, url: s.url };
     if (Object.keys(headers).length > 0) out.headers = headers;
+    if (s.allowLocalhost === true) out.allowLocalhost = true;
     return out;
   }
   throw new McpConfigError(

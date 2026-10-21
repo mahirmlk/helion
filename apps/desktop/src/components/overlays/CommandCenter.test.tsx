@@ -1,9 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { SessionEntry } from '../../state/slices/workspace.js';
+import { useAppStore } from '../../state/store.js';
 import { CommandCenter } from './CommandCenter.js';
 import { OverlayHost } from './OverlayHost.js';
-import { useAppStore } from '../../state/store.js';
-import type { SessionEntry } from '../../state/slices/workspace.js';
 
 function session(id: string, title: string): SessionEntry {
   return { id, title, model: 'm', createdAt: 0, updatedAt: 0 };

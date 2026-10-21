@@ -42,7 +42,10 @@ function argString(args: unknown, keys: string[]): string | null {
   return null;
 }
 
-export function describeToolCall(name: string, args: unknown): { label: string; target: string | null } {
+export function describeToolCall(
+  name: string,
+  args: unknown,
+): { label: string; target: string | null } {
   const lowered = name.toLowerCase();
   const path = argString(args, ['path', 'file_path', 'file', 'relative']);
   const query = argString(args, ['query', 'pattern', 'search', 'term', 'q']);
@@ -55,11 +58,17 @@ export function describeToolCall(name: string, args: unknown): { label: string; 
   }
   if (
     command !== null &&
-    (lowered.includes('bash') || lowered.includes('shell') || lowered.includes('terminal') || lowered.includes('run'))
+    (lowered.includes('bash') ||
+      lowered.includes('shell') ||
+      lowered.includes('terminal') ||
+      lowered.includes('run'))
   ) {
     return { label: `Run ${truncate(command, 48)}`, target: null };
   }
-  if (path !== null && (lowered.includes('list') || lowered.includes('dir') || lowered.includes('glob'))) {
+  if (
+    path !== null &&
+    (lowered.includes('list') || lowered.includes('dir') || lowered.includes('glob'))
+  ) {
     return { label: `List ${path}`, target: null };
   }
   return { label: name, target: null };
@@ -313,7 +322,13 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
       unsubscribeFs();
       unsubscribeFs = null;
     }
-    set({ running: false, stopRequested: true, pendingPermission: null, runEndedAt: Date.now(), lastEventLabel: 'stopped' });
+    set({
+      running: false,
+      stopRequested: true,
+      pendingPermission: null,
+      runEndedAt: Date.now(),
+      lastEventLabel: 'stopped',
+    });
   },
 
   async sendUserMessage(text: string) {
@@ -414,7 +429,10 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
       const last = get().messages[get().messages.length - 1];
       if (last && last.role === 'assistant' && last.streaming) {
         const updated: ChatMessage = { ...last, text: last.text + ev.delta };
-        set({ messages: [...get().messages.slice(0, -1), updated], lastEventLabel: 'assistant reply' });
+        set({
+          messages: [...get().messages.slice(0, -1), updated],
+          lastEventLabel: 'assistant reply',
+        });
       } else {
         const msg: ChatMessage = {
           id: nextId(),
@@ -510,7 +528,11 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
           a.id === ev.id ? { ...a, label: described.label, target: described.target } : a,
         ),
       });
-      if (described.target !== null && isFileWriteTool(ev.name) && !get().changedFiles.includes(described.target)) {
+      if (
+        described.target !== null &&
+        isFileWriteTool(ev.name) &&
+        !get().changedFiles.includes(described.target)
+      ) {
         set({ changedFiles: [...get().changedFiles, described.target] });
       }
       const messages = get().messages.slice();

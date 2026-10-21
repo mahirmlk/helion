@@ -1,17 +1,20 @@
 import { useEffect, useState } from 'react';
 import type React from 'react';
+import { useMenuAnchor } from '../../lib/menu-anchor.js';
+import { pickProjectFolder } from '../../lib/project-dialog.js';
+import { deriveAgentStatus, sessionDisplayTitle } from '../../state/slices/workspace.js';
+import { useAppStore } from '../../state/store.js';
 import {
   Button,
   EmptyState,
+  IconButton,
   IconChevronLeft,
   IconMoreHorizontal,
-  IconButton,
   Menu,
   type MenuEntry,
 } from '../../ui/index.js';
-import { deriveAgentStatus, sessionDisplayTitle } from '../../state/slices/workspace.js';
-import { useAppStore } from '../../state/store.js';
 import { useNotifier } from '../overlays/toastBridge.js';
+import { RenameDialog } from '../shell/RenameDialog.js';
 import { AgentActivity } from './AgentActivity.js';
 import { ChatSearchProvider } from './ChatSearch.js';
 import { Composer } from './Composer.js';
@@ -19,9 +22,6 @@ import { ContextStack } from './ContextStack.js';
 import { ConversationTimeline } from './ConversationTimeline.js';
 import { MessageList } from './MessageList.js';
 import { RunHeader } from './RunHeader.js';
-import { RenameDialog } from '../shell/RenameDialog.js';
-import { useMenuAnchor } from '../../lib/menu-anchor.js';
-import { pickProjectFolder } from '../../lib/project-dialog.js';
 import './chat-power.css';
 
 const STATUS_LABEL = {
@@ -31,7 +31,9 @@ const STATUS_LABEL = {
 } as const;
 
 function isConnectionError(message: string): boolean {
-  return /sidecar|connect|refused|unreachable|backend|runtime|ipc|invoke|fetch|network/i.test(message);
+  return /sidecar|connect|refused|unreachable|backend|runtime|ipc|invoke|fetch|network/i.test(
+    message,
+  );
 }
 
 function friendlyErrorSummary(message: string): string {
@@ -86,7 +88,12 @@ export function ChatView(): React.ReactElement {
         if (id !== null) togglePin(id);
       },
     },
-    { id: 'clear', label: 'Clear messages', disabled: messages.length === 0, onSelect: clearMessages },
+    {
+      id: 'clear',
+      label: 'Clear messages',
+      disabled: messages.length === 0,
+      onSelect: clearMessages,
+    },
     {
       id: 'archive',
       label: 'Archive',
@@ -140,22 +147,14 @@ export function ChatView(): React.ReactElement {
                 className="chat-empty"
                 title="No workspace yet"
                 description="Open a project to give Helion a place to work."
-                action={
-                  <Button onClick={() => void openProject()}>
-                    Open project
-                  </Button>
-                }
+                action={<Button onClick={() => void openProject()}>Open project</Button>}
               />
             ) : (
               <EmptyState
                 className="chat-empty"
                 title="Ready when you are."
                 description="Start a new session or continue recent work."
-                action={
-                  <Button onClick={() => void startSession(cwd)}>
-                    New session
-                  </Button>
-                }
+                action={<Button onClick={() => void startSession(cwd)}>New session</Button>}
               />
             )
           ) : (

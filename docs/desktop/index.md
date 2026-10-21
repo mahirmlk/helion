@@ -13,7 +13,7 @@ apps/desktop/
 ├── src-tauri/              # Rust backend (Tauri 2)
 │   ├── ipc.rs              # MessagePack frame encoding/decoding for the socket
 │   ├── bridge.rs           # spawns the sidecar, pumps frames → agent://event
-│   ├── sandbox.rs          # per-OS sandbox backend + policy loader
+│   ├── sandbox.rs          # reads the sandbox policy for the status display
 │   ├── watcher.rs          # notify-based file watcher → fs://change events
 │   └── sidecar.rs          # helion sidecar spawn helper
 └── test/                   # vitest + @testing-library/react

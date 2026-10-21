@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
@@ -102,6 +103,9 @@ pub async fn start_session(
         env: req.env,
         model: req.model,
         plan: req.plan,
+        // The sidecar stores the transcript under this id, so the history
+        // survives a restart and the next turn sees the previous one.
+        session_id: Some(session_id.clone()),
     };
     let handle = sidecar::spawn(&app, cfg).await?;
 
@@ -158,8 +162,29 @@ pub async fn switch_model(
     state.send_command(payload).await
 }
 
+/// How long the sidecar is given to unwind after an abort before it is killed.
+///
+/// The abort frame lets the agent cancel its tools, cancel in-flight MCP
+/// calls, and reap shell children. Killing the process outright would skip
+/// all of that and leave descendants running.
+const ABORT_GRACE_MS: u64 = 5_000;
+
 #[tauri::command]
 pub async fn stop_session(state: State<'_, BridgeState>) -> Result<(), String> {
+    // Ask the sidecar to stop first. The agent unwinds: pending tool calls
+    // are cancelled, shell process trees are killed, and the run ends with a
+    // terminal event the UI can render.
+    let aborted = state
+        .send_command(serde_json::json!({ "type": "abort" }))
+        .await
+        .is_ok();
+
+    if aborted {
+        // Give the sidecar a grace period to finish. Only if it has not
+        // exited by then do we fall back to killing the process.
+        tokio::time::sleep(Duration::from_millis(ABORT_GRACE_MS)).await;
+    }
+
     {
         let mut slot = state.writer.lock().await;
         *slot = None;

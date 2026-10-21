@@ -1,8 +1,14 @@
 import type React from 'react';
 import { useAppStore } from '../../state/store.js';
-import { DisabledControl, NotYetAvailable, SettingsPage, SettingsRow, SettingsSection } from './fields.js';
-import { prefBool, prefString } from './prefs.js';
 import { Select, Toggle } from '../../ui/index.js';
+import {
+  DisabledControl,
+  NotYetAvailable,
+  SettingsPage,
+  SettingsRow,
+  SettingsSection,
+} from './fields.js';
+import { prefBool, prefString } from './prefs.js';
 
 const STARTUP_OPTIONS = [
   { value: 'lastProject', label: 'Open last project' },
@@ -113,7 +119,10 @@ export function GeneralPage(): React.ReactElement {
             onChange={(checked) => setPref('confirmTerminal', checked)}
           />
         </SettingsRow>
-        <SettingsRow title="Ask before file writes" description="Confirm edits and writes to files.">
+        <SettingsRow
+          title="Ask before file writes"
+          description="Confirm edits and writes to files."
+        >
           <Toggle
             checked={prefBool(prefs, 'confirmFileWrite', true)}
             onChange={(checked) => setPref('confirmFileWrite', checked)}
@@ -126,10 +135,7 @@ export function GeneralPage(): React.ReactElement {
       </SettingsSection>
 
       <SettingsSection title="Default project">
-        <SettingsRow
-          title="Default project"
-          description="Used when workspace restoration lands."
-        >
+        <SettingsRow title="Default project" description="Used when workspace restoration lands.">
           <NotYetAvailable />
         </SettingsRow>
       </SettingsSection>

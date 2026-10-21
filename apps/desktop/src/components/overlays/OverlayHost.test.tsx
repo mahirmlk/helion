@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import React from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { KeyboardPage } from '../settings/KeyboardPage.js';
-import { OverlayHost } from './OverlayHost.js';
-import { ToastHost, ToastProvider } from '../../ui/index.js';
-import { loadString, saveString } from '../../lib/persist.js';
+import { loadString } from '../../lib/persist.js';
 import { DEFAULT_SHORTCUTS, saveShortcuts } from '../../lib/shortcuts.js';
 import { useAppStore } from '../../state/store.js';
+import { ToastHost, ToastProvider } from '../../ui/index.js';
+import { KeyboardPage } from '../settings/KeyboardPage.js';
+import { OverlayHost } from './OverlayHost.js';
 
 const STORAGE_KEY = 'helion.shortcuts.v1';
 
@@ -95,9 +94,7 @@ describe('OverlayHost global shortcuts', () => {
   it('ignores global shortcuts while a rebind capture is open', () => {
     renderHost();
     render(<KeyboardPage />);
-    fireEvent.click(
-      screen.getByText('Command Center').closest('tr')!.querySelector('button')!,
-    );
+    fireEvent.click(screen.getByText('Command Center').closest('tr')!.querySelector('button')!);
     fireEvent.keyDown(document, { key: 'p', ctrlKey: true });
     expect(screen.getByText('Ctrl+P')).toBeDefined();
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });

@@ -14,6 +14,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@helion/security": "0.1.0",
     "@helion/shell": "0.1.0"
   },
   "devDependencies": {

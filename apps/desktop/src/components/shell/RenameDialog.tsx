@@ -34,17 +34,16 @@ export function RenameDialog({
         onClose();
       }}
       footer={
-        <button type="button" className="hl-button hl-button-secondary hl-button-md" onClick={onClose}>
+        <button
+          type="button"
+          className="hl-button hl-button-secondary hl-button-md"
+          onClick={onClose}
+        >
           Cancel
         </button>
       }
     >
-      <Input
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        label="Name"
-        maxLength={80}
-      />
+      <Input value={value} onChange={(e) => setValue(e.target.value)} label="Name" maxLength={80} />
     </Dialog>
   );
 }

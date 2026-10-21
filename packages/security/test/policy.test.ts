@@ -1,5 +1,9 @@
+import { promises as fsp } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  PolicyLoadError,
   defaultPolicy,
   evaluateBinary,
   evaluateNetwork,
@@ -70,6 +74,13 @@ describe('matchesPattern', () => {
     expect(matchesPattern('.', 'C:\\Windows\\x')).toBe(false);
     expect(matchesPattern('.', 'src/foo.ts')).toBe(true);
   });
+  it('rejects a relative path that climbs out of the project', () => {
+    // `../secret` is outside the project, whatever the pattern says.
+    expect(matchesPattern('.', '../secret')).toBe(false);
+    expect(matchesPattern('.', 'a/../../secret')).toBe(false);
+    expect(matchesPattern('.', '..\\secret')).toBe(false);
+    expect(matchesPattern('.', 'src/../src/foo.ts')).toBe(true);
+  });
 });
 
 describe('windows deny paths', () => {
@@ -112,10 +123,20 @@ describe('parsePolicyToml', () => {
   it('ignores comments and blank lines', () => {
     const p = parsePolicyToml(`
       # a comment
-      backend = "none"
+      backend = "auto"
       # another comment
     `);
-    expect(p.backend).toBe('none');
+    expect(p.backend).toBe('auto');
+  });
+
+  it('refuses a policy file that disables the sandbox', () => {
+    // A policy file may live inside the directory the agent can write to.
+    // If it could turn the sandbox off, so could the agent.
+    expect(() =>
+      parsePolicyToml(`
+        backend = "none"
+      `),
+    ).toThrow(/HELION_SANDBOX/);
   });
 });
 
@@ -128,5 +149,76 @@ describe('policyFromEnv', () => {
   it('overrides with HELION_ALLOW_BIN', () => {
     const p = policyFromEnv({ HELION_ALLOW_BIN: 'node,bun,tsx' });
     expect(p.allowBinaries).toEqual(['node', 'bun', 'tsx']);
+  });
+});
+
+describe('policy loading fails closed (IMP-008)', () => {
+  it('throws when the policy file does not exist', () => {
+    expect(() =>
+      policyFromEnv({ HELION_POLICY_FILE: path.join(tmpdir(), 'helion-no-such-policy.toml') }),
+    ).toThrow(PolicyLoadError);
+  });
+
+  it('throws when the policy file is malformed', async () => {
+    const file = path.join(tmpdir(), `helion-bad-policy-${process.pid}.toml`);
+    await fsp.writeFile(file, 'this is not a policy line\n', 'utf8');
+    try {
+      expect(() => policyFromEnv({ HELION_POLICY_FILE: file })).toThrow(PolicyLoadError);
+    } finally {
+      await fsp.rm(file, { force: true });
+    }
+  });
+
+  it('throws on an unknown policy key', async () => {
+    const file = path.join(tmpdir(), `helion-unknown-key-${process.pid}.toml`);
+    await fsp.writeFile(file, 'allowEveryThing = true\n', 'utf8');
+    try {
+      expect(() => policyFromEnv({ HELION_POLICY_FILE: file })).toThrow(/unknown policy key/);
+    } finally {
+      await fsp.rm(file, { force: true });
+    }
+  });
+
+  it('throws on an unknown backend', async () => {
+    const file = path.join(tmpdir(), `helion-unknown-backend-${process.pid}.toml`);
+    await fsp.writeFile(file, 'backend = "not-a-backend"\n', 'utf8');
+    try {
+      expect(() => policyFromEnv({ HELION_POLICY_FILE: file })).toThrow(/unknown backend/);
+    } finally {
+      await fsp.rm(file, { force: true });
+    }
+  });
+
+  it('keeps the environment overrides that the policy file does not mention', async () => {
+    const file = path.join(tmpdir(), `helion-partial-policy-${process.pid}.toml`);
+    await fsp.writeFile(file, 'allowNetwork = true\n', 'utf8');
+    try {
+      const p = policyFromEnv({
+        HELION_POLICY_FILE: file,
+        HELION_SANDBOX: 'macos-seatbelt',
+        HELION_ALLOW_BIN: 'node,bun',
+      });
+      // The file sets allowNetwork...
+      expect(p.allowNetwork).toBe(true);
+      // ...and the environment overrides it does not mention survive.
+      expect(p.backend).toBe('macos-seatbelt');
+      expect(p.allowBinaries).toEqual(['node', 'bun']);
+    } finally {
+      await fsp.rm(file, { force: true });
+    }
+  });
+
+  it('a loaded policy overrides the environment for the keys it sets', async () => {
+    const file = path.join(tmpdir(), `helion-override-policy-${process.pid}.toml`);
+    await fsp.writeFile(file, 'backend = "linux-bubblewrap"\n', 'utf8');
+    try {
+      const p = policyFromEnv({
+        HELION_POLICY_FILE: file,
+        HELION_SANDBOX: 'macos-seatbelt',
+      });
+      expect(p.backend).toBe('linux-bubblewrap');
+    } finally {
+      await fsp.rm(file, { force: true });
+    }
   });
 });

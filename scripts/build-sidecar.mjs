@@ -11,11 +11,14 @@
 //   --target <triple>   cross-compile target triple (passed to bun build --compile)
 //   --skip-bun          don't run `bun build --compile`; just copy an existing binary
 //   --source <path>     with --skip-bun, copy from <path> instead of looking in dist/
+//
+// Requires the Bun runtime: the build goes through `Bun.build` so the
+// `react-devtools-core` stub plugin can be applied. See scripts/lib/build.mjs.
 
-import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, statSync, unlinkSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { platform } from 'node:process';
+import { buildBinary } from './lib/build.mjs';
 
 const args = process.argv.slice(2);
 let skipBun = false;
@@ -60,26 +63,12 @@ if (!skipBun) {
     outDir,
     `.helion-${tauriTargetTriple}.tmp-${process.pid}-${Date.now()}${executableExtension}`,
   );
-  const bunArgs = [
-    'build',
-    '--compile',
-    '--target',
-    bunTarget,
-    '--external',
-    'react-devtools-core',
-    cliEntry,
-    '--outfile',
-    tmpOut,
-  ];
-  console.warn(`[build-sidecar] bun ${bunArgs.join(' ')}`);
-  const r = spawnSync('bun', bunArgs, {
-    cwd: repoRoot,
-    stdio: 'inherit',
-    shell: platform === 'win32',
-  });
-  if (r.status !== 0) {
-    console.error(`[build-sidecar] bun build failed (status ${r.status})`);
-    process.exit(r.status ?? 1);
+  console.warn(`[build-sidecar] bun build --compile --target ${bunTarget} ${cliEntry}`);
+  try {
+    await buildBinary({ entry: cliEntry, outfile: tmpOut, target: bunTarget });
+  } catch (err) {
+    console.error(`[build-sidecar] ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
   }
   if (existsSync(outPath)) {
     try {
@@ -116,16 +105,19 @@ const st = statSync(outPath);
 console.warn(`[build-sidecar] sidecar ready: ${outPath} (${st.size} bytes)`);
 
 function defaultTarget() {
-  // bun --compile targets must include the OS. CPU is auto.
+  // The CPU must match the host: Tauri builds for the host's architecture
+  // and looks for the sidecar under that name. GitHub's macOS runners are
+  // Apple Silicon, so a hard-coded x64 sidecar is not found there.
+  const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
   switch (platform) {
     case 'darwin':
-      return 'bun-darwin-x64';
+      return `bun-darwin-${arch}`;
     case 'linux':
-      return 'bun-linux-x64';
+      return `bun-linux-${arch}`;
     case 'win32':
-      return 'bun-windows-x64';
+      return `bun-windows-${arch}`;
     default:
-      return 'bun-linux-x64';
+      return `bun-linux-${arch}`;
   }
 }
 
@@ -139,6 +131,8 @@ function targetTripleForBunTarget(bunTarget) {
       return 'aarch64-unknown-linux-gnu';
     case 'bun-linux-x64':
       return 'x86_64-unknown-linux-gnu';
+    case 'bun-windows-arm64':
+      return 'aarch64-pc-windows-msvc';
     case 'bun-windows-x64':
       return 'x86_64-pc-windows-msvc';
     default:
@@ -161,5 +155,3 @@ Env:
   HELION_SIDECAR_OUT  override output file path
 `);
 }
-
-void basename;

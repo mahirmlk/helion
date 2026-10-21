@@ -165,7 +165,7 @@
 }
 
 .rail-item-active::before {
-  content: '';
+  content: "";
   position: absolute;
   left: -10px;
   width: 2px;

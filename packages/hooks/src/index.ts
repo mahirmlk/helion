@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process';
+import path from 'node:path';
 import process from 'node:process';
-import { sanitizeChildEnv } from '@helion/shell';
+import { policyFromEnv } from '@helion/security';
+import { type SandboxPlan, pathDirectories, planSandbox, sanitizeChildEnv } from '@helion/shell';
 
 export type HookConfig = {
   'pre-tool-call'?: string;
@@ -81,23 +83,37 @@ function runShell(
   return new Promise((resolve) => {
     const isWin = process.platform === 'win32';
     const shellCmd = isWin ? translateToCmdTokens(cmd) : cmd;
+    // Hook commands come from project config, which the agent may be able to
+    // influence. They run inside the same OS sandbox as every other shell
+    // command, and a hook that cannot be sandboxed does not run.
+    let sandbox: SandboxPlan;
+    try {
+      sandbox = planSandbox({
+        policy: policyFromEnv(),
+        root: path.resolve(cwd),
+        command: shellCmd,
+        toolPaths: pathDirectories(),
+      });
+    } catch (err) {
+      resolve({
+        exitCode: -1,
+        stdout: '',
+        stderr: `[hook refused] ${err instanceof Error ? err.message : String(err)}\n`,
+      });
+      return;
+    }
     // Hook commands come from project config; strip secret-shaped env vars
     // the way the bash tool does, then layer the HOOK_* data variables on top.
     const childEnv = {
       ...sanitizeChildEnv(process.env as Record<string, string | undefined>),
       ...env,
     } as Record<string, string>;
-    const child = isWin
-      ? spawn('cmd.exe', ['/d', '/s', '/c', shellCmd], {
-          cwd,
-          env: childEnv,
-          windowsHide: true,
-        })
-      : spawn('/bin/sh', ['-c', shellCmd], {
-          cwd,
-          env: childEnv,
-          detached: true,
-        });
+    const child = spawn(sandbox.command, sandbox.args, {
+      cwd,
+      env: childEnv,
+      windowsHide: true,
+      detached: !isWin,
+    });
 
     let stdout = '';
     let stderr = '';

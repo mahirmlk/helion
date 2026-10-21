@@ -43,6 +43,8 @@ beforeEach(() => {
     if (cmd === 'get_sandbox_status')
       return {
         backend: 'None',
+        backendName: 'none — OS-level containment is disabled',
+        guarantee: 'no OS-level containment — commands run unrestricted',
         allowNetwork: false,
         policyPath: '',
         policyLoaded: false,

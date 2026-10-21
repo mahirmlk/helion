@@ -58,7 +58,9 @@ describe('GroundingTracker — read-before-write', () => {
   it('normalizes relative paths against the root', () => {
     const t = tracker();
     t.recordRead('./sub/a.ts', 100);
-    expect(t.statusFor('sub\\a.ts', 100).kind).toBe('ok');
+    // The query uses the platform's separator: a backslash is a literal
+    // character on POSIX, so the query has to be built with `path.join`.
+    expect(t.statusFor(path.join('sub', 'a.ts'), 100).kind).toBe('ok');
     expect(t.hasRead('sub/a.ts')).toBe(true);
   });
 

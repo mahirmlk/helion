@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import type React from 'react';
-import { useAppStore } from '../../state/store.js';
 import { scrollIntoViewRespectingMotion } from '../../lib/reduced-motion.js';
+import { useAppStore } from '../../state/store.js';
 
 const TIMELINE_MIN_PROMPTS = 5;
 const EXCERPT_LENGTH = 64;

@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Composer } from './Composer.js';
 import { useAppStore } from '../../state/store.js';
+import { Composer } from './Composer.js';
 
 afterEach(() => cleanup());
 

@@ -7,7 +7,11 @@ export type SettingsRowProps = {
   children: React.ReactNode;
 };
 
-export function SettingsRow({ title, description, children }: SettingsRowProps): React.ReactElement {
+export function SettingsRow({
+  title,
+  description,
+  children,
+}: SettingsRowProps): React.ReactElement {
   return (
     <div className="settings-row">
       <div className="settings-row-text">

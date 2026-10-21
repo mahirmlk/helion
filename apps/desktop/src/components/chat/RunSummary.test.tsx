@@ -1,8 +1,8 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { fireEvent } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RunSummary } from './RunSummary.js';
 import { useAppStore } from '../../state/store.js';
+import { RunSummary } from './RunSummary.js';
 
 afterEach(() => cleanup());
 

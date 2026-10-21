@@ -33,7 +33,7 @@ describe('buildShellInvocation', () => {
 describe('exec — basic', () => {
   it('captures stdout and exit code', async () => {
     const cmd = isWindows() ? 'echo hello' : 'echo hello';
-    const r = await exec(cmd, { cwd: tmpDir });
+    const r = await exec(cmd, { cwd: tmpDir, allowUncontained: true });
     expect(r.stdout.trim()).toBe('hello');
     expect(r.exitCode).toBe(0);
     expect(r.timedOut).toBe(false);
@@ -41,20 +41,20 @@ describe('exec — basic', () => {
 
   it('captures stderr', async () => {
     const cmd = isWindows() ? '1>&2 echo oops & exit 1' : 'echo oops 1>&2; exit 1';
-    const r = await exec(cmd, { cwd: tmpDir });
+    const r = await exec(cmd, { cwd: tmpDir, allowUncontained: true });
     expect(r.stderr.trim()).toBe('oops');
     expect(r.exitCode).toBe(1);
   });
 
   it('reports non-zero exit codes', async () => {
     const cmd = isWindows() ? 'exit 5' : 'exit 5';
-    const r = await exec(cmd, { cwd: tmpDir });
+    const r = await exec(cmd, { cwd: tmpDir, allowUncontained: true });
     expect(r.exitCode).toBe(5);
   });
 
   it('respects cwd', async () => {
     const cmd = isWindows() ? 'cd' : 'pwd';
-    const r = await exec(cmd, { cwd: tmpDir });
+    const r = await exec(cmd, { cwd: tmpDir, allowUncontained: true });
     if (isWindows()) {
       const norm = r.stdout.trim().toLowerCase().replace(/\\/g, '/');
       const tmpNorm = tmpDir.toLowerCase().replace(/\\/g, '/');
@@ -67,7 +67,7 @@ describe('exec — basic', () => {
 
   it('passes environment variables', async () => {
     const cmd = isWindows() ? 'echo %MY_VAR%' : 'echo "$MY_VAR"';
-    const r = await exec(cmd, { cwd: tmpDir, env: { MY_VAR: 'banana' } });
+    const r = await exec(cmd, { cwd: tmpDir, env: { MY_VAR: 'banana' }, allowUncontained: true });
     expect(r.stdout.trim()).toBe('banana');
   });
 
@@ -77,12 +77,14 @@ describe('exec — basic', () => {
     const r = await exec(showVar, {
       cwd: tmpDir,
       env: { ANTHROPIC_API_KEY: fakeKey },
+      allowUncontained: true,
     });
     expect(r.stdout).not.toContain(fakeKey);
     const kept = await exec(showVar, {
       cwd: tmpDir,
       env: { ANTHROPIC_API_KEY: fakeKey },
       keepEnvVars: ['ANTHROPIC_API_KEY'],
+      allowUncontained: true,
     });
     expect(kept.stdout).toContain(fakeKey);
   });
@@ -92,7 +94,7 @@ describe('exec — timeout', () => {
   it('kills long-running processes', async () => {
     const cmd = isWindows() ? 'ping -n 30 127.0.0.1 > NUL' : 'sleep 30';
     const start = Date.now();
-    const r = await exec(cmd, { cwd: tmpDir, timeoutMs: 200 });
+    const r = await exec(cmd, { cwd: tmpDir, timeoutMs: 200, allowUncontained: true });
     const elapsed = Date.now() - start;
     expect(elapsed).toBeLessThan(5_000);
     expect(r.timedOut).toBe(true);
@@ -104,16 +106,41 @@ describe('exec — abort', () => {
     const controller = new AbortController();
     const cmd = isWindows() ? 'ping -n 30 127.0.0.1 > NUL' : 'sleep 30';
     setTimeout(() => controller.abort(), 100);
-    const r = await exec(cmd, { cwd: tmpDir, signal: controller.signal });
+    const r = await exec(cmd, { cwd: tmpDir, signal: controller.signal, allowUncontained: true });
     expect(r.exitCode).not.toBe(0);
   });
+
+  it('leaves no process running after the abort (IMP-012)', async () => {
+    // The command schedules a marker file two seconds out. If the process
+    // tree is really torn down, the marker never appears; if the abort only
+    // detached from the child, it would.
+    const marker = path.join(tmpDir, 'survivor.txt');
+    const script = `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(
+      marker,
+    )}, 'alive'), 2000)`;
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 150);
+    await exec(`node -e ${JSON.stringify(script)}`, {
+      cwd: tmpDir,
+      signal: controller.signal,
+      allowUncontained: true,
+    });
+
+    // Wait past the marker's deadline.
+    await new Promise((r) => setTimeout(r, 3_000));
+    const exists = await fsp
+      .access(marker)
+      .then(() => true)
+      .catch(() => false);
+    expect(exists).toBe(false);
+  }, 20_000);
 });
 
 describe('exec — lingering grandchild', () => {
   it('resolves even when a detached grandchild keeps stdout open', async () => {
     if (isWindows()) return;
     const start = Date.now();
-    const r = await exec('sleep 30 & echo started', { cwd: tmpDir });
+    const r = await exec('sleep 30 & echo started', { cwd: tmpDir, allowUncontained: true });
     const elapsed = Date.now() - start;
     expect(r.stdout.trim()).toBe('started');
     expect(elapsed).toBeLessThan(10_000);

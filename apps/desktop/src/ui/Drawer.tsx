@@ -1,6 +1,6 @@
 import { useEffect, useId } from 'react';
-import { createPortal } from 'react-dom';
 import type React from 'react';
+import { createPortal } from 'react-dom';
 
 export type DrawerProps = {
   open: boolean;
@@ -45,12 +45,22 @@ export function Drawer({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <aside role="dialog" aria-modal="true" aria-labelledby={titleId} className={classes.join(' ')}>
+      <aside
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className={classes.join(' ')}
+      >
         <header className="hl-drawer-header">
           <h2 id={titleId} className="hl-drawer-title">
             {title}
           </h2>
-          <button type="button" className="hl-icon-button" aria-label="Close drawer" onClick={onClose}>
+          <button
+            type="button"
+            className="hl-icon-button"
+            aria-label="Close drawer"
+            onClick={onClose}
+          >
             <svg
               aria-hidden="true"
               width="16"

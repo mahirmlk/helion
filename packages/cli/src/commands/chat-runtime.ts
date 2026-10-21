@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { Message, ModelProvider, Tool } from '@helion/agent-core';
 import { isErrorToolResult } from '@helion/agent-core';
 import { type McpEvent, McpRegistry, loadMcpConfig } from '@helion/mcp';
+import type { StaticRuleConfig } from '@helion/permissions';
 import { type SessionMetadata, SessionStore } from '@helion/sessions';
 import { render } from 'ink';
 import React from 'react';
@@ -13,8 +14,9 @@ import {
   isGitRepo,
   sessionBranchName,
 } from '../lib/git.js';
-import { shouldStartMcp } from '../lib/mcp-guard.js';
+import { shouldStartMcp, stripUntrustedLocalhostOptIn } from '../lib/mcp-guard.js';
 import { projectSessionsDir } from '../lib/paths.js';
+import { loadRuntimePermissions } from '../lib/permissions.js';
 import { useCliStore } from '../state/store.js';
 import { loadTheme, themeRegistry } from '../theme.js';
 import { ChatApp } from './chat.js';
@@ -32,6 +34,8 @@ export type ChatFlags = {
   systemPrompt: string;
   sessionId?: string;
   mcpConfigPath?: string;
+  /** An explicit permissions config file (`--permissions <path>`). */
+  permissionsPath?: string;
   fork?: string;
   gitBranches?: boolean;
 };
@@ -153,7 +157,13 @@ export async function runChat(flags: ChatFlags): Promise<void> {
         allowProjectMcp: ALLOW,
       });
       if (decision.action === 'start') {
-        await registry.startAll(config);
+        // A project config may not opt into loopback MCP servers.
+        const trusted = stripUntrustedLocalhostOptIn(config, {
+          configPath: cfgPath,
+          explicit,
+          cwd: flags.cwd,
+        });
+        await registry.startAll(trusted);
       } else {
         process.stderr.write(`helion: ${decision.reason}\n`);
       }
@@ -169,6 +179,21 @@ export async function runChat(flags: ChatFlags): Promise<void> {
     const rules = await loadProjectRules(flags.cwd);
     const { repoMapFor, retrieveSnippets } = await import('../lib/retrieval.js');
     const repoMap = await repoMapFor(flags.cwd);
+    // The permission rules that apply to this session. A malformed config is
+    // a hard error: the operator would otherwise believe their rules are in
+    // force when they are not.
+    let permissionRules: StaticRuleConfig = {};
+    try {
+      const loaded = await loadRuntimePermissions({
+        cwd: flags.cwd,
+        ...(flags.permissionsPath !== undefined ? { explicitPath: flags.permissionsPath } : {}),
+      });
+      permissionRules = loaded.rules;
+    } catch (err) {
+      process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
+      process.exitCode = 1;
+      return;
+    }
 
     const { waitUntilExit } = render(
       React.createElement(ChatApp, {
@@ -183,6 +208,7 @@ export async function runChat(flags: ChatFlags): Promise<void> {
         recentSessions,
         ...(flags.plan !== undefined ? { plan: flags.plan } : {}),
         ...(flags.yolo ? { yolo: true } : {}),
+        permissionRules,
         providerFactory: flags.providerFactory,
         sessionStore: store,
         ...(repoMap ? { repoMap } : {}),

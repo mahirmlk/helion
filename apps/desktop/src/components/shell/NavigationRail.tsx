@@ -1,23 +1,22 @@
-import { useState } from 'react';
 import type React from 'react';
+import { useMenuAnchor } from '../../lib/menu-anchor.js';
+import type { Route } from '../../state/slices/navigation.js';
+import { useAppStore } from '../../state/store.js';
 import {
-  type IconProps,
-  IconButton,
   IconActivity,
   IconArtifact,
+  IconButton,
   IconChat,
   IconCheck,
   IconFiles,
   IconFolder,
   IconHelp,
   IconLogoMark,
+  type IconProps,
   IconSettings,
   Menu,
   type MenuEntry,
 } from '../../ui/index.js';
-import { useMenuAnchor } from '../../lib/menu-anchor.js';
-import type { Route } from '../../state/slices/navigation.js';
-import { useAppStore } from '../../state/store.js';
 
 type RailEntry = {
   key: string;

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type React from 'react';
-import { Button, Dialog, Select, type SelectOption } from '../../ui/index.js';
 import { useAppStore } from '../../state/store.js';
+import { Button, Dialog, Select, type SelectOption } from '../../ui/index.js';
 import './sessions.css';
 
 export type StartWithOption = 'empty' | 'continue' | 'review' | 'fix-tests';
@@ -41,13 +41,18 @@ export function NewSessionSheet(props: {
 
   const projectOptions: SelectOption[] = projects
     .slice()
-    .sort((a, b) => (a.path === projectPath ? -1 : b.path === projectPath ? 1 : b.lastOpenedAt - a.lastOpenedAt))
+    .sort((a, b) =>
+      a.path === projectPath ? -1 : b.path === projectPath ? 1 : b.lastOpenedAt - a.lastOpenedAt,
+    )
     .map((p) => ({ value: p.path, label: p.name }));
 
   if (projectPath.length > 0 && !projectOptions.some((o) => o.value === projectPath)) {
     const norm = projectPath.replace(/\\/g, '/').replace(/\/+$/, '');
     const slash = norm.lastIndexOf('/');
-    projectOptions.unshift({ value: projectPath, label: slash === -1 ? norm : norm.slice(slash + 1) });
+    projectOptions.unshift({
+      value: projectPath,
+      label: slash === -1 ? norm : norm.slice(slash + 1),
+    });
   }
 
   const latestSession = sessions
@@ -97,9 +102,7 @@ export function NewSessionSheet(props: {
           aria-label="Model"
           value={model ?? ''}
           disabled
-          options={[
-            { value: model ?? '', label: model !== null ? model : 'Default model' },
-          ]}
+          options={[{ value: model ?? '', label: model !== null ? model : 'Default model' }]}
         />
       </div>
       <fieldset className="new-session-startwith">
@@ -121,7 +124,9 @@ export function NewSessionSheet(props: {
           </label>
         ))}
         {startWith === 'continue' && latestSession === undefined ? (
-          <div className="new-session-note">No recent session to continue — a new session will be created.</div>
+          <div className="new-session-note">
+            No recent session to continue — a new session will be created.
+          </div>
         ) : null}
       </fieldset>
     </Dialog>

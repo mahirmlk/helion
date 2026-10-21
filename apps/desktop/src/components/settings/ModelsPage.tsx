@@ -1,7 +1,13 @@
 import type React from 'react';
 import { useAppStore } from '../../state/store.js';
 import { Badge, Button, SegmentedControl } from '../../ui/index.js';
-import { DisabledControl, NotYetAvailable, SettingsPage, SettingsRow, SettingsSection } from './fields.js';
+import {
+  DisabledControl,
+  NotYetAvailable,
+  SettingsPage,
+  SettingsRow,
+  SettingsSection,
+} from './fields.js';
 import { prefString } from './prefs.js';
 
 const REASONING_OPTIONS = [

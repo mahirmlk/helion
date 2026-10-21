@@ -1,11 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import {
-  COMPOSER_MAX_LENGTH,
-  HISTORY_LIMIT,
-  HISTORY_STORAGE_KEY,
-} from './composer.js';
 import { loadJson, saveJson } from '../../lib/persist.js';
 import { useAppStore } from '../store.js';
+import { COMPOSER_MAX_LENGTH, HISTORY_LIMIT, HISTORY_STORAGE_KEY } from './composer.js';
 
 beforeEach(() => {
   useAppStore.setState({

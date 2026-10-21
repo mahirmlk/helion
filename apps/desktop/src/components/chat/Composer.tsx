@@ -1,8 +1,12 @@
+import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { useEffect, useRef, useState } from 'react';
 import type React from 'react';
-import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { useMenuAnchor } from '../../lib/menu-anchor.js';
+import { COMPOSER_MAX_LENGTH } from '../../state/slices/composer.js';
+import { useAppStore } from '../../state/store.js';
 import {
   Button,
+  IconButton,
   IconChevronDown,
   IconChevronUp,
   IconCommand,
@@ -12,14 +16,10 @@ import {
   IconSend,
   IconStop,
   IconTrash,
-  IconButton,
   Input,
   Menu,
   type MenuEntry,
 } from '../../ui/index.js';
-import { COMPOSER_MAX_LENGTH } from '../../state/slices/composer.js';
-import { useAppStore } from '../../state/store.js';
-import { useMenuAnchor } from '../../lib/menu-anchor.js';
 import { useNotifier } from '../overlays/toastBridge.js';
 
 const COMMANDS = ['/plan', '/review', '/fix', '/test', '/explain', '/search', '/commit'];
@@ -315,7 +315,9 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
             void stopSession();
           }
         }}
-        placeholder={running ? 'Agent is working\u2026' : 'Ask Helion to build, debug, inspect or explain...'}
+        placeholder={
+          running ? 'Agent is working\u2026' : 'Ask Helion to build, debug, inspect or explain...'
+        }
         aria-describedby="chat-composer-hint"
         rows={3}
         disabled={!cwd}
@@ -358,9 +360,27 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
           </Button>
         )}
       </div>
-      <Menu open={plusMenu.isOpen} onClose={plusMenu.close} entries={plusEntries} aria-label="Attachment options" style={plusMenu.fixedStyle} />
-      <Menu open={contextMenu.isOpen} onClose={contextMenu.close} entries={contextEntries} aria-label="Context picker" style={contextMenu.fixedStyle} />
-      <Menu open={commandMenu.isOpen} onClose={commandMenu.close} entries={commandEntries} aria-label="Commands" style={commandMenu.fixedStyle} />
+      <Menu
+        open={plusMenu.isOpen}
+        onClose={plusMenu.close}
+        entries={plusEntries}
+        aria-label="Attachment options"
+        style={plusMenu.fixedStyle}
+      />
+      <Menu
+        open={contextMenu.isOpen}
+        onClose={contextMenu.close}
+        entries={contextEntries}
+        aria-label="Context picker"
+        style={contextMenu.fixedStyle}
+      />
+      <Menu
+        open={commandMenu.isOpen}
+        onClose={commandMenu.close}
+        entries={commandEntries}
+        aria-label="Commands"
+        style={commandMenu.fixedStyle}
+      />
     </div>
   );
 }

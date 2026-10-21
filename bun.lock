@@ -9,6 +9,7 @@
       },
       "devDependencies": {
         "@biomejs/biome": "^1.9.4",
+        "@msgpack/msgpack": "^3.0.0",
         "@types/bun": "^1.4.2",
         "@types/js-yaml": "^4.0.9",
         "@types/node": "^22.10.5",
@@ -42,6 +43,7 @@
         "@types/react-dom": "^18.3.5",
         "@vitejs/plugin-react": "^4.3.4",
         "jsdom": "^25.0.1",
+        "tinyglobby": "^0.2.13",
         "typescript": "^5.7.2",
         "vite": "^6.0.5",
         "vitest": "^2.1.8",
@@ -62,6 +64,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@helion/context": "0.1.0",
+        "@helion/security": "0.1.0",
         "@helion/sessions": "0.1.0",
         "ajv": "^8.17.1",
       },
@@ -90,8 +93,10 @@
         "@helion/provider-prompted": "0.1.0",
         "@helion/rag": "0.1.0",
         "@helion/repo-map": "0.1.0",
+        "@helion/security": "0.1.0",
         "@helion/sessions": "0.1.0",
         "@helion/shell": "0.1.0",
+        "@helion/subagents": "0.1.0",
         "@helion/tools": "0.1.0",
         "@helion/ui": "0.1.0",
         "commander": "^12.1.0",
@@ -111,6 +116,9 @@
     "packages/context": {
       "name": "@helion/context",
       "version": "0.1.0",
+      "dependencies": {
+        "@helion/agent-core": "0.1.0",
+      },
       "devDependencies": {
         "vitest": "^2.1.8",
       },
@@ -141,6 +149,7 @@
       "name": "@helion/hooks",
       "version": "0.1.0",
       "dependencies": {
+        "@helion/security": "0.1.0",
         "@helion/shell": "0.1.0",
       },
       "devDependencies": {
@@ -162,6 +171,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@helion/agent-core": "0.1.0",
+        "@helion/security": "0.1.0",
         "@modelcontextprotocol/sdk": "^1.0.0",
         "zod": "^3.23.8",
       },
@@ -208,6 +218,7 @@
       "dependencies": {
         "@anthropic-ai/sdk": "^0.32.1",
         "@helion/agent-core": "0.1.0",
+        "@helion/native": "0.1.0",
         "@helion/provider-shared": "0.1.0",
       },
       "devDependencies": {
@@ -219,6 +230,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@helion/agent-core": "0.1.0",
+        "@helion/native": "0.1.0",
         "@helion/provider-shared": "0.1.0",
         "openai": "^4.77.3",
       },
@@ -250,6 +262,9 @@
     "packages/rag": {
       "name": "@helion/rag",
       "version": "0.1.0",
+      "dependencies": {
+        "@helion/security": "0.1.0",
+      },
       "devDependencies": {
         "vitest": "^2.1.8",
       },
@@ -259,6 +274,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@helion/agent-core": "0.1.0",
+        "@helion/security": "0.1.0",
         "@helion/shell": "0.1.0",
       },
       "devDependencies": {
@@ -275,6 +291,10 @@
       "devDependencies": {
         "vitest": "^2.1.8",
       },
+    },
+    "packages/sandbox-helper": {
+      "name": "@helion/sandbox-helper",
+      "version": "0.1.0",
     },
     "packages/security": {
       "name": "@helion/security",
@@ -298,6 +318,9 @@
     "packages/shell": {
       "name": "@helion/shell",
       "version": "0.1.0",
+      "dependencies": {
+        "@helion/security": "0.1.0",
+      },
       "devDependencies": {
         "vitest": "^2.1.8",
       },
@@ -332,6 +355,7 @@
       "dependencies": {
         "@helion/agent-core": "0.1.0",
         "@helion/fs": "0.1.0",
+        "@helion/security": "0.1.0",
         "@helion/shell": "0.1.0",
         "ajv": "^8.17.1",
       },
@@ -527,6 +551,8 @@
     "@helion/reach": ["@helion/reach@workspace:packages/reach"],
 
     "@helion/repo-map": ["@helion/repo-map@workspace:packages/repo-map"],
+
+    "@helion/sandbox-helper": ["@helion/sandbox-helper@workspace:packages/sandbox-helper"],
 
     "@helion/security": ["@helion/security@workspace:packages/security"],
 
@@ -1099,6 +1125,8 @@
     "tinybench": ["tinybench@2.9.0", "", {}, "sha512-0+DUvqWMValLmha6lr4kD8iAMK1HzV0/aKnCtWb9v9641TnP/MFb7Pc2bxoxQjTXAErryXVgUOfv2YqNllqGeg=="],
 
     "tinyexec": ["tinyexec@0.3.2", "", {}, "sha512-KQQR9yN7R5+OSwaK0XQoj22pwHoTlgYqmUscPYoknOoWCWfj/5/ABTMRi69FrKU5ffPVh5QcFikpWJI/P1ocHA=="],
+
+    "tinyglobby": ["tinyglobby@0.2.17", "", { "dependencies": { "fdir": "^6.5.0", "picomatch": "^4.0.4" } }, "sha512-wXR/dYpcqKmfWpEdZjiKJOwCNFndD0DMnrW/cYjVGttEkBfVgcLFHoNrlj47mjOVic9yyNu65alsgF4NQyTa2g=="],
 
     "tinypool": ["tinypool@1.1.1", "", {}, "sha512-Zba82s87IFq9A9XmjiX5uZA/ARWDrB03OHlq+Vw1fSdt0I+4/Kutwy8BP4Y/y/aORMo61FQ0vIb5j44vSo5Pkg=="],
 

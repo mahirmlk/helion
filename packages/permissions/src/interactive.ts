@@ -1,9 +1,11 @@
 import type {
   PermissionAction,
+  PermissionAnswer,
   PermissionDecision,
   PermissionEngine,
   PermissionScope,
 } from '@helion/agent-core';
+import { normalizePermissionAnswer } from '@helion/agent-core';
 import {
   type PermissionLocalStore,
   type PersistedDecision,
@@ -12,9 +14,7 @@ import {
 } from './persist.js';
 import { StaticPermissionEngine, type StaticRuleConfig } from './static.js';
 
-export type InteractivePrompt = (
-  action: PermissionAction,
-) => Promise<'allow' | 'deny' | 'allow_session' | 'allow_always' | 'deny_always'>;
+export type InteractivePrompt = (action: PermissionAction) => Promise<PermissionAnswer>;
 
 export type InteractiveEngineOptions = {
   base: StaticRuleConfig;
@@ -43,7 +43,11 @@ export class InteractivePermissionEngine implements PermissionEngine {
     if (await this.isAllowedByLocal(action)) return 'allow';
     if (this.matchesSession(action, 'allow')) return 'allow';
 
-    const answer = await this.prompt(action);
+    // The prompt's answer crossed a trust boundary (a UI keypress, an IPC
+    // frame). Normalize it against the closed vocabulary: an unrecognized
+    // answer denies rather than falling through the switch and returning
+    // `undefined` — which the agent would have treated as "not denied".
+    const answer = normalizePermissionAnswer(await this.prompt(action));
     switch (answer) {
       case 'allow':
         return 'allow';

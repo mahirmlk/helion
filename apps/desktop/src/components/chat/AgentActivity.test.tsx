@@ -1,8 +1,8 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { AgentActivity, } from './AgentActivity.js';
 import { describeToolCall } from '../../state/slices/chat.js';
 import { useAppStore } from '../../state/store.js';
+import { AgentActivity } from './AgentActivity.js';
 
 afterEach(() => cleanup());
 
@@ -46,8 +46,20 @@ describe('AgentActivity component', () => {
   it('shows a collapsed summary with the action count', () => {
     useAppStore.setState({
       agentActions: [
-        { id: '1', toolName: 'read_file', label: 'Read src/auth/session.ts', target: 'src/auth/session.ts', status: 'done' },
-        { id: '2', toolName: 'grep', label: 'Search "refreshToken"', target: null, status: 'running' },
+        {
+          id: '1',
+          toolName: 'read_file',
+          label: 'Read src/auth/session.ts',
+          target: 'src/auth/session.ts',
+          status: 'done',
+        },
+        {
+          id: '2',
+          toolName: 'grep',
+          label: 'Search "refreshToken"',
+          target: null,
+          status: 'running',
+        },
       ],
       running: true,
     });
@@ -59,7 +71,13 @@ describe('AgentActivity component', () => {
   it('expands to friendly labels and never shows raw tool JSON', () => {
     useAppStore.setState({
       agentActions: [
-        { id: '1', toolName: 'read_file', label: 'Read src/auth/session.ts', target: 'src/auth/session.ts', status: 'done' },
+        {
+          id: '1',
+          toolName: 'read_file',
+          label: 'Read src/auth/session.ts',
+          target: 'src/auth/session.ts',
+          status: 'done',
+        },
         { id: '2', toolName: 'bash', label: 'Run npm test', target: null, status: 'error' },
       ],
       running: false,

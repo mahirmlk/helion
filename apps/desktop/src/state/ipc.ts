@@ -13,7 +13,11 @@ export type AppInfo = {
 };
 
 export type SandboxStatus = {
-  backend: 'MacosSeatbelt' | 'LinuxBubblewrap' | 'WindowsAppContainer' | 'None';
+  backend: 'MacosSeatbelt' | 'LinuxBubblewrap' | 'WindowsJobObject' | 'None';
+  /** The human-readable name of the mechanism. */
+  backendName: string;
+  /** What the mechanism actually enforces — not what it is called. */
+  guarantee: string;
   allowNetwork: boolean;
   policyPath: string;
   policyLoaded: boolean;

@@ -1,13 +1,17 @@
+import { randomBytes } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import {
   Agent,
   type AgentEvent,
   type Message,
   type ModelProvider,
+  type PermissionEngine,
   type Tool,
+  type ToolCall,
 } from '@helion/agent-core';
 import { IpcServer } from '@helion/daemon';
 import { StaticPermissionEngine } from '@helion/permissions';
+import type { SessionStore } from '@helion/sessions';
 
 export type HeadlessOptions = {
   provider: ModelProvider;
@@ -18,7 +22,6 @@ export type HeadlessOptions = {
   cwd: string;
   env: Readonly<Record<string, string>>;
   initialPrompt?: string;
-  sessionId?: string;
   stdin?: NodeJS.ReadableStream;
   stdout?: NodeJS.WritableStream;
   stderr?: NodeJS.WritableStream;
@@ -29,14 +32,113 @@ export type HeadlessOptions = {
    * a MessagePack frame, and accept MessagePack-encoded StdinMessage frames.
    */
   ipc?: string;
+  /**
+   * Shared secret an IPC client must present before the sidecar routes
+   * anything to it. Defaults to `HELION_IPC_TOKEN` from the environment, and
+   * to a freshly generated token when that is unset.
+   */
+  ipcAuthToken?: string;
+  /**
+   * The permission engine for this run. Defaults to a read-only engine.
+   */
+  permissions?: PermissionEngine;
+  /**
+   * The session store that keeps the conversation between turns.
+   *
+   * With a store, the agent rebuilds the history from the persisted messages
+   * on every turn, so the model sees the previous assistant and tool
+   * messages. Without one, the transport keeps an in-memory history.
+   */
+  sessionStore?: SessionStore;
+  /** The session id the conversation is stored under. */
+  sessionId?: string;
 };
+
+/**
+ * Rebuilds the model-visible history from the event stream.
+ *
+ * Used when no session store is available: the transport still has to send
+ * the previous assistant and tool messages back to the model, or every turn
+ * would start from nothing.
+ *
+ * The message order matches what the agent produces: the assistant message
+ * (carrying its tool calls) first, then the tool results that answer them.
+ */
+export class HistoryBuilder {
+  private readonly messages: Message[] = [];
+  private text = '';
+  private toolCalls: ToolCall[] = [];
+
+  /** The messages produced since the last `drain()`. */
+  drain(): Message[] {
+    const out = this.messages.splice(0, this.messages.length);
+    this.text = '';
+    this.toolCalls = [];
+    return out;
+  }
+
+  push(ev: AgentEvent): void {
+    switch (ev.type) {
+      case 'text_delta':
+        this.text += ev.delta;
+        return;
+      case 'tool_call_end':
+        this.toolCalls.push({ id: ev.id, name: ev.name, arguments: ev.arguments });
+        return;
+      case 'tool_result':
+        // The tool result answers the assistant message that carried the
+        // call, so it goes in right after that message — which the agent
+        // emitted before running the tool.
+        this.messages.push({
+          role: 'tool',
+          tool_call_id: ev.id,
+          name: ev.name,
+          content: ev.output,
+        });
+        return;
+      case 'message_end': {
+        const content = this.text;
+        const toolCalls = this.toolCalls;
+        this.text = '';
+        this.toolCalls = [];
+        this.messages.push({
+          role: 'assistant',
+          content,
+          ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+          finish_reason: ev.finish_reason,
+        });
+        return;
+      }
+      default:
+        return;
+    }
+  }
+}
+
+/**
+ * The shared secret an IPC client must present.
+ *
+ * The socket path is not a secret — it is derived from the process id and can
+ * be listed by any local process — so the handshake is authenticated with a
+ * 32-byte secret. The Desktop host passes it in `HELION_IPC_TOKEN`; a
+ * hand-started sidecar gets a generated token, which is written to stderr so
+ * the operator can read it.
+ */
+export function resolveIpcAuthToken(
+  env: Readonly<Record<string, string | undefined>>,
+  explicit?: string,
+): string {
+  if (explicit !== undefined && explicit.length > 0) return explicit;
+  const fromEnv = env.HELION_IPC_TOKEN;
+  if (fromEnv !== undefined && fromEnv.length > 0) return fromEnv;
+  return randomBytes(32).toString('hex');
+}
 
 export type StdinMessage =
   | { type: 'user_message'; content: string }
   | { type: 'abort' }
   | { type: 'permission_decision'; request_id: string; decision: 'allow' | 'deny' }
   | { type: 'switch_model'; model: string };
-
 export class HeadlessProtocolError extends Error {
   constructor(
     public readonly stdinLine: string,
@@ -59,12 +161,25 @@ type RouteContext = {
   pendingPermissions: Map<string, PendingPermission>;
   stderr: NodeJS.WritableStream;
   requestModel: (model: string) => void;
+  /** Abort the run immediately (the queue is only drained between turns). */
+  abort: () => void;
 };
 
 function routeMessage(msg: StdinMessage, ctx: RouteContext): void {
+  if (msg.type === 'abort') {
+    // Abort *now*, not when the queue is drained: the loop is usually
+    // blocked inside `agent.run()`, so a queued abort would not be seen
+    // until the current turn finished on its own.
+    ctx.abort();
+    ctx.queue.push(msg);
+    ctx.wakeup.notify();
+    return;
+  }
   if (msg.type === 'permission_decision') {
     const pending = ctx.pendingPermissions.get(msg.request_id);
     if (pending) {
+      // A decision that reached this point has already been validated by
+      // `isStdinMessage`; the only remaining values are 'allow' and 'deny'.
       pending.resolve(msg.decision);
       ctx.pendingPermissions.delete(msg.request_id);
     } else {
@@ -82,10 +197,70 @@ function routeMessage(msg: StdinMessage, ctx: RouteContext): void {
   ctx.wakeup.notify();
 }
 
-function isStdinMessage(value: unknown): value is StdinMessage {
-  if (typeof value !== 'object' || value === null) return false;
-  const t = (value as { type?: unknown }).type;
-  return typeof t === 'string';
+/** The permission decisions the transport accepts. Anything else denies. */
+const PERMISSION_DECISIONS = new Set<string>(['allow', 'deny']);
+
+export type TransportValidation =
+  | { ok: true; message: StdinMessage }
+  | { ok: false; reason: string; denyRequestId?: string };
+
+/**
+ * Validate a decoded transport frame.
+ *
+ * A frame that does not match the protocol is rejected outright. A
+ * `permission_decision` whose `decision` is missing or unrecognized is
+ * *not* rejected: it is downgraded to a denial, because a malformed decision
+ * must never leave the request unanswered and must never be read as an
+ * approval.
+ */
+export function validateStdinMessage(value: unknown): TransportValidation {
+  if (typeof value !== 'object' || value === null) {
+    return { ok: false, reason: 'not an object' };
+  }
+  const record = value as Record<string, unknown>;
+  const type = record.type;
+  switch (type) {
+    case 'user_message': {
+      if (typeof record.content !== 'string') {
+        return { ok: false, reason: 'user_message without a string content' };
+      }
+      return { ok: true, message: { type: 'user_message', content: record.content } };
+    }
+    case 'abort':
+      return { ok: true, message: { type: 'abort' } };
+    case 'switch_model': {
+      if (typeof record.model !== 'string' || record.model.length === 0) {
+        return { ok: false, reason: 'switch_model without a model' };
+      }
+      return { ok: true, message: { type: 'switch_model', model: record.model } };
+    }
+    case 'permission_decision': {
+      const requestId = record.request_id;
+      if (typeof requestId !== 'string' || requestId.length === 0) {
+        return { ok: false, reason: 'permission_decision without a request_id' };
+      }
+      const decision = record.decision;
+      if (typeof decision === 'string' && PERMISSION_DECISIONS.has(decision)) {
+        return {
+          ok: true,
+          message: {
+            type: 'permission_decision',
+            request_id: requestId,
+            decision: decision as 'allow' | 'deny',
+          },
+        };
+      }
+      // Malformed or unknown decision: deny the request rather than leaving
+      // it pending or treating it as an approval.
+      return {
+        ok: false,
+        reason: `permission_decision with an unrecognized decision: ${JSON.stringify(decision)}`,
+        denyRequestId: requestId,
+      };
+    }
+    default:
+      return { ok: false, reason: `unknown message type: ${JSON.stringify(type)}` };
+  }
 }
 
 export async function runHeadless(opts: HeadlessOptions): Promise<number> {
@@ -93,10 +268,16 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
   const stdout = opts.stdout ?? process.stdout;
   const stderr = opts.stderr ?? process.stderr;
 
-  const messages: Message[] = [];
+  // The conversation so far. With a session store the agent rebuilds the
+  // history from the persisted messages on every turn, so only the new turn
+  // is passed in; without one, the transport keeps the history in memory.
+  const pending: Message[] = [];
   if (opts.initialPrompt && opts.initialPrompt.length > 0) {
-    messages.push({ role: 'user', content: opts.initialPrompt });
+    pending.push({ role: 'user', content: opts.initialPrompt });
   }
+  const builder = new HistoryBuilder();
+  /** Full in-memory history — only used when there is no session store. */
+  const history: Message[] = [];
 
   const sessionId = opts.sessionId ?? `sess_${Date.now().toString(36)}`;
 
@@ -121,22 +302,52 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
         pendingModel = model;
         wakeup.notify();
       },
+      abort: () => abortController.abort(),
     });
+
+  /**
+   * Handle one decoded transport frame from either transport (stdio JSON
+   * lines or IPC MessagePack).
+   *
+   * Frames are validated before they reach the agent. A malformed
+   * `permission_decision` is downgraded to a denial so the pending request
+   * is answered instead of hanging, and never read as an approval.
+   */
+  const handleTransportValue = (value: unknown): void => {
+    const result = validateStdinMessage(value);
+    if (result.ok) {
+      route(result.message);
+      return;
+    }
+    stderr.write(`# headless: ignoring malformed message: ${result.reason}\n`);
+    if (result.denyRequestId !== undefined) {
+      const pending = pendingPermissions.get(result.denyRequestId);
+      if (pending) {
+        pending.resolve('deny');
+        pendingPermissions.delete(result.denyRequestId);
+      }
+    }
+  };
 
   // Transport: stdio (JSON lines) by default, IPC (MessagePack frames) when a
   // socket path is provided.
+  const ipcAuthToken =
+    opts.ipc !== undefined ? resolveIpcAuthToken(opts.env, opts.ipcAuthToken) : undefined;
+  if (opts.ipc !== undefined && ipcAuthToken !== undefined) {
+    // The socket path is not a secret, so the handshake is authenticated. A
+    // generated token is announced on stderr so a hand-started sidecar can be
+    // driven by a client that reads it.
+    if (opts.ipcAuthToken === undefined && !opts.env.HELION_IPC_TOKEN) {
+      stderr.write(`# headless: ipc auth token: ${ipcAuthToken}\n`);
+    }
+  }
   const ipcServer =
-    opts.ipc !== undefined
+    opts.ipc !== undefined && ipcAuthToken !== undefined
       ? new IpcServer({
           path: opts.ipc,
+          authToken: ipcAuthToken,
           onMessage: (value) => {
-            if (!isStdinMessage(value)) {
-              stderr.write(
-                `# headless: ignoring non-message ipc value: ${JSON.stringify(value)}\n`,
-              );
-              return;
-            }
-            route(value);
+            handleTransportValue(value);
           },
           onDisconnect: () => {
             // Host closed the socket (e.g. the Tauri app quit); end the loop.
@@ -164,13 +375,16 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
   if (rl) {
     rl.on('line', (line) => {
       if (line.trim().length === 0) return;
+      let parsed: unknown;
       try {
-        route(JSON.parse(line) as StdinMessage);
+        parsed = JSON.parse(line);
       } catch (err) {
         stderr.write(
           `# headless: bad json on stdin: ${err instanceof Error ? err.message : String(err)}\n`,
         );
+        return;
       }
+      handleTransportValue(parsed);
     });
     rl.on('close', () => {
       queue.push({ type: 'abort' });
@@ -199,7 +413,9 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
       cwd: opts.cwd,
       env: opts.env,
       abortSignal: acSignal,
-      permissions: new StaticPermissionEngine({}),
+      permissions: opts.permissions ?? new StaticPermissionEngine({}),
+      ...(opts.sessionStore ? { sessionStore: opts.sessionStore } : {}),
+      sessionId,
       onPermissionRequest: (request, requestId) => {
         void request;
         return new Promise<'allow' | 'deny'>((resolve) => {
@@ -212,6 +428,10 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
 
   let reason: 'completed' | 'aborted' | 'error' | 'budget_exceeded' | 'max_steps' | 'plan' =
     'completed';
+  // Whether the last turn already published a terminal event. The agent
+  // ends every turn with `session_end`; the transport must not publish a
+  // second one for the same turn (a run has exactly one terminal event).
+  let turnEnded = false;
 
   try {
     while (!acSignal.aborted) {
@@ -223,7 +443,7 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
           break;
         }
         if (next.type === 'user_message') {
-          messages.push({ role: 'user', content: next.content });
+          pending.push({ role: 'user', content: next.content });
         }
       }
       if (pendingModel !== null) {
@@ -243,17 +463,34 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
           pendingModel = null;
         }
       }
-      if (messages.length === 0) {
+      if (pending.length === 0) {
         await wakeup.wait(50);
         continue;
       }
-      const batch = [...messages];
-      messages.length = 0;
+      // With a session store the agent rebuilds the history from the
+      // persisted messages, so only the new turn is passed in. Without one
+      // the transport keeps the history in memory and passes all of it.
+      const dispatched = [...pending];
+      pending.length = 0;
+      const batch = opts.sessionStore ? dispatched : [...history, ...dispatched];
+      turnEnded = false;
       for await (const ev of agent.run(batch)) {
+        // The transport owns the session-level events: it published
+        // `session_start` for the session, and the agent emits one per turn
+        // (its `run()` is turn-scoped). Forwarding it would reset the
+        // client's per-session counters on every turn.
+        if (ev.type === 'session_start') continue;
         write(ev);
+        builder.push(ev);
         if (ev.type === 'session_end') {
           reason = ev.reason;
+          turnEnded = true;
         }
+      }
+      if (!opts.sessionStore) {
+        history.push(...dispatched, ...builder.drain());
+      } else {
+        builder.drain();
       }
     }
   } catch (err) {
@@ -269,7 +506,13 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
   }
   pendingPermissions.clear();
 
-  write({ type: 'session_end', reason });
+  // Only publish a terminal event when the session did not already end one
+  // (for example when it was aborted while idle, or failed before its first
+  // turn). Emitting one unconditionally produced two terminal events per
+  // run.
+  if (!turnEnded) {
+    write({ type: 'session_end', reason });
+  }
   rl?.close();
   await ipcServer?.close();
   return reason === 'error' ? 1 : 0;

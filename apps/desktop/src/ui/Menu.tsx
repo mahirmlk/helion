@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
-import { createPortal } from 'react-dom';
 import type React from 'react';
+import { createPortal } from 'react-dom';
 
 export type MenuAction = {
   kind?: 'action';
@@ -28,12 +28,21 @@ export type MenuProps = {
 
 const FOCUSABLE_KEYS = new Set(['Enter', ' ', 'ArrowDown', 'ArrowUp']);
 
-export function Menu({ open, onClose, entries, className, style, ...rest }: MenuProps): React.ReactElement | null {
+export function Menu({
+  open,
+  onClose,
+  entries,
+  className,
+  style,
+  ...rest
+}: MenuProps): React.ReactElement | null {
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
-    const first = menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)');
+    const first = menuRef.current?.querySelector<HTMLButtonElement>(
+      '[role="menuitem"]:not(:disabled)',
+    );
     first?.focus();
     const openedAt = performance.now();
     const onPointerDown = (event: MouseEvent): void => {
@@ -53,7 +62,9 @@ export function Menu({ open, onClose, entries, className, style, ...rest }: Menu
 
   const move = (current: number, delta: number): void => {
     const next = (current + delta + enabled.length) % enabled.length;
-    const buttons = menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)');
+    const buttons = menuRef.current?.querySelectorAll<HTMLButtonElement>(
+      '[role="menuitem"]:not(:disabled)',
+    );
     buttons?.[next]?.focus();
   };
 
@@ -75,7 +86,9 @@ export function Menu({ open, onClose, entries, className, style, ...rest }: Menu
         if (!FOCUSABLE_KEYS.has(event.key)) return;
         event.preventDefault();
         const activeIndex = enabled.findIndex((action) => {
-          const button = menuRef.current?.querySelector<HTMLButtonElement>(`[data-menu-id="${action.id}"]`);
+          const button = menuRef.current?.querySelector<HTMLButtonElement>(
+            `[data-menu-id="${action.id}"]`,
+          );
           return button === document.activeElement;
         });
         if (event.key === 'ArrowDown') move(activeIndex, 1);
@@ -94,7 +107,11 @@ export function Menu({ open, onClose, entries, className, style, ...rest }: Menu
     >
       {entries.map((entry) =>
         entry.kind === 'separator' ? (
-          <div key={`sep-${entries.indexOf(entry)}`} role="separator" className="hl-menu-separator" />
+          <div
+            key={`sep-${entries.indexOf(entry)}`}
+            role="separator"
+            className="hl-menu-separator"
+          />
         ) : (
           <button
             key={entry.id}
@@ -102,11 +119,7 @@ export function Menu({ open, onClose, entries, className, style, ...rest }: Menu
             role="menuitem"
             data-menu-id={entry.id}
             disabled={entry.disabled}
-            className={
-              entry.danger
-                ? 'hl-menu-item hl-menu-item-danger'
-                : 'hl-menu-item'
-            }
+            className={entry.danger ? 'hl-menu-item hl-menu-item-danger' : 'hl-menu-item'}
             onClick={() => {
               onClose();
               entry.onSelect?.();

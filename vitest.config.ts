@@ -33,6 +33,12 @@ export default defineConfig({
   test: {
     globals: false,
     environment: 'node',
+    // Only the `packages/*` workspaces run under the root (Node) environment.
+    //
+    // The Desktop app ships its own Vitest project with a `jsdom` environment
+    // (`apps/desktop/vitest.config.ts`). Loading its specs here made every
+    // Desktop test fail with "window is not defined" — see IMP-001 in
+    // UPDATE.md. Run them with `bun run test:desktop`.
     include: [
       'packages/*/test/**/*.test.ts',
       'packages/*/src/**/*.test.ts',
@@ -40,10 +46,6 @@ export default defineConfig({
       'packages/*/src/**/*.test.tsx',
       'packages/mcp-servers/*/test/**/*.test.ts',
       'packages/mcp-servers/*/src/**/*.test.ts',
-      'apps/*/test/**/*.test.ts',
-      'apps/*/src/**/*.test.ts',
-      'apps/*/test/**/*.test.tsx',
-      'apps/*/src/**/*.test.tsx',
     ],
     exclude: ['node_modules', 'dist', 'apps/*/src-tauri', 'apps/*/dist'],
     coverage: {

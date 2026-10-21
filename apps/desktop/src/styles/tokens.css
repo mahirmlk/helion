@@ -18,12 +18,8 @@
   --space-9: 40px;
   --space-10: 48px;
 
-  --shadow-popover:
-    0 12px 32px rgb(20 25 40 / 10%),
-    0 2px 8px rgb(20 25 40 / 6%);
-  --shadow-overlay:
-    0 24px 64px rgb(20 25 40 / 18%),
-    0 4px 12px rgb(20 25 40 / 10%);
+  --shadow-popover: 0 12px 32px rgb(20 25 40 / 10%), 0 2px 8px rgb(20 25 40 / 6%);
+  --shadow-overlay: 0 24px 64px rgb(20 25 40 / 18%), 0 4px 12px rgb(20 25 40 / 10%);
   --shadow-panel: 0 1px 2px rgb(20 25 40 / 5%);
 
   --z-sticky: 10;

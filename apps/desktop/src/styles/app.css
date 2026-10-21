@@ -430,8 +430,8 @@
   font-family: var(--font-mono);
   font-size: var(--text-metadata);
   text-align: left;
-  transition: background-color var(--motion-selection) var(--ease-out),
-    border-color var(--motion-selection) var(--ease-out), color var(--motion-selection) var(--ease-out);
+  transition: background-color var(--motion-selection) var(--ease-out), border-color
+    var(--motion-selection) var(--ease-out), color var(--motion-selection) var(--ease-out);
 }
 
 .sidebar-project:hover {
@@ -597,8 +597,8 @@
   font-family: var(--font-mono);
   font-size: var(--text-metadata);
   text-align: left;
-  transition: background-color var(--motion-selection) var(--ease-out),
-    color var(--motion-selection) var(--ease-out);
+  transition: background-color var(--motion-selection) var(--ease-out), color
+    var(--motion-selection) var(--ease-out);
 }
 
 .tree-item:hover {

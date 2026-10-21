@@ -16,10 +16,16 @@ export class AutoApprovePermissionEngine implements PermissionEngine {
  * read-only investigation is allowed (the standard coding-agent posture for
  * reads), while writes, shell, network, and subagents are denied. Embeddings
  * that want more must pass their own engine — never an implicit auto-approve.
+ *
+ * A file that conventionally holds a secret (`.env`, a private key, …) is
+ * denied even for reads: the operator has to opt in explicitly.
  */
 export class ReadonlyPermissionEngine implements PermissionEngine {
   async check(action: PermissionAction): Promise<PermissionDecision> {
-    return action.kind === 'file_read' ? 'allow' : 'deny';
+    if (action.kind === 'file_read') {
+      return action.sensitive === true ? 'deny' : 'allow';
+    }
+    return 'deny';
   }
 }
 

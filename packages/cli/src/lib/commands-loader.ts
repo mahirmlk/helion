@@ -1,9 +1,15 @@
-import { spawn } from 'node:child_process';
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { resolveReal } from '@helion/fs';
-import { sanitizeChildEnv } from '@helion/shell';
+import { policyFromEnv } from '@helion/security';
+import {
+  type SandboxPlan,
+  exec,
+  pathDirectories,
+  planSandbox,
+  sanitizeChildEnv,
+} from '@helion/shell';
 import { load } from 'js-yaml';
 import { defaultConfigDir, pathExists } from './paths.js';
 
@@ -123,49 +129,39 @@ const MAX_SHELL_OUTPUT_CHARS = 256 * 1024;
 const MAX_INLINE_FILE_BYTES = 512 * 1024;
 
 export async function runShellCapture(cmd: string, cwd: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const isWin = process.platform === 'win32';
-    const child = isWin
-      ? spawn('cmd.exe', ['/d', '/s', '/c', cmd], {
-          cwd,
-          windowsHide: true,
-          // Command snippets come from markdown files; children must not
-          // inherit API keys and tokens the way the bash tool's children
-          // do not.
-          env: sanitizeChildEnv(process.env as Record<string, string | undefined>),
-        })
-      : spawn('/bin/sh', ['-c', cmd], {
-          cwd,
-          env: sanitizeChildEnv(process.env as Record<string, string | undefined>),
-        });
-    let stdout = '';
-    let stderr = '';
-    let truncated = false;
-    const append = (slot: 'out' | 'err', d: Buffer): void => {
-      const text = d.toString('utf8');
-      if (slot === 'out') {
-        if (stdout.length < MAX_SHELL_OUTPUT_CHARS) stdout += text;
-        else truncated = true;
-      } else if (stderr.length < MAX_SHELL_OUTPUT_CHARS) {
-        stderr += text;
-      }
-    };
-    const timer = setTimeout(() => child.kill(), 30_000);
-    child.stdout.on('data', (d: Buffer) => append('out', d));
-    child.stderr.on('data', (d: Buffer) => append('err', d));
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      if (code === 0) {
-        resolve(truncated ? `${stdout}\n[output truncated at 256KB]` : stdout);
-      } else {
-        reject(new Error(`shell command failed (${code}): ${stderr || stdout}`));
-      }
+  // Command snippets come from markdown files in the project. They run
+  // inside the same OS sandbox as every other shell command; a snippet
+  // that cannot be sandboxed does not run.
+  let sandbox: SandboxPlan;
+  try {
+    sandbox = planSandbox({
+      policy: policyFromEnv(),
+      root: path.resolve(cwd),
+      command: cmd,
+      toolPaths: pathDirectories(),
     });
-    child.on('error', (err) => {
-      clearTimeout(timer);
-      reject(err);
-    });
+  } catch (err) {
+    // The snippet is not run. The refusal is shown in the rendered text,
+    // which goes into the prompt — a thrown error would lose the
+    // surrounding command.
+    return `[shell refused: ${err instanceof Error ? err.message : String(err)}]`;
+  }
+  // `exec` runs the command through the sandbox plan and owns the timeout,
+  // the process-tree kill and the output cap.
+  const result = await exec(cmd, {
+    cwd,
+    sandbox,
+    timeoutMs: 30_000,
+    maxOutputBytes: MAX_SHELL_OUTPUT_CHARS,
+    // Command snippets come from markdown files; children must not inherit
+    // API keys and tokens the way the bash tool's children do not.
+    env: sanitizeChildEnv(process.env as Record<string, string | undefined>),
   });
+  const stdout = result.stdout;
+  if (result.exitCode === 0) {
+    return result.truncated ? `${stdout}\n[output truncated at 256KB]` : stdout;
+  }
+  throw new Error(`shell command failed (${result.exitCode}): ${result.stderr || result.stdout}`);
 }
 
 export type RenderedCommand = {

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type React from 'react';
-import { Button } from '../../ui/index.js';
 import { useAppStore } from '../../state/store.js';
+import { Button } from '../../ui/index.js';
 
 function ElapsedTimer({ since }: { since: number }): React.ReactElement {
   const [now, setNow] = useState(() => Date.now());

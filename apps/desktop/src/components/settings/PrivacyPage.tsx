@@ -1,8 +1,8 @@
 import type React from 'react';
 import { useAppStore } from '../../state/store.js';
+import { Toggle } from '../../ui/index.js';
 import { SettingsPage, SettingsRow, SettingsSection } from './fields.js';
 import { prefBool } from './prefs.js';
-import { Toggle } from '../../ui/index.js';
 
 export function PrivacyPage(): React.ReactElement {
   const prefs = useAppStore((s) => s.prefs);

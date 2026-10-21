@@ -1,12 +1,12 @@
 import { useMemo, useState } from 'react';
 import type React from 'react';
-import { Button, EmptyState, SegmentedControl } from '../../ui/index.js';
 import { useAppStore } from '../../state/store.js';
+import { Button, EmptyState, SegmentedControl } from '../../ui/index.js';
 import {
+  type ActivityFilter,
   deriveActivityEvents,
   filterActivityEvents,
   formatActivityTime,
-  type ActivityFilter,
 } from './deriveActivity.js';
 import './activity.css';
 
@@ -74,7 +74,9 @@ export function ActivityView(): React.ReactElement {
           title="No activity yet"
           description="Helion's actions, file changes and permission requests will appear here as it works."
           action={
-            <Button onClick={() => navigate({ name: 'chat', sessionId: useAppStore.getState().id ?? '' })}>
+            <Button
+              onClick={() => navigate({ name: 'chat', sessionId: useAppStore.getState().id ?? '' })}
+            >
               Back to chat
             </Button>
           }
@@ -91,8 +93,15 @@ export function ActivityView(): React.ReactElement {
             const content = (
               <>
                 <span className="activity-time">{formatActivityTime(event.at)}</span>
-                <span className={`activity-glyph activity-glyph-${event.status}`} aria-hidden="true">
-                  {event.status === 'running' ? '\u25CC' : event.status === 'error' ? '\u2717' : '\u2713'}
+                <span
+                  className={`activity-glyph activity-glyph-${event.status}`}
+                  aria-hidden="true"
+                >
+                  {event.status === 'running'
+                    ? '\u25CC'
+                    : event.status === 'error'
+                      ? '\u2717'
+                      : '\u2713'}
                 </span>
                 <span className="activity-label">{event.label}</span>
               </>

@@ -33,14 +33,12 @@ textarea {
 
 button {
   touch-action: manipulation;
-  transition:
-    background-color var(--duration-select) var(--ease-out),
-    border-color var(--duration-select) var(--ease-out),
-    color var(--duration-select) var(--ease-out),
-    opacity var(--duration-select) var(--ease-out);
+  transition: background-color var(--duration-select) var(--ease-out), border-color
+    var(--duration-select) var(--ease-out), color var(--duration-select) var(--ease-out), opacity
+    var(--duration-select) var(--ease-out);
 }
 
-:where(button, input, textarea, select, [tabindex]:not([tabindex='-1'])):focus-visible {
+:where(button, input, textarea, select, [tabindex]:not([tabindex="-1"])):focus-visible {
   outline: 2px solid var(--hl-accent);
   outline-offset: 2px;
 }

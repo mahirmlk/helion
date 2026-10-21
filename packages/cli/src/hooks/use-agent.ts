@@ -1,4 +1,10 @@
-import { Agent, type Message, type PermissionAction, type Tool } from '@helion/agent-core';
+import {
+  Agent,
+  type AgentRules,
+  type Message,
+  type PermissionAction,
+  type Tool,
+} from '@helion/agent-core';
 import { StaticPermissionEngine } from '@helion/permissions';
 import { useEffect, useRef, useState } from 'react';
 import { resolvePermissionViaUI } from '../components/permission-bridge.js';
@@ -8,8 +14,8 @@ export type RunAgentOptions = {
   provider: import('@helion/agent-core').ModelProvider | null;
   tools: Tool[];
   systemPrompt: string;
-  /** Project rules / episodic memory placed at the top of the system message. */
-  rules?: string;
+  /** Project rules / episodic memory, with their origin and trust level. */
+  rules?: AgentRules;
   cwd: string;
   env: Readonly<Record<string, string>>;
   abortSignal?: AbortSignal;

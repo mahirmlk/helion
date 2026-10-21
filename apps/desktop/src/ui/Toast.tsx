@@ -1,6 +1,14 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type React from 'react';
+import { createPortal } from 'react-dom';
 
 export type ToastVariant = 'success' | 'info' | 'warning' | 'error';
 
@@ -106,11 +114,17 @@ function ToastItem({
 }): React.ReactElement {
   const { timeout = DEFAULT_TIMEOUT } = entry;
 
+  // `onDismiss` is recreated on every render by the parent, so it is read
+  // through a ref: adding it to the dependency list would restart the
+  // auto-dismiss timer on every render and the toast would never expire.
+  const dismissRef = useRef(onDismiss);
+  dismissRef.current = onDismiss;
+
   useEffect(() => {
     if (timeout === 0) return;
-    const timer = setTimeout(onDismiss, timeout);
+    const timer = setTimeout(() => dismissRef.current(), timeout);
     return () => clearTimeout(timer);
-  }, []);
+  }, [timeout]);
 
   return (
     <div className={`hl-toast hl-toast-${entry.variant}`}>

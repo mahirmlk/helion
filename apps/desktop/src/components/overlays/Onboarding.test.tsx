@@ -1,9 +1,9 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { fireEvent } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ONBOARDING_STORAGE_KEY, Onboarding, loadOnboardingDismissed } from './Onboarding.js';
 import { useAppStore } from '../../state/store.js';
 import type { SidebarProject } from '../../state/types.js';
+import { ONBOARDING_STORAGE_KEY, Onboarding, loadOnboardingDismissed } from './Onboarding.js';
 
 vi.mock('../../lib/project-dialog.js', () => ({
   pickProjectFolder: vi.fn().mockResolvedValue('/picked'),
@@ -40,10 +40,7 @@ describe('Onboarding', () => {
   });
 
   it('renders nothing when previously dismissed', () => {
-    window.localStorage.setItem(
-      ONBOARDING_STORAGE_KEY,
-      JSON.stringify({ dismissed: true, at: 1 }),
-    );
+    window.localStorage.setItem(ONBOARDING_STORAGE_KEY, JSON.stringify({ dismissed: true, at: 1 }));
     render(<Onboarding />);
     expect(screen.queryByRole('dialog', { name: 'Welcome to Helion' })).toBeNull();
   });

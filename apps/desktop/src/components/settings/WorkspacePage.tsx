@@ -73,7 +73,12 @@ export function WorkspacePage(): React.ReactElement {
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
           />
-          <Button variant="secondary" size="sm" onClick={addIgnoredPath} disabled={draft.trim().length === 0}>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={addIgnoredPath}
+            disabled={draft.trim().length === 0}
+          >
             Add
           </Button>
         </div>
@@ -88,10 +93,7 @@ export function WorkspacePage(): React.ReactElement {
             onChange={(event) => setPref('fileVisibility', event.target.value)}
           />
         </SettingsRow>
-        <SettingsRow
-          title="Terminal shell"
-          description="Applies when the terminal panel lands."
-        >
+        <SettingsRow title="Terminal shell" description="Applies when the terminal panel lands.">
           <Select
             aria-label="Terminal shell"
             options={SHELL_OPTIONS}

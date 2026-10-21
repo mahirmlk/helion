@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, act } from '@testing-library/react';
-import React from 'react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastHost, ToastProvider, useToasts } from './Toast.js';
 
@@ -28,7 +28,10 @@ function Probe(): React.ReactElement {
       >
         add-success
       </button>
-      <button type="button" onClick={() => toast({ variant: 'error', title: 'Failed', timeout: 0 })}>
+      <button
+        type="button"
+        onClick={() => toast({ variant: 'error', title: 'Failed', timeout: 0 })}
+      >
         add-persistent
       </button>
       <button type="button" onClick={() => dismiss(toasts[0]?.id ?? '')}>
@@ -104,7 +107,11 @@ describe('Toast', () => {
           <button
             type="button"
             onClick={() =>
-              toast({ variant: 'info', title: 'Copied', action: { label: 'Undo', onClick: onAction } })
+              toast({
+                variant: 'info',
+                title: 'Copied',
+                action: { label: 'Undo', onClick: onAction },
+              })
             }
           >
             add
@@ -170,7 +177,10 @@ describe('Toast variants', () => {
       const { toast } = useToasts();
       return (
         <div>
-          <button type="button" onClick={() => toast({ variant: 'info', title: 'Heads up', timeout: 0 })}>
+          <button
+            type="button"
+            onClick={() => toast({ variant: 'info', title: 'Heads up', timeout: 0 })}
+          >
             add
           </button>
           <ToastHost />

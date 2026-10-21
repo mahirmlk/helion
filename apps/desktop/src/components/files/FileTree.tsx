@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { IconChevronDown, IconChevronRight } from '../../ui/icons.js';
 import { type DirEntry, listDir } from '../../state/ipc.js';
+import { IconChevronDown, IconChevronRight } from '../../ui/icons.js';
 import { formatModified } from './format.js';
 
 export type FileTreeProps = {
@@ -48,17 +48,31 @@ type TreeNodeProps = {
 };
 
 function TreeNode(props: TreeNodeProps): React.ReactElement {
-  const { root, parentPath, entry, depth, onSelect, selectedPath, sort, refreshToken, collapseToken, changedPaths, showMeta } = props;
+  const {
+    root,
+    parentPath,
+    entry,
+    depth,
+    onSelect,
+    selectedPath,
+    sort,
+    refreshToken,
+    collapseToken,
+    changedPaths,
+    showMeta,
+  } = props;
   const name = entry.name;
   const rel = parentPath ? `${parentPath}/${name}` : name;
   const [state, setState] = useState<NodeState>('collapsed');
   const [children, setChildren] = useState<DirEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `collapseToken` is an intentional re-run trigger — it collapses the node when the parent asks it to. It is not read in the body, but dropping it would stop the collapse.
   useEffect(() => {
     setState('collapsed');
   }, [collapseToken]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `refreshToken` is an intentional re-run trigger — it re-lists the directory when the tree is refreshed. It is not read in the body, but dropping it would stop the refresh.
   useEffect(() => {
     if (state !== 'loading' && state !== 'expanded') return;
     let cancelled = false;
@@ -100,7 +114,14 @@ function TreeNode(props: TreeNodeProps): React.ReactElement {
           {state === 'expanded' ? <IconChevronDown size={16} /> : <IconChevronRight size={16} />}
         </span>
         <span className="tree-item-name">{name}</span>
-        {changed ? <span className="tree-status-dot" role="status" aria-label="Changed by agent" title="Changed by agent" /> : null}
+        {changed ? (
+          <span
+            className="tree-status-dot"
+            role="status"
+            aria-label="Changed by agent"
+            title="Changed by agent"
+          />
+        ) : null}
         {state === 'loading' ? <span className="tree-loading">{'loading\u2026'}</span> : null}
       </button>
       {state === 'expanded' ? (
@@ -167,7 +188,14 @@ function FileLeaf(props: {
       title={props.rel}
     >
       <span className="tree-item-name">{props.entry.name}</span>
-      {changed ? <span className="tree-status-dot" role="status" aria-label="Changed by agent" title="Changed by agent" /> : null}
+      {changed ? (
+        <span
+          className="tree-status-dot"
+          role="status"
+          aria-label="Changed by agent"
+          title="Changed by agent"
+        />
+      ) : null}
       {modified !== null ? <span className="tree-item-meta">{modified}</span> : null}
     </button>
   );
@@ -197,6 +225,7 @@ export function FileTree(props: FileTreeProps): React.ReactElement {
     }
   }, [root, sort]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `refreshToken` is an intentional re-run trigger — it re-lists the root directory when the tree is refreshed. It is not read in the body, but dropping it would stop the refresh.
   useEffect(() => {
     void refresh();
   }, [refresh, refreshToken]);

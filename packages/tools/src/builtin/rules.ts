@@ -16,6 +16,10 @@ export const UpdateRulesToolParameters: JSONSchema = {
         'replace: overwrite the rules file with just this rule.',
       default: 'append',
     },
+    path: {
+      type: 'string',
+      description: `Rules file to write, relative to the project root (default: ${DEFAULT_RULES_PATH})`,
+    },
   },
   required: ['rule'],
   additionalProperties: false,
@@ -45,16 +49,24 @@ export function createUpdateRulesTool(fs: FileStore, options: UpdateRulesToolOpt
     parameters: UpdateRulesToolParameters,
     tags: ['write'],
     execute: async (args) => {
-      const { rule, action } = args as { rule?: unknown; action?: unknown };
+      const { rule, action } = args as { rule?: unknown; action?: unknown; path?: unknown };
       if (typeof rule !== 'string' || rule.trim() === '') {
         return errorResult('Error: update_project_rules requires a non-empty rule string');
       }
+      // The target path is part of the call so the permission prompt shows
+      // which file is about to change.
+      const target =
+        typeof args === 'object' &&
+        args !== null &&
+        typeof (args as { path?: unknown }).path === 'string'
+          ? (args as { path: string }).path.trim() || rulesPath
+          : rulesPath;
       const mode = action === 'replace' ? 'replace' : 'append';
       const ruleText = rule.trim();
       try {
         let current = '';
         try {
-          current = await fs.read(rulesPath);
+          current = await fs.read(target);
         } catch {
           current = '';
         }
@@ -65,13 +77,14 @@ export function createUpdateRulesTool(fs: FileStore, options: UpdateRulesToolOpt
           const body = current.trimEnd();
           next = body.length > 0 ? `${body}\n\n- ${ruleText}\n` : `- ${ruleText}\n`;
         }
-        await fs.write(rulesPath, next);
+        await fs.write(target, next);
         return textResult(
-          `Updated ${rulesPath} (${mode}): a new project rule is persisted for future sessions.`,
+          `Updated ${target} (${mode}): a new project rule is persisted for future sessions. ` +
+            `Review it in ${target} — the file is part of the project.`,
         );
       } catch (err) {
         return errorResult(
-          `Error updating ${rulesPath}: ${err instanceof Error ? err.message : String(err)}`,
+          `Error updating ${target}: ${err instanceof Error ? err.message : String(err)}`,
         );
       }
     },

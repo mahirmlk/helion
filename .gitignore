@@ -18,6 +18,8 @@ apps/desktop/src-tauri/Cargo.lock
 apps/desktop/src-tauri/gen/
 packages/security/target/
 packages/repo-map/native/target/
+packages/sandbox-helper/native/target/
+packages/sandbox-helper/bin/
 
 # Compiled binaries
 helion
