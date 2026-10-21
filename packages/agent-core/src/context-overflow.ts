@@ -7,6 +7,10 @@ import type { Message, Tool } from './types.js';
  * The window has to fit the prompt *and* the model's answer, and a local
  * token estimate is an over-count more often than an under-count, so the
  * check runs against a slightly smaller limit.
+ *
+ * The check is therefore stricter than the window: a prompt that would
+ * just fit may be refused. That is deliberate — a refusal is recoverable
+ * and says why, while a request the model cannot answer is not.
  */
 export const DEFAULT_CONTEXT_MARGIN = 0.05;
 
