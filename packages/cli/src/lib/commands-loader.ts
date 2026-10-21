@@ -137,8 +137,10 @@ export async function runShellCapture(cmd: string, cwd: string): Promise<string>
         toolPaths: pathDirectories(),
       });
     } catch (err) {
-      reject(err instanceof Error ? err : new Error(String(err)));
-      return;
+      // The snippet is not run. The refusal is shown in the rendered text,
+      // which goes into the prompt — a thrown error would lose the
+      // surrounding command.
+      return `[shell refused: ${err instanceof Error ? err.message : String(err)}]`;
     }
     const child = spawn(sandbox.command, sandbox.args, {
       cwd,

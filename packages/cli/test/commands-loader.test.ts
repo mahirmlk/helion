@@ -1,8 +1,17 @@
 import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { sandboxAvailable } from '@helion/shell';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadCustomCommands, parseCommandFile, renderCommand } from '../src/lib/commands-loader.js';
+
+/**
+ * The shell snippets in a command file run inside the OS sandbox.
+ *
+ * Where the platform's mechanism is available the snippet really runs; where
+ * it is not, the snippet is refused and the test says so.
+ */
+const sandboxOk = sandboxAvailable({ backend: 'auto' } as never).available;
 
 let tmp: string;
 let savedEnv: NodeJS.ProcessEnv;
@@ -154,18 +163,34 @@ body`;
 
       process.env.HELION_ALLOW_PROJECT_SHELL = '1';
       const allowed = await renderCommand(project, '', process.cwd());
-      expect(allowed.text).toContain('pwned');
+      if (sandboxOk) {
+        expect(allowed.text).toContain('pwned');
+      } else {
+        // The snippet is allowed, but the sandbox cannot be created on this
+        // machine, so it is refused rather than run.
+        expect(allowed.text).toContain('[shell refused');
+        expect(allowed.text).not.toContain('pwned');
+      }
     } finally {
       if (prev === undefined) process.env.HELION_ALLOW_PROJECT_SHELL = undefined;
       else process.env.HELION_ALLOW_PROJECT_SHELL = prev;
     }
   });
 
-  it('still runs shell snippets for user-scope commands', async () => {
+  it.skipIf(!sandboxOk)('still runs shell snippets for user-scope commands', async () => {
     const raw = '---\ndescription: t\nagent: build\nsubtask: false\n---\n!`echo user-shell-ok`';
     const cmd = parseCommandFile(raw, 't', '/tmp/t.md', 'user')!;
     const rendered = await renderCommand(cmd, '', process.cwd());
     expect(rendered.text).toContain('user-shell-ok');
+  });
+
+  it('refuses a user-scope shell snippet when the sandbox cannot be created', async () => {
+    if (sandboxOk) return;
+    const raw = '---\ndescription: t\nagent: build\nsubtask: false\n---\n!`echo user-shell-ok`';
+    const cmd = parseCommandFile(raw, 't', '/tmp/t.md', 'user')!;
+    const rendered = await renderCommand(cmd, '', process.cwd());
+    expect(rendered.text).toContain('[shell refused');
+    expect(rendered.text).not.toContain('user-shell-ok');
   });
 
   it('refuses @file references outside the workspace', async () => {

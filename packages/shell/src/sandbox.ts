@@ -122,13 +122,18 @@ function selfTest(backend: SandboxBackend): { available: boolean; reason: string
               '/bin/true',
             ],
           };
-    const r = spawnSync(probe.command, probe.args, { timeout: 15_000, stdio: 'ignore' });
+    const r = spawnSync(probe.command, probe.args, {
+      timeout: 15_000,
+      encoding: 'utf8',
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    const detail = (r.stderr ?? '').trim().split('\n').slice(0, 3).join(' ').trim();
     result =
       r.status === 0
         ? { available: true, reason: '' }
         : {
             available: false,
-            reason: `${probe.command} could not create a sandbox (exit ${r.status}). On Linux this usually means unprivileged user namespaces are disabled (kernel.unprivileged_userns_clone=0).`,
+            reason: `${probe.command} could not create a sandbox (exit ${r.status})${detail ? `: ${detail}` : ''}. On Linux this usually means unprivileged user namespaces are disabled (kernel.unprivileged_userns_clone=0) or the runner blocks them.`,
           };
   } catch (err) {
     result = {
