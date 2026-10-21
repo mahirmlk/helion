@@ -107,6 +107,36 @@ function structuredPermissionFields(request: PermissionRequest): {
   return {};
 }
 
+/**
+ * What the user is being asked to allow.
+ *
+ * The user has to be able to tell what the call does and where it came
+ * from: an unrecognised tool — usually an MCP server's or a plugin's —
+ * gives them nothing else to judge it by.
+ */
+function describePermissionRequest(request: PermissionRequest): string {
+  switch (request.kind) {
+    case 'file_read':
+      return `read ${request.path}${request.sensitive === true ? ' (sensitive file)' : ''}`;
+    case 'file_write':
+      return `write ${request.path}${request.sensitive === true ? ' (sensitive file)' : ''}`;
+    case 'shell':
+      return `run ${request.command} in ${request.cwd}`;
+    case 'network':
+      return `fetch ${request.url}`;
+    case 'subagent':
+      return `${request.tool}: ${request.task}`;
+    case 'other': {
+      const origin =
+        request.origin === undefined || request.origin === 'builtin'
+          ? ''
+          : ` (from ${request.source ?? request.origin})`;
+      const args = request.args === undefined ? '' : ` ${safeJsonPreview(request.args, 200)}`;
+      return `use ${request.tool}${origin}${args}`;
+    }
+  }
+}
+
 let unsubscribeEvents: (() => void) | null = null;
 let unsubscribeFs: (() => void) | null = null;
 
@@ -634,10 +664,11 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
     if (ev.type === 'permission_required') {
       const request = ev.request;
       const structured = structuredPermissionFields(request);
+      const detail = describePermissionRequest(request);
       const pending: PendingPermission = {
         requestId: ev.requestId,
         tool: request.kind,
-        detail: safeJsonPreview(request, 200),
+        detail,
         reason: request.reason,
         receivedAt: Date.now(),
         ...structured,
@@ -646,7 +677,7 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
       const note: ChatMessage = {
         id: nextId(),
         role: 'permission',
-        text: `\u26A0 ${request.kind}: ${safeJsonPreview(request, 200)}`,
+        text: `\u26A0 ${detail}`,
         requestId: ev.requestId,
         createdAt: Date.now(),
       };

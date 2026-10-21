@@ -172,7 +172,20 @@ export type PermissionAction =
   | { kind: 'shell'; command: string; cwd: string; tool?: string; origin?: ToolOrigin }
   | { kind: 'network'; url: string; tool?: string; origin?: ToolOrigin }
   | { kind: 'subagent'; tool: string; task: string; origin?: ToolOrigin }
-  | { kind: 'other'; tool: string; origin?: ToolOrigin; source?: string };
+  | {
+      kind: 'other';
+      tool: string;
+      origin?: ToolOrigin;
+      source?: string;
+      /**
+       * The arguments the tool was called with.
+       *
+       * An unrecognised tool — usually an MCP server's or a plugin's — gives
+       * the user nothing else to judge the call by, so the arguments are
+       * part of the request.
+       */
+      args?: unknown;
+    };
 
 export type PermissionDecision = 'allow' | 'deny' | 'ask';
 export type PermissionScope = 'once' | 'session' | 'always';

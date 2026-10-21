@@ -1529,6 +1529,9 @@ function toolCallToAction(
     tool: call.name,
     ...(origin ? { origin } : {}),
     ...(source ? { source } : {}),
+    // The arguments are the only thing the user can judge an unrecognised
+    // tool's call by.
+    ...(call.arguments !== undefined ? { args: call.arguments } : {}),
   };
 }
 

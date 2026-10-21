@@ -54,8 +54,9 @@ export function describePermission(action: PermissionAction): string {
       return `${action.tool}: ${action.task}`;
     case 'other':
       // An unknown tool is usually an MCP server or a plugin. The user has to
-      // know which one before they approve it.
-      return `use ${action.tool}${describeOrigin(action)}`;
+      // know which one — and what it was asked to do — before they approve
+      // it.
+      return `use ${action.tool}${describeOrigin(action)}${describeArgs(action.args)}`;
   }
 }
 
@@ -65,4 +66,18 @@ function describeOrigin(action: PermissionAction): string {
   const source = action.kind === 'other' ? action.source : undefined;
   const from = source === undefined ? action.origin : `${action.origin} ${source}`;
   return ` (from ${from})`;
+}
+
+/** The arguments of a call, when they are short enough to show. */
+function describeArgs(args: unknown): string {
+  if (args === undefined) return '';
+  let text: string;
+  try {
+    text = typeof args === 'string' ? args : JSON.stringify(args);
+  } catch {
+    return '';
+  }
+  if (text === undefined) return '';
+  const cap = 200;
+  return text.length > cap ? ` ${text.slice(0, cap)}…` : ` ${text}`;
 }
