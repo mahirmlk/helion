@@ -175,6 +175,7 @@ export function buildProgram(opts: ProgramOptions): Command {
     .command('merge <id>')
     .description('Squash-merge a session branch back into its original branch')
     .option('--cwd <path>', 'working directory', process.cwd())
+    .option('--data-dir <path>', 'data directory')
     .action(async (id, flags) => {
       const { runSessionsMerge } = await import('./commands/sessions-runtime.js');
       await runSessionsMerge({ ...flags, sessionId: id });
@@ -184,6 +185,7 @@ export function buildProgram(opts: ProgramOptions): Command {
     .command('diff <id>')
     .description('Show the diff of a session branch vs its original branch')
     .option('--cwd <path>', 'working directory', process.cwd())
+    .option('--data-dir <path>', 'data directory')
     .action(async (id, flags) => {
       const { runSessionsDiff } = await import('./commands/sessions-runtime.js');
       await runSessionsDiff({ ...flags, sessionId: id });

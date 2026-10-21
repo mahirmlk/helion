@@ -70,7 +70,7 @@ export async function runSessionsDelete(flags: SessionsDeleteFlags): Promise<voi
 }
 
 export async function runSessionsMerge(flags: SessionsDeleteFlags): Promise<void> {
-  const store = new SessionStore(projectSessionsDir(flags.cwd));
+  const store = new SessionStore(projectSessionsDir(flags.cwd, flags.dataDir));
   try {
     await store.init();
     const rec = await store.load(flags.sessionId);
@@ -100,7 +100,7 @@ export async function runSessionsMerge(flags: SessionsDeleteFlags): Promise<void
 }
 
 export async function runSessionsDiff(flags: SessionsDeleteFlags): Promise<void> {
-  const store = new SessionStore(projectSessionsDir(flags.cwd));
+  const store = new SessionStore(projectSessionsDir(flags.cwd, flags.dataDir));
   try {
     await store.init();
     const rec = await store.load(flags.sessionId);

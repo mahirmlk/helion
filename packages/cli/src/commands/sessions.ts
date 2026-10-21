@@ -36,7 +36,9 @@ export function formatSessionsList(sessions: SessionMetadata[]): string {
 }
 
 export function formatSessionsJson(sessions: SessionMetadata[]): string {
-  return JSON.stringify(sessions, null, 2);
+  // Compact: the output is read by a machine, and a consumer that reads it
+  // line by line pays for every line.
+  return JSON.stringify(sessions);
 }
 
 export async function showSession(id: string, cwd: string, dataDir?: string): Promise<string> {
@@ -93,11 +95,18 @@ export async function deleteSession(id: string, cwd: string, dataDir?: string): 
 }
 
 /**
- * The canonical record of a session, as JSON.
+ * A session's record, as JSON.
  *
  * The store is the single place that knows what a session is, so anything
  * that has to read one — the Desktop, for instance — asks for it here
  * rather than reading the store's files itself.
+ *
+ * The record is the transcript: the metadata and the messages. The file
+ * journal is *not* included: it holds the full contents of every file the
+ * session edited, once per snapshot, so a session that edited a large
+ * file carries megabytes of it — and a reader of the transcript does not
+ * want it. The consumers that do want the journal (sharing, undo) read
+ * the store directly.
  *
  * Returns `null` when the session does not exist.
  */
@@ -110,16 +119,8 @@ export async function sessionRecordJson(
   try {
     const rec = await store.load(id);
     if (!rec) return null;
-    return JSON.stringify(
-      {
-        metadata: rec.metadata,
-        messages: rec.messages,
-        fileJournal: rec.fileJournal,
-        compactionEvents: rec.compactionEvents,
-      },
-      null,
-      2,
-    );
+    // Compact, for the same reason as the session list.
+    return JSON.stringify({ metadata: rec.metadata, messages: rec.messages });
   } finally {
     await store.close();
   }

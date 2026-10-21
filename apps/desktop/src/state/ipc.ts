@@ -1,6 +1,13 @@
 import type { AgentEvent } from '@helion/agent-core';
 import { invoke } from '@tauri-apps/api/core';
 import { type UnlistenFn, listen } from '@tauri-apps/api/event';
+import {
+  type StoreMetadata,
+  type StoreRecord,
+  toChatMessageRecord,
+  toSessionMetadata,
+} from './session-adapter.js';
+import type { ChatMessageRecord, SessionMetadata } from './types.js';
 
 export type IpcError = { message: string; code?: string };
 
@@ -62,84 +69,13 @@ export type FileStat = {
   isFile: boolean;
 };
 
-export type SessionMetadata = {
-  id: string;
-  title: string;
-  cwd: string;
-  model: string;
-  createdAt: number;
-  updatedAt: number;
-  summary: string | null;
-};
-
-export type ChatMessageRecord = {
-  role: string;
-  content: string;
-  toolCallId: string | null;
-  name: string | null;
-  toolCalls: Array<{ id: string; name: string; arguments: unknown }> | null;
-  finishReason: string | null;
-};
+export type { ChatMessageRecord, SessionMetadata } from './types.js';
 
 export type SessionFile = {
   version: number;
   metadata: SessionMetadata;
   messages: ChatMessageRecord[];
 };
-
-/**
- * The store's own shape, as the CLI reports it.
- *
- * The session store is the CLI's, so the desktop asks the binary that
- * owns it and adapts what comes back. The names here are the store's:
- * `createdAt`, `tool_calls`, `finish_reason`.
- */
-type StoreMetadata = {
-  id: string;
-  title: string;
-  cwd: string;
-  model: string;
-  createdAt: number;
-  updatedAt: number;
-  summary?: string | null;
-};
-
-type StoreMessage = {
-  role: string;
-  content: unknown;
-  tool_calls?: Array<{ id: string; name: string; arguments: unknown }> | null;
-  tool_call_id?: string | null;
-  name?: string | null;
-  finish_reason?: string | null;
-};
-
-type StoreRecord = {
-  metadata: StoreMetadata;
-  messages: StoreMessage[];
-};
-
-function toSessionMetadata(raw: StoreMetadata): SessionMetadata {
-  return {
-    id: raw.id,
-    title: raw.title,
-    cwd: raw.cwd,
-    model: raw.model,
-    createdAt: raw.createdAt,
-    updatedAt: raw.updatedAt,
-    summary: raw.summary ?? null,
-  };
-}
-
-function toChatMessageRecord(raw: StoreMessage): ChatMessageRecord {
-  return {
-    role: raw.role,
-    content: typeof raw.content === 'string' ? raw.content : JSON.stringify(raw.content),
-    toolCallId: raw.tool_call_id ?? null,
-    name: raw.name ?? null,
-    toolCalls: raw.tool_calls && raw.tool_calls.length > 0 ? raw.tool_calls : null,
-    finishReason: raw.finish_reason ?? null,
-  };
-}
 
 export type WatchEvent = { path: string; kind: string };
 

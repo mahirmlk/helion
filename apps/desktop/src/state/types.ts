@@ -44,6 +44,25 @@ export type PlanStepProgress = {
   status: 'pending' | 'running' | 'done' | 'error';
 };
 
+export type SessionMetadata = {
+  id: string;
+  title: string;
+  cwd: string;
+  model: string;
+  createdAt: number;
+  updatedAt: number;
+  summary: string | null;
+};
+
+export type ChatMessageRecord = {
+  role: string;
+  content: string;
+  toolCallId: string | null;
+  name: string | null;
+  toolCalls: Array<{ id: string; name: string; arguments: unknown }> | null;
+  finishReason: string | null;
+};
+
 export type PendingPermission = {
   requestId: string;
   tool: string;

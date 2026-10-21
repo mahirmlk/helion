@@ -90,7 +90,15 @@ export function ContextSidebar(): React.ReactElement {
     if (target === null || !cwd) return;
     setDeleteBusy(true);
     try {
-      await deleteSession(cwd, target.id);
+      const removed = await deleteSession(cwd, target.id);
+      if (!removed) {
+        // The session was not there to delete. Saying it was deleted
+        // would be a lie the user can check.
+        setActionError(`session not found: ${target.id}`);
+        setDeleting(null);
+        await refreshSessions();
+        return;
+      }
       setDeleting(null);
       setActionError(null);
       if (route.name === 'chat' && route.sessionId === target.id) {

@@ -2,13 +2,13 @@ import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SessionStore } from '@helion/sessions';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   runSessionsDelete,
   runSessionsList,
   runSessionsShow,
 } from '../src/commands/sessions-runtime.js';
-import { projectHash, projectSessionsDir } from '../src/lib/paths.js';
+import { projectSessionsDir } from '../src/lib/paths.js';
 
 let tmp: string;
 let sessionsDirPath: string;
@@ -112,9 +112,9 @@ describe('helion sessions --json (IMP-038)', () => {
   });
 
   it('finds the sessions of a project the desktop asks about', async () => {
-    // The desktop resolves the project's own store directory; the hash has
-    // to be the same one the CLI uses, or the desktop sees nothing.
-    expect(projectHash(tmp)).toBe(projectHash(path.resolve(tmp)));
+    // The desktop asks the CLI for a project's sessions with the project's
+    // own path; the CLI has to resolve that path to the same store the
+    // session was written to.
     const store2 = new SessionStore(projectSessionsDir(tmp, tmp));
     try {
       await store2.init();
@@ -148,5 +148,36 @@ describe('helion sessions --json (IMP-038)', () => {
     } finally {
       await fsp.rm(other, { recursive: true, force: true });
     }
+  });
+});
+
+describe('helion sessions --data-dir (IMP-038)', () => {
+  it('is wired to the command, not just to the function', async () => {
+    // The commands take a `dataDir`; the flag has to reach them. A test
+    // that calls the function directly cannot see a flag that was never
+    // declared.
+    const { buildProgram } = await import('../src/program.js');
+    const program = buildProgram({
+      providerFactory: async () => null,
+      tools: [],
+      systemPrompt: 'p',
+    });
+    const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    await program.parseAsync([
+      'node',
+      'helion',
+      'sessions',
+      'list',
+      '--json',
+      '--data-dir',
+      tmp,
+      '--cwd',
+      tmp,
+    ]);
+    const out = write.mock.calls.map((c) => c.join('')).join('');
+    write.mockRestore();
+    // The store's directory for this project is empty, so the list is
+    // empty — but it is JSON, which is what the flag asked for.
+    expect(JSON.parse(out)).toEqual([]);
   });
 });

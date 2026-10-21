@@ -33,6 +33,15 @@ pub struct SidecarHandle {
     pub writer: Arc<tokio::sync::Mutex<Option<ipc::WriteHalf>>>,
 }
 
+/// How long a `helion` query may take before the desktop gives up on it.
+///
+/// A query against the session store is a local read; a minute is already
+/// far more than it needs. The limit is what keeps a child that never
+/// exits from wedging the desktop: the session list is awaited while the
+/// app is starting a session, so a child that hangs would leave the app
+/// in its "running" state with no error and nothing to click.
+const HELION_QUERY_TIMEOUT_MS: u64 = 60_000;
+
 /// Runs the `helion` binary with the given arguments and returns its stdout.
 ///
 /// The sidecar binary is the CLI, and the CLI owns the session store. So
@@ -40,15 +49,45 @@ pub struct SidecarHandle {
 /// that owns it, rather than reading the store's files itself — there is
 /// one implementation of "what the sessions are", not two that disagree.
 pub async fn run_helion(app: &tauri::AppHandle, args: &[String]) -> Result<String, String> {
+    // Say what is wrong in the way the operator can act on: a missing
+    // sidecar is the first thing a new contributor hits.
+    crate::bridge::assert_sidecar_present()?;
+
     let shell = app.shell();
     let mut command = shell
         .sidecar("helion")
         .map_err(|e| format!("sidecar lookup failed: {e}"))?;
     command = command.args(args.to_vec());
-    let (mut rx, _child) = command
+    let (mut rx, child) = command
         .spawn()
         .map_err(|e| format!("helion spawn failed: {e}"))?;
 
+    let collected = tokio::time::timeout(
+        std::time::Duration::from_millis(HELION_QUERY_TIMEOUT_MS),
+        collect_output(&mut rx, args),
+    )
+    .await;
+
+    match collected {
+        Ok(result) => result,
+        Err(_) => {
+            // The child is killed: a child that is merely abandoned would
+            // keep running, and it holds the store's write lock.
+            let _ = child.kill();
+            Err(format!(
+                "helion {} did not finish within {}ms",
+                args.join(" "),
+                HELION_QUERY_TIMEOUT_MS
+            ))
+        }
+    }
+}
+
+/// Collects a child's output, and fails if it did not exit cleanly.
+async fn collect_output(
+    rx: &mut tokio::sync::mpsc::Receiver<CommandEvent>,
+    args: &[String],
+) -> Result<String, String> {
     let mut out = String::new();
     let mut err = String::new();
     while let Some(event) = rx.recv().await {
