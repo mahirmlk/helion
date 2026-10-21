@@ -141,6 +141,7 @@ export function buildProgram(opts: ProgramOptions): Command {
     .command('list')
     .description('List all sessions for the current project')
     .option('--cwd <path>', 'working directory', process.cwd())
+    .option('--data-dir <path>', 'data directory')
     .option('--json', 'output as JSON', false)
     .option('-n, --limit <n>', 'limit the number of sessions', (v) => Number(v))
     .action(async (flags) => {
@@ -152,6 +153,8 @@ export function buildProgram(opts: ProgramOptions): Command {
     .command('show <id>')
     .description('Print the transcript of a session')
     .option('--cwd <path>', 'working directory', process.cwd())
+    .option('--data-dir <path>', 'data directory')
+    .option('--json', 'output the canonical record as JSON', false)
     .action(async (id, flags) => {
       const { runSessionsShow } = await import('./commands/sessions-runtime.js');
       await runSessionsShow({ ...flags, sessionId: id });
@@ -161,6 +164,8 @@ export function buildProgram(opts: ProgramOptions): Command {
     .command('delete <id>')
     .description('Delete a session')
     .option('--cwd <path>', 'working directory', process.cwd())
+    .option('--data-dir <path>', 'data directory')
+    .option('--json', 'output whether the session was deleted', false)
     .action(async (id, flags) => {
       const { runSessionsDelete } = await import('./commands/sessions-runtime.js');
       await runSessionsDelete({ ...flags, sessionId: id });

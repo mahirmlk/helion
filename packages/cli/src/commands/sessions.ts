@@ -91,3 +91,36 @@ export async function deleteSession(id: string, cwd: string, dataDir?: string): 
     await store.close();
   }
 }
+
+/**
+ * The canonical record of a session, as JSON.
+ *
+ * The store is the single place that knows what a session is, so anything
+ * that has to read one — the Desktop, for instance — asks for it here
+ * rather than reading the store's files itself.
+ *
+ * Returns `null` when the session does not exist.
+ */
+export async function sessionRecordJson(
+  id: string,
+  cwd: string,
+  dataDir?: string,
+): Promise<string | null> {
+  const store = new SessionStore(projectSessionsDir(cwd, dataDir));
+  try {
+    const rec = await store.load(id);
+    if (!rec) return null;
+    return JSON.stringify(
+      {
+        metadata: rec.metadata,
+        messages: rec.messages,
+        fileJournal: rec.fileJournal,
+        compactionEvents: rec.compactionEvents,
+      },
+      null,
+      2,
+    );
+  } finally {
+    await store.close();
+  }
+}

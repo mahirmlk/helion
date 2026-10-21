@@ -87,6 +87,60 @@ export type SessionFile = {
   messages: ChatMessageRecord[];
 };
 
+/**
+ * The store's own shape, as the CLI reports it.
+ *
+ * The session store is the CLI's, so the desktop asks the binary that
+ * owns it and adapts what comes back. The names here are the store's:
+ * `createdAt`, `tool_calls`, `finish_reason`.
+ */
+type StoreMetadata = {
+  id: string;
+  title: string;
+  cwd: string;
+  model: string;
+  createdAt: number;
+  updatedAt: number;
+  summary?: string | null;
+};
+
+type StoreMessage = {
+  role: string;
+  content: unknown;
+  tool_calls?: Array<{ id: string; name: string; arguments: unknown }> | null;
+  tool_call_id?: string | null;
+  name?: string | null;
+  finish_reason?: string | null;
+};
+
+type StoreRecord = {
+  metadata: StoreMetadata;
+  messages: StoreMessage[];
+};
+
+function toSessionMetadata(raw: StoreMetadata): SessionMetadata {
+  return {
+    id: raw.id,
+    title: raw.title,
+    cwd: raw.cwd,
+    model: raw.model,
+    createdAt: raw.createdAt,
+    updatedAt: raw.updatedAt,
+    summary: raw.summary ?? null,
+  };
+}
+
+function toChatMessageRecord(raw: StoreMessage): ChatMessageRecord {
+  return {
+    role: raw.role,
+    content: typeof raw.content === 'string' ? raw.content : JSON.stringify(raw.content),
+    toolCallId: raw.tool_call_id ?? null,
+    name: raw.name ?? null,
+    toolCalls: raw.tool_calls && raw.tool_calls.length > 0 ? raw.tool_calls : null,
+    finishReason: raw.finish_reason ?? null,
+  };
+}
+
 export type WatchEvent = { path: string; kind: string };
 
 export async function startSession(req: StartSessionRequest): Promise<IpcSessionInfo> {
@@ -146,11 +200,18 @@ export async function statFile(root: string, relative: string): Promise<FileStat
 }
 
 export async function listSessions(cwd: string): Promise<SessionMetadata[]> {
-  return invoke<SessionMetadata[]>('list_sessions', { cwd });
+  const raw = await invoke<StoreMetadata[]>('list_sessions', { cwd });
+  return (raw ?? []).map(toSessionMetadata);
 }
 
 export async function getSession(cwd: string, id: string): Promise<SessionFile | null> {
-  return invoke<SessionFile | null>('get_session', { cwd, id });
+  const raw = await invoke<StoreRecord | null>('get_session', { cwd, id });
+  if (!raw) return null;
+  return {
+    version: 1,
+    metadata: toSessionMetadata(raw.metadata),
+    messages: (raw.messages ?? []).map(toChatMessageRecord),
+  };
 }
 
 export async function deleteSession(cwd: string, id: string): Promise<boolean> {

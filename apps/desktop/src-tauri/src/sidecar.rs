@@ -33,6 +33,45 @@ pub struct SidecarHandle {
     pub writer: Arc<tokio::sync::Mutex<Option<ipc::WriteHalf>>>,
 }
 
+/// Runs the `helion` binary with the given arguments and returns its stdout.
+///
+/// The sidecar binary is the CLI, and the CLI owns the session store. So
+/// anything in the desktop that has to read a session asks the binary
+/// that owns it, rather than reading the store's files itself — there is
+/// one implementation of "what the sessions are", not two that disagree.
+pub async fn run_helion(app: &tauri::AppHandle, args: &[String]) -> Result<String, String> {
+    let shell = app.shell();
+    let mut command = shell
+        .sidecar("helion")
+        .map_err(|e| format!("sidecar lookup failed: {e}"))?;
+    command = command.args(args.to_vec());
+    let (mut rx, _child) = command
+        .spawn()
+        .map_err(|e| format!("helion spawn failed: {e}"))?;
+
+    let mut out = String::new();
+    let mut err = String::new();
+    while let Some(event) = rx.recv().await {
+        match event {
+            CommandEvent::Stdout(bytes) => out.push_str(&String::from_utf8_lossy(&bytes)),
+            CommandEvent::Stderr(bytes) => err.push_str(&String::from_utf8_lossy(&bytes)),
+            CommandEvent::Error(e) => return Err(format!("helion failed: {e}")),
+            CommandEvent::Terminated(payload) => {
+                if payload.code != Some(0) {
+                    return Err(format!(
+                        "helion {} failed (code {:?}): {}",
+                        args.join(" "),
+                        payload.code,
+                        err.trim()
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
 pub async fn spawn(app: &tauri::AppHandle, cfg: SidecarConfig) -> Result<SidecarHandle, String> {
     spawn_inner(app.clone(), cfg).await
 }
