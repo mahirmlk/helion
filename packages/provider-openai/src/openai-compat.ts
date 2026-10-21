@@ -106,6 +106,19 @@ export class OpenAICompatProvider implements ModelProvider {
 
     yield { type: 'message_start' };
 
+    /**
+     * The tool calls seen in this stream, keyed by the *index* the endpoint
+     * uses to refer to them.
+     *
+     * The index is the only stable key: an OpenAI-compatible endpoint sends
+     * the call's id and function name in the first delta and only the index
+     * in the argument fragments that follow. Keying by the id of the delta
+     * that happens to carry one therefore loses every fragment after the
+     * first.
+     */
+    const calls = new Map<number, PendingToolCall>();
+    const callOrder: number[] = [];
+
     try {
       for await (const raw of stream as AsyncIterable<ChatCompletionChunk>) {
         const choice = raw.choices?.[0];
@@ -118,19 +131,30 @@ export class OpenAICompatProvider implements ModelProvider {
         }
         if (delta?.tool_calls) {
           for (const tcDelta of delta.tool_calls) {
-            const idx = tcDelta.index;
-            if (tcDelta.id) {
-              yield {
-                type: 'tool_call_start',
-                id: tcDelta.id,
+            const index = tcDelta.index ?? 0;
+            let call = calls.get(index);
+            if (!call) {
+              call = {
+                id: tcDelta.id ?? makeToolCallId(index),
                 name: tcDelta.function?.name ?? '',
+                arguments: '',
               };
+              calls.set(index, call);
+              callOrder.push(index);
+              yield { type: 'tool_call_start', id: call.id, name: call.name };
+            } else if (tcDelta.id && tcDelta.id !== call.id) {
+              // The endpoint re-identified the call. The newest id wins, so
+              // every later fragment refers to the same call.
+              call.id = tcDelta.id;
             }
-            const id = tcDelta.id ?? makeToolCallId(idx);
+            if (tcDelta.function?.name && !call.name) {
+              call.name = tcDelta.function.name;
+            }
             if (tcDelta.function?.arguments) {
+              call.arguments += tcDelta.function.arguments;
               yield {
                 type: 'tool_call_delta',
-                id,
+                id: call.id,
                 arguments_delta: tcDelta.function.arguments,
               };
             }
@@ -146,6 +170,32 @@ export class OpenAICompatProvider implements ModelProvider {
     } catch (err) {
       yield toErrorChunk(err);
       return;
+    }
+
+    // The call is complete only when its arguments parse. An endpoint that
+    // streams a truncated call must not turn into a tool call with half an
+    // argument object.
+    for (const index of callOrder) {
+      const call = calls.get(index);
+      if (!call) continue;
+      const parsed = parseToolArguments(call.arguments);
+      if (parsed === undefined) {
+        yield {
+          type: 'error',
+          error: {
+            message: `the model streamed invalid JSON arguments for tool call ${call.id}`,
+            code: 'invalid_tool_arguments',
+            retryable: false,
+          },
+        };
+        return;
+      }
+      yield {
+        type: 'tool_call_end',
+        id: call.id,
+        name: call.name,
+        arguments: parsed,
+      };
     }
 
     yield {
@@ -186,6 +236,31 @@ function sanitizeMaxContextTokens(value: number | undefined): number | undefined
 
 function makeToolCallId(index: number): string {
   return `tcdc_${index}`;
+}
+
+/** A tool call being assembled from the stream. */
+type PendingToolCall = {
+  id: string;
+  name: string;
+  /** The raw JSON text of the arguments, assembled from the fragments. */
+  arguments: string;
+};
+
+/**
+ * Parse the assembled arguments.
+ *
+ * Returns `undefined` when the text is not valid JSON, so the caller can
+ * report it rather than execute a call with a half-built argument object.
+ * An empty string means "no arguments", which is a valid call.
+ */
+function parseToolArguments(text: string): unknown | undefined {
+  const trimmed = text.trim();
+  if (trimmed.length === 0) return {};
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return undefined;
+  }
 }
 
 function toErrorChunk(err: unknown): CompletionChunk {
