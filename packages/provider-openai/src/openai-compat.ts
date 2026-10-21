@@ -29,6 +29,13 @@ export type OpenAICompatProviderOptions = {
   supportsPromptCache?: boolean;
   supportsImages?: boolean;
   toolCalling?: 'native' | 'prompted' | 'none';
+  /**
+   * The model is a reasoning model: it returns its thinking in a separate
+   * field, and it rejects the fields the older completions API used.
+   *
+   * Auto-detected from the model name when it is not set.
+   */
+  reasoning?: boolean;
   httpAgent?: PooledAgent;
   /** Tokenizer encoding for `countTokens` (cl100k default). */
   tokenizerEncoding?: Exclude<TokenizerEncoding, 'heuristic'>;
@@ -49,6 +56,8 @@ export class OpenAICompatProvider implements ModelProvider {
   private readonly client: OpenAI;
   private readonly defaultMaxTokens: number;
   private readonly tokenizer: NativeTokenizer;
+  /** True when the model returns its thinking in a separate field. */
+  private readonly reasoning: boolean;
 
   constructor(options: OpenAICompatProviderOptions) {
     this.model = options.model;
@@ -57,6 +66,7 @@ export class OpenAICompatProvider implements ModelProvider {
     this.tokenizer = options.tokenizerEncoding
       ? createTokenizer(options.tokenizerEncoding)
       : defaultTokenizer;
+    this.reasoning = options.reasoning ?? isReasoningModel(options.model);
     this.capabilities = {
       toolCalling: options.toolCalling ?? 'native',
       streaming: 'sse',
@@ -76,17 +86,22 @@ export class OpenAICompatProvider implements ModelProvider {
 
   async *complete(req: CompletionRequest): AsyncIterable<CompletionChunk> {
     const messages = toOpenAIMessages(req.messages);
-    const tools = toOpenAITools(req.tools);
+    // A provider that cannot call tools must not be sent any: offering them
+    // would make the endpoint advertise a capability it does not have.
+    const tools = this.capabilities.toolCalling === 'none' ? [] : toOpenAITools(req.tools);
 
+    const maxTokens = req.max_tokens ?? this.defaultMaxTokens;
     const params: OpenAI.Chat.ChatCompletionCreateParamsStreaming = {
       model: this.model,
       messages,
       stream: true,
       stream_options: { include_usage: true },
       ...(tools.length > 0 ? { tools } : {}),
-      ...(req.temperature !== undefined ? { temperature: req.temperature } : {}),
+      // A reasoning model rejects the sampling fields of the older API and
+      // counts the output tokens under a different name.
+      ...(this.reasoning ? { max_completion_tokens: maxTokens } : { max_tokens: maxTokens }),
+      ...(!this.reasoning && req.temperature !== undefined ? { temperature: req.temperature } : {}),
       ...(req.stop ? { stop: req.stop } : {}),
-      ...(req.max_tokens ? { max_tokens: req.max_tokens } : { max_tokens: this.defaultMaxTokens }),
     };
 
     const requestOptions: OpenAI.RequestOptions = {
@@ -118,6 +133,8 @@ export class OpenAICompatProvider implements ModelProvider {
      */
     const calls = new Map<number, PendingToolCall>();
     const callOrder: number[] = [];
+    /** True while the model is still producing its thinking. */
+    let thinking = false;
 
     try {
       for await (const raw of stream as AsyncIterable<ChatCompletionChunk>) {
@@ -128,6 +145,20 @@ export class OpenAICompatProvider implements ModelProvider {
         const delta = choice?.delta;
         if (delta?.content) {
           yield { type: 'text_delta', text: delta.content };
+        }
+        // Reasoning models return their thinking in a separate field. The
+        // name differs between endpoints: OpenRouter calls it `reasoning`,
+        // DeepSeek and others `reasoning_content`.
+        const reasoning = readReasoningDelta(delta);
+        if (reasoning !== undefined) {
+          if (reasoning.length > 0) {
+            yield { type: 'thinking_delta', text: reasoning };
+          }
+          thinking = true;
+        } else if (thinking && (delta?.content || delta?.tool_calls)) {
+          // The thinking block ended: the model moved on to the answer.
+          yield { type: 'thinking_end' };
+          thinking = false;
         }
         if (delta?.tool_calls) {
           for (const tcDelta of delta.tool_calls) {
@@ -198,6 +229,12 @@ export class OpenAICompatProvider implements ModelProvider {
       };
     }
 
+    if (thinking) {
+      // The stream ended while the model was still thinking.
+      yield { type: 'thinking_end' };
+      thinking = false;
+    }
+
     yield {
       type: 'message_end',
       finish_reason: fromOpenAIFinishReason(finishReason),
@@ -236,6 +273,37 @@ function sanitizeMaxContextTokens(value: number | undefined): number | undefined
 
 function makeToolCallId(index: number): string {
   return `tcdc_${index}`;
+}
+
+/**
+ * The reasoning text in a delta, if the endpoint sends any.
+ *
+ * The field name differs between endpoints: OpenRouter uses `reasoning`,
+ * DeepSeek and others `reasoning_content`. A delta that carries neither
+ * returns `undefined` — the difference matters, because an empty reasoning
+ * delta is still *part* of a thinking block.
+ */
+function readReasoningDelta(delta: unknown): string | undefined {
+  if (typeof delta !== 'object' || delta === null) return undefined;
+  const d = delta as { reasoning?: unknown; reasoning_content?: unknown };
+  if (typeof d.reasoning === 'string') return d.reasoning;
+  if (typeof d.reasoning_content === 'string') return d.reasoning_content;
+  return undefined;
+}
+
+/**
+ * Whether a model is a reasoning model.
+ *
+ * These models count their output tokens under `max_completion_tokens`,
+ * reject the sampling fields of the older API, and return their thinking in
+ * a separate field. The names are the only signal an OpenAI-compatible
+ * endpoint gives, so the provider can also be told explicitly.
+ */
+export function isReasoningModel(model: string): boolean {
+  const name = model.toLowerCase();
+  // Strip a provider prefix such as "openai/o1" or "accounts/fireworks/models/x".
+  const bare = name.split('/').pop() ?? name;
+  return /^o[134](-|$)/.test(bare) || /^gpt-5/.test(bare) || bare.includes('reasoner');
 }
 
 /** A tool call being assembled from the stream. */

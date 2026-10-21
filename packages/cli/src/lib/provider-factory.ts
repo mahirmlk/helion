@@ -96,11 +96,8 @@ async function makeOpenAICompat(providerId: string, config: ModelConfig): Promis
   }
   const organization = stringOpt(options, 'organization');
   const maxContextTokens = intOpt(options, 'maxContextTokens');
-  const toolCalling =
-    options.toolCalling === 'prompted' || options.toolCalling === 'native'
-      ? options.toolCalling
-      : undefined;
-  return new OpenAICompatProvider({
+  const toolCalling = readToolCalling(options.toolCalling);
+  const provider = new OpenAICompatProvider({
     apiKey,
     model: config.model,
     baseURL,
@@ -109,6 +106,23 @@ async function makeOpenAICompat(providerId: string, config: ModelConfig): Promis
     ...(toolCalling !== undefined ? { toolCalling } : {}),
     ...(maxContextTokens !== undefined ? { maxContextTokens } : {}),
   });
+  if (toolCalling === 'prompted') {
+    // A model that has to be *asked* for a tool call needs the prompted
+    // protocol, not a capability flag. Setting the flag alone left the
+    // endpoint sending the tools the model cannot use.
+    const { PromptedProvider } = await import('@helion/provider-prompted');
+    return new PromptedProvider({ inner: provider });
+  }
+  return provider;
+}
+
+/** The `toolCalling` setting, validated. */
+function readToolCalling(value: unknown): 'native' | 'prompted' | 'none' | undefined {
+  if (value === undefined) return undefined;
+  if (value === 'native' || value === 'prompted' || value === 'none') return value;
+  throw new Error(
+    `toolCalling must be one of: native, prompted, none (got ${JSON.stringify(value)})`,
+  );
 }
 
 function defaultBaseURLFor(providerId: string): string | undefined {

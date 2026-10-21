@@ -144,7 +144,8 @@ describe('OpenAICompatProvider — tool calling end to end (IMP-021)', () => {
 
     // Every event about the call refers to the same call.
     const callEvents = events.filter(
-      (e) => e.type === 'tool_call_start' || e.type === 'tool_call_delta' || e.type === 'tool_call_end',
+      (e) =>
+        e.type === 'tool_call_start' || e.type === 'tool_call_delta' || e.type === 'tool_call_end',
     );
     const ids = new Set(callEvents.map((e) => e.id));
     expect(ids.size).toBe(1);
@@ -174,7 +175,11 @@ describe('OpenAICompatProvider — tool calling end to end (IMP-021)', () => {
     };
     const assistant = second.messages.find((m) => m.role === 'assistant');
     expect(assistant?.tool_calls).toEqual([
-      { id: 'call_abc', type: 'function', function: { name: 'echo', arguments: '{"message":"hi"}' } },
+      {
+        id: 'call_abc',
+        type: 'function',
+        function: { name: 'echo', arguments: '{"message":"hi"}' },
+      },
     ]);
     const toolMessage = second.messages.find((m) => m.role === 'tool');
     expect(toolMessage?.content).toContain('echo: hi');
