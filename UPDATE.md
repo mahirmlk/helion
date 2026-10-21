@@ -577,6 +577,22 @@ These were not in the register but blocked the Phase 0 gate.
 | `IMP-028` | ✅ | The `ToolRegistry` was documented as the tool execution abstraction — a registry per session, tools registered at startup, arguments validated with `ajv` before `execute()`. Nothing used it: the agent holds a plain list of tools, validates the arguments with its own `validateToolArguments` (the same `ajv` semantics, with the compiled validators cached per tool) and filters the advertised set per turn by name. The registry's own `execute()` was a second implementation of a path that already existed, and its `byTag` index was unused. The class, its test, its `ajv` dependency in `@helion/tools` and its exports are gone, and the documentation now describes what the code does. |
 | `IMP-029` | ⏸ deferred | Both halves of the edit-ghost/speculative lifecycle are library capabilities with tests, and neither is switched on. The edit ghost — a preview of an edit while the model is still streaming it — has a parser, a coordinator, an `edit_ghost` event and rendering in both surfaces, but no producer: no surface feeds the stream to the coordinator, so the event never occurs. The speculative executor is wired into the agent, which calls it when it is given one, but no surface constructs one. Wiring either properly means changing the agent's event flow, the CLI and the Desktop — a product feature rather than a contract repair — so it is deferred with the documentation corrected instead: the event's own doc comment, `ARCHITECTURE.md` and the CLI's `edit_ghost` handling all say that the event is not produced. **Residual risk:** none to correctness — the features are inert. The risk is to expectation: a reader of the code could believe the ghost preview works. That is what the documentation now prevents. |
 
+#### Defects found while implementing the Phase 2 items
+
+| Defect | Fix |
+|---|---|
+| The OpenAI-compatible adapter could not execute a tool call | It never emitted `tool_call_end`, which is the only event the agent builds a tool call from, and the argument fragments were keyed by the id of the delta that happened to carry one — which an OpenAI-compatible endpoint sends only in the first delta. The calls are keyed by the index instead, and a call is announced only once its id is known. |
+| The plan path ended the run twice, and the plan executor not at all | The loop now knows when a tool path ended the run and stops there; `PlanExecutor.runSteps` ends with one terminal event that says whether the steps succeeded. |
+| The CLI and the Desktop could silently drop a new event variant | Every consumer ends on an exhaustiveness guard, so a new variant fails to compile until each consumer handles it deliberately. The guards found twenty dropped variants. |
+| The prompted protocol never sent the tool definitions | The composed system message was dropped, so the model could not have produced a tool call. It is part of the request now. |
+| The IPC server let a displaced socket feed the shared frame parser | An unauthenticated local process could inject messages into an authenticated session. The displaced socket is destroyed, and its frames go nowhere. |
+| The socket's error handler dropped whoever held the slot | A displaced socket that errored cleared the *authenticated host's* slot. The handler now acts only on the socket that holds it. |
+| A rejected socket could take the process down | It was destroyed before its error listener was attached. |
+| The token estimate cache was keyed by the message alone | After a mid-session model swap a message kept the old tokenizer's estimate and was measured against the new provider's window. The cache is keyed by the provider as well. |
+| The daemon could publish a second terminal event | A throw after the agent's own terminal event produced another one. The error path only ends the run if it has not ended already. |
+
+**Known follow-up, already tracked:** the plan path leaves the history with an assistant message that carries tool calls and no tool results, so a resumed session would carry a transcript that an Anthropic-class API rejects. This is `IMP-051` in Phase 5; it is pre-existing and not introduced here.
+
 #### Defects found while implementing the Phase 1 items
 
 | Defect | Fix |
