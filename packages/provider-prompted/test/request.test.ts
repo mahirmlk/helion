@@ -1,7 +1,6 @@
 import type {
   CompletionChunk,
   CompletionRequest,
-  Message,
   ModelProvider,
   ProviderId,
   Tool,
@@ -98,19 +97,27 @@ describe('PromptedProvider — the request it sends (IMP-022)', () => {
   });
 
   it('does not duplicate the system message across re-prompts', async () => {
-    const inner = new RecordingProvider(['not json', 'fine']);
+    // A tool call for a tool that does not exist forces a re-prompt.
+    const inner = new RecordingProvider([
+      '<tool_call>\n{"name": "nonexistent", "arguments": {}}\n</tool_call>',
+      'fine',
+    ]);
     const provider = new PromptedProvider({ inner });
 
-    const messages: Message[] = [{ role: 'system', content: 'You are a careful assistant.' }];
     for await (const _ev of provider.complete({
       model: 'recording',
-      messages: [...messages, { role: 'user', content: 'go' }],
+      messages: [
+        { role: 'system', content: 'You are a careful assistant.' },
+        { role: 'user', content: 'go' },
+      ],
       tools: [echoTool],
       max_tokens: 1024,
     })) {
       // drain
     }
 
+    // The re-prompt actually happened.
+    expect(inner.requests.length).toBe(2);
     // The re-prompt keeps the same leading system message rather than
     // adding another one.
     for (const request of inner.requests) {

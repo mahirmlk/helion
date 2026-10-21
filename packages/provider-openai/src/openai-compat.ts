@@ -184,14 +184,18 @@ export class OpenAICompatProvider implements ModelProvider {
               calls.set(index, call);
               callOrder.push(index);
             }
-            if (tcDelta.id) call.id = tcDelta.id;
+            // The id is taken once, while the call is still unannounced.
+            // An endpoint that re-identifies a call after it was announced
+            // would otherwise split it across two ids — and the model
+            // expects the id it used.
+            if (tcDelta.id && !call.started) call.id = tcDelta.id;
             if (tcDelta.function?.name && !call.name) {
               call.name = tcDelta.function.name;
             }
             const fragment = tcDelta.function?.arguments;
             if (fragment) {
               call.arguments += fragment;
-              call.fragments.push(fragment);
+              if (!call.started) call.fragments.push(fragment);
             }
             if (call.started) {
               // The call was already announced: the fragment belongs to it.

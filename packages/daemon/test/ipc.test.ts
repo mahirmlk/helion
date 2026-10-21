@@ -271,6 +271,9 @@ describe('IPC authentication (IMP-009)', () => {
     const { createConnection } = await import('node:net');
     // A local process that connects first and stays silent.
     const stranger = createConnection({ path: p });
+    // The server destroys this socket. A late reset must not be an
+    // unhandled error event.
+    stranger.on('error', () => {});
     await new Promise((r) => stranger.once('connect', r));
 
     // The server has something to say; it must reach whoever holds the slot.
@@ -301,6 +304,9 @@ describe('IPC authentication (IMP-009)', () => {
     const { createConnection } = await import('node:net');
     // A local process that connects first and stays silent.
     const stranger = createConnection({ path: p });
+    // The server destroys this socket. A late reset must not be an
+    // unhandled error event.
+    stranger.on('error', () => {});
     await new Promise((r) => stranger.once('connect', r));
 
     // The real host connects and authenticates.

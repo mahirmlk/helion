@@ -77,7 +77,11 @@ export class SessionRunner {
       try {
         await this.loop();
       } catch (err) {
-        this.deps.onEvent({ type: 'error', error: { message: messageOf(err) } });
+        const message = messageOf(err);
+        this.deps.onEvent({ type: 'error', error: { message } });
+        // The run failed before it could end. A consumer waiting for the end
+        // of a run must not be left waiting.
+        this.deps.onEvent({ type: 'session_end', reason: 'error', message });
       } finally {
         this.running = false;
       }
@@ -144,8 +148,13 @@ export class SessionRunner {
       } catch (err) {
         const message = messageOf(err);
         this.deps.onEvent({ type: 'error', error: { message } });
-        this.deps.onEvent({ type: 'session_end', reason: 'error', message });
-        terminalSeen = true;
+        // Only if the run did not already end. A throw can land after the
+        // agent's terminal event, and a second one would break the
+        // one-terminal-event contract.
+        if (!terminalSeen) {
+          this.deps.onEvent({ type: 'session_end', reason: 'error', message });
+          terminalSeen = true;
+        }
       }
       if (!terminalSeen) {
         this.deps.onEvent({ type: 'session_end', reason: 'completed' });

@@ -64,13 +64,18 @@ export function checkContextOverflow(opts: {
 }
 
 /**
- * Per-message token estimates, cached by the message's identity.
+ * Per-message token estimates, cached by the provider and the message.
  *
  * The history grows by a few messages per step, and the earlier ones do not
  * change. Re-encoding the whole conversation on every step would make the
  * check quadratic in the length of the run.
+ *
+ * The cache is per provider: the estimate is in *that* provider's token
+ * units, and a process may host more than one provider — the CLI swaps the
+ * model mid-session, and the router has a slot per model. An estimate from
+ * one tokenizer must not be measured against another's window.
  */
-const messageEstimateCache = new WeakMap<Message, number>();
+const messageEstimateCache = new WeakMap<ModelProvider, WeakMap<Message, number>>();
 
 /** The estimated size of a request, in tokens. */
 export function estimateRequestTokens(
@@ -78,12 +83,17 @@ export function estimateRequestTokens(
   messages: readonly Message[],
   tools: readonly Tool[],
 ): number {
+  let estimates = messageEstimateCache.get(provider);
+  if (!estimates) {
+    estimates = new WeakMap<Message, number>();
+    messageEstimateCache.set(provider, estimates);
+  }
   let total = 0;
   for (const message of messages) {
-    let estimate = messageEstimateCache.get(message);
+    let estimate = estimates.get(message);
     if (estimate === undefined) {
       estimate = provider.estimateTokens(messageText(message));
-      messageEstimateCache.set(message, estimate);
+      estimates.set(message, estimate);
     }
     total += estimate;
   }

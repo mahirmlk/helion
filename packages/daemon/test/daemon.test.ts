@@ -210,6 +210,29 @@ describe('HelionDaemon — protocol', () => {
     client.close();
   });
 
+  it('ends a failed run exactly once (IMP-024)', async () => {
+    // A provider that fails mid-stream: the run fails, and the consumer
+    // must still be told that it ended — once.
+    const gate = new Promise<void>((_resolve, reject) => {
+      setTimeout(() => reject(new Error('provider exploded')), 20);
+    });
+    // The run may be abandoned before the rejection is observed; that must
+    // not be an unhandled rejection.
+    gate.catch(() => {});
+    provider.scripts = [{ gate }];
+    const client = await connectClient();
+    const { sink, handler } = makeSink();
+    client.onEvent(handler);
+    await client.subscribe('sess_1');
+    await client.start('sess_1', '/tmp', [{ role: 'user', content: 'hi' }]);
+
+    await sink.waitFor((e) => e.type === 'session_end');
+    // Give a second terminal event a chance to arrive.
+    await new Promise((r) => setTimeout(r, 150));
+    expect(sink.count('session_end')).toBe(1);
+    client.close();
+  });
+
   it('supports multiple turns on one session', async () => {
     provider.scripts.push({ text: 'second answer' });
     const client = await connectClient();
