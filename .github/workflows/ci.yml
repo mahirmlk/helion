@@ -195,7 +195,9 @@ jobs:
             bundles: msi,nsis
           - runs-on: ubuntu-latest
             artifact: helion-desktop-linux
-            bundles: deb,appimage
+            # The AppImage bundler runs linuxdeploy, which needs FUSE — not
+            # available on a CI runner. The .deb bundles without it.
+            bundles: deb
     runs-on: ${{ matrix.runs-on }}
     steps:
       - uses: actions/checkout@v4
