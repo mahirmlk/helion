@@ -2,13 +2,23 @@
 # Deny by default; allow project writes; allow a small binary whitelist.
 
 # The OS sandbox mechanism. "auto" picks the platform's mechanism
-# (macos-seatbelt | linux-bubblewrap | windows-appcontainer). "none" disables
-# OS-level containment entirely — an explicit opt-out, never a fallback: when
-# a mechanism is unavailable the command is refused rather than run
-# unrestricted.
+# (macos-seatbelt | linux-bubblewrap | windows-appcontainer).
+#
+# A policy file cannot set "none": a policy file may live inside the
+# directory the agent can write to, and disabling containment is the
+# operator's decision, made through the HELION_SANDBOX environment variable.
+#
+# When the platform's mechanism is unavailable the command is refused, never
+# run unrestricted.
 backend = "auto"
 allowNetwork = false
 allowProjectWrites = true
+
+# Reads are NOT restricted by the OS sandbox: the filesystem is mounted
+# read-only rather than hidden, because a read allowlist narrow enough to be
+# meaningful does not let a shell start. These two settings govern the soft
+# path gate (the policy check on the command's path literals) and the
+# permission engine, not the OS sandbox.
 allowOutsideReads = false
 
 allowBinaries = ["node", "python", "python3", "git", "cargo", "npm", "npx", "bun", "bash", "sh", "deno"]
