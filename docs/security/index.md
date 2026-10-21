@@ -79,12 +79,33 @@ degrades to "no restrictions" is worse than no policy at all.
 `bun run verify:sandbox` runs the escape probes against the *real* sandbox
 and reports each one as `PASS`, `FAIL`, or `SKIP` (unverified). A probe that
 cannot be checked on this machine is reported as unverified — never as
-passing.
+passing. The script fails when nothing at all could be verified: a machine
+with no working sandbox must not look verified.
 
 The probes use canaries (a temporary file, a local HTTP server, a marker
 path) rather than the literal destructive commands their names suggest: a
 sandbox that is broken must not be able to damage the machine running the
-test.
+test. The outcome is read from the canary's *state*, not from what the
+command printed — `rm -rf` on a path that does not exist exits 0, so a
+marker is not evidence.
+
+Where each platform's sandbox is verified:
+
+| | mechanism | verified by |
+|---|---|---|
+| macOS | `sandbox-exec` | the `Verify (macOS)` CI job |
+| Linux | `bwrap` | the `Verify` CI job, inside a privileged container |
+| Windows | Job Object | the `Verify (Windows)` CI job |
+
+The Linux runner itself cannot run bubblewrap: its AppArmor profile blocks
+the user-namespace uid map (`bwrap: setting up uid map: Permission
+denied`), so the job runs the verification in a container where the
+mechanism works. The runner prints what the mechanism said either way, so
+the situation is diagnosable from the log.
+
+`--allow-unavailable` makes the script exit 0 when nothing could be
+verified, for machines that cannot run the mechanism at all. It still says
+so.
 
 ## Secrets
 
