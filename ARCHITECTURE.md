@@ -89,7 +89,7 @@ helion/
 │   ├── provider-openai/         ← OpenAI-compat: OpenAI, Groq, Ollama, vLLM
 │   ├── provider-shared/         ← shared connection pooling (keep-alive agent)
 │   ├── provider-prompted/       ← fallback for models without native tool use
-│   ├── tools/                   ← tool registry + built-in tools
+│   ├── tools/                   ← built-in tools
 │   ├── fs/                      ← FileStore, edit engine, path-jail
 │   ├── shell/                   ← sandboxed shell executor
 │   ├── permissions/             ← static + interactive engine
@@ -542,13 +542,23 @@ ProviderRegistry.select({task: 'code-review'})
 
 ## 6. Subsystem Design Notes
 
-### 6.1 Tool Registry
+### 6.1 Tools
 
-A single `ToolRegistry` instance per agent session. Tools are registered at startup (built-ins) and on-demand (MCP, plugins). The registry:
+A session holds a **list of tools**, not a registry object. The built-in
+tools, the MCP tools and the plugin tools are collected into one array when
+the agent is constructed, and the agent:
 
-- Validates args with `ajv` before calling `execute()`
-- Returns errors as `{ is_error: true, content: '...' }` rather than throwing (so the model can see what went wrong)
-- Maintains an index by name and by tag (e.g., `read-only`, `destructive`) for permission rules
+- validates the arguments of every call against the tool's JSON Schema
+  (`packages/agent-core/src/tool-validate.ts`) before the tool runs;
+- returns errors as `{ is_error: true, content: '...' }` rather than throwing
+  (so the model can see what went wrong);
+- filters the advertised set per turn (`packages/agent-core/src/tool-select.ts`),
+  hiding the execution tools while the agent is still planning.
+
+There is no separate `ToolRegistry` object: it existed, with an `ajv`-based
+`execute()` of its own, and nothing in the product used it. The agent's own
+validation and selection are the ones that run, so the class was removed
+rather than wired in alongside them.
 
 ### 6.1.1 Tool Execution Constraints (Forced Grounding)
 
@@ -969,7 +979,7 @@ These are the rules every PR must respect. Violations are blocking.
 6. **Every `AgentEvent` is a tagged union variant.** Adding a new variant is a single-file change but the compiler enforces exhaustive handling.
 7. **The CLI and Desktop consume the same `AsyncIterable<AgentEvent>`.** No UI-specific events in the stream.
 8. **No feature is "Desktop-only" or "CLI-only"** — both surfaces expose parity. (Phase 6 exit criterion.)
-9. **Plugins may only interact with the core via `ToolRegistry` and `HookRegistry`.** No direct imports of `agent-core` internals.
+9. **Plugins may only interact with the core via the tool list and `HookRegistry`.** No direct imports of `agent-core` internals.
 10. **`ToolResult` is a discriminated union**, not a flat string. Callers switch on `result.type` — `text | json | image | error`.
 
 ---

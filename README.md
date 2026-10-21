@@ -69,18 +69,14 @@ helion connect                           # first-run wizard for adding providers
 ```ts
 import { Agent } from '@helion/agent-core';
 import { AnthropicProvider } from '@helion/provider-anthropic';
-import { createReadTool, createBashTool, ToolRegistry } from '@helion/tools';
+import { createReadTool, createBashTool } from '@helion/tools';
 import { FileStore } from '@helion/fs';
 
 const fs = new FileStore(process.cwd());
-const tools = new ToolRegistry().registerAll([
-  createReadTool(fs),
-  createBashTool(),
-]);
 
 const agent = new Agent({
   provider: new AnthropicProvider({ apiKey: process.env.ANTHROPIC_API_KEY! }),
-  tools: tools.list(),
+  tools: [createReadTool(fs), createBashTool()],
   systemPrompt: 'You are a careful coding assistant.',
   cwd: process.cwd(),
 });
@@ -132,7 +128,7 @@ helion/
 │   ├── provider-openai/    # OpenAI, Groq, Ollama, vLLM
 │   ├── provider-shared/    # shared connection pooling (keep-alive)
 │   ├── provider-prompted/  # fallback for weak models
-│   ├── tools/              # tool registry + built-ins
+│   ├── tools/              # built-in tools
 │   ├── fs/                 # FileStore, edit engine
 │   ├── shell/              # shell execution (policy-gated)
 │   ├── permissions/        # static + interactive
