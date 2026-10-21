@@ -43,6 +43,14 @@ export type AgentEvent =
       after_tokens: number;
       summary: string;
     }
+  /**
+   * A preview of an edit the model is still streaming.
+   *
+   * The event is part of the contract and both surfaces render it, but
+   * nothing produces it yet: the streaming edit parser and its coordinator
+   * exist as a library capability (`@helion/tools`), and no surface feeds
+   * them the stream. Until one does, this event never occurs.
+   */
   | {
       type: 'edit_ghost';
       id: string;

@@ -560,6 +560,20 @@ There is no separate `ToolRegistry` object: it existed, with an `ajv`-based
 validation and selection are the ones that run, so the class was removed
 rather than wired in alongside them.
 
+**Not enabled: the edit preview and speculative execution.** Both are
+library capabilities with tests, and neither is switched on:
+
+- the *edit ghost* — a preview of an edit while the model is still
+  streaming it — has a parser (`@helion/tools`), a coordinator, an
+  `edit_ghost` event and rendering in both surfaces, but no producer: no
+  surface feeds the stream to the coordinator, so the event never occurs;
+- the *speculative executor* — pre-executing a read the model is likely to
+  ask for — is wired into the agent, which calls it when it is given one,
+  but no surface constructs one.
+
+The agent accepts both hooks, so a host can enable them; the product does
+not, and nothing in the UI suggests otherwise.
+
 ### 6.1.1 Tool Execution Constraints (Forced Grounding)
 
 To prevent hallucinated edits and unverified assumptions, the registry's tools enforce
