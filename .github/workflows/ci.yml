@@ -44,7 +44,13 @@ jobs:
       - name: Typecheck evals
         run: bun run typecheck:evals
       - name: Verify the sandbox
-        run: bun run verify:sandbox
+        # The runner's AppArmor profile blocks the user-namespace uid map, so
+        # bubblewrap cannot create a sandbox here. A privileged container can,
+        # and it is where the Linux sandbox is actually exercised.
+        run: |
+          docker run --rm --privileged --security-opt seccomp=unconfined \
+            -v "$PWD:/repo" -w /repo oven/bun:1.3.14 \
+            bash -lc "apt-get update -qq >/dev/null && apt-get install -y -qq bubblewrap >/dev/null && bun run verify:sandbox"
       - name: Deterministic eval suites
         run: |
           bun run evals
