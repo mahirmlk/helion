@@ -594,6 +594,27 @@ These were not in the register but blocked the Phase 0 gate.
 
 **Known follow-up, already tracked:** the plan path leaves the history with an assistant message that carries tool calls and no tool results, so a resumed session would carry a transcript that an Anthropic-class API rejects. This is `IMP-051` in Phase 5; it is pre-existing and not introduced here.
 
+
+#### Phase 3 item status
+
+| ID | Status | Note |
+|---|---|---|
+| `IMP-037` | ✅ | `helion run --persist` persisted nothing. The run collected the prompt into an array and never added anything to it — the agent's messages were never gathered — so the slice the save took was empty: a session created by `helion run --persist` had no messages at all, not the prompt and not the answer. The transcript is now rebuilt from the event stream, which carries the assistant's text, the tool calls it made and the results they produced. The builder that does this already existed for the headless transport; it moved to `packages/cli/src/lib/history-builder.ts` so both use one implementation. The prompt is part of the transcript: without it the session would start with the assistant's answer and no question. |
+| `IMP-039` | ✅ | Four ways the store could lose data, and one way it leaked a file handle. **`save()` erased the file journal**: it deleted every journal row for the session and re-inserted only the ones in the record it was given — but the record was loaded *before* the newest snapshots were taken — and it truncated the live journal file, so the entries were lost from both sides. The journal is the store's own append-only log; a save now merges the record's rows in and leaves the file alone. **`close()` dropped what was buffered**: the entries that had not been flushed never reached the database, and the process was on its way out; `close()` flushes them first. **The flush interval was not a timer**: it was checked when the next snapshot was appended, so entries buffered at the end of a run stayed in the file; there is now a timer that keeps the interval, unref'd so it does not keep the process alive. **Sequence numbers were not transactional**: `MAX(seq) + 1` was read outside the transaction that used the number, so two processes appending to the same session computed the same number and one insert failed on the primary key, dropping the row; the number is now allocated and used in one immediate transaction, under the write lock. **Concurrent initialization leaked a connection**: `init()` was not safe to call twice at once — both callers passed the "already initialised" check and each opened a database, and only the last was kept; the others were never closed, and an open connection keeps a lock on the file for the life of the process, so on Windows the session directory could never be removed. The initialization is now shared. The statements that read the sequence numbers are prepared once instead of per call: a statement prepared per call is never finalized, and an unfinalized statement keeps the database open. |
+| `IMP-038` | ⏳ in progress | The Desktop's session reader is the stale one: `apps/desktop/src-tauri/src/sessions.rs` reads `<id>.json` files, a format the canonical store has not written since it moved to SQLite. The Desktop's session list is therefore empty for any session the product created. The fix routes the Desktop through the canonical store rather than the second reader. |
+| `IMP-030`–`IMP-036` | ⏳ not started | The traceability, audit-log and latency-instrumentation half of Phase 3. RULES.md places these on `feat/observability-audit` (`IMP-030`–`IMP-036`); the work here is RULES.md's `fix/session-recovery`. |
+| `IMP-049`–`IMP-053h` | ⏳ not started | The verification workflow, cancellation propagation, rule journaling, undo/redo through the `FileStore`, durable journaling before a mutation, and the grounding and Windows path checks. RULES.md places these on `fix/session-recovery` as well; they follow the session-persistence work. |
+
+#### Defects found while implementing the Phase 3 items
+
+| Defect | Fix |
+|---|---|
+| `save()` erased the file-journal rows and truncated the live journal | The journal is the store's own append-only log: a save merges the record's rows in and leaves the file to the flush path. |
+| `close()` dropped the buffered journal entries | `close()` flushes them before the database goes away. |
+| The flush interval was only checked on the next append | It is a timer now, so entries buffered at the end of a run still reach the database. |
+| `MAX(seq) + 1` was read outside the transaction that used it | The number is allocated and used in one immediate transaction, under the write lock. |
+| Concurrent `init()` leaked a database connection | The initialization is shared, so only one connection is ever opened. A leaked connection kept a lock on the file for the life of the process. |
+| `helion run --persist` persisted an empty transcript | The transcript is rebuilt from the event stream. |
 #### Defects found while implementing the Phase 1 items
 
 | Defect | Fix |
