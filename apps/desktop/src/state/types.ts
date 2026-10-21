@@ -29,6 +29,19 @@ export type ChatMessage = {
   toolName?: string;
   requestId?: string;
   createdAt: number;
+  /**
+   * The steps of a proposed plan, with their progress.
+   *
+   * The plan's steps change state while the plan runs, so they are kept on
+   * the message rather than baked into its text.
+   */
+  planSteps?: PlanStepProgress[];
+};
+
+export type PlanStepProgress = {
+  id: string;
+  tool: string;
+  status: 'pending' | 'running' | 'done' | 'error';
 };
 
 export type PendingPermission = {

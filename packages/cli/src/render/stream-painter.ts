@@ -62,6 +62,25 @@ export class StreamPainter {
       return;
     }
     switch (ev.type) {
+      case 'session_start':
+        this.buffer.write(`\n▶ session ${ev.session_id} (${ev.model})\n`, TOOL_STYLE);
+        this.dirty = true;
+        break;
+      case 'status':
+        this.buffer.write(
+          ev.status === 'thinking' ? '\n··· thinking\n' : `\n··· ${ev.status} ${ev.tool}\n`,
+          TOOL_STYLE,
+        );
+        this.dirty = true;
+        break;
+      case 'tool_call_delta':
+        // The arguments are still streaming in; the call is painted when it
+        // is complete.
+        break;
+      case 'plan_proposed':
+        this.buffer.write(`\n[plan] ${ev.steps.length} step(s)\n`, TOOL_STYLE);
+        this.dirty = true;
+        break;
       case 'text_delta':
         this.buffer.write(ev.delta);
         this.dirty = true;
@@ -78,11 +97,37 @@ export class StreamPainter {
         this.buffer.write(`\n[tool] ${ev.name}\n`, TOOL_STYLE);
         this.dirty = true;
         break;
+      case 'tool_call_end':
+        this.buffer.write(`\n[tool] ${ev.name} args=${JSON.stringify(ev.arguments)}\n`, TOOL_STYLE);
+        this.dirty = true;
+        break;
+      case 'permission_required':
+        this.buffer.write(`\n[?] permission: ${ev.request.kind}\n`, TOOL_STYLE);
+        this.dirty = true;
+        break;
+      case 'permission_resolved':
+        this.buffer.write(`\n[?] permission ${ev.decision}\n`, TOOL_STYLE);
+        this.dirty = true;
+        break;
       case 'tool_result':
         if (ev.is_error) {
           this.buffer.write(`[tool] ${ev.name} failed\n`, TOOL_STYLE);
           this.dirty = true;
         }
+        break;
+      case 'usage':
+        this.buffer.write(
+          `\n[tokens] in=${ev.input_tokens} out=${ev.output_tokens} cost=$${ev.cost_usd.toFixed(4)}\n`,
+          TOOL_STYLE,
+        );
+        this.dirty = true;
+        break;
+      case 'compaction':
+        this.buffer.write(
+          `\n[compact] ${ev.before_tokens} → ${ev.after_tokens} tokens\n`,
+          TOOL_STYLE,
+        );
+        this.dirty = true;
         break;
       case 'error':
         this.buffer.write(`\n[error] ${ev.error.message}\n`);
@@ -110,8 +155,13 @@ export class StreamPainter {
           this.dirty = true;
         }
         break;
-      default:
-        break;
+      default: {
+        // Every event variant is painted above. A new one has to be handled
+        // deliberately rather than silently ignored, so this line must fail
+        // to compile when a variant is added.
+        const _exhaustive: never = ev;
+        void _exhaustive;
+      }
     }
   }
 
@@ -147,6 +197,21 @@ export class StreamPainter {
 
   private onEventPlain(ev: AgentEvent): void {
     switch (ev.type) {
+      case 'session_start':
+        this.stdout.write(`\n▶ session ${ev.session_id} (${ev.model})\n`);
+        break;
+      case 'status':
+        this.stdout.write(
+          ev.status === 'thinking' ? '\n··· thinking\n' : `\n··· ${ev.status} ${ev.tool}\n`,
+        );
+        break;
+      case 'tool_call_delta':
+        // The arguments are still streaming in; the call is printed when it
+        // is complete.
+        break;
+      case 'plan_proposed':
+        this.stdout.write(`\n[plan] ${ev.steps.length} step(s)\n`);
+        break;
       case 'text_delta':
         this.stdout.write(ev.delta);
         break;
@@ -159,8 +224,25 @@ export class StreamPainter {
       case 'tool_call_start':
         this.stdout.write(`\n[tool] ${ev.name}\n`);
         break;
+      case 'tool_call_end':
+        this.stdout.write(`\n[tool] ${ev.name} args=${JSON.stringify(ev.arguments)}\n`);
+        break;
+      case 'permission_required':
+        this.stdout.write(`\n[?] permission: ${ev.request.kind}\n`);
+        break;
+      case 'permission_resolved':
+        this.stdout.write(`\n[?] permission ${ev.decision}\n`);
+        break;
       case 'tool_result':
         if (ev.is_error) this.stdout.write(`[tool] ${ev.name} failed\n`);
+        break;
+      case 'usage':
+        this.stdout.write(
+          `\n[tokens] in=${ev.input_tokens} out=${ev.output_tokens} cost=$${ev.cost_usd.toFixed(4)}\n`,
+        );
+        break;
+      case 'compaction':
+        this.stdout.write(`\n[compact] ${ev.before_tokens} → ${ev.after_tokens} tokens\n`);
         break;
       case 'error':
         this.stdout.write(`\n[error] ${ev.error.message}\n`);
@@ -182,8 +264,13 @@ export class StreamPainter {
           this.stdout.write(`\n[ghost] ${ev.name}: ${ev.preview.slice(0, 80)}…\n`);
         }
         break;
-      default:
-        break;
+      default: {
+        // Every event variant is printed above. A new one has to be handled
+        // deliberately rather than silently ignored, so this line must fail
+        // to compile when a variant is added.
+        const _exhaustive: never = ev;
+        void _exhaustive;
+      }
     }
   }
 }

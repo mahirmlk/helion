@@ -366,4 +366,39 @@ describe('applyEvent', () => {
     expect(s.lastEventLabel).toBe('error');
     expect(s.runEndedAt).not.toBeNull();
   });
+
+  it('shows the plan progress as the steps run (IMP-026)', () => {
+    useAppStore.getState().applyEvent({
+      type: 'plan_proposed',
+      steps: [
+        { id: 's1', tool: 'read', args: { path: 'a.ts' }, rationale: 'read it' },
+        { id: 's2', tool: 'write', args: { path: 'b.ts' }, rationale: 'write it' },
+      ],
+      text: '',
+    });
+
+    const proposed = useAppStore.getState().messages.at(-1);
+    expect(proposed?.planSteps?.map((s) => s.status)).toEqual(['pending', 'pending']);
+
+    useAppStore.getState().applyEvent({
+      type: 'plan_step_status',
+      planId: 'p1',
+      stepId: 's1',
+      stepIndex: 0,
+      status: 'running',
+    });
+    useAppStore.getState().applyEvent({
+      type: 'plan_step_status',
+      planId: 'p1',
+      stepId: 's1',
+      stepIndex: 0,
+      status: 'done',
+    });
+
+    const after = useAppStore.getState().messages.at(-1);
+    expect(after?.planSteps?.map((s) => s.status)).toEqual(['done', 'pending']);
+    // The rendered text shows the progress.
+    expect(after?.text).toContain('read');
+    expect(after?.text).toContain('write');
+  });
 });
