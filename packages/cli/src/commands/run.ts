@@ -10,6 +10,7 @@ import {
 } from '@helion/agent-core';
 import { StaticPermissionEngine } from '@helion/permissions';
 import { SessionStore } from '@helion/sessions';
+import { HistoryBuilder } from '../lib/history-builder.js';
 import { projectSessionsDir } from '../lib/paths.js';
 
 export type RunOptions = {
@@ -49,8 +50,11 @@ export async function runOnce(opts: RunOptions): Promise<RunResult> {
     permissions: opts.permissions ?? new StaticPermissionEngine({}),
     onPermissionRequest: () => Promise.resolve('deny' as const),
   });
-  const collected: Message[] = [{ role: 'user', content: opts.prompt }];
-  const start = collected.length;
+  // The transcript is rebuilt from the event stream: the agent's events
+  // carry the assistant's text, its tool calls and the tool results, which
+  // together are what a provider expects to see next turn.
+  const builder = new HistoryBuilder();
+  const prompt: Message = { role: 'user', content: opts.prompt };
   let reason: RunResult['reason'] = 'completed';
   let finalText = '';
   let aborted = false;
@@ -63,13 +67,14 @@ export async function runOnce(opts: RunOptions): Promise<RunResult> {
 
   const replayLines: string[] = [];
   const source = opts.record
-    ? recordReplay(agent.run(collected), (l) => {
+    ? recordReplay(agent.run([prompt]), (l) => {
         replayLines.push(l);
       })
-    : agent.run(collected);
+    : agent.run([prompt]);
 
   for await (const ev of source) {
     opts.onEvent?.(ev);
+    builder.push(ev);
     if (ev.type === 'text_delta') finalText += ev.delta;
     if (ev.type === 'error') {
       reason = 'error';
@@ -83,6 +88,10 @@ export async function runOnce(opts: RunOptions): Promise<RunResult> {
     }
   }
   void ac;
+
+  // The prompt is part of the transcript: without it the session would
+  // start with the assistant's answer and no question.
+  const messages: Message[] = [prompt, ...builder.drain()];
 
   if (opts.record && opts.sessionId) {
     const store = new SessionStore(projectSessionsDir(opts.cwd, opts.dataDir));
@@ -100,13 +109,13 @@ export async function runOnce(opts: RunOptions): Promise<RunResult> {
       await store.init();
       const existing = await store.load(opts.sessionId);
       if (existing) {
-        existing.messages.push(...collected.slice(start));
+        existing.messages.push(...messages);
         await store.save(existing);
       } else {
         await store.create({ id: opts.sessionId, cwd: opts.cwd, model: opts.provider.model });
         const created = await store.load(opts.sessionId);
         if (created) {
-          created.messages.push(...collected.slice(start));
+          created.messages.push(...messages);
           await store.save(created);
         }
       }
@@ -115,5 +124,5 @@ export async function runOnce(opts: RunOptions): Promise<RunResult> {
     }
   }
 
-  return { messages: collected, finalText, planSteps, reason };
+  return { messages, finalText, planSteps, reason };
 }
