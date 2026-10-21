@@ -57,8 +57,16 @@ export function buildProgram(opts: ProgramOptions): Command {
       '--session-id <id>',
       'session id to use — also the transcript store for --headless, so the history survives a restart',
     )
-    .option('--persist', 'persist messages to the session store', false)
-    .option('--record', 'record all events as a JSONL replay (requires --session-id)', false)
+    .option(
+      '--persist',
+      'persist messages to the session store (a session id is generated if none is given)',
+      false,
+    )
+    .option(
+      '--record',
+      'record all events as a JSONL replay (a session id is generated if none is given)',
+      false,
+    )
     .option('--plan', 'run in plan mode (agent proposes tools, never executes)')
     .option('--mcp-config <path>', 'path to an mcp.json file (overrides project + user config)')
     .option(

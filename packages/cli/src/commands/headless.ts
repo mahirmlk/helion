@@ -58,13 +58,14 @@ export type HeadlessOptions = {
  *
  * Used when no session store is available: the transport still has to send
  * the previous assistant and tool messages back to the model, or every turn
- * would start from nothing.
+ * would start from nothing. With a store, the transcript comes from there
+ * and the builder's messages are drained and dropped.
  *
  * The message order matches what the agent produces: the assistant message
  * (carrying its tool calls) first, then the tool results that answer them.
  */
+export { HistoryBuilder } from '../lib/history-builder.js';
 import { HistoryBuilder } from '../lib/history-builder.js';
-export { HistoryBuilder };
 
 /**
  * The shared secret an IPC client must present.

@@ -165,4 +165,45 @@ describe('helion run --persist (IMP-037)', () => {
       await store.close();
     }
   });
+
+  it('does not persist a tool call that has no result', async () => {
+    // The plan path ends the turn with a proposed plan and no results: a
+    // `tool_use` with nothing to answer it is not a valid transcript, and
+    // an Anthropic-class API rejects it.
+    const provider = new ScriptedProvider();
+    const result = await runOnce({
+      prompt: 'plan it',
+      provider,
+      tools: [readTool],
+      systemPrompt: 'be brief',
+      cwd,
+      env: {},
+      sessionId: 'sess_plan',
+      persist: true,
+      dataDir,
+      plan: true,
+    });
+
+    expect(result.reason).toBe('plan');
+
+    const store = new SessionStore(projectSessionsDir(cwd, dataDir));
+    try {
+      await store.init();
+      const saved = await store.load('sess_plan');
+      const messages = saved?.messages ?? [];
+      // Every tool call that was persisted has a result.
+      const calls = messages.flatMap((m) => m.tool_calls ?? []);
+      const results = messages.filter((m) => m.role === 'tool').map((m) => m.tool_call_id);
+      for (const call of calls) {
+        expect(results).toContain(call.id);
+      }
+      // And no assistant message is empty.
+      for (const m of messages) {
+        if (m.role !== 'assistant') continue;
+        expect(m.content.length > 0 || (m.tool_calls?.length ?? 0) > 0).toBe(true);
+      }
+    } finally {
+      await store.close();
+    }
+  });
 });

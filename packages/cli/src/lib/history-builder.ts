@@ -15,13 +15,18 @@ export class HistoryBuilder {
   private readonly messages: Message[] = [];
   private text = '';
   private toolCalls: ToolCall[] = [];
+  /** The tool calls that have been answered by a result. */
+  private readonly answered = new Set<string>();
 
   /** The messages produced since the last `drain()`. */
   drain(): Message[] {
     const out = this.messages.splice(0, this.messages.length);
     this.text = '';
     this.toolCalls = [];
-    return out;
+    // The filter reads the answers, so they are cleared afterwards.
+    const complete = out.filter((m) => isComplete(m, this.answered));
+    this.answered.clear();
+    return complete;
   }
 
   push(ev: AgentEvent): void {
@@ -33,6 +38,7 @@ export class HistoryBuilder {
         this.toolCalls.push({ id: ev.id, name: ev.name, arguments: ev.arguments });
         return;
       case 'tool_result':
+        this.answered.add(ev.id);
         // The tool result answers the assistant message that carried the
         // call, so it goes in right after that message — which the agent
         // emitted before running the tool.
@@ -60,4 +66,30 @@ export class HistoryBuilder {
         return;
     }
   }
+}
+
+/**
+ * Whether a message can be sent to a provider as it stands.
+ *
+ * A tool call with no result is not a valid transcript: an
+ * Anthropic-class API rejects a `tool_use` block that no `tool_result`
+ * answers, and an assistant message with neither text nor calls is
+ * rejected too. The plan path produces both — it ends the turn with a
+ * proposed plan and no results — so they are dropped rather than
+ * persisted.
+ */
+function isComplete(message: Message, answered: ReadonlySet<string>): boolean {
+  if (message.role !== 'assistant') return true;
+  const calls = message.tool_calls ?? [];
+  if (calls.length === 0) {
+    // Nothing to answer: an empty assistant message is not a valid turn.
+    return message.content.length > 0;
+  }
+  // The calls that were never answered are dropped. A call whose result
+  // arrived keeps its place.
+  const kept = calls.filter((c) => answered.has(c.id));
+  if (kept.length === calls.length) return true;
+  if (kept.length === 0 && message.content.length === 0) return false;
+  message.tool_calls = kept;
+  return true;
 }

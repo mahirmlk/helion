@@ -89,6 +89,15 @@ export async function runRun(flags: RunFlags): Promise<void> {
     return;
   }
 
+  // `--persist` and `--record` write into a session. Without one they
+  // would silently do nothing, so a session id is generated — and printed,
+  // because the user needs it to resume the session afterwards.
+  let sessionId = flags.sessionId;
+  if (!sessionId && (flags.persist || flags.record)) {
+    sessionId = `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    process.stderr.write(`helion: session ${sessionId}\n`);
+  }
+
   if (flags.headless) {
     // The sidecar keeps the conversation between turns in the session store,
     // so the model sees the previous assistant and tool messages — and the
@@ -132,7 +141,7 @@ export async function runRun(flags: RunFlags): Promise<void> {
       cwd: flags.cwd,
       env,
       permissions,
-      ...(flags.sessionId ? { sessionId: flags.sessionId } : {}),
+      ...(sessionId ? { sessionId } : {}),
       persist: !!flags.persist,
       ...(flags.plan !== undefined ? { plan: flags.plan } : {}),
       ...(flags.record ? { record: true } : {}),
@@ -161,7 +170,7 @@ export async function runRun(flags: RunFlags): Promise<void> {
     cwd: flags.cwd,
     env,
     permissions,
-    ...(flags.sessionId ? { sessionId: flags.sessionId } : {}),
+    ...(sessionId ? { sessionId } : {}),
     persist: !!flags.persist,
     ...(flags.plan !== undefined ? { plan: flags.plan } : {}),
     ...(flags.record ? { record: true } : {}),

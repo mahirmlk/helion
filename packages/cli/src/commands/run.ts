@@ -41,6 +41,13 @@ export type RunResult = {
 
 export async function runOnce(opts: RunOptions): Promise<RunResult> {
   const AgentClass = opts.plan ? PlanAgent : Agent;
+  // Ctrl-C aborts the run: the signal reaches the agent, so a tool in
+  // flight is cancelled rather than the run finishing anyway.
+  const ac = new AbortController();
+  const onSigint = (): void => {
+    ac.abort();
+  };
+  process.on('SIGINT', onSigint);
   const agent = new AgentClass({
     provider: opts.provider,
     tools: opts.tools,
@@ -48,6 +55,7 @@ export async function runOnce(opts: RunOptions): Promise<RunResult> {
     cwd: opts.cwd,
     env: opts.env,
     permissions: opts.permissions ?? new StaticPermissionEngine({}),
+    abortSignal: ac.signal,
     onPermissionRequest: () => Promise.resolve('deny' as const),
   });
   // The transcript is rebuilt from the event stream: the agent's events
@@ -57,13 +65,8 @@ export async function runOnce(opts: RunOptions): Promise<RunResult> {
   const prompt: Message = { role: 'user', content: opts.prompt };
   let reason: RunResult['reason'] = 'completed';
   let finalText = '';
-  let aborted = false;
+  const aborted = false;
   const planSteps: RunResult['planSteps'] = [];
-  const ac = new AbortController();
-  process.once('SIGINT', () => {
-    aborted = true;
-    ac.abort();
-  });
 
   const replayLines: string[] = [];
   const source = opts.record
@@ -72,22 +75,27 @@ export async function runOnce(opts: RunOptions): Promise<RunResult> {
       })
     : agent.run([prompt]);
 
-  for await (const ev of source) {
-    opts.onEvent?.(ev);
-    builder.push(ev);
-    if (ev.type === 'text_delta') finalText += ev.delta;
-    if (ev.type === 'error') {
-      reason = 'error';
+  try {
+    for await (const ev of source) {
+      opts.onEvent?.(ev);
+      builder.push(ev);
+      if (ev.type === 'text_delta') finalText += ev.delta;
+      if (ev.type === 'error') {
+        reason = 'error';
+      }
+      if (ev.type === 'plan_proposed') {
+        planSteps.push(...ev.steps);
+      }
+      if (ev.type === 'session_end') {
+        reason = aborted || ac.signal.aborted ? 'aborted' : ev.reason;
+        break;
+      }
     }
-    if (ev.type === 'plan_proposed') {
-      planSteps.push(...ev.steps);
-    }
-    if (ev.type === 'session_end') {
-      reason = aborted ? 'aborted' : ev.reason;
-      break;
-    }
+  } finally {
+    // The listener is removed: a run that ends must not leave a handler
+    // behind for the next one.
+    process.off('SIGINT', onSigint);
   }
-  void ac;
 
   // The prompt is part of the transcript: without it the session would
   // start with the assistant's answer and no question.
