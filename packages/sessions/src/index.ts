@@ -117,6 +117,16 @@ type Statements = {
   deleteCompaction: SqliteStatement;
   deleteJournal: SqliteStatement;
   deleteSession: SqliteStatement;
+  /**
+   * The sequence-number queries.
+   *
+   * They are prepared once, like every other statement: a statement
+   * prepared per call is never finalized, and an unfinalized statement
+   * keeps the database open — the file stays locked after `close()`.
+   */
+  nextMessageSeq: SqliteStatement;
+  nextJournalSeq: SqliteStatement;
+  nextCompactionSeq: SqliteStatement;
 };
 
 export class SessionStore {
@@ -130,6 +140,10 @@ export class SessionStore {
   private readonly journalSeq = new Map<string, number>();
   private readonly journalAppendChains = new Map<string, Promise<unknown>>();
   private flushChain: Promise<void> = Promise.resolve();
+  /** The in-flight initialization, shared by concurrent callers. */
+  private initPromise: Promise<void> | null = null;
+  /** The timer that keeps the documented flush interval. */
+  private flushTimer: NodeJS.Timeout | null = null;
 
   constructor(
     public readonly dir: string,
@@ -147,6 +161,21 @@ export class SessionStore {
 
   async init(): Promise<void> {
     if (this.db) return;
+    // Concurrent callers share one initialization. Opening the database
+    // twice would leave the first connection open — it is never closed,
+    // because `this.db` only holds the last one — and an open connection
+    // keeps a lock on the file for the life of the process.
+    this.initPromise ??= this.initInner();
+    try {
+      await this.initPromise;
+    } catch (err) {
+      // A failed initialization may be retried.
+      this.initPromise = null;
+      throw err;
+    }
+  }
+
+  private async initInner(): Promise<void> {
     if (!this.dir) throw new Error('SessionStore: dir is required');
     await fsp.mkdir(this.dir, { recursive: true });
     const db = await openDatabase(path.join(this.dir, 'helion.db'));
@@ -192,7 +221,48 @@ export class SessionStore {
       deleteCompaction: db.prepare('DELETE FROM compaction_events WHERE session_id = ?'),
       deleteJournal: db.prepare('DELETE FROM file_journal WHERE session_id = ?'),
       deleteSession: db.prepare('DELETE FROM sessions WHERE id = ?'),
+      nextMessageSeq: db.prepare(
+        'SELECT COALESCE(MAX(seq), 0) AS m FROM messages WHERE session_id = ?',
+      ),
+      nextJournalSeq: db.prepare(
+        'SELECT COALESCE(MAX(seq), 0) AS m FROM file_journal WHERE session_id = ?',
+      ),
+      nextCompactionSeq: db.prepare(
+        'SELECT COALESCE(MAX(seq), 0) AS m FROM compaction_events WHERE session_id = ?',
+      ),
     };
+    this.startFlushTimer();
+  }
+
+  /**
+   * Starts the timer that keeps the documented flush interval.
+   *
+   * The interval is a guarantee about *time*, not about the next append:
+   * entries buffered at the end of a run have to reach the database even
+   * when nothing else happens. The timer is unref'd — it must not keep the
+   * process alive — and `close()` stops it.
+   */
+  private startFlushTimer(): void {
+    if (this.flushTimer) return;
+    const interval = this.opts.journalFlushIntervalMs;
+    if (interval <= 0) return;
+    this.flushTimer = setInterval(() => {
+      void this.flushPendingJournals();
+    }, interval);
+    this.flushTimer.unref?.();
+  }
+
+  /** Flushes the sessions that have buffered journal entries. */
+  private async flushPendingJournals(): Promise<void> {
+    const ids = [...this.pendingJournal.keys()];
+    for (const id of ids) {
+      try {
+        await this.flushJournal(id);
+      } catch {
+        // A failed flush is retried on the next tick; the entries are still
+        // in the journal file.
+      }
+    }
   }
 
   private requireDb(): { db: SqliteDatabase; stmt: Statements } {
@@ -299,7 +369,6 @@ export class SessionStore {
     try {
       stmt.deleteMessages.run(metadata.id);
       stmt.deleteCompaction.run(metadata.id);
-      stmt.deleteJournal.run(metadata.id);
       for (let i = 0; i < messages.length; i++) {
         const m = messages[i];
         if (m) insertMessageRow(stmt.insertMessage, metadata.id, i, m);
@@ -314,6 +383,12 @@ export class SessionStore {
           e.recordedAt,
         );
       }
+      // The file journal is the store's own append-only log: snapshots are
+      // written to it by `appendFileSnapshot` and moved into the database by
+      // `flushJournal`. The record's journal is a snapshot that may predate
+      // the newest entries, so its rows are merged in — never used to erase
+      // what is already stored — and the journal file is left alone:
+      // consuming it is the flush path's job, not this one's.
       for (const e of fileJournal) {
         stmt.insertJournal.run(metadata.id, e.seq, e.path, e.content, e.recordedAt);
       }
@@ -322,10 +397,7 @@ export class SessionStore {
       db.exec('ROLLBACK');
       throw err;
     }
-    await truncateJournal(this.dir, metadata.id);
-    this.pendingJournal.delete(metadata.id);
     this.pendingTouch.delete(metadata.id);
-    this.lastJournalFlush.set(metadata.id, Date.now());
   }
 
   async load(id: string): Promise<SessionRecord | null> {
@@ -431,8 +503,20 @@ export class SessionStore {
     await this.init();
     await this.ensureSession(id);
     const { db, stmt } = this.requireDb();
-    const seq = nextSeq(db, id, 'messages');
-    insertMessageRow(stmt.insertMessage, id, seq, message);
+    // The sequence number is allocated and used in one immediate
+    // transaction. Two processes appending to the same session must not
+    // compute the same number: a deferred transaction would let both read
+    // the same maximum before either wrote, and the second insert would
+    // fail on the primary key — dropping the row.
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const seq = nextSeq(stmt, id, 'messages');
+      insertMessageRow(stmt.insertMessage, id, seq, message);
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
     await this.touch(id);
     return this.lightRecord(id);
   }
@@ -445,9 +529,11 @@ export class SessionStore {
     }
     await this.ensureSession(id);
     const { db, stmt } = this.requireDb();
-    let seq = nextSeq(db, id, 'messages');
-    db.exec('BEGIN');
+    // Immediate, for the same reason as `appendMessage`: the first sequence
+    // number is read and used under the write lock.
+    db.exec('BEGIN IMMEDIATE');
     try {
+      let seq = nextSeq(stmt, id, 'messages');
       for (const m of messages) {
         insertMessageRow(stmt.insertMessage, id, seq, m);
         seq += 1;
@@ -512,8 +598,8 @@ export class SessionStore {
   private async resolveJournalSeq(id: string): Promise<number> {
     const cached = this.journalSeq.get(id);
     if (cached !== undefined) return cached;
-    const { db } = this.requireDb();
-    const dbNext = nextSeq(db, id, 'file_journal');
+    const { stmt } = this.requireDb();
+    const dbNext = nextSeq(stmt, id, 'file_journal');
     const buffered = await readJournalEntries(this.dir, id);
     let bufferedMax = 0;
     for (const e of buffered) bufferedMax = Math.max(bufferedMax, e.seq);
@@ -550,10 +636,12 @@ export class SessionStore {
     await this.init();
     await this.ensureSession(id);
     const { db, stmt } = this.requireDb();
-    const seq = nextSeq(db, id, 'compaction_events');
-    const full: CompactionEvent = { ...event, seq, recordedAt: Date.now() };
-    db.exec('BEGIN');
+    // Immediate, for the same reason as `appendMessage`: the sequence
+    // number is read and used under the write lock.
+    db.exec('BEGIN IMMEDIATE');
     try {
+      const seq = nextSeq(stmt, id, 'compaction_events');
+      const full: CompactionEvent = { ...event, seq, recordedAt: Date.now() };
       stmt.insertCompaction.run(
         id,
         full.seq,
@@ -564,12 +652,12 @@ export class SessionStore {
       );
       stmt.updateSummary.run(full.summary, id);
       db.exec('COMMIT');
+      await this.touch(id);
+      return full;
     } catch (err) {
       db.exec('ROLLBACK');
       throw err;
     }
-    await this.touch(id);
-    return full;
   }
 
   async replaceMessages(id: string, messages: Message[]): Promise<SessionRecord> {
@@ -657,13 +745,20 @@ export class SessionStore {
   }
 
   async close(): Promise<void> {
-    await this.drainAllTouches().catch(() => {});
-    this.pendingTouch.clear();
+    if (this.flushTimer) {
+      clearInterval(this.flushTimer);
+      this.flushTimer = null;
+    }
     if (this.db) {
+      // Flush what is pending before the database goes away: the buffered
+      // journal entries would otherwise never reach SQLite.
+      await this.drainAllTouches().catch(() => {});
+      await this.flushPendingJournals().catch(() => {});
       this.db.close();
       this.db = null;
       this.stmt = null;
     }
+    this.pendingTouch.clear();
     this.pendingJournal.clear();
     this.lastJournalFlush.clear();
     this.journalSeq.clear();
@@ -781,14 +876,24 @@ function readCompactionEvents(db: SqliteDatabase, id: string): CompactionEvent[]
   }));
 }
 
+/**
+ * The next sequence number for a session's table.
+ *
+ * The statement is prepared once and reused: a statement prepared per call
+ * is never finalized, and an unfinalized statement keeps the database open.
+ */
 function nextSeq(
-  db: SqliteDatabase,
+  stmt: Statements,
   id: string,
   table: 'messages' | 'file_journal' | 'compaction_events',
 ): number {
-  const row = db
-    .prepare(`SELECT COALESCE(MAX(seq), 0) AS m FROM ${table} WHERE session_id = ?`)
-    .get(id);
+  const statement =
+    table === 'messages'
+      ? stmt.nextMessageSeq
+      : table === 'file_journal'
+        ? stmt.nextJournalSeq
+        : stmt.nextCompactionSeq;
+  const row = statement.get(id);
   return (typeof row?.m === 'number' ? row.m : 0) + 1;
 }
 
