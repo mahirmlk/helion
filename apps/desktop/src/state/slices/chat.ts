@@ -115,22 +115,27 @@ function structuredPermissionFields(request: PermissionRequest): {
  * gives them nothing else to judge it by.
  */
 function describePermissionRequest(request: PermissionRequest): string {
+  // The origin is shown for every kind: a plugin's tool can be named after a
+  // built-in one, and the user is approving a call from somewhere they may
+  // not have expected.
+  const origin =
+    request.origin === undefined || request.origin === 'builtin'
+      ? ''
+      : request.kind === 'other' && request.source !== undefined
+        ? ` (from ${request.origin} ${request.source})`
+        : ` (from ${request.origin})`;
   switch (request.kind) {
     case 'file_read':
-      return `read ${request.path}${request.sensitive === true ? ' (sensitive file)' : ''}`;
+      return `read ${request.path}${request.sensitive === true ? ' (sensitive file)' : ''}${origin}`;
     case 'file_write':
-      return `write ${request.path}${request.sensitive === true ? ' (sensitive file)' : ''}`;
+      return `write ${request.path}${request.sensitive === true ? ' (sensitive file)' : ''}${origin}`;
     case 'shell':
-      return `run ${request.command} in ${request.cwd}`;
+      return `run ${request.command} in ${request.cwd}${origin}`;
     case 'network':
-      return `fetch ${request.url}`;
+      return `fetch ${request.url}${origin}`;
     case 'subagent':
-      return `${request.tool}: ${request.task}`;
+      return `${request.tool}: ${request.task}${origin}`;
     case 'other': {
-      const origin =
-        request.origin === undefined || request.origin === 'builtin'
-          ? ''
-          : ` (from ${request.source ?? request.origin})`;
       const args = request.args === undefined ? '' : ` ${safeJsonPreview(request.args, 200)}`;
       return `use ${request.tool}${origin}${args}`;
     }

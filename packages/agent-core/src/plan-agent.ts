@@ -13,9 +13,13 @@ type RunLoopFn = typeof runLoop;
 
 export class PlanAgent extends Agent {
   private readonly rationales = new Map<string, string>();
+  /** True once this run has produced its terminal event. */
+  private terminalEmitted = false;
 
   override async *run(messages: Message[]): AsyncIterable<AgentEvent> {
     const { runLoop } = (await import('./agent.js')) as { runLoop: RunLoopFn };
+    // Each run ends once.
+    this.terminalEmitted = false;
     const provider = this.provider;
     const tools = this.tools;
     const systemPrompt = this.systemPrompt;
@@ -66,6 +70,10 @@ export class PlanAgent extends Agent {
       },
       message: null,
     };
+    // The run ends here, and it ends once. A turn with more than one tool
+    // call would otherwise produce a terminal event per call.
+    if (this.terminalEmitted) return;
+    this.terminalEmitted = true;
     yield {
       event: {
         type: 'message_end',

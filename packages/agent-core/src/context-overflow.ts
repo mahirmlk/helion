@@ -10,6 +10,15 @@ import type { Message, Tool } from './types.js';
  */
 export const DEFAULT_CONTEXT_MARGIN = 0.05;
 
+/**
+ * The largest share of the window that is reserved for the answer.
+ *
+ * The agent asks for a fixed output budget, which on a small window can be
+ * larger than the window itself. Reserving all of it would leave no room
+ * for the prompt at all, so the reservation is capped.
+ */
+export const MAX_OUTPUT_RESERVE_RATIO = 0.25;
+
 export type ContextOverflowCheck = {
   /** The estimated size of the request, in tokens. */
   estimatedTokens: number;
@@ -29,11 +38,23 @@ export function checkContextOverflow(opts: {
   provider: ModelProvider;
   messages: readonly Message[];
   tools: readonly Tool[];
+  /**
+   * The tokens the model's answer may take.
+   *
+   * The prompt and the answer share the window, so the answer's budget is
+   * reserved before the prompt is measured.
+   */
+  outputTokens?: number;
   /** Fraction of the window kept free. */
   marginRatio?: number;
 }): ContextOverflowCheck {
   const margin = opts.marginRatio ?? DEFAULT_CONTEXT_MARGIN;
-  const limit = Math.max(1, Math.floor(opts.provider.capabilities.maxContextTokens * (1 - margin)));
+  const window = opts.provider.capabilities.maxContextTokens;
+  const reserved = Math.min(
+    Math.max(0, opts.outputTokens ?? 0),
+    Math.floor(window * MAX_OUTPUT_RESERVE_RATIO),
+  );
+  const limit = Math.max(1, Math.floor(window * (1 - margin)) - reserved);
   const estimatedTokens = estimateRequestTokens(opts.provider, opts.messages, opts.tools);
   return {
     estimatedTokens,
@@ -41,6 +62,15 @@ export function checkContextOverflow(opts: {
     overflow: estimatedTokens > limit,
   };
 }
+
+/**
+ * Per-message token estimates, cached by the message's identity.
+ *
+ * The history grows by a few messages per step, and the earlier ones do not
+ * change. Re-encoding the whole conversation on every step would make the
+ * check quadratic in the length of the run.
+ */
+const messageEstimateCache = new WeakMap<Message, number>();
 
 /** The estimated size of a request, in tokens. */
 export function estimateRequestTokens(
@@ -50,7 +80,12 @@ export function estimateRequestTokens(
 ): number {
   let total = 0;
   for (const message of messages) {
-    total += provider.estimateTokens(messageText(message));
+    let estimate = messageEstimateCache.get(message);
+    if (estimate === undefined) {
+      estimate = provider.estimateTokens(messageText(message));
+      messageEstimateCache.set(message, estimate);
+    }
+    total += estimate;
   }
   for (const tool of tools) {
     total += provider.estimateTokens(toolText(tool));

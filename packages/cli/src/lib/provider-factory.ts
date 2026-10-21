@@ -97,14 +97,18 @@ async function makeOpenAICompat(providerId: string, config: ModelConfig): Promis
   const organization = stringOpt(options, 'organization');
   const maxContextTokens = intOpt(options, 'maxContextTokens');
   const toolCalling = readToolCalling(options.toolCalling);
+  const reasoning = readReasoning(options.reasoning);
   const provider = new OpenAICompatProvider({
     apiKey,
     model: config.model,
     baseURL,
     providerId: providerId as 'anthropic' | 'openai' | 'groq' | 'ollama' | 'vllm' | 'custom',
     ...(organization !== undefined ? { organization } : {}),
-    ...(toolCalling !== undefined ? { toolCalling } : {}),
+    // The prompted protocol is a wrapper, not a flag: the adapter itself
+    // speaks the native protocol only.
+    ...(toolCalling !== undefined && toolCalling !== 'prompted' ? { toolCalling } : {}),
     ...(maxContextTokens !== undefined ? { maxContextTokens } : {}),
+    ...(reasoning !== undefined ? { reasoning } : {}),
   });
   if (toolCalling === 'prompted') {
     // A model that has to be *asked* for a tool call needs the prompted
@@ -123,6 +127,20 @@ function readToolCalling(value: unknown): 'native' | 'prompted' | 'none' | undef
   throw new Error(
     `toolCalling must be one of: native, prompted, none (got ${JSON.stringify(value)})`,
   );
+}
+
+/**
+ * Whether the model is a reasoning model.
+ *
+ * The provider detects the known families from the model name, but a name
+ * is a guess: an endpoint may serve a model under a name that trips the
+ * heuristic and still reject `max_completion_tokens`. The setting turns the
+ * behaviour off — or on — explicitly.
+ */
+function readReasoning(value: unknown): boolean | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value === 'boolean') return value;
+  throw new Error(`reasoning must be true or false (got ${JSON.stringify(value)})`);
 }
 
 function defaultBaseURLFor(providerId: string): string | undefined {

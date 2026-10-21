@@ -264,13 +264,18 @@ describe('IPC authentication (IMP-009)', () => {
     raw.destroy();
   });
 
-  it('rejects a second connector even when the first is unauthenticated', async () => {
+  it('gives the slot to the newcomer when the incumbent has not authenticated', async () => {
     const received: unknown[] = [];
-    const { path: p, token } = await makeServer((v) => received.push(v));
+    const { server, path: p, token } = await makeServer((v) => received.push(v));
 
     const { createConnection } = await import('node:net');
-    const first = createConnection({ path: p });
-    await new Promise((r) => first.once('connect', r));
+    // A local process that connects first and stays silent.
+    const stranger = createConnection({ path: p });
+    await new Promise((r) => stranger.once('connect', r));
+
+    // The server has something to say; it must reach whoever holds the slot.
+    server.send({ type: 'session_start', session_id: 's1', model: 'm' });
+    await sleep(100);
 
     const secondReceived: unknown[] = [];
     const second = new IpcClient(p, {
@@ -279,12 +284,41 @@ describe('IPC authentication (IMP-009)', () => {
       authToken: token,
     });
     await second.connect().catch(() => {});
+    await sleep(150);
+
+    // The newcomer took the slot and authenticated, so it receives what the
+    // server sends — and the incumbent is gone.
+    expect(secondReceived.length).toBeGreaterThan(0);
+    expect(stranger.destroyed).toBe(true);
+    stranger.destroy();
+    second.close();
+  });
+
+  it('does not route a displaced socket’s frames into the session', async () => {
+    const received: unknown[] = [];
+    const { path: p, token } = await makeServer((v) => received.push(v));
+
+    const { createConnection } = await import('node:net');
+    // A local process that connects first and stays silent.
+    const stranger = createConnection({ path: p });
+    await new Promise((r) => stranger.once('connect', r));
+
+    // The real host connects and authenticates.
+    const host = new IpcClient(p, {
+      onMessage: () => {},
+      onError: () => {},
+      authToken: token,
+    });
+    await host.connect();
     await sleep(100);
 
-    // The first (unauthenticated) connector still owns the slot, so the
-    // second one is dropped and receives nothing.
-    expect(secondReceived).toEqual([]);
-    first.destroy();
-    second.close();
+    // The displaced socket tries to inject a frame.
+    stranger.write(encodeFrame({ type: 'user_message', content: 'injected' }));
+    await sleep(200);
+
+    // Nothing from the stranger reached the application.
+    expect(received).toEqual([]);
+    stranger.destroy();
+    host.close();
   });
 });

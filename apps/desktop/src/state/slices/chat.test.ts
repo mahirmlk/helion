@@ -401,4 +401,43 @@ describe('applyEvent', () => {
     expect(after?.text).toContain('read');
     expect(after?.text).toContain('write');
   });
+
+  it('shows what the user is approving (IMP-027)', () => {
+    useAppStore.getState().applyEvent({
+      type: 'permission_required',
+      requestId: 'req-1',
+      request: {
+        kind: 'other',
+        tool: 'mcp_github_create_issue',
+        origin: 'mcp',
+        source: 'github',
+        args: { title: 'a bug' },
+        reason: 'the model wants to file an issue',
+      },
+    });
+
+    const pending = useAppStore.getState().pendingPermission;
+    expect(pending?.detail).toContain('mcp_github_create_issue');
+    expect(pending?.detail).toContain('from mcp github');
+    // The arguments are the only thing there is to judge the call by.
+    expect(pending?.detail).toContain('a bug');
+  });
+
+  it('says what a shell permission does (IMP-027)', () => {
+    useAppStore.getState().applyEvent({
+      type: 'permission_required',
+      requestId: 'req-2',
+      request: {
+        kind: 'shell',
+        command: 'rm -rf build',
+        cwd: '/repo',
+        reason: 'cleaning up',
+      },
+    });
+
+    const pending = useAppStore.getState().pendingPermission;
+    expect(pending?.detail).toBe('run rm -rf build in /repo');
+    expect(pending?.command).toBe('rm -rf build');
+    expect(pending?.cwd).toBe('/repo');
+  });
 });

@@ -75,28 +75,44 @@ export class IpcServer {
   }
 
   private onSocket(socket: Socket): void {
-    if (this.client) {
-      if (this.clientAuthenticated) {
-        // The real host is connected: reject the stranger.
-        socket.destroy();
-        return;
-      }
-      // The slot is held by a socket that has not authenticated. A local
-      // process that connects first must not be able to lock the host out:
-      // the host wins, and the unauthenticated socket is dropped.
-      this.dropClient();
-    }
-    this.client = socket;
-    this.clientAuthenticated = false;
-    this.connectHandler.reset();
-    socket.on('data', (chunk: Buffer) => this.connectHandler.push(chunk));
-    socket.on('error', () => this.dropClient());
+    // The socket's own error handler is attached before anything can
+    // destroy it: a socket that errors after being destroyed has no
+    // listener, and Node turns that into an uncaught exception.
+    socket.on('error', () => {
+      // Only the socket that currently holds the slot may clear it. A
+      // displaced stranger that errors must not drop the authenticated host.
+      if (this.client === socket) this.dropClient();
+    });
     socket.on('close', () => {
       if (this.client === socket) {
         this.dropClient();
         this.opts.onDisconnect?.();
       }
     });
+
+    if (this.client) {
+      if (this.clientAuthenticated) {
+        // The real host is connected: reject the stranger.
+        socket.destroy();
+        return;
+      }
+      // The slot is held by a socket that has not authenticated. The
+      // newcomer takes the slot — it may be the real host, and a local
+      // process must not be able to lock the host out by connecting first
+      // and holding the slot.
+      //
+      // The displaced socket is *destroyed*, not merely unreferenced: one
+      // that is still open would keep feeding the shared frame parser, and
+      // once the host has authenticated its frames would be routed into
+      // the session.
+      const displaced = this.client;
+      this.dropClient();
+      displaced.destroy();
+    }
+    this.client = socket;
+    this.clientAuthenticated = false;
+    this.connectHandler.reset();
+    socket.on('data', (chunk: Buffer) => this.connectHandler.push(chunk));
     // An unauthenticated socket is not allowed to linger.
     this.authTimer = setTimeout(() => {
       if (this.client === socket && !this.clientAuthenticated) {

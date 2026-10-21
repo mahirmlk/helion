@@ -60,6 +60,15 @@ export class OpenAICompatProvider implements ModelProvider {
   private readonly reasoning: boolean;
 
   constructor(options: OpenAICompatProviderOptions) {
+    if (options.toolCalling === 'prompted') {
+      // This adapter speaks the native tool-calling protocol. The prompted
+      // protocol is a different one — the tool definitions go into the
+      // prompt — and it lives in `@helion/provider-prompted`. Accepting the
+      // flag here would advertise a capability this adapter does not have.
+      throw new Error(
+        "OpenAICompatProvider cannot use toolCalling 'prompted'. Wrap it in PromptedProvider instead.",
+      );
+    }
     this.model = options.model;
     this.id = options.providerId ?? detectProviderId(options.baseURL);
     this.defaultMaxTokens = options.defaultMaxTokens ?? DEFAULT_MAX_TOKENS;
@@ -166,29 +175,49 @@ export class OpenAICompatProvider implements ModelProvider {
             let call = calls.get(index);
             if (!call) {
               call = {
-                id: tcDelta.id ?? makeToolCallId(index),
-                name: tcDelta.function?.name ?? '',
+                id: null,
+                name: '',
                 arguments: '',
+                fragments: [],
+                started: false,
               };
               calls.set(index, call);
               callOrder.push(index);
-              yield { type: 'tool_call_start', id: call.id, name: call.name };
-            } else if (tcDelta.id && tcDelta.id !== call.id) {
-              // The endpoint re-identified the call. The newest id wins, so
-              // every later fragment refers to the same call.
-              call.id = tcDelta.id;
             }
+            if (tcDelta.id) call.id = tcDelta.id;
             if (tcDelta.function?.name && !call.name) {
               call.name = tcDelta.function.name;
             }
-            if (tcDelta.function?.arguments) {
-              call.arguments += tcDelta.function.arguments;
-              yield {
-                type: 'tool_call_delta',
-                id: call.id,
-                arguments_delta: tcDelta.function.arguments,
-              };
+            const fragment = tcDelta.function?.arguments;
+            if (fragment) {
+              call.arguments += fragment;
+              call.fragments.push(fragment);
             }
+            if (call.started) {
+              // The call was already announced: the fragment belongs to it.
+              if (fragment) {
+                yield {
+                  type: 'tool_call_delta',
+                  id: call.id!,
+                  arguments_delta: fragment,
+                };
+              }
+              continue;
+            }
+            if (call.id === null) {
+              // The endpoint has not named the call yet. Announcing it now
+              // would mean announcing a synthetic id and then changing it,
+              // which splits one call across two ids — and the model would
+              // be sent an id it never used. The fragments wait.
+              continue;
+            }
+            // The call can be announced now: its id is known.
+            call.started = true;
+            yield { type: 'tool_call_start', id: call.id, name: call.name };
+            for (const buffered of call.fragments) {
+              yield { type: 'tool_call_delta', id: call.id, arguments_delta: buffered };
+            }
+            call.fragments = [];
           }
         }
         if (raw.usage) {
@@ -209,6 +238,18 @@ export class OpenAICompatProvider implements ModelProvider {
     for (const index of callOrder) {
       const call = calls.get(index);
       if (!call) continue;
+      if (!call.started) {
+        // The endpoint never named the call. It is announced now, with a
+        // synthetic id, and every event about it carries that id.
+        const id = call.id ?? makeToolCallId(index);
+        call.id = id;
+        call.started = true;
+        yield { type: 'tool_call_start', id, name: call.name };
+        for (const buffered of call.fragments) {
+          yield { type: 'tool_call_delta', id, arguments_delta: buffered };
+        }
+        call.fragments = [];
+      }
       const parsed = parseToolArguments(call.arguments);
       if (parsed === undefined) {
         yield {
@@ -223,7 +264,7 @@ export class OpenAICompatProvider implements ModelProvider {
       }
       yield {
         type: 'tool_call_end',
-        id: call.id,
+        id: call.id!,
         name: call.name,
         arguments: parsed,
       };
@@ -271,6 +312,12 @@ function sanitizeMaxContextTokens(value: number | undefined): number | undefined
   return Math.min(Math.max(value, MIN_MAX_CONTEXT), MAX_MAX_CONTEXT);
 }
 
+/**
+ * A synthetic id for a call the endpoint never named.
+ *
+ * It is unique within the stream only. Every event about the call carries
+ * it, so the call is never split across two ids.
+ */
 function makeToolCallId(index: number): string {
   return `tcdc_${index}`;
 }
@@ -308,10 +355,20 @@ export function isReasoningModel(model: string): boolean {
 
 /** A tool call being assembled from the stream. */
 type PendingToolCall = {
-  id: string;
+  /**
+   * The id the endpoint gave the call, once it is known.
+   *
+   * `null` until then: a call is not announced before its id is known, so
+   * every event about it carries the same id.
+   */
+  id: string | null;
   name: string;
   /** The raw JSON text of the arguments, assembled from the fragments. */
   arguments: string;
+  /** The argument fragments seen so far, in order. */
+  fragments: string[];
+  /** True once `tool_call_start` has been emitted for this call. */
+  started: boolean;
 };
 
 /**

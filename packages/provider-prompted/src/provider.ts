@@ -44,7 +44,13 @@ export class PromptedProvider implements ModelProvider {
     const prompt = buildPromptedRequest(req);
     const toolNames = new Set(req.tools.map((t) => t.name));
 
-    let workingMessages = prompt.messages;
+    // The tool definitions and the operator's system prompt are the *request*
+    // in this protocol: the model has to be told what the tools are and how
+    // to call them, or it cannot call one. They go back as the system
+    // message, because the model endpoint takes no `tools` parameter.
+    let workingMessages: Message[] = prompt.system
+      ? [{ role: 'system', content: prompt.system }, ...prompt.messages]
+      : prompt.messages;
     let rePromptCount = 0;
 
     while (true) {

@@ -132,8 +132,23 @@ export class SessionRunner {
         },
       });
 
-      for await (const ev of agent.run(batch)) {
-        this.deps.onEvent(ev);
+      // Every run ends with exactly one terminal event. The agent provides
+      // it; if the run fails or ends without one, it is provided here — a
+      // consumer waiting for the end of a run must never be left waiting.
+      let terminalSeen = false;
+      try {
+        for await (const ev of agent.run(batch)) {
+          if (ev.type === 'session_end') terminalSeen = true;
+          this.deps.onEvent(ev);
+        }
+      } catch (err) {
+        const message = messageOf(err);
+        this.deps.onEvent({ type: 'error', error: { message } });
+        this.deps.onEvent({ type: 'session_end', reason: 'error', message });
+        terminalSeen = true;
+      }
+      if (!terminalSeen) {
+        this.deps.onEvent({ type: 'session_end', reason: 'completed' });
       }
 
       for (const resolve of [...this.pendingPermissions.values()]) resolve('deny');

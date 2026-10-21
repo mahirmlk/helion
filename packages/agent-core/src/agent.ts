@@ -876,6 +876,8 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
       provider: opts.provider,
       messages: requestHistory,
       tools: turnTools,
+      // The answer shares the window with the prompt.
+      outputTokens: opts.maxTokens,
     });
     if (overflow.overflow) {
       const message =
@@ -1065,10 +1067,12 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
         }
       }
       opts.speculative?.afterTurn(batch);
+
+      // The tool path ended the run (the plan path). Its terminal event is
+      // the run's terminal event, so no further batch runs.
+      if (terminalEmitted) break;
     }
 
-    // The tool path ended the run (the plan path). Its terminal event is
-    // the run's terminal event.
     if (terminalEmitted) {
       for (const ev of await flushPendingCompaction()) yield ev;
       return;
@@ -1185,6 +1189,13 @@ async function callModel(opts: {
           error = chunk.error;
           events.push({ type: 'error', error: chunk.error });
           break;
+        default: {
+          // Every chunk kind is handled above. A new one has to be handled
+          // deliberately rather than silently dropped, so this line must
+          // fail to compile when a kind is added.
+          const _exhaustive: never = chunk;
+          void _exhaustive;
+        }
       }
     }
   } catch (err) {
