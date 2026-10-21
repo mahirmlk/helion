@@ -10,6 +10,7 @@ import {
 } from '@helion/agent-core';
 import { StaticPermissionEngine } from '@helion/permissions';
 import { SessionStore } from '@helion/sessions';
+import { HistoryBuilder } from '../lib/history-builder.js';
 import { projectSessionsDir } from '../lib/paths.js';
 
 export type RunOptions = {
@@ -40,6 +41,13 @@ export type RunResult = {
 
 export async function runOnce(opts: RunOptions): Promise<RunResult> {
   const AgentClass = opts.plan ? PlanAgent : Agent;
+  // Ctrl-C aborts the run: the signal reaches the agent, so a tool in
+  // flight is cancelled rather than the run finishing anyway.
+  const ac = new AbortController();
+  const onSigint = (): void => {
+    ac.abort();
+  };
+  process.on('SIGINT', onSigint);
   const agent = new AgentClass({
     provider: opts.provider,
     tools: opts.tools,
@@ -47,42 +55,51 @@ export async function runOnce(opts: RunOptions): Promise<RunResult> {
     cwd: opts.cwd,
     env: opts.env,
     permissions: opts.permissions ?? new StaticPermissionEngine({}),
+    abortSignal: ac.signal,
     onPermissionRequest: () => Promise.resolve('deny' as const),
   });
-  const collected: Message[] = [{ role: 'user', content: opts.prompt }];
-  const start = collected.length;
+  // The transcript is rebuilt from the event stream: the agent's events
+  // carry the assistant's text, its tool calls and the tool results, which
+  // together are what a provider expects to see next turn.
+  const builder = new HistoryBuilder();
+  const prompt: Message = { role: 'user', content: opts.prompt };
   let reason: RunResult['reason'] = 'completed';
   let finalText = '';
-  let aborted = false;
+  const aborted = false;
   const planSteps: RunResult['planSteps'] = [];
-  const ac = new AbortController();
-  process.once('SIGINT', () => {
-    aborted = true;
-    ac.abort();
-  });
 
   const replayLines: string[] = [];
   const source = opts.record
-    ? recordReplay(agent.run(collected), (l) => {
+    ? recordReplay(agent.run([prompt]), (l) => {
         replayLines.push(l);
       })
-    : agent.run(collected);
+    : agent.run([prompt]);
 
-  for await (const ev of source) {
-    opts.onEvent?.(ev);
-    if (ev.type === 'text_delta') finalText += ev.delta;
-    if (ev.type === 'error') {
-      reason = 'error';
+  try {
+    for await (const ev of source) {
+      opts.onEvent?.(ev);
+      builder.push(ev);
+      if (ev.type === 'text_delta') finalText += ev.delta;
+      if (ev.type === 'error') {
+        reason = 'error';
+      }
+      if (ev.type === 'plan_proposed') {
+        planSteps.push(...ev.steps);
+      }
+      if (ev.type === 'session_end') {
+        reason = aborted || ac.signal.aborted ? 'aborted' : ev.reason;
+        break;
+      }
     }
-    if (ev.type === 'plan_proposed') {
-      planSteps.push(...ev.steps);
-    }
-    if (ev.type === 'session_end') {
-      reason = aborted ? 'aborted' : ev.reason;
-      break;
-    }
+  } finally {
+    // The listener is removed: a run that ends must not leave a handler
+    // behind for the next one.
+    process.off('SIGINT', onSigint);
   }
-  void ac;
+
+  // The prompt is part of the transcript: without it the session would
+  // start with the assistant's answer and no question.
+  const messages: Message[] = [prompt, ...builder.drain()];
 
   if (opts.record && opts.sessionId) {
     const store = new SessionStore(projectSessionsDir(opts.cwd, opts.dataDir));
@@ -100,13 +117,13 @@ export async function runOnce(opts: RunOptions): Promise<RunResult> {
       await store.init();
       const existing = await store.load(opts.sessionId);
       if (existing) {
-        existing.messages.push(...collected.slice(start));
+        existing.messages.push(...messages);
         await store.save(existing);
       } else {
         await store.create({ id: opts.sessionId, cwd: opts.cwd, model: opts.provider.model });
         const created = await store.load(opts.sessionId);
         if (created) {
-          created.messages.push(...collected.slice(start));
+          created.messages.push(...messages);
           await store.save(created);
         }
       }
@@ -115,5 +132,5 @@ export async function runOnce(opts: RunOptions): Promise<RunResult> {
     }
   }
 
-  return { messages: collected, finalText, planSteps, reason };
+  return { messages, finalText, planSteps, reason };
 }

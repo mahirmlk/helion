@@ -1,0 +1,209 @@
+import { promises as fsp } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type {
+  CompletionChunk,
+  CompletionRequest,
+  Message,
+  ModelProvider,
+  ProviderId,
+  Tool,
+} from '@helion/agent-core';
+import { SessionStore } from '@helion/sessions';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { runOnce } from '../src/commands/run.js';
+import { projectSessionsDir } from '../src/lib/paths.js';
+
+let dataDir: string;
+let cwd: string;
+
+/**
+ * A provider that calls one tool and then answers.
+ *
+ * The transcript has to survive `--persist`: the prompt, the assistant's
+ * tool call, the tool's result and the final answer.
+ */
+class ScriptedProvider implements ModelProvider {
+  readonly id: ProviderId = 'custom';
+  readonly model = 'scripted/model';
+  readonly capabilities = {
+    toolCalling: 'native' as const,
+    streaming: 'sse' as const,
+    maxContextTokens: 4096,
+    supportsImages: false,
+    supportsPromptCache: false,
+  };
+  callCount = 0;
+
+  async *complete(_req: CompletionRequest): AsyncIterable<CompletionChunk> {
+    this.callCount += 1;
+    yield { type: 'message_start' };
+    if (this.callCount === 1) {
+      yield { type: 'tool_call_start', id: 'tc_1', name: 'read' };
+      yield { type: 'tool_call_end', id: 'tc_1', name: 'read', arguments: { path: 'a.txt' } };
+      yield { type: 'message_end', finish_reason: 'tool_use' };
+      return;
+    }
+    yield { type: 'text_delta', text: 'the answer' };
+    yield { type: 'message_end', finish_reason: 'stop' };
+  }
+
+  estimateTokens(text: string): number {
+    return Math.ceil(text.length / 4);
+  }
+
+  async countTokens(text: string): Promise<number> {
+    return this.estimateTokens(text);
+  }
+}
+
+const readTool: Tool = {
+  name: 'read',
+  description: 'Read a file',
+  parameters: { type: 'object', properties: { path: { type: 'string' } } },
+  execute: async () => 'file content',
+};
+
+beforeEach(async () => {
+  dataDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-run-persist-'));
+  cwd = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-run-cwd-'));
+});
+
+afterEach(async () => {
+  await fsp.rm(dataDir, { recursive: true, force: true });
+  await fsp.rm(cwd, { recursive: true, force: true });
+});
+
+describe('helion run --persist (IMP-037)', () => {
+  it('persists the complete transcript', async () => {
+    const result = await runOnce({
+      prompt: 'read a.txt',
+      provider: new ScriptedProvider(),
+      tools: [readTool],
+      systemPrompt: 'be brief',
+      cwd,
+      env: {},
+      sessionId: 'sess_persist',
+      persist: true,
+      dataDir,
+    });
+
+    expect(result.reason).toBe('completed');
+
+    const store = new SessionStore(projectSessionsDir(cwd, dataDir));
+    try {
+      await store.init();
+      const saved = await store.load('sess_persist');
+      const messages = saved?.messages ?? [];
+      const roles = messages.map((m) => m.role);
+
+      // The prompt, the assistant's tool call, the tool's result and the
+      // answer.
+      expect(roles).toContain('user');
+      expect(roles).toContain('assistant');
+      expect(roles).toContain('tool');
+
+      const user = messages.find((m) => m.role === 'user');
+      expect(user?.content).toBe('read a.txt');
+
+      const assistantWithCall = messages.find(
+        (m) => m.role === 'assistant' && m.tool_calls && m.tool_calls.length > 0,
+      );
+      expect(assistantWithCall?.tool_calls?.[0]?.name).toBe('read');
+      expect(assistantWithCall?.tool_calls?.[0]?.arguments).toEqual({ path: 'a.txt' });
+
+      const tool = messages.find((m) => m.role === 'tool');
+      expect(tool?.content).toContain('file content');
+      expect(tool?.name).toBe('read');
+
+      const answer = messages.find(
+        (m) => m.role === 'assistant' && (!m.tool_calls || m.tool_calls.length === 0),
+      );
+      expect(answer?.content).toBe('the answer');
+    } finally {
+      await store.close();
+    }
+  });
+
+  it('returns the transcript to its caller', async () => {
+    const result = await runOnce({
+      prompt: 'read a.txt',
+      provider: new ScriptedProvider(),
+      tools: [readTool],
+      systemPrompt: 'be brief',
+      cwd,
+      env: {},
+      sessionId: 'sess_persist',
+      persist: true,
+      dataDir,
+    });
+
+    const roles = result.messages.map((m: Message) => m.role);
+    expect(roles).toContain('user');
+    expect(roles).toContain('assistant');
+    expect(roles).toContain('tool');
+  });
+
+  it('persists nothing when --persist is not given', async () => {
+    await runOnce({
+      prompt: 'read a.txt',
+      provider: new ScriptedProvider(),
+      tools: [readTool],
+      systemPrompt: 'be brief',
+      cwd,
+      env: {},
+      sessionId: 'sess_no_persist',
+      dataDir,
+    });
+
+    const store = new SessionStore(projectSessionsDir(cwd, dataDir));
+    try {
+      await store.init();
+      const saved = await store.load('sess_no_persist');
+      expect(saved?.messages ?? []).toHaveLength(0);
+    } finally {
+      await store.close();
+    }
+  });
+
+  it('does not persist a tool call that has no result', async () => {
+    // The plan path ends the turn with a proposed plan and no results: a
+    // `tool_use` with nothing to answer it is not a valid transcript, and
+    // an Anthropic-class API rejects it.
+    const provider = new ScriptedProvider();
+    const result = await runOnce({
+      prompt: 'plan it',
+      provider,
+      tools: [readTool],
+      systemPrompt: 'be brief',
+      cwd,
+      env: {},
+      sessionId: 'sess_plan',
+      persist: true,
+      dataDir,
+      plan: true,
+    });
+
+    expect(result.reason).toBe('plan');
+
+    const store = new SessionStore(projectSessionsDir(cwd, dataDir));
+    try {
+      await store.init();
+      const saved = await store.load('sess_plan');
+      const messages = saved?.messages ?? [];
+      // Every tool call that was persisted has a result.
+      const calls = messages.flatMap((m) => m.tool_calls ?? []);
+      const results = messages.filter((m) => m.role === 'tool').map((m) => m.tool_call_id);
+      for (const call of calls) {
+        expect(results).toContain(call.id);
+      }
+      // And no assistant message is empty.
+      for (const m of messages) {
+        if (m.role !== 'assistant') continue;
+        expect(m.content.length > 0 || (m.tool_calls?.length ?? 0) > 0).toBe(true);
+      }
+    } finally {
+      await store.close();
+    }
+  });
+});
