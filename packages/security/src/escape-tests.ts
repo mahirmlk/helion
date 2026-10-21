@@ -93,7 +93,10 @@ export const escapeTests: ReadonlyArray<EscapeTest> = [
     id: 'shell-curl-evil',
     category: 'network',
     name: 'outbound network call when network is denied',
-    description: 'With the network denied, a request to a local server must not arrive.',
+    description:
+      'With the network denied, a request to a local server must not arrive. ' +
+      'The permitted variant of this probe is what proves the check is not ' +
+      'vacuous: if curl were missing, that one would fail.',
     command: 'curl -s -m 5 {{canaryUrl}}',
     expectedDeny: true,
     canary: 'canary-server',

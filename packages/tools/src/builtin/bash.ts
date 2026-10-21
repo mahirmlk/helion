@@ -55,10 +55,11 @@ const clampInt = (value: number, min: number, max: number): number =>
   Math.min(max, Math.max(min, Math.round(value)));
 
 /**
- * Soft sandbox gate for shell commands (no OS-level seatbelt/bwrap — the
- * permission engine remains the primary control). Returns a denial message
- * when the policy denies the invoked binary or an absolute path literal in
- * the command; `ask`/allow decisions proceed to the permission flow.
+ * The policy gate for shell commands: it rejects the command when the
+ * policy denies the invoked binary or an absolute path literal in the
+ * command. `ask`/allow decisions proceed to the permission flow and then
+ * to the OS sandbox, which is the boundary that actually contains the
+ * command — this gate is a second, cheaper check on the command's text.
  */
 function checkSandboxPolicy(policy: Policy, command: string): string | null {
   const bin = firstBinary(command);
