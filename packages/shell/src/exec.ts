@@ -36,6 +36,8 @@ export type ShellResult = {
   timedOut: boolean;
   durationMs: number;
   signal: string | null;
+  /** True when the output was cut at the cap. */
+  truncated: boolean;
 };
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -141,6 +143,7 @@ export function exec(command: string, options: ShellOptions): Promise<ShellResul
         timedOut,
         durationMs: Date.now() - start,
         signal,
+        truncated: stdoutBytes >= maxOutput || stderrBytes >= maxOutput,
       });
     };
 
@@ -172,6 +175,7 @@ export function exec(command: string, options: ShellOptions): Promise<ShellResul
         timedOut,
         durationMs: Date.now() - start,
         signal: null,
+        truncated: stdoutBytes >= maxOutput || stderrBytes >= maxOutput,
       });
     });
 
