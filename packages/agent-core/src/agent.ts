@@ -868,6 +868,10 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
     // comes back as an opaque provider error, or as a silent truncation. The
     // compaction above has already run, so anything still too large cannot
     // be fixed here — say so instead of making an invalid request.
+    //
+    // No surface wires a context manager, so in practice this is the only
+    // guard: a long conversation stops with an explanation instead of an
+    // opaque provider error.
     const overflow = checkContextOverflow({
       provider: opts.provider,
       messages: requestHistory,
