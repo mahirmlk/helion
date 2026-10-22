@@ -50,6 +50,11 @@ const TOOL_SPECS: ReadonlyArray<{
     description: 'Run a shell command (permission-gated, sandbox-policy-checked)',
     source: 'shell',
   },
+  {
+    name: 'verify',
+    description: "Run the project's own typecheck, lint and test scripts and report the outcome",
+    source: 'shell',
+  },
   { name: 'glob', description: 'List files matching a glob', source: 'search' },
   { name: 'grep', description: 'Search file contents', source: 'search' },
   {

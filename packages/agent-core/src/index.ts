@@ -29,6 +29,18 @@ export type {
   AgentEvent,
   PermissionRequest,
 } from './events.js';
+export {
+  classifyVerification,
+  describeVerification,
+  isVerificationResult,
+  isVerified,
+} from './verification.js';
+export type {
+  VerificationCheck,
+  VerificationCheckStatus,
+  VerificationResult,
+  VerificationStatus,
+} from './verification.js';
 
 export type {
   CompletionChunk,

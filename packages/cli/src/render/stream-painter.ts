@@ -10,6 +10,7 @@
 // plain text deltas so redirected output stays clean.
 
 import type { AgentEvent } from '@helion/agent-core';
+import { describeVerification } from '@helion/agent-core';
 import { render } from '@helion/native';
 
 const { StreamBuffer, basic } = render;
@@ -149,6 +150,10 @@ export class StreamPainter {
         this.buffer.write(`\n[plan] step ${ev.stepIndex}: ${ev.status}\n`, TOOL_STYLE);
         this.dirty = true;
         break;
+      case 'verification':
+        this.buffer.write(`\n[verify] ${describeVerification(ev.result)}\n`, TOOL_STYLE);
+        this.dirty = true;
+        break;
       case 'edit_ghost':
         if (ev.ready && ev.preview) {
           this.buffer.write(`\n[ghost] ${ev.name}: ${ev.preview.slice(0, 80)}…\n`, GHOST_STYLE);
@@ -258,6 +263,9 @@ export class StreamPainter {
         break;
       case 'plan_step_status':
         this.stdout.write(`\n[plan] step ${ev.stepIndex}: ${ev.status}\n`);
+        break;
+      case 'verification':
+        this.stdout.write(`\n[verify] ${describeVerification(ev.result)}\n`);
         break;
       case 'edit_ghost':
         if (ev.ready && ev.preview) {

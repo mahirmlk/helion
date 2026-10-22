@@ -7,6 +7,7 @@ import { type EditDiagnosticsProvider, type EditToolOptions, createEditTool } fr
 import { createGlobTool } from './glob.js';
 import { createGrepTool } from './grep.js';
 import { createReadTool } from './read.js';
+import { createVerifyTool } from './verify.js';
 import { type FileWriteHook, createWriteTool } from './write.js';
 
 export type BuiltinToolDeps = {
@@ -55,6 +56,7 @@ export function createBuiltinTools(deps: BuiltinToolDeps): Tool[] {
     createGlobTool(deps.fs),
     createGrepTool(deps.fs),
     createBashTool({ ...(deps.bash ?? {}), ...(sandboxPolicy ? { policy: sandboxPolicy } : {}) }),
+    createVerifyTool({ ...(deps.bash ?? {}), ...(sandboxPolicy ? { policy: sandboxPolicy } : {}) }),
   ];
 }
 
@@ -80,3 +82,14 @@ export {
   type UpdateRulesToolOptions,
 } from './rules.js';
 export { createWriteTool, WriteToolParameters } from './write.js';
+export { createVerifyTool, VerifyToolParameters, type VerifyToolOptions } from './verify.js';
+export {
+  isDocumentationPath,
+  looksEnvironmentBlocked,
+  planVerification,
+  runVerification,
+  type VerificationExec,
+  type VerificationExecResult,
+  type VerificationPlan,
+  type VerificationPlanEntry,
+} from '../verify.js';

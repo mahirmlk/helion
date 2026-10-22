@@ -76,6 +76,23 @@ export type ToolContext = {
   /** The parent run's usage tracker, so delegated work (subagents) counts
    *  against the same budget as the parent. */
   usage?: import('./usage.js').UsageTracker;
+  /**
+   * The files this run has successfully written or edited so far.
+   *
+   * A tool that selects work proportionally — verification skips the test
+   * suite for a documentation-only change — must use this record, not a list
+   * supplied in the call's arguments: the model's account of what it changed
+   * is not evidence of what it changed.
+   */
+  changedPaths?: ReadonlyArray<string>;
+  /**
+   * The actions the agent approved for this call.
+   *
+   * Present only when the tool declared `planPermissionActions`. A tool that
+   * runs commands must run these and nothing else: a plan can change between
+   * the approval and the execution.
+   */
+  approvedActions?: ReadonlyArray<PermissionAction>;
 };
 
 /**
@@ -152,6 +169,24 @@ export type Tool = {
    * Together with the tool name this identifies the provider of a call.
    */
   source?: string;
+  /**
+   * The actions this call will perform, when they cannot be derived from the
+   * call's arguments.
+   *
+   * The verification tool runs the project's own scripts, so what it will run
+   * is not in `args`. The agent asks this hook for the actions, then runs the
+   * normal permission flow for each one: the prompt names the actual command,
+   * the decision is remembered, and the request and its outcome appear in the
+   * event stream. The tool must not ask for permission itself — that would
+   * bypass the events the host uses to surface the request.
+   *
+   * An empty list means the call performs no action that needs permission.
+   * The hook runs before the call and must not mutate anything.
+   */
+  planPermissionActions?: (
+    args: unknown,
+    ctx: ToolContext,
+  ) => Promise<ReadonlyArray<PermissionAction>> | ReadonlyArray<PermissionAction>;
 };
 
 /**

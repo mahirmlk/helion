@@ -440,4 +440,41 @@ describe('applyEvent', () => {
     expect(pending?.command).toBe('rm -rf build');
     expect(pending?.cwd).toBe('/repo');
   });
+
+  it('renders a verification event as an info message with its checks', () => {
+    useAppStore.setState({ messages: [], lastEventLabel: null });
+    useAppStore.getState().applyEvent({
+      type: 'verification',
+      result: {
+        status: 'tests_failed',
+        checks: [
+          {
+            name: 'typecheck',
+            command: 'bun run typecheck',
+            status: 'passed',
+            exitCode: 0,
+            durationMs: 5,
+            summary: 'ok',
+          },
+          {
+            name: 'test',
+            command: 'bun run test',
+            status: 'failed',
+            exitCode: 1,
+            durationMs: 9,
+            summary: '1 test failed',
+          },
+        ],
+        startedAt: 1,
+        finishedAt: 2,
+      },
+    });
+
+    const state = useAppStore.getState();
+    const note = state.messages.at(-1);
+    expect(note?.role).toBe('info');
+    expect(note?.text).toContain('not verified: 1 check(s) failed');
+    expect(note?.text).toContain('test: 1 test failed');
+    expect(state.lastEventLabel).toBe('not verified: 1 check(s) failed');
+  });
 });

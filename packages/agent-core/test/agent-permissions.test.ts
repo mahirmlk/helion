@@ -572,3 +572,126 @@ describe('Agent — tool result integrity', () => {
     expect(end.reason).toBe('completed');
   });
 });
+
+describe('Agent — planned permission actions', () => {
+  function makePlannedTool(state: { executed: number }): Tool {
+    return {
+      name: 'planned_checks',
+      description: 'runs the checks it plans',
+      parameters: { type: 'object', properties: {}, additionalProperties: false },
+      planPermissionActions: async () => [
+        { kind: 'shell', command: 'bun run typecheck', cwd: process.cwd() },
+        { kind: 'shell', command: 'bun run test', cwd: process.cwd() },
+      ],
+      execute: async () => {
+        state.executed += 1;
+        return 'checks ran';
+      },
+    };
+  }
+
+  function providerFor(toolName: string): NullProvider {
+    return new NullProvider({
+      scripts: [
+        { toolCalls: [{ id: 'tc_1', name: toolName, arguments: {} }], finishReason: 'tool_use' },
+        { textDeltas: ['done'] },
+      ],
+    });
+  }
+
+  it('asks for each planned action, then executes the tool once', async () => {
+    const state = { executed: 0 };
+    const prompts: PermissionAction[] = [];
+    const agent = new Agent({
+      provider: providerFor('planned_checks'),
+      tools: [makePlannedTool(state)],
+      systemPrompt: 'x',
+      permissions: new AskAllPermissionEngine(),
+      onPermissionRequest: async (request) => {
+        prompts.push(request);
+        return 'allow';
+      },
+    });
+    const events = await collect(agent, 'go');
+    expect(state.executed).toBe(1);
+    expect(prompts.map((p) => (p.kind === 'shell' ? p.command : p.kind))).toEqual([
+      'bun run typecheck',
+      'bun run test',
+    ]);
+    const required = events.filter((e) => (e as { type: string }).type === 'permission_required');
+    expect(required).toHaveLength(2);
+  });
+
+  it('does not execute when a later planned action is denied', async () => {
+    const state = { executed: 0 };
+    let prompted = 0;
+    const agent = new Agent({
+      provider: providerFor('planned_checks'),
+      tools: [makePlannedTool(state)],
+      systemPrompt: 'x',
+      permissions: new AskAllPermissionEngine(),
+      onPermissionRequest: async () => {
+        prompted += 1;
+        return prompted === 1 ? 'allow' : 'deny';
+      },
+    });
+    const events = await collect(agent, 'go');
+    expect(state.executed).toBe(0);
+    const result = events.find((e) => (e as { type: string }).type === 'tool_result') as
+      | { is_error: boolean; output: string }
+      | undefined;
+    expect(result?.is_error).toBe(true);
+    expect(result?.output).toContain('Denied by user');
+    expect(result?.output).toContain('bun run test');
+  });
+
+  it('honours a deny rule on the tool before asking for any action', async () => {
+    const state = { executed: 0 };
+    const engine: PermissionEngine = {
+      async check(action) {
+        return action.kind === 'other' && action.tool === 'planned_checks' ? 'deny' : 'ask';
+      },
+    };
+    let prompted = 0;
+    const agent = new Agent({
+      provider: providerFor('planned_checks'),
+      tools: [makePlannedTool(state)],
+      systemPrompt: 'x',
+      permissions: engine,
+      onPermissionRequest: async () => {
+        prompted += 1;
+        return 'allow';
+      },
+    });
+    const events = await collect(agent, 'go');
+    expect(prompted).toBe(0);
+    expect(state.executed).toBe(0);
+    const result = events.find((e) => (e as { type: string }).type === 'tool_result') as
+      | { is_error: boolean; output: string }
+      | undefined;
+    expect(result?.is_error).toBe(true);
+    expect(result?.output).toContain('Denied by policy: planned_checks');
+  });
+
+  it('remembers a session decision for each planned action', async () => {
+    const state = { executed: 0 };
+    const engine = new AskAllPermissionEngine();
+    const remembered: Array<{ command: string; scope: string }> = [];
+    engine.remember = (action, _decision, scope) => {
+      if (action.kind === 'shell') remembered.push({ command: action.command, scope });
+    };
+    const agent = new Agent({
+      provider: providerFor('planned_checks'),
+      tools: [makePlannedTool(state)],
+      systemPrompt: 'x',
+      permissions: engine,
+      onPermissionRequest: async () => 'allow_session',
+    });
+    await collect(agent, 'go');
+    expect(state.executed).toBe(1);
+    expect(remembered).toEqual([
+      { command: 'bun run typecheck', scope: 'session' },
+      { command: 'bun run test', scope: 'session' },
+    ]);
+  });
+});
