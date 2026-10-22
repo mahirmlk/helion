@@ -1,6 +1,13 @@
 import type { AgentEvent } from '@helion/agent-core';
 import { invoke } from '@tauri-apps/api/core';
 import { type UnlistenFn, listen } from '@tauri-apps/api/event';
+import {
+  type StoreMetadata,
+  type StoreRecord,
+  toChatMessageRecord,
+  toSessionMetadata,
+} from './session-adapter.js';
+import type { ChatMessageRecord, SessionMetadata } from './types.js';
 
 export type IpcError = { message: string; code?: string };
 
@@ -62,24 +69,7 @@ export type FileStat = {
   isFile: boolean;
 };
 
-export type SessionMetadata = {
-  id: string;
-  title: string;
-  cwd: string;
-  model: string;
-  createdAt: number;
-  updatedAt: number;
-  summary: string | null;
-};
-
-export type ChatMessageRecord = {
-  role: string;
-  content: string;
-  toolCallId: string | null;
-  name: string | null;
-  toolCalls: Array<{ id: string; name: string; arguments: unknown }> | null;
-  finishReason: string | null;
-};
+export type { ChatMessageRecord, SessionMetadata } from './types.js';
 
 export type SessionFile = {
   version: number;
@@ -146,11 +136,18 @@ export async function statFile(root: string, relative: string): Promise<FileStat
 }
 
 export async function listSessions(cwd: string): Promise<SessionMetadata[]> {
-  return invoke<SessionMetadata[]>('list_sessions', { cwd });
+  const raw = await invoke<StoreMetadata[]>('list_sessions', { cwd });
+  return (raw ?? []).map(toSessionMetadata);
 }
 
 export async function getSession(cwd: string, id: string): Promise<SessionFile | null> {
-  return invoke<SessionFile | null>('get_session', { cwd, id });
+  const raw = await invoke<StoreRecord | null>('get_session', { cwd, id });
+  if (!raw) return null;
+  return {
+    version: 1,
+    metadata: toSessionMetadata(raw.metadata),
+    messages: (raw.messages ?? []).map(toChatMessageRecord),
+  };
 }
 
 export async function deleteSession(cwd: string, id: string): Promise<boolean> {

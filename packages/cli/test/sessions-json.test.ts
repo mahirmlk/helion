@@ -1,0 +1,183 @@
+import { promises as fsp } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { SessionStore } from '@helion/sessions';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  runSessionsDelete,
+  runSessionsList,
+  runSessionsShow,
+} from '../src/commands/sessions-runtime.js';
+import { projectSessionsDir } from '../src/lib/paths.js';
+
+let tmp: string;
+let sessionsDirPath: string;
+let store: SessionStore;
+
+/** What the commands wrote to stdout. */
+let out: string[];
+let err: string[];
+
+/** Capture the output of a command instead of writing it to the terminal. */
+async function capture(fn: () => Promise<void>): Promise<void> {
+  const outWrite = process.stdout.write.bind(process.stdout);
+  const errWrite = process.stderr.write.bind(process.stderr);
+  process.stdout.write = ((chunk: string | Uint8Array) => {
+    out.push(String(chunk));
+    return true;
+  }) as typeof process.stdout.write;
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    err.push(String(chunk));
+    return true;
+  }) as typeof process.stderr.write;
+  try {
+    await fn();
+  } finally {
+    process.stdout.write = outWrite;
+    process.stderr.write = errWrite;
+  }
+}
+
+beforeEach(async () => {
+  tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-sessions-json-'));
+  sessionsDirPath = projectSessionsDir(tmp, tmp);
+  store = new SessionStore(sessionsDirPath);
+  await store.init();
+  out = [];
+  err = [];
+});
+
+afterEach(async () => {
+  await store.close();
+  await fsp.rm(tmp, { recursive: true, force: true });
+});
+
+describe('helion sessions --json (IMP-038)', () => {
+  it('lists the sessions the store knows', async () => {
+    await store.create({ id: 'sess_1', title: 'First', cwd: tmp, model: 'm' });
+    await store.create({ id: 'sess_2', title: 'Second', cwd: tmp, model: 'm' });
+
+    await capture(() => runSessionsList({ cwd: tmp, dataDir: tmp, json: true }));
+
+    const listed = JSON.parse(out.join('')) as Array<{ id: string; title: string }>;
+    expect(listed.map((s) => s.id).sort()).toEqual(['sess_1', 'sess_2']);
+    // The store's own names, so the desktop can adapt them without guessing.
+    expect(listed[0]).toHaveProperty('createdAt');
+    expect(listed[0]).not.toHaveProperty('created_at');
+  });
+
+  it('reports a session as the store records it', async () => {
+    await store.create({ id: 'sess_1', title: 'First', cwd: tmp, model: 'm' });
+    await store.appendMessage('sess_1', { role: 'user', content: 'hi' });
+    await store.appendMessage('sess_1', {
+      role: 'assistant',
+      content: 'hello',
+      finish_reason: 'stop',
+    });
+
+    await capture(() =>
+      runSessionsShow({ cwd: tmp, sessionId: 'sess_1', json: true, dataDir: tmp }),
+    );
+
+    const record = JSON.parse(out.join('')) as {
+      metadata: { id: string; createdAt: number };
+      messages: Array<{ role: string; content: string; finish_reason?: string }>;
+    };
+    expect(record.metadata.id).toBe('sess_1');
+    expect(record.metadata.createdAt).toBeGreaterThan(0);
+    expect(record.messages.map((m) => m.role)).toEqual(['user', 'assistant']);
+    expect(record.messages[1]?.finish_reason).toBe('stop');
+  });
+
+  it('reports a session that does not exist as null', async () => {
+    await capture(() =>
+      runSessionsShow({ cwd: tmp, sessionId: 'sess_missing', json: true, dataDir: tmp }),
+    );
+    expect(JSON.parse(out.join(''))).toBeNull();
+  });
+
+  it('reports whether a session was deleted', async () => {
+    await store.create({ id: 'sess_1', title: 'First', cwd: tmp, model: 'm' });
+
+    await capture(() =>
+      runSessionsDelete({ cwd: tmp, sessionId: 'sess_1', json: true, dataDir: tmp }),
+    );
+    expect(JSON.parse(out.join(''))).toBe(true);
+
+    out = [];
+    await capture(() =>
+      runSessionsDelete({ cwd: tmp, sessionId: 'sess_1', json: true, dataDir: tmp }),
+    );
+    expect(JSON.parse(out.join(''))).toBe(false);
+  });
+
+  it('finds the sessions of a project the desktop asks about', async () => {
+    // The desktop asks the CLI for a project's sessions with the project's
+    // own path; the CLI has to resolve that path to the same store the
+    // session was written to.
+    const store2 = new SessionStore(projectSessionsDir(tmp, tmp));
+    try {
+      await store2.init();
+      await store2.create({ id: 'sess_1', title: 'First', cwd: tmp, model: 'm' });
+    } finally {
+      await store2.close();
+    }
+
+    await capture(() => runSessionsList({ cwd: tmp, dataDir: tmp, json: true }));
+    const listed = JSON.parse(out.join('')) as Array<{ id: string }>;
+    expect(listed.map((s) => s.id)).toEqual(['sess_1']);
+  });
+
+  it('honours the data directory the caller asked for', async () => {
+    // The flag used to be accepted and then ignored: the commands read the
+    // default data directory, so a caller pointing somewhere else saw
+    // nothing.
+    const other = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-sessions-other-'));
+    try {
+      const otherStore = new SessionStore(projectSessionsDir(tmp, other));
+      try {
+        await otherStore.init();
+        await otherStore.create({ id: 'sess_elsewhere', title: 'Elsewhere', cwd: tmp, model: 'm' });
+      } finally {
+        await otherStore.close();
+      }
+
+      await capture(() => runSessionsList({ cwd: tmp, dataDir: other, json: true }));
+      const listed = JSON.parse(out.join('')) as Array<{ id: string }>;
+      expect(listed.map((s) => s.id)).toEqual(['sess_elsewhere']);
+    } finally {
+      await fsp.rm(other, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('helion sessions --data-dir (IMP-038)', () => {
+  it('is wired to the command, not just to the function', async () => {
+    // The commands take a `dataDir`; the flag has to reach them. A test
+    // that calls the function directly cannot see a flag that was never
+    // declared.
+    const { buildProgram } = await import('../src/program.js');
+    const program = buildProgram({
+      providerFactory: async () => null,
+      tools: [],
+      systemPrompt: 'p',
+    });
+    const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    await program.parseAsync([
+      'node',
+      'helion',
+      'sessions',
+      'list',
+      '--json',
+      '--data-dir',
+      tmp,
+      '--cwd',
+      tmp,
+    ]);
+    const out = write.mock.calls.map((c) => c.join('')).join('');
+    write.mockRestore();
+    // The store's directory for this project is empty, so the list is
+    // empty — but it is JSON, which is what the flag asked for.
+    expect(JSON.parse(out)).toEqual([]);
+  });
+});

@@ -5,6 +5,7 @@ import {
   formatSessionsJson,
   formatSessionsList,
   listSessions,
+  sessionRecordJson,
   showSession,
 } from './sessions.js';
 
@@ -12,21 +13,27 @@ export type SessionsListFlags = {
   cwd: string;
   json?: boolean;
   limit?: number;
+  dataDir?: string;
 };
 
 export type SessionsShowFlags = {
   cwd: string;
   sessionId: string;
+  json?: boolean;
+  dataDir?: string;
 };
 
 export type SessionsDeleteFlags = {
   cwd: string;
   sessionId: string;
+  json?: boolean;
+  dataDir?: string;
 };
 
 export async function runSessionsList(flags: SessionsListFlags): Promise<void> {
   const sessions = await listSessions({
     cwd: flags.cwd,
+    ...(flags.dataDir !== undefined ? { dataDir: flags.dataDir } : {}),
     ...(flags.limit ? { limit: flags.limit } : {}),
   });
   const out = flags.json ? formatSessionsJson(sessions) : formatSessionsList(sessions);
@@ -34,12 +41,26 @@ export async function runSessionsList(flags: SessionsListFlags): Promise<void> {
 }
 
 export async function runSessionsShow(flags: SessionsShowFlags): Promise<void> {
-  const transcript = await showSession(flags.sessionId, flags.cwd);
+  if (flags.json) {
+    // The canonical record: the store is the one place that knows what a
+    // session is, so anything that has to read one asks for it here.
+    // A session that does not exist is `null`, not an error — the caller
+    // asked for a record, and there is none.
+    const json = await sessionRecordJson(flags.sessionId, flags.cwd, flags.dataDir);
+    process.stdout.write(`${json ?? 'null'}\n`);
+    return;
+  }
+  const transcript = await showSession(flags.sessionId, flags.cwd, flags.dataDir);
   process.stdout.write(`${transcript}\n`);
 }
 
 export async function runSessionsDelete(flags: SessionsDeleteFlags): Promise<void> {
-  const removed = await deleteSession(flags.sessionId, flags.cwd);
+  const removed = await deleteSession(flags.sessionId, flags.cwd, flags.dataDir);
+  if (flags.json) {
+    // The result, not a message: the caller asked whether it was deleted.
+    process.stdout.write(`${removed ? 'true' : 'false'}\n`);
+    return;
+  }
   if (!removed) {
     process.stderr.write(`session not found: ${flags.sessionId}\n`);
     process.exitCode = 1;
@@ -49,7 +70,7 @@ export async function runSessionsDelete(flags: SessionsDeleteFlags): Promise<voi
 }
 
 export async function runSessionsMerge(flags: SessionsDeleteFlags): Promise<void> {
-  const store = new SessionStore(projectSessionsDir(flags.cwd));
+  const store = new SessionStore(projectSessionsDir(flags.cwd, flags.dataDir));
   try {
     await store.init();
     const rec = await store.load(flags.sessionId);
@@ -79,7 +100,7 @@ export async function runSessionsMerge(flags: SessionsDeleteFlags): Promise<void
 }
 
 export async function runSessionsDiff(flags: SessionsDeleteFlags): Promise<void> {
-  const store = new SessionStore(projectSessionsDir(flags.cwd));
+  const store = new SessionStore(projectSessionsDir(flags.cwd, flags.dataDir));
   try {
     await store.init();
     const rec = await store.load(flags.sessionId);
