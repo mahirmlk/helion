@@ -2,12 +2,19 @@ import type {
   PermissionAction,
   PermissionDecision,
   PermissionEngine,
+  PermissionExplanation,
   PermissionScope,
 } from './types.js';
+
+const engineSource = (label: string) => ({ kind: 'engine' as const, label });
 
 export class AutoApprovePermissionEngine implements PermissionEngine {
   async check(_action: PermissionAction): Promise<PermissionDecision> {
     return 'allow';
+  }
+
+  async explain(_action: PermissionAction): Promise<PermissionExplanation> {
+    return { decision: 'allow', source: engineSource('auto-approve') };
   }
 }
 
@@ -27,17 +34,37 @@ export class ReadonlyPermissionEngine implements PermissionEngine {
     }
     return 'deny';
   }
+
+  async explain(action: PermissionAction): Promise<PermissionExplanation> {
+    const decision = await this.check(action);
+    return {
+      decision,
+      source: engineSource(
+        action.kind === 'file_read' && action.sensitive === true
+          ? 'read-only:sensitive-file'
+          : `read-only:${action.kind}`,
+      ),
+    };
+  }
 }
 
 export class DenyAllPermissionEngine implements PermissionEngine {
   async check(_action: PermissionAction): Promise<PermissionDecision> {
     return 'deny';
   }
+
+  async explain(_action: PermissionAction): Promise<PermissionExplanation> {
+    return { decision: 'deny', source: engineSource('deny-all') };
+  }
 }
 
 export class AskAllPermissionEngine implements PermissionEngine {
   async check(_action: PermissionAction): Promise<PermissionDecision> {
     return 'ask';
+  }
+
+  async explain(_action: PermissionAction): Promise<PermissionExplanation> {
+    return { decision: 'ask', source: engineSource('ask-all') };
   }
 }
 
@@ -53,6 +80,20 @@ export class CallbackPermissionEngine implements PermissionEngine {
     const cached = this.remembered.get(key);
     if (cached) return cached;
     return this.resolver(action);
+  }
+
+  async explain(action: PermissionAction): Promise<PermissionExplanation> {
+    const cached = this.remembered.get(this.keyOf(action));
+    if (cached) {
+      return {
+        decision: cached,
+        source: { kind: 'remembered', label: 'callback:remembered' },
+      };
+    }
+    return {
+      decision: await this.resolver(action),
+      source: engineSource('callback'),
+    };
   }
 
   remember(action: PermissionAction, decision: PermissionDecision, scope: PermissionScope): void {

@@ -224,22 +224,27 @@ export async function buildRepoMap(opts: RepoMapOptions): Promise<SymbolInfo[]> 
 
   const files = await walkFiles(root, opts.excludeDirs ? { excludeDirs: opts.excludeDirs } : {});
 
-  // Split into stale (needs parsing) and fresh (reuse cache).
+  // Split into stale (needs parsing) and fresh (reuse cache). The stats are
+  // the warm-path cost, and a sequential loop over 10k files is seconds on
+  // Windows; run them with the same bounded concurrency as parsing.
+  const classified = await mapLimit(files, concurrency, async (file) => {
+    try {
+      const stat = await fsp.stat(file);
+      const entry = cache.get(file);
+      if (entry && entry.mtimeMs === stat.mtimeMs) {
+        return { fresh: entry.symbols } as const;
+      }
+      return { stale: true } as const;
+    } catch {
+      return {} as const;
+    }
+  });
   const stale: string[] = [];
   const freshSymbols: SymbolInfo[] = [];
-  for (const file of files) {
-    let stat: { mtimeMs: number };
-    try {
-      stat = await fsp.stat(file);
-    } catch {
-      continue;
-    }
-    const entry = cache.get(file);
-    if (entry && entry.mtimeMs === stat.mtimeMs) {
-      freshSymbols.push(...entry.symbols);
-    } else {
-      stale.push(file);
-    }
+  for (let i = 0; i < files.length; i++) {
+    const result = classified[i];
+    if (result?.fresh) freshSymbols.push(...result.fresh);
+    else if (result?.stale) stale.push(files[i]!);
   }
 
   const parsed = await mapLimit(stale, concurrency, async (file) => {

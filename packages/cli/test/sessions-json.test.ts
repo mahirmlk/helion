@@ -4,6 +4,7 @@ import path from 'node:path';
 import { SessionStore } from '@helion/sessions';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  runSessionsAudit,
   runSessionsDelete,
   runSessionsList,
   runSessionsShow,
@@ -126,6 +127,86 @@ describe('helion sessions --json (IMP-038)', () => {
     await capture(() => runSessionsList({ cwd: tmp, dataDir: tmp, json: true }));
     const listed = JSON.parse(out.join('')) as Array<{ id: string }>;
     expect(listed.map((s) => s.id)).toEqual(['sess_1']);
+  });
+
+  it('reports and verifies the security audit log', async () => {
+    await store.create({ id: 'sess_1', title: 'First', cwd: tmp, model: 'm' });
+    await store.appendAuditEvent('sess_1', {
+      category: 'permission',
+      action: 'shell',
+      outcome: 'allow',
+      subject: { command: 'echo hi' },
+    });
+
+    await capture(() =>
+      runSessionsAudit({ cwd: tmp, sessionId: 'sess_1', json: true, dataDir: tmp }),
+    );
+    const report = JSON.parse(out.join('')) as {
+      verification: { valid: boolean; records: number };
+      records: Array<{ category: string; action: string }>;
+    };
+    expect(report.verification).toMatchObject({ valid: true, records: 1 });
+    expect(report.records[0]).toMatchObject({ category: 'permission', action: 'shell' });
+
+    out = [];
+    err = [];
+    await capture(() =>
+      runSessionsAudit({
+        cwd: tmp,
+        sessionId: 'sess_1',
+        verify: true,
+        dataDir: tmp,
+      }),
+    );
+    expect(err.join('')).toBe('');
+    expect(out.join('')).toContain('is valid');
+
+    out = [];
+    await capture(() =>
+      runSessionsAudit({
+        cwd: tmp,
+        sessionId: 'sess_1',
+        verify: true,
+        json: true,
+        dataDir: tmp,
+      }),
+    );
+    const verified = JSON.parse(out.join('')) as { verification: { valid: boolean } };
+    expect(verified.verification.valid).toBe(true);
+  });
+
+  it('reports a broken audit chain without hiding the readable records', async () => {
+    await store.create({ id: 'sess_1', cwd: tmp, model: 'm' });
+    await store.appendAuditEvent('sess_1', {
+      category: 'permission',
+      action: 'shell',
+      outcome: 'allow',
+    });
+    const logPath = path.join(sessionsDirPath, 'sess_1.audit.jsonl');
+    const raw = await fsp.readFile(logPath, 'utf8');
+    await fsp.writeFile(logPath, raw.replace('"allow"', '"deny"'), 'utf8');
+
+    out = [];
+    err = [];
+    process.exitCode = 0;
+    await capture(() =>
+      runSessionsAudit({
+        cwd: tmp,
+        sessionId: 'sess_1',
+        verify: true,
+        json: true,
+        dataDir: tmp,
+      }),
+    );
+    expect(process.exitCode).toBe(1);
+    const report = JSON.parse(out.join('')) as {
+      verification: { valid: boolean; errors: string[] };
+      records: unknown[];
+    };
+    expect(report.verification.valid).toBe(false);
+    expect(report.verification.errors.join(' ')).toContain('hash mismatch');
+    expect(report.records).toHaveLength(1);
+    process.exitCode = 0;
   });
 
   it('honours the data directory the caller asked for', async () => {

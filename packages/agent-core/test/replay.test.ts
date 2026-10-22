@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentEvent } from '../src/events.js';
 import {
+  inspectReplayLines,
+  inspectReplayRecords,
   parseReplayLine,
   recordReplay,
   replayAll,
@@ -34,6 +36,76 @@ describe('recordReplay', () => {
     const first = parseReplayLine(lines[0]!);
     expect(first?.event.type).toBe('session_start');
     expect(first?.t).toBe(0);
+    expect(first?.seq).toBe(1);
+  });
+
+  it('awaits the sink and surfaces a write failure', async () => {
+    const out: AgentEvent[] = [];
+    const failure = new Error('disk full');
+    const consume = async () => {
+      for await (const ev of recordReplay(gen(EVENTS), async () => {
+        throw failure;
+      })) {
+        out.push(ev);
+      }
+    };
+
+    await expect(consume()).rejects.toThrow('disk full');
+    // The event that failed to reach durable storage was not yielded.
+    expect(out).toEqual([]);
+  });
+});
+
+describe('replay integrity', () => {
+  const withRun = (seq: number, type: AgentEvent['type']): AgentEvent => {
+    const base =
+      type === 'session_end'
+        ? ({ type: 'session_end', reason: 'completed' } as const)
+        : type === 'status'
+          ? ({ type: 'status', status: 'thinking' } as const)
+          : ({ type: 'session_start', session_id: 's1', model: 'm' } as const);
+    return { ...base, run_id: 'r1', trace_id: 't1', event_id: `r1:${seq}` };
+  };
+
+  it('accepts a complete run', () => {
+    const result = inspectReplayRecords([
+      { magic: 'helion-replay-v1', seq: 1, t: 0, event: withRun(1, 'session_start') },
+      { magic: 'helion-replay-v1', seq: 2, t: 1, event: withRun(2, 'status') },
+      { magic: 'helion-replay-v1', seq: 3, t: 2, event: withRun(3, 'session_end') },
+    ]);
+    expect(result.complete).toBe(true);
+    expect(result.gaps).toEqual([]);
+    expect(result.missing_terminal).toEqual([]);
+  });
+
+  it('reports a sequence gap and a missing terminal', () => {
+    const result = inspectReplayRecords([
+      { magic: 'helion-replay-v1', seq: 1, t: 0, event: withRun(1, 'session_start') },
+      { magic: 'helion-replay-v1', seq: 3, t: 2, event: withRun(3, 'status') },
+    ]);
+    expect(result.complete).toBe(false);
+    expect(result.gaps).toEqual([{ run_id: 'r1', expected: 2, actual: 3 }]);
+    expect(result.missing_terminal).toEqual(['r1']);
+  });
+
+  it('counts corrupt lines without losing the valid ones', () => {
+    const result = inspectReplayLines([
+      replayLine({ magic: 'helion-replay-v1', seq: 1, t: 0, event: withRun(1, 'session_start') }),
+      'not json',
+      replayLine({ magic: 'helion-replay-v1', seq: 2, t: 1, event: withRun(2, 'session_end') }),
+    ]);
+    expect(result.corrupt_lines).toBe(1);
+    expect(result.records).toBe(2);
+    expect(result.complete).toBe(true);
+  });
+
+  it('ignores sequencing on legacy records that predate it', () => {
+    const result = inspectReplayRecords([
+      { magic: 'helion-replay-v1', t: 0, event: withRun(1, 'session_start') },
+      { magic: 'helion-replay-v1', t: 1, event: withRun(2, 'session_end') },
+    ]);
+    expect(result.gaps).toEqual([]);
+    expect(result.complete).toBe(true);
   });
 });
 

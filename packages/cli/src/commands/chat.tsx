@@ -1060,15 +1060,27 @@ export function ChatApp(opts: ChatAppOptions) {
       }
       case 'perf': {
         const frames = animationLoop.perfMetrics();
+        const m = useCliStore.getState().lastRunMetrics;
+        const agent = m
+          ? `\nlast agent run: ${m.duration_ms}ms over ${m.steps} step(s)\n` +
+            `  model: ${m.model.calls} call(s), ${m.model.duration_ms}ms ` +
+            `(p50 ${m.model.p50_ms}ms, p95 ${m.model.p95_ms}ms)\n` +
+            `  tools: ${m.tools.calls} call(s), ${m.tools.duration_ms}ms ` +
+            `(p50 ${m.tools.p50_ms}ms, p95 ${m.tools.p95_ms}ms), ` +
+            `approval wait ${m.tools.approval_wait_ms}ms\n` +
+            `  permissions: ${m.permissions.checks} check(s), ` +
+            `${m.permissions.prompts} prompt(s), ${m.permissions.denials} denied ` +
+            `(p95 wait ${m.permissions.p95_wait_ms}ms)\n` +
+            `  context: ${m.context.duration_ms}ms, compaction ${m.context.compaction_ms}ms`
+          : '\nlast agent run: no metrics yet';
         pushMessage({
           kind: 'info',
           id: useCliStore.getState().newId(),
-          text:
-            `render backend: ${renderCore.backend}\n` +
-            `fps: ${frames.fps} (frame ${frames.renderTimeMs}ms, latency ${frames.frameLatencyMs}ms)\n` +
-            `dirty rows: ${frames.dirtyRows}, cache hit: ${Math.round(frames.cacheHitRate * 100)}%\n` +
-            `subscribers: ${animationLoop.subscriberCount}, mode: ${animationLoop.scheduler.modeNow()}\n` +
-            `clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCount()} ticks`,
+          text: `render backend: ${renderCore.backend}
+fps: ${frames.fps} (frame ${frames.renderTimeMs}ms, p95 ${frames.p95RenderTimeMs}ms, latency ${frames.frameLatencyMs}ms)
+dirty rows: ${frames.dirtyRows}, cache hit: ${Math.round(frames.cacheHitRate * 100)}%
+subscribers: ${animationLoop.subscriberCount}, mode: ${animationLoop.scheduler.modeNow()}
+clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCount()} ticks${agent}`,
           at: Date.now(),
         });
         break;

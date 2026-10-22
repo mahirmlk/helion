@@ -33,6 +33,7 @@ export default defineConfig({
           { text: 'Permissions', link: '/concepts/permissions' },
           { text: 'Retrieval (RAG)', link: '/concepts/retrieval' },
           { text: 'Sessions', link: '/concepts/sessions' },
+          { text: 'Observability & Audit', link: '/concepts/observability' },
         ],
       },
       {

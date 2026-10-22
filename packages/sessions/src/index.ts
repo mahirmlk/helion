@@ -19,6 +19,15 @@
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import type { ContentBlock, Message } from '@helion/agent-core';
+import {
+  type AuditVerification,
+  type SecurityAuditEvent,
+  type SecurityAuditRecord,
+  appendAuditRecord,
+  readAuditRecords,
+  deleteAuditLog as removeAuditLog,
+  verifyAuditLog,
+} from './audit.js';
 import { type SqliteDatabase, type SqliteRow, type SqliteStatement, openDatabase } from './db.js';
 import {
   appendJournalEntry,
@@ -37,6 +46,14 @@ import type {
 } from './types.js';
 
 export type { CompactionEvent, CreateOptions, FileJournalEntry, SessionMetadata, SessionRecord };
+export type {
+  AuditCategory,
+  AuditOutcome,
+  AuditState,
+  AuditVerification,
+  SecurityAuditEvent,
+  SecurityAuditRecord,
+} from './audit.js';
 
 export type SessionStoreOptions = {
   /** Proactively flush a session's journal once this many entries are buffered. Default 50. */
@@ -159,6 +176,8 @@ export class SessionStore {
   private readonly lastJournalFlush = new Map<string, number>();
   private readonly journalSeq = new Map<string, number>();
   private readonly journalAppendChains = new Map<string, Promise<unknown>>();
+  /** Serializes audit appends per session; each append reads the tail under the file lock. */
+  private readonly auditChains = new Map<string, Promise<unknown>>();
   private flushChain: Promise<void> = Promise.resolve();
   /** The in-flight initialization, shared by concurrent callers. */
   private initPromise: Promise<void> | null = null;
@@ -200,7 +219,9 @@ export class SessionStore {
 
   private async initInner(): Promise<void> {
     if (!this.dir) throw new Error('SessionStore: dir is required');
-    await fsp.mkdir(this.dir, { recursive: true });
+    await fsp.mkdir(this.dir, { recursive: true, mode: 0o700 });
+    // Best-effort on Windows, where mode bits are not enforced.
+    await fsp.chmod(this.dir, 0o700).catch(() => {});
     const db = await openDatabase(path.join(this.dir, 'helion.db'));
     db.exec(CREATE_SQL);
     // v3 migration: existing databases lack the pinned column.
@@ -489,10 +510,12 @@ export class SessionStore {
     const result = stmt.deleteSession.run(id);
     await removeJournal(this.dir, id).catch(() => {});
     await this.deleteReplay(id).catch(() => {});
+    await this.deleteAuditLog(id).catch(() => {});
     this.pendingTouch.delete(id);
     this.pendingJournal.delete(id);
     this.lastJournalFlush.delete(id);
     this.journalSeq.delete(id);
+    this.auditChains.delete(id);
     const changed = countChanges(result);
     return changed > 0;
   }
@@ -505,15 +528,22 @@ export class SessionStore {
     return path.join(this.dir, `${id}.replay`);
   }
 
-  /** Append one pre-serialized JSONL line (a recorded event) to a session. */
+  /**
+   * Append one pre-serialized JSONL line (a recorded event) to a session.
+   *
+   * This is on the durability path: each line is flushed to the filesystem
+   * before the event is yielded to the caller. A write failure is surfaced —
+   * never swallowed — so a trace that cannot be persisted is distinguishable
+   * from a run that simply emitted fewer events.
+   */
   async appendReplayLine(id: string, line: string): Promise<void> {
-    await fsp.appendFile(this.replayPath(id), `${line}\n`, 'utf8').catch(() => {});
+    await this.appendDurable(this.replayPath(id), `${line}\n`);
   }
 
   /** Append a batch of JSONL lines and flush. */
   async appendReplayLines(id: string, lines: string[]): Promise<void> {
     if (lines.length === 0) return;
-    await fsp.appendFile(this.replayPath(id), `${lines.join('\n')}\n`, 'utf8').catch(() => {});
+    await this.appendDurable(this.replayPath(id), `${lines.join('\n')}\n`);
   }
 
   /** Read the recorded replay lines for a session (`null` if none recorded). */
@@ -524,8 +554,19 @@ export class SessionStore {
         .split('\n')
         .map((l) => l.trim())
         .filter(Boolean);
-    } catch {
-      return null;
+    } catch (err) {
+      if (isNotFound(err)) return null;
+      throw err;
+    }
+  }
+
+  private async appendDurable(filePath: string, data: string): Promise<void> {
+    const handle = await fsp.open(filePath, 'a', 0o600);
+    try {
+      await handle.writeFile(data, 'utf8');
+      await handle.sync();
+    } finally {
+      await handle.close();
     }
   }
 
@@ -538,6 +579,48 @@ export class SessionStore {
   /** Delete a session's replay file. */
   async deleteReplay(id: string): Promise<void> {
     await fsp.rm(this.replayPath(id), { force: true }).catch(() => {});
+  }
+
+  /**
+   * Append a security-relevant record to the session's hash-chained audit log.
+   *
+   * Appends are serialized per session: two concurrent permission decisions
+   * must not read the same tail and write two records with the same sequence
+   * number or previous hash.
+   */
+  async appendAuditEvent(id: string, event: SecurityAuditEvent): Promise<SecurityAuditRecord> {
+    await this.init();
+    // Deliberately does not create a session row: the audit log is its own
+    // artifact, and creating a default row here would race the caller that
+    // knows the real cwd/model (e.g. `run --persist`).
+    const run = async (): Promise<SecurityAuditRecord> => appendAuditRecord(this.dir, id, event);
+    const previous = this.auditChains.get(id) ?? Promise.resolve();
+    const next = previous.then(run, run);
+    this.auditChains.set(
+      id,
+      next.then(
+        () => undefined,
+        () => undefined,
+      ),
+    );
+    return next;
+  }
+
+  /** Read the session's security audit records in append order. */
+  async loadAuditEvents(id: string): Promise<SecurityAuditRecord[]> {
+    await this.init();
+    return readAuditRecords(this.dir, id);
+  }
+
+  /** Verify the audit log's sequence order and hash chain. */
+  async verifyAuditLog(id: string): Promise<AuditVerification> {
+    await this.init();
+    return verifyAuditLog(this.dir, id);
+  }
+
+  /** Delete a session's audit log. */
+  async deleteAuditLog(id: string): Promise<void> {
+    await removeAuditLog(this.dir, id);
   }
 
   async appendMessage(id: string, message: Message): Promise<SessionRecord> {
@@ -829,6 +912,7 @@ export class SessionStore {
     this.lastJournalFlush.clear();
     this.journalSeq.clear();
     this.journalAppendChains.clear();
+    this.auditChains.clear();
   }
 }
 
@@ -1003,4 +1087,13 @@ function countChanges(result: number): number {
 
 function generateId(): string {
   return `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function isNotFound(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'code' in err &&
+    (err as { code?: unknown }).code === 'ENOENT'
+  );
 }

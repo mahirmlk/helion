@@ -85,6 +85,54 @@ export async function showSession(id: string, cwd: string, dataDir?: string): Pr
   }
 }
 
+export type SessionAudit = {
+  id: string;
+  verification: { valid: boolean; records: number; errors: string[] };
+  records: Array<{
+    seq: number;
+    at: number;
+    category: string;
+    action: string;
+    outcome: string;
+    message?: string;
+  }>;
+};
+
+export async function auditSession(
+  id: string,
+  cwd: string,
+  dataDir?: string,
+): Promise<SessionAudit> {
+  const store = new SessionStore(projectSessionsDir(cwd, dataDir));
+  try {
+    await store.init();
+    const verification = await store.verifyAuditLog(id);
+    // A corrupt line is reported by `verification`; the remaining readable
+    // records are still useful, so a broken log must not hide all of them.
+    const records = await store.loadAuditEvents(id).catch(() => []);
+    return { id, verification, records };
+  } finally {
+    await store.close();
+  }
+}
+
+export function formatSessionAudit(audit: SessionAudit): string {
+  const lines = [
+    `Audit: ${audit.id}`,
+    `Status: ${audit.verification.valid ? 'valid' : 'INVALID'} (${audit.verification.records} record(s))`,
+  ];
+  for (const error of audit.verification.errors) lines.push(`  ! ${error}`);
+  if (audit.records.length > 0) lines.push('');
+  for (const record of audit.records) {
+    const at = new Date(record.at).toISOString();
+    lines.push(
+      `${String(record.seq).padStart(4)} ${at} ${record.category.padEnd(10)} ` +
+        `${record.action} ${record.outcome}${record.message ? ` — ${record.message}` : ''}`,
+    );
+  }
+  return lines.join('\n');
+}
+
 export async function deleteSession(id: string, cwd: string, dataDir?: string): Promise<boolean> {
   const store = new SessionStore(projectSessionsDir(cwd, dataDir));
   try {

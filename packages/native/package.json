@@ -12,6 +12,7 @@
   "scripts": {
     "test": "vitest run",
     "bench": "node --import tsx scripts/bench.ts",
+    "bench:repomap-10k": "node --import tsx scripts/bench-repomap-10k.ts",
     "build:native": "node scripts/build-native.mjs"
   },
   "dependencies": {

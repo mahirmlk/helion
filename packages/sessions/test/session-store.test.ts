@@ -206,7 +206,7 @@ describe('SessionStore — replay persistence (Phase 9-F)', () => {
     await store.appendReplayLines(rec.metadata.id, ['{"t":1,"event":"y"}', '{"t":2,"event":"z"}']);
     const lines = await store.loadReplayLines(rec.metadata.id);
     expect(lines).toHaveLength(3);
-    expect(store.hasReplay(rec.metadata.id)).resolves.toBe(true);
+    await expect(store.hasReplay(rec.metadata.id)).resolves.toBe(true);
   });
 
   it('returns null for sessions without replay data', async () => {

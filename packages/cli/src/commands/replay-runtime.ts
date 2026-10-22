@@ -1,4 +1,4 @@
-import { parseReplayLine, replayEvents, replayLine } from '@helion/agent-core';
+import { inspectReplayLines, parseReplayLine, replayEvents, replayLine } from '@helion/agent-core';
 import { SessionStore } from '@helion/sessions';
 import { formatEvent } from '../lib/event-format.js';
 import { projectSessionsDir } from '../lib/paths.js';
@@ -21,6 +21,22 @@ export async function runReplay(flags: ReplayFlags): Promise<void> {
       process.stderr.write(`no replay recorded for session ${flags.sessionId}\n`);
       process.exitCode = 1;
       return;
+    }
+    const integrity = inspectReplayLines(lines);
+    if (integrity.corrupt_lines > 0) {
+      process.stderr.write(
+        `warning: replay for ${flags.sessionId} has ${integrity.corrupt_lines} corrupt line(s)\n`,
+      );
+    }
+    for (const gap of integrity.gaps) {
+      process.stderr.write(
+        `warning: replay run ${gap.run_id} skips sequence ${gap.expected} → ${gap.actual}\n`,
+      );
+    }
+    for (const runId of integrity.missing_terminal) {
+      process.stderr.write(
+        `warning: replay run ${runId} has no terminal session_end (incomplete or interrupted run)\n`,
+      );
     }
     const records = lines
       .map((l) => parseReplayLine(l))

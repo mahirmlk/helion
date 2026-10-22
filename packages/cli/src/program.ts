@@ -161,6 +161,18 @@ export function buildProgram(opts: ProgramOptions): Command {
     });
 
   sessions
+    .command('audit <id>')
+    .description('Show and verify the security audit log for a session')
+    .option('--cwd <path>', 'working directory', process.cwd())
+    .option('--data-dir <path>', 'data directory')
+    .option('--json', 'output as JSON', false)
+    .option('--verify', 'verify the hash chain and exit non-zero on corruption', false)
+    .action(async (id, flags) => {
+      const { runSessionsAudit } = await import('./commands/sessions-runtime.js');
+      await runSessionsAudit({ ...flags, sessionId: id });
+    });
+
+  sessions
     .command('delete <id>')
     .description('Delete a session')
     .option('--cwd <path>', 'working directory', process.cwd())

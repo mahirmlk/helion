@@ -225,8 +225,41 @@ export type PermissionAction =
 export type PermissionDecision = 'allow' | 'deny' | 'ask';
 export type PermissionScope = 'once' | 'session' | 'always';
 
+/**
+ * Where a permission decision came from.
+ *
+ * `rule` names the operator rule that matched; `remembered` is a decision the
+ * user made earlier in this session or an always-allow store; `user` is the
+ * answer to this prompt; `default` is the engine's built-in posture; `engine`
+ * is an embedding-provided engine that does not expose its internals.
+ */
+export type PermissionSourceKind = 'rule' | 'remembered' | 'user' | 'default' | 'engine';
+
+export type PermissionSource = {
+  kind: PermissionSourceKind;
+  /** Short human-readable origin, e.g. the rule text or `default:write`. */
+  label: string;
+  /** The exact rule, when the source is a rule. */
+  rule?: string;
+};
+
+export type PermissionExplanation = {
+  decision: PermissionDecision;
+  source: PermissionSource;
+  /** The raw answer when a user prompt produced the decision. */
+  answer?: PermissionAnswer;
+  /** The persistence scope implied by the answer. */
+  scope?: PermissionScope;
+};
+
 export interface PermissionEngine {
   check(action: PermissionAction): Promise<PermissionDecision>;
+  /**
+   * Optional richer form of `check`. Engines that can identify the rule or
+   * remembered decision should implement this so the run trace and audit log
+   * can say *why* an action was allowed or denied.
+   */
+  explain?(action: PermissionAction): Promise<PermissionExplanation>;
   remember?(action: PermissionAction, decision: PermissionDecision, scope: PermissionScope): void;
 }
 

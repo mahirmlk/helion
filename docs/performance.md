@@ -375,6 +375,21 @@ with a *different* error type no longer counts against the loop.
 | Streaming token output | Comparable CLI (Ink) | Direct-buffer `--stream` path (`render.StreamBuffer` + `StreamPainter`) bypasses React on the hot path; only changed ANSI runs are blitted (fix 1) |
 | RAG retrieval recall | BM25 blind to synonyms | Hybrid: BM25 fused with Ollama/`VectorIndex` cosine scores; BM25 is the offline fallback (fix 4) |
 
+Measured on the Windows development host (2026-10-22, 9 runs for cold start and
+5 for the repo map):
+
+- **Cold start** (`bun run bench:cold-start`): `--version` p50 499ms / p95
+  1037.7ms; `providers list` p50 243.7ms / p95 267.5ms.
+- **Repo map, 10k files** (`bun run bench:repomap-10k`): cold p50 2974.1ms /
+  p95 3529.6ms; warm (mtime cache) p50 385.6ms / p95 449.3ms.
+
+The cold-start numbers are well above the original 200ms target; the compiled
+Bun binary is ~105MB and pays process-start and image-load cost before `main`.
+Within the 5s repo-map target, cold and warm. The warm path parallelises the
+10k `stat` calls and reads a ~3.2MB JSON cache; the benchmark synthesizes a
+10k-file/100-directory tree, so absolute numbers vary with filesystem and
+antivirus.
+
 ---
 
 ## Final verdict status

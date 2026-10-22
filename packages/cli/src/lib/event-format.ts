@@ -37,6 +37,10 @@ export function formatEvent(ev: AgentEvent): string {
       return `? permission: ${ev.request.kind}`;
     case 'permission_resolved':
       return `  permission ${ev.decision}`;
+    case 'permission_decision':
+      return `  permission ${ev.decision} (${ev.source.label})`;
+    case 'run_metrics':
+      return `⏱ run ${ev.metrics.duration_ms}ms · model ${ev.metrics.model.duration_ms}ms · tools ${ev.metrics.tools.duration_ms}ms`;
     case 'usage':
       return `$ tokens in=${ev.input_tokens} out=${ev.output_tokens} cost=$${ev.cost_usd.toFixed(4)}`;
     case 'compaction':

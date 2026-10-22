@@ -7,8 +7,11 @@ export type {
   PermissionAnswer,
   PermissionDecision,
   PermissionEngine,
+  PermissionExplanation,
   PermissionRequestHandler,
   PermissionScope,
+  PermissionSource,
+  PermissionSourceKind,
   Role,
   Tool,
   ToolCall,
@@ -27,7 +30,10 @@ export {
 
 export type {
   AgentEvent,
+  EventCorrelation,
+  ModelCallTiming,
   PermissionRequest,
+  RunMetrics,
 } from './events.js';
 export {
   classifyVerification,
@@ -161,10 +167,20 @@ export {
   replayAll,
   parseReplayLine,
   replayLine,
+  inspectReplayLines,
+  inspectReplayRecords,
+  type ReplayGap,
+  type ReplayIntegrity,
   type ReplayOptions,
   type ReplayRecord,
   type ReplayResult,
 } from './replay.js';
+
+export {
+  observeRun,
+  percentile,
+  type ObservabilityOptions,
+} from './observability.js';
 
 export {
   ModelRouter,

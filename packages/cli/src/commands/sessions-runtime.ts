@@ -1,7 +1,9 @@
 import { SessionStore } from '@helion/sessions';
 import { projectSessionsDir } from '../lib/paths.js';
 import {
+  auditSession,
   deleteSession,
+  formatSessionAudit,
   formatSessionsJson,
   formatSessionsList,
   listSessions,
@@ -30,6 +32,14 @@ export type SessionsDeleteFlags = {
   dataDir?: string;
 };
 
+export type SessionsAuditFlags = {
+  cwd: string;
+  sessionId: string;
+  json?: boolean;
+  dataDir?: string;
+  verify?: boolean;
+};
+
 export async function runSessionsList(flags: SessionsListFlags): Promise<void> {
   const sessions = await listSessions({
     cwd: flags.cwd,
@@ -52,6 +62,27 @@ export async function runSessionsShow(flags: SessionsShowFlags): Promise<void> {
   }
   const transcript = await showSession(flags.sessionId, flags.cwd, flags.dataDir);
   process.stdout.write(`${transcript}\n`);
+}
+
+export async function runSessionsAudit(flags: SessionsAuditFlags): Promise<void> {
+  const audit = await auditSession(flags.sessionId, flags.cwd, flags.dataDir);
+  if (flags.verify) {
+    if (!audit.verification.valid) {
+      if (!flags.json) {
+        process.stderr.write(
+          `audit log for ${flags.sessionId} is INVALID:\n${audit.verification.errors.join('\n')}\n`,
+        );
+      }
+      process.exitCode = 1;
+    } else if (!flags.json) {
+      process.stdout.write(`audit log for ${flags.sessionId} is valid\n`);
+    }
+  }
+  if (flags.json) {
+    process.stdout.write(`${JSON.stringify(audit)}\n`);
+    return;
+  }
+  process.stdout.write(`${formatSessionAudit(audit)}\n`);
 }
 
 export async function runSessionsDelete(flags: SessionsDeleteFlags): Promise<void> {

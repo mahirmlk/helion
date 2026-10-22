@@ -4,6 +4,8 @@
 export type PerfMetrics = {
   fps: number;
   renderTimeMs: number;
+  /** 95th-percentile render time over the rolling window. */
+  p95RenderTimeMs: number;
   frameLatencyMs: number;
   dirtyRows: number;
   cacheHitRate: number;
@@ -69,6 +71,7 @@ export class PerformanceMonitor {
     return {
       fps: Math.round(this.fps()),
       renderTimeMs: Math.round(this.avgRenderTimeMs() * 100) / 100,
+      p95RenderTimeMs: Math.round(this.p95RenderTimeMs() * 100) / 100,
       frameLatencyMs: Math.round(this.avgFrameLatencyMs() * 100) / 100,
       dirtyRows: Math.round(this.avgDirtyRows() * 100) / 100,
       cacheHitRate: opts?.cacheHitRate ?? 0,

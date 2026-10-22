@@ -1,5 +1,6 @@
 import { Agent, type runLoop } from './agent.js';
 import type { AgentEvent } from './events.js';
+import { observeRun } from './observability.js';
 import type { Message, ToolCall } from './types.js';
 
 export type PlanStep = {
@@ -28,6 +29,8 @@ export class PlanAgent extends Agent {
     const abortSignal = this.abortSignal;
     const sessionId = this.sessionId;
     const sessionStore = this.sessionStore;
+    const traceStore = this.traceStore;
+    const auditStore = this.auditStore;
     const contextManager = this.contextManager;
     const summarizer = this.summarizer;
     const repoMap = this.repoMap;
@@ -43,6 +46,11 @@ export class PlanAgent extends Agent {
       abortSignal,
       sessionId,
       sessionStore,
+      ...(traceStore ? { traceStore } : {}),
+      ...(auditStore ? { auditStore } : {}),
+      emitRunMetrics: this.emitRunMetrics,
+      ...(this.runId !== undefined ? { runId: this.runId } : {}),
+      ...(this.traceId !== undefined ? { traceId: this.traceId } : {}),
       contextManager,
       summarizer,
       repoMap,
@@ -101,6 +109,21 @@ export class PlanAgent extends Agent {
  */
 export class PlanExecutor extends Agent {
   async *runSteps(planId: string, steps: PlanStep[]): AsyncIterable<AgentEvent> {
+    const runId = this.runId ?? localId('run');
+    const traceId = this.traceId ?? localId('trace');
+    yield* observeRun(this.runStepsInner(planId, steps), {
+      runId,
+      traceId,
+      sessionId: this.sessionId,
+      cwd: this.cwd,
+      ...(this.traceStore ? { traceStore: this.traceStore } : {}),
+      ...(this.auditStore ? { auditStore: this.auditStore } : {}),
+      emitMetrics: this.emitRunMetrics,
+    });
+  }
+
+  private async *runStepsInner(planId: string, steps: PlanStep[]): AsyncIterable<AgentEvent> {
+    yield { type: 'session_start', session_id: this.sessionId, model: this.provider.model };
     let failed = 0;
     for (let i = 0; i < steps.length; i++) {
       const step = steps[i]!;
@@ -133,7 +156,19 @@ export class PlanExecutor extends Agent {
     yield {
       type: 'session_end',
       reason: failed > 0 ? 'error' : 'completed',
-      ...(failed > 0 ? { message: `${failed} of ${steps.length} plan step(s) failed` } : {}),
+      ...(failed > 0
+        ? {
+            message: `${failed} of ${steps.length} plan step(s) failed`,
+            error: {
+              message: `${failed} of ${steps.length} plan step(s) failed`,
+              code: 'plan_step_failed',
+            },
+          }
+        : {}),
     };
   }
+}
+
+function localId(prefix: string): string {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 }

@@ -97,6 +97,13 @@ describe('helion run --persist (IMP-037)', () => {
       const messages = saved?.messages ?? [];
       const roles = messages.map((m) => m.role);
 
+      // The audit writer must not create the session row first: the model and
+      // cwd recorded here are the ones the runner knows, not store defaults.
+      expect(saved?.metadata.model).toBe('scripted/model');
+      expect(saved?.metadata.cwd).toBe(cwd);
+      expect(await store.hasReplay('sess_persist')).toBe(true);
+      expect((await store.loadAuditEvents('sess_persist')).length).toBeGreaterThan(0);
+
       // The prompt, the assistant's tool call, the tool's result and the
       // answer.
       expect(roles).toContain('user');
