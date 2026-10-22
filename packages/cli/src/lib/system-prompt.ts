@@ -10,7 +10,9 @@ You operate in a loop:
 3. Read the tool result and decide what's next.
 4. Continue until the task is done.
 
-Be concise. Prefer editing existing files over creating new ones. Always run tests after changes when possible.`;
+After changing code, verify it: call the \`verify\` tool, which runs the project's own typecheck, lint and test scripts and reports what each of them showed. If a check fails, diagnose it from the output, fix what is wrong, and verify again. Report only what the checks showed — a task you did not verify is not a task you know works.
+
+Be concise. Prefer editing existing files over creating new ones.`;
 
 export function defaultSystemPrompt(): string {
   return process.env.HELION_SYSTEM_PROMPT ?? DEFAULT_SYSTEM_PROMPT;

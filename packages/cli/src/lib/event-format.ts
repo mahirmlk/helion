@@ -1,4 +1,5 @@
 import type { AgentEvent } from '@helion/agent-core';
+import { describeVerification } from '@helion/agent-core';
 
 export function formatEvent(ev: AgentEvent): string {
   switch (ev.type) {
@@ -28,6 +29,8 @@ export function formatEvent(ev: AgentEvent): string {
       return `▤ plan: ${ev.steps.length} step(s)`;
     case 'plan_step_status':
       return `▤ plan step ${ev.stepIndex}: ${ev.status}`;
+    case 'verification':
+      return `◇ ${describeVerification(ev.result)}`;
     case 'tool_result':
       return `${ev.is_error ? '✗' : '✓'} ${ev.name} ${ev.output.slice(0, 120)}${ev.output.length > 120 ? '…' : ''}`;
     case 'permission_required':

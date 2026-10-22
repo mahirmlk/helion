@@ -1,4 +1,5 @@
 import type { AgentEvent, Message, ToolCall } from '@helion/agent-core';
+import { describeVerification } from '@helion/agent-core';
 
 export type { AgentEvent };
 import { create } from 'zustand';
@@ -657,6 +658,23 @@ export const useCliStore = create<CliState>((set, get) => ({
               kind: 'info',
               id: makeId('ghost'),
               text: `➤ ghost: ${e.name} — ${e.preview.slice(0, 120)}…`,
+              at: Date.now(),
+            },
+          ],
+        });
+        break;
+      }
+      case 'verification': {
+        // The checks that ran and what they showed. The run's outcome is
+        // not "the loop ended" — it is this.
+        const summary = describeVerification(e.result);
+        set({
+          messages: [
+            ...get().messages,
+            {
+              kind: 'info',
+              id: makeId('verify'),
+              text: `◇ ${summary}${e.result.checks.length > 0 ? `\n${e.result.checks.map((c) => `  ${c.status === 'passed' ? '✓' : c.status === 'failed' ? '✗' : c.status === 'blocked' ? '⊘' : '·'} ${c.name}: ${c.summary}`).join('\n')}` : ''}`,
               at: Date.now(),
             },
           ],

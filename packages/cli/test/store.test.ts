@@ -387,6 +387,40 @@ describe('CliState.enqueuePermission / resolvePermission', () => {
     expect(settledWith).toBe('deny');
     expect(useCliStore.getState().pendingPermission).toBeNull();
   });
+
+  it('verification appends an info message describing the checks', () => {
+    useCliStore.getState().applyEvent({
+      type: 'verification',
+      result: {
+        status: 'tests_failed',
+        checks: [
+          {
+            name: 'typecheck',
+            command: 'bun run typecheck',
+            status: 'passed',
+            exitCode: 0,
+            durationMs: 5,
+            summary: 'ok',
+          },
+          {
+            name: 'test',
+            command: 'bun run test',
+            status: 'failed',
+            exitCode: 1,
+            durationMs: 9,
+            summary: '1 test failed',
+          },
+        ],
+        startedAt: 1,
+        finishedAt: 2,
+      },
+    });
+    const messages = useCliStore.getState().messages;
+    expect(messages).toHaveLength(1);
+    expect(messages[0]?.kind).toBe('info');
+    expect(messages[0]?.text).toContain('not verified: 1 check(s) failed');
+    expect(messages[0]?.text).toContain('test: 1 test failed');
+  });
 });
 
 describe('CliState plan flow', () => {

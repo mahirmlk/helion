@@ -1,4 +1,5 @@
 import type { PermissionAction, ToolResult } from './types.js';
+import type { VerificationResult, VerificationStatus } from './verification.js';
 
 export type AgentEvent =
   | { type: 'session_start'; session_id: string; model: string }
@@ -80,10 +81,29 @@ export type AgentEvent =
     }
   | { type: 'error'; error: { message: string; code?: string } }
   | {
+      /**
+       * The result of a verification run.
+       *
+       * The commands that were executed and what each of them showed. A
+       * reader — the model, the UI, a transcript — can tell a verified
+       * change from an unverified one.
+       */
+      type: 'verification';
+      result: VerificationResult;
+    }
+  | {
       type: 'session_end';
       reason: 'completed' | 'aborted' | 'error' | 'budget_exceeded' | 'max_steps' | 'plan';
       /** Optional human-readable context for the termination (e.g. a loop stop). */
       message?: string;
+      /**
+       * What the verification showed, when the run verified anything.
+       *
+       * Absent means the run verified nothing. It is never
+       * `verified_success` merely because the loop ended: reaching the
+       * end of the agent's turn is not evidence that a change works.
+       */
+      verification?: VerificationStatus;
     };
 
 export type PermissionRequest = PermissionAction & {

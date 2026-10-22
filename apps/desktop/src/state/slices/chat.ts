@@ -1,4 +1,5 @@
 import type { AgentEvent, PermissionRequest, Tool } from '@helion/agent-core';
+import { describeVerification } from '@helion/agent-core';
 import type { StateCreator } from 'zustand';
 import {
   getSession,
@@ -633,6 +634,26 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
         createdAt: Date.now(),
       };
       set({ messages: [...get().messages, note], lastEventLabel: 'context compacted' });
+      return;
+    }
+    if (ev.type === 'verification') {
+      // The checks that ran and what they showed. The run's outcome is not
+      // "the loop ended" — it is this.
+      const note: ChatMessage = {
+        id: nextId(),
+        role: 'info',
+        text: `◇ ${describeVerification(ev.result)}\n${ev.result.checks
+          .map(
+            (c) =>
+              `  ${c.status === 'passed' ? '✓' : c.status === 'failed' ? '✗' : c.status === 'blocked' ? '⊘' : '·'} ${c.name}: ${c.summary}`,
+          )
+          .join('\n')}`,
+        createdAt: Date.now(),
+      };
+      set({
+        messages: [...get().messages, note],
+        lastEventLabel: describeVerification(ev.result),
+      });
       return;
     }
     if (ev.type === 'plan_proposed') {

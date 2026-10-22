@@ -22,7 +22,14 @@ import {
   isRetryableProviderMessage,
   isRetryableProviderStatus,
 } from './provider.js';
-import { type SchedulerOptions, executionBatches } from './scheduler.js';
+import {
+  NETWORK_TOOLS,
+  READ_ONLY_TOOLS,
+  SHELL_TOOLS,
+  type SchedulerOptions,
+  WRITE_TOOLS,
+  executionBatches,
+} from './scheduler.js';
 import { SpeculativeExecutor, isSpeculatable } from './speculative.js';
 import { pruneStaleReads } from './stale-context.js';
 import { limitToolOutput } from './tool-output.js';
@@ -32,6 +39,7 @@ import { errorResult, isErrorToolResult, stringifyToolResult } from './types.js'
 import type {
   AgentRules,
   Message,
+  PermissionAction,
   PermissionAnswer,
   PermissionEngine,
   PermissionRequestHandler,
@@ -41,6 +49,24 @@ import type {
   ToolResult,
 } from './types.js';
 import { DEFAULT_BUDGET_TOKENS, UsageTracker } from './usage.js';
+import {
+  type VerificationResult,
+  type VerificationStatus,
+  isVerificationResult,
+} from './verification.js';
+
+/**
+ * The verification result the verify tool produced, if it produced one.
+ *
+ * The canonical verify tool returns its record as structured data. Only that
+ * tool's result is treated as a verification: another tool returning an
+ * object that looks like one is not evidence that anything was checked.
+ */
+function extractVerification(toolName: string, result: ToolResult): VerificationResult | null {
+  if (toolName !== 'verify') return null;
+  if (result.type !== 'json') return null;
+  return isVerificationResult(result.data) ? result.data : null;
+}
 
 /**
  * Compose the system prompt from the operator's instructions and the
@@ -178,10 +204,6 @@ function interruptionReason(reason: unknown): string {
   return 'tool call aborted or timed out';
 }
 
-const READ_ONLY_TOOLS = new Set(['read', 'glob', 'grep']);
-const WRITE_TOOLS = new Set(['write', 'edit']);
-const SHELL_TOOLS = new Set(['bash']);
-const NETWORK_TOOLS = new Set(['network']);
 const SUBAGENT_TOOLS = new Set(['subagent', 'review']);
 
 type ToolExecutor = (
@@ -222,6 +244,14 @@ export class Agent {
   protected readonly maxToolOutputTokens: number;
   protected readonly staleReadPruning: boolean;
   protected readonly dynamicToolSelection: boolean;
+  /**
+   * Files this run has successfully written or edited.
+   *
+   * Verification uses this record to decide whether a documentation-only
+   * change can skip the test suite. The model's account of what it changed
+   * is not evidence; this is.
+   */
+  protected readonly changedPaths = new Set<string>();
 
   constructor(options: AgentOptions) {
     this.provider = options.provider;
@@ -268,6 +298,7 @@ export class Agent {
   }
 
   async *run(messages: Message[]): AsyncIterable<AgentEvent> {
+    this.changedPaths.clear();
     yield* runLoop({
       provider: this.provider,
       tools: this.tools,
@@ -298,6 +329,21 @@ export class Agent {
     });
   }
 
+  protected makeToolContext(abortSignal: AbortSignal): ToolContext {
+    return {
+      cwd: this.cwd,
+      env: this.env,
+      abortSignal,
+      permissions: this.permissions,
+      provider: this.provider,
+      ...(this.onPermissionRequest !== undefined
+        ? { onPermissionRequest: this.onPermissionRequest }
+        : {}),
+      ...(this.usage !== undefined ? { usage: this.usage } : {}),
+      changedPaths: [...this.changedPaths],
+    };
+  }
+
   protected async *executeToolCall(
     call: ToolCall,
   ): AsyncIterable<{ event: AgentEvent; message: Message | null }> {
@@ -323,60 +369,97 @@ export class Agent {
       );
       return;
     }
-
-    const action = toolCallToAction(call, this.cwd, tool);
-    const baseDecision = await this.permissions.check(action);
-    if (baseDecision === 'deny') {
-      yield this.toolResult(call, `Denied by policy: ${call.name}`, true, Date.now() - start);
-      return;
-    }
-    if (baseDecision === 'ask') {
-      if (!this.onPermissionRequest) {
+    // A tool that knows its own actions in advance — the verification tool
+    // runs the project's own scripts, which the call's arguments do not name —
+    // plans them here. The agent then runs the normal permission flow for
+    // each action, so the prompt names the command, the decision is
+    // remembered, and the request appears in the event stream.
+    const planCtx = this.makeToolContext(this.abortSignal);
+    let actions: ReadonlyArray<PermissionAction>;
+    if (tool.planPermissionActions) {
+      // The tool itself is still subject to a deny rule. Its planned actions
+      // are the real subjects of the prompt, so an `ask` for the tool is
+      // deferred to them; a deny is not.
+      const baseAction = toolCallToAction(call, this.cwd, tool);
+      const baseDecision = await this.permissions.check(baseAction);
+      if (baseDecision === 'deny' || (baseDecision !== 'allow' && baseDecision !== 'ask')) {
+        yield this.toolResult(call, `Denied by policy: ${call.name}`, true, Date.now() - start);
+        return;
+      }
+      try {
+        actions = await this.runToolWithTimeout(
+          Promise.resolve(tool.planPermissionActions(call.arguments, planCtx)),
+          this.abortSignal,
+        );
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
         yield this.toolResult(
           call,
-          `No permission handler configured for ask decision on ${call.name}`,
+          `Could not plan ${call.name}: ${message}`,
           true,
           Date.now() - start,
         );
         return;
       }
-      const request = { ...action, reason: `tool call: ${call.name}` };
-      const requestId = randomId('perm');
-      yield { event: { type: 'permission_required', request, requestId }, message: null };
-      // The answer crossed a trust boundary (IPC frame, stdin line, prompt),
-      // so it is validated before it can grant anything: only the explicit
-      // allow answers grant. Anything else denies.
-      const answer = normalizePermissionAnswer(
-        await this.resolvePermissionRequest(this.onPermissionRequest(request, requestId)),
-      );
-      const granted = isAllowAnswer(answer);
-      const scope = scopeForAnswer(answer);
-      yield {
-        event: {
-          type: 'permission_resolved',
-          request,
-          requestId,
-          decision: granted ? 'allow' : 'deny',
-        },
-        message: null,
-      };
-      if (scope !== undefined) {
-        this.permissions.remember?.(action, granted ? 'allow' : 'deny', scope);
-      }
-      if (!granted) {
-        yield this.toolResult(call, `Denied by user: ${call.name}`, true, Date.now() - start);
+    } else {
+      actions = [toolCallToAction(call, this.cwd, tool)];
+    }
+
+    for (const action of actions) {
+      const description = describePermissionAction(action);
+      const decision = await this.permissions.check(action);
+      if (decision === 'deny') {
+        yield this.toolResult(call, `Denied by policy: ${description}`, true, Date.now() - start);
         return;
       }
-    } else if (baseDecision !== 'allow') {
-      // An engine returned a decision outside the closed vocabulary. Fail
-      // closed: an unrecognized decision is never permission to execute.
-      yield this.toolResult(
-        call,
-        `Denied by policy: unrecognized permission decision for ${call.name}`,
-        true,
-        Date.now() - start,
-      );
-      return;
+      if (decision === 'ask') {
+        if (!this.onPermissionRequest) {
+          yield this.toolResult(
+            call,
+            `No permission handler configured for ask decision on ${description}`,
+            true,
+            Date.now() - start,
+          );
+          return;
+        }
+        const request = { ...action, reason: `tool call: ${call.name}` };
+        const requestId = randomId('perm');
+        yield { event: { type: 'permission_required', request, requestId }, message: null };
+        // The answer crossed a trust boundary (IPC frame, stdin line, prompt),
+        // so it is validated before it can grant anything: only the explicit
+        // allow answers grant. Anything else denies.
+        const answer = normalizePermissionAnswer(
+          await this.resolvePermissionRequest(this.onPermissionRequest(request, requestId)),
+        );
+        const granted = isAllowAnswer(answer);
+        const scope = scopeForAnswer(answer);
+        yield {
+          event: {
+            type: 'permission_resolved',
+            request,
+            requestId,
+            decision: granted ? 'allow' : 'deny',
+          },
+          message: null,
+        };
+        if (scope !== undefined) {
+          this.permissions.remember?.(action, granted ? 'allow' : 'deny', scope);
+        }
+        if (!granted) {
+          yield this.toolResult(call, `Denied by user: ${description}`, true, Date.now() - start);
+          return;
+        }
+      } else if (decision !== 'allow') {
+        // An engine returned a decision outside the closed vocabulary. Fail
+        // closed: an unrecognized decision is never permission to execute.
+        yield this.toolResult(
+          call,
+          `Denied by policy: unrecognized permission decision for ${description}`,
+          true,
+          Date.now() - start,
+        );
+        return;
+      }
     }
 
     // Serve a pre-computed speculative result only after the call is allowed,
@@ -400,15 +483,8 @@ export class Agent {
         : undefined;
 
     const ctx: ToolContext = {
-      cwd: this.cwd,
-      env: this.env,
-      abortSignal: toolAbort.signal,
-      permissions: this.permissions,
-      provider: this.provider,
-      ...(this.onPermissionRequest !== undefined
-        ? { onPermissionRequest: this.onPermissionRequest }
-        : {}),
-      ...(this.usage !== undefined ? { usage: this.usage } : {}),
+      ...this.makeToolContext(toolAbort.signal),
+      ...(tool.planPermissionActions ? { approvedActions: actions } : {}),
     };
 
     let output: ToolResult;
@@ -434,10 +510,18 @@ export class Agent {
 
     if (!isError && WRITE_TOOLS.has(call.name)) {
       this.speculative?.clear();
+      const changed = stringArg(call.arguments, 'path');
+      if (changed !== null) this.changedPaths.add(changed);
     }
 
     const text = stringifyToolResult(output);
     const capped = await this.truncateToolOutput(text);
+    // A verification result is a first-class record, not just tool output:
+    // the run's outcome has to say what was checked and what it showed.
+    const verification = extractVerification(call.name, output);
+    if (verification) {
+      yield { event: { type: 'verification', result: verification }, message: null };
+    }
     yield this.toolResult(call, capped, isError, Date.now() - start, output);
   }
 
@@ -684,6 +768,29 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
 
   let pending: PendingCompaction | undefined;
   /**
+   * What the last verification showed.
+   *
+   * The run's outcome is not "the loop ended": it is what the checks
+   * said, and the absence of a verification is itself an answer — nothing
+   * was checked.
+   */
+  let lastVerification: VerificationStatus | undefined;
+  /**
+   * The terminal event of this run.
+   *
+   * Every way the run can end goes through here, so the verification
+   * status is on the terminal event whichever way it ended.
+   */
+  const endRun = (
+    reason: 'completed' | 'aborted' | 'error' | 'budget_exceeded' | 'max_steps' | 'plan',
+    message?: string,
+  ): AgentEvent => ({
+    type: 'session_end',
+    reason,
+    ...(message !== undefined ? { message } : {}),
+    ...(lastVerification !== undefined ? { verification: lastVerification } : {}),
+  });
+  /**
    * True once a terminal event has been produced.
    *
    * A run has exactly one terminal event. A tool path may end the run
@@ -808,7 +915,7 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
     const salvage: Message = { role: 'system', content: SALVAGE_MESSAGE };
     history.push(salvage);
     appendToStore(salvage);
-    yield { type: 'session_end', reason: 'aborted' };
+    yield endRun('aborted');
   };
 
   for (let step = 0; step < opts.maxSteps; step++) {
@@ -885,7 +992,7 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
         `the model's ${opts.provider.capabilities.maxContextTokens}-token context window ` +
         `(limit ${overflow.limit}). The conversation is too long to continue.`;
       yield { type: 'error', error: { message, code: 'context_overflow' } };
-      yield { type: 'session_end', reason: 'error', message };
+      yield endRun('error', message);
       return;
     }
 
@@ -910,7 +1017,7 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
 
     if (result.error) {
       for (const ev of await flushPendingCompaction(step)) yield ev;
-      yield { type: 'session_end', reason: 'error' };
+      yield endRun('error');
       return;
     }
 
@@ -938,7 +1045,7 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
       // runaway guard (unknown-priced models compute $0 cost forever).
       if (opts.budgetExceededHalt !== false && opts.usage.wouldExceedBudget(0, 0)) {
         for (const ev of await flushPendingCompaction(step)) yield ev;
-        yield { type: 'session_end', reason: 'budget_exceeded' };
+        yield endRun('budget_exceeded');
         return;
       }
     }
@@ -952,7 +1059,7 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
         finish_reason: normalizeFinishReason(result.finishReason),
       };
       for (const ev of await flushPendingCompaction(step)) yield ev;
-      yield { type: 'session_end', reason: 'completed' };
+      yield endRun('completed');
       return;
     }
 
@@ -976,7 +1083,7 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
         const stopIndex = decisions.findIndex((d) => d === 'stop');
         if (stopIndex !== -1) {
           for (const ev of await flushPendingCompaction(step)) yield ev;
-          yield { type: 'session_end', reason: 'error', message: LOOP_STOP_MESSAGE };
+          yield endRun('error', LOOP_STOP_MESSAGE);
           return;
         }
       }
@@ -1011,6 +1118,11 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
       const unattributed: Message[] = [];
       for await (const { event, message, callId } of mergeToolExecutions(entries)) {
         yield event;
+        if (event.type === 'verification') {
+          // The run's outcome is what the checks showed, not that the loop
+          // reached the end.
+          lastVerification = event.result.status;
+        }
         if (event.type === 'session_end') {
           // A tool path that ended the run (the plan path proposes a plan
           // and stops) has already produced the terminal event. The loop must
@@ -1018,6 +1130,11 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
           terminalEmitted = true;
         }
         if (event.type === 'tool_result') {
+          if (!event.is_error && WRITE_TOOLS.has(event.name)) {
+            // A verification describes the tree at the moment it ran. A
+            // later successful mutation makes that description stale.
+            lastVerification = undefined;
+          }
           resultFlags.set(event.id, {
             isError: event.is_error,
             errorType:
@@ -1080,7 +1197,7 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
   }
 
   for (const ev of await flushPendingCompaction()) yield ev;
-  yield { type: 'session_end', reason: 'max_steps' };
+  yield endRun('max_steps');
 }
 
 async function callModel(opts: {
@@ -1483,6 +1600,23 @@ async function* mergeToolExecutions(entries: ToolExecutionEntry[]): AsyncIterabl
       continue;
     }
     yield queue.shift()!;
+  }
+}
+
+function describePermissionAction(action: PermissionAction): string {
+  switch (action.kind) {
+    case 'file_read':
+      return `read ${action.path}`;
+    case 'file_write':
+      return `write ${action.path}`;
+    case 'shell':
+      return `run ${action.command}`;
+    case 'network':
+      return `connect to ${action.url}`;
+    case 'subagent':
+      return 'start a subagent';
+    case 'other':
+      return `run ${action.tool}`;
   }
 }
 
