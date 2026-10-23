@@ -43,8 +43,10 @@ export type { ParsedDiagnostic } from './builtin/index.js';
 
 export {
   GroundingTracker,
+  assertNotAborted,
+  isAborted,
   requiresRead,
   recordRead,
   recordWrite,
 } from './grounding.js';
-export type { TrackedFile, GroundingDiff } from './grounding.js';
+export type { TrackedFile, GroundingDiff, FileFingerprint } from './grounding.js';

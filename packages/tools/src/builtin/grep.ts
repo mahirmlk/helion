@@ -1,7 +1,7 @@
-import { promises as fsp } from 'node:fs';
 import type { JSONSchema, Tool } from '@helion/agent-core';
 import { textResult } from '@helion/agent-core';
 import type { FileStore } from '@helion/fs';
+import { assertNotAborted, isAborted } from '../grounding.js';
 import { globToRegex } from './glob-utils.js';
 
 export const GrepToolParameters: JSONSchema = {
@@ -96,7 +96,8 @@ export function createGrepTool(fs: FileStore): Tool {
       'Search file contents with a regex. Returns matches with file:line:content format.',
     parameters: GrepToolParameters,
     tags: ['read-only'],
-    execute: async (args) => {
+    execute: async (args, toolCtx) => {
+      assertNotAborted(toolCtx);
       const {
         pattern,
         path: dirArg,
@@ -116,12 +117,14 @@ export function createGrepTool(fs: FileStore): Tool {
       const matches: string[] = [];
 
       for (const entry of all) {
+        if (isAborted(toolCtx)) throw new Error('aborted: the run was cancelled during grep');
         if (!entry.isFile) continue;
         if (includeRe && !includeRe.test(entry.path)) continue;
-        const abs = fs.resolve(entry.path);
+        // Read through the store's jailed path: a lexical resolve plus a raw
+        // readFile would reach a symlinked file the jail excludes.
         let text: string;
         try {
-          text = await fsp.readFile(abs, 'utf8');
+          text = await fs.read(entry.path);
         } catch {
           continue;
         }

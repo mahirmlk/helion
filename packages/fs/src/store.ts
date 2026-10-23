@@ -2,15 +2,28 @@ import { type Stats, promises as fsp } from 'node:fs';
 import path from 'node:path';
 import { type EditResult, type FileEdit, applyEdit } from './edit.js';
 import { type FileEntry, IgnoreMatcher, defaultIgnoreRules } from './ignore.js';
+import type { FileMutationJournal } from './journal.js';
 import { resolveReal, resolveWithin } from './path-jail.js';
 
 export type FileStat = {
   path: string;
   size: number;
   mtimeMs: number;
+  ctimeMs: number;
   isFile: boolean;
   isDirectory: boolean;
   isSymlink: boolean;
+};
+
+export type FileStoreOptions = {
+  followSymlinks: boolean;
+  /**
+   * When set, every mutation records its pre-image through this journal and
+   * the mutation is refused when the journal fails. The recoverability the
+   * architecture promises is only real when the journal is wired, so product
+   * surfaces (chat, run, headless, daemon) attach the session's journal.
+   */
+  mutationJournal?: FileMutationJournal;
 };
 
 export class FileStore {
@@ -23,11 +36,26 @@ export class FileStore {
    * batches, comparing normalized paths). Direct `FileStore` users with their
    * own concurrency must serialize same-path writes themselves.
    */
+  private mutationJournal: FileMutationJournal | null;
+  private readonly followSymlinks: boolean;
+
   constructor(
     public readonly root: string,
     public ignore: IgnoreMatcher,
-    public readonly options: { followSymlinks: boolean } = { followSymlinks: false },
-  ) {}
+    options: Partial<FileStoreOptions> = {},
+  ) {
+    this.followSymlinks = options.followSymlinks ?? false;
+    this.mutationJournal = options.mutationJournal ?? null;
+  }
+
+  /**
+   * Attaches (or replaces) the mutation journal after construction. Surfaces
+   * that only learn their session id after the tools are built wire the
+   * journal here; mutations attempted before an attach run without one.
+   */
+  setMutationJournal(journal: FileMutationJournal | null): void {
+    this.mutationJournal = journal;
+  }
 
   static async create(root: string, extraIgnores: string[] = []): Promise<FileStore> {
     const matcher = await IgnoreMatcher.fromProject(root);
@@ -49,13 +77,31 @@ export class FileStore {
 
   private async resolveInside(requested: string): Promise<string> {
     return resolveReal(requested, this.root, {
-      followSymlinks: this.options.followSymlinks,
+      followSymlinks: this.followSymlinks,
     });
   }
 
   async read(requested: string): Promise<string> {
     const abs = await this.resolveInside(requested);
     return fsp.readFile(abs, 'utf8');
+  }
+
+  /**
+   * One consistent observation of a file: the content and the stat come from
+   * the same open handle, so the grounding tracker can record the exact
+   * version the model was shown. A separate read-then-stat would bless the
+   * write with a *newer* mtime than the content it actually saw.
+   */
+  async readWithStat(requested: string): Promise<{ content: string; stat: FileStat }> {
+    const abs = await this.resolveInside(requested);
+    const handle = await fsp.open(abs, 'r');
+    try {
+      const stats = await handle.stat();
+      const content = await handle.readFile('utf8');
+      return { content, stat: toFileStat(abs, stats) };
+    } finally {
+      await handle.close();
+    }
   }
 
   async readBytes(requested: string): Promise<Uint8Array> {
@@ -81,8 +127,9 @@ export class FileStore {
 
   async write(requested: string, content: string): Promise<void> {
     const abs = await this.resolveInside(requested);
-    await fsp.mkdir(path.dirname(abs), { recursive: true });
-    await atomicWrite(abs, content);
+    const fileExists = await this.pathExists(abs);
+    const original = fileExists ? await fsp.readFile(abs, 'utf8') : null;
+    await this.commitMutation(abs, original, content);
   }
 
   async applyEdit(edit: FileEdit): Promise<EditResult> {
@@ -91,9 +138,34 @@ export class FileStore {
     const original = fileExists ? await fsp.readFile(abs, 'utf8') : '';
     const result = applyEdit(original, edit, fileExists);
     if (!result.ok) return result;
-    await fsp.mkdir(path.dirname(abs), { recursive: true });
-    await atomicWrite(abs, result.newContent);
+    await this.commitMutation(abs, fileExists ? original : null, result.newContent);
     return result;
+  }
+
+  /**
+   * The single controlled mutation commit. The pre-image goes to the journal
+   * first and is awaited; a journal failure leaves the disk untouched.
+   */
+  private async commitMutation(
+    abs: string,
+    prevContent: string | null,
+    nextContent: string,
+  ): Promise<void> {
+    const journal = this.mutationJournal;
+    if (journal) {
+      await journal.recordPreImage({
+        path: this.relativeToRoot(abs),
+        prevContent,
+        nextContent,
+      });
+    }
+    await fsp.mkdir(path.dirname(abs), { recursive: true });
+    await atomicWrite(abs, nextContent);
+  }
+
+  private relativeToRoot(abs: string): string {
+    const rel = path.relative(this.root, abs);
+    return rel === '' ? abs : rel.split(path.sep).join('/');
   }
 
   async list(
@@ -137,7 +209,7 @@ export class FileStore {
       const isSymlink = stats.isSymbolicLink();
       const isDir = isSymlink ? false : stats.isDirectory();
       const isFile = isSymlink ? false : stats.isFile();
-      if (isSymlink && !this.options.followSymlinks) continue;
+      if (isSymlink && !this.followSymlinks) continue;
       if (this.ignore.ignores(abs, this.root, isDir)) continue;
       out.push({ path: rel, isDirectory: isDir, isFile, isSymlink });
       if (isDir) await this.walk(abs, rel, out, depth + 1, maxDepth, opts);
@@ -159,6 +231,7 @@ function toFileStat(abs: string, s: Stats): FileStat {
     path: abs,
     size: s.size,
     mtimeMs: s.mtimeMs,
+    ctimeMs: s.ctimeMs,
     isFile: s.isFile(),
     isDirectory: s.isDirectory(),
     isSymlink: s.isSymbolicLink(),
@@ -166,8 +239,13 @@ function toFileStat(abs: string, s: Stats): FileStat {
 }
 
 async function atomicWrite(abs: string, content: string): Promise<void> {
+  // Preserve the target's mode (and ownership where the platform allows):
+  // the replacement file is created fresh by the rename, and without this a
+  // rewritten script would lose its executable bit.
+  const prev = await fsp.stat(abs).catch(() => null);
+  const mode = prev !== null ? prev.mode & 0o777 : undefined;
   const tmp = `${abs}.helion-tmp-${process.pid}-${Date.now().toString(36)}`;
-  const handle = await fsp.open(tmp, 'w');
+  const handle = await fsp.open(tmp, 'w', mode);
   try {
     await handle.writeFile(content, 'utf8');
     await handle.sync();
@@ -191,6 +269,28 @@ async function atomicWrite(abs: string, content: string): Promise<void> {
     }
     await fsp.unlink(tmp).catch(() => {});
     throw err;
+  }
+  if (prev !== null) {
+    // The mode the tmp file received passes through umask; restore the exact
+    // bits. Ownership needs privilege on POSIX — best-effort, never fatal.
+    await fsp.chmod(abs, prev.mode & 0o777).catch(() => {});
+    if (process.platform !== 'win32') {
+      await fsp.chown(abs, prev.uid, prev.gid).catch(() => {});
+    }
+  }
+  if (process.platform !== 'win32') {
+    // Sync the parent directory so the rename itself survives a crash.
+    const dir = await fsp.open(path.dirname(abs), 'r').catch(() => null);
+    if (dir !== null) {
+      try {
+        await dir.sync();
+      } catch {
+        // Directory fsync is unsupported on some filesystems; the rename is
+        // still ordered after the file's own sync either way.
+      } finally {
+        await dir.close();
+      }
+    }
   }
 }
 

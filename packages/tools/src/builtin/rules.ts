@@ -1,6 +1,12 @@
 import type { JSONSchema, Tool } from '@helion/agent-core';
 import { errorResult, textResult } from '@helion/agent-core';
 import type { FileStore } from '@helion/fs';
+import {
+  type GroundingTracker,
+  assertNotAborted,
+  recordWrite,
+  requiresRead,
+} from '../grounding.js';
 
 export const DEFAULT_RULES_PATH = '.helion/rules.md';
 
@@ -31,15 +37,27 @@ export type UpdateRulesToolOptions = {
    * Default `.helion/rules.md`.
    */
   rulesPath?: string;
+  /**
+   * When set, updating an existing rules file requires the model to have
+   * read it first — the same read-before-write gate every other write tool
+   * answers to. The rules are project memory; overwriting one blind is how
+   * a model erases conventions it never saw.
+   */
+  grounding?: GroundingTracker;
 };
 
 /**
  * Self-updating project memory. When the user corrects the agent (or the agent
  * discovers a convention), this persists the lesson to `.helion/rules.md`,
  * which is loaded at the top of the system prompt on every future session.
+ *
+ * The mutation goes through the same controlled path as every other write —
+ * jailed, grounded, and journaled — so a rules change is undoable like any
+ * other file change.
  */
 export function createUpdateRulesTool(fs: FileStore, options: UpdateRulesToolOptions = {}): Tool {
   const rulesPath = options.rulesPath ?? DEFAULT_RULES_PATH;
+  const { grounding } = options;
   return {
     name: 'update_project_rules',
     description:
@@ -48,7 +66,8 @@ export function createUpdateRulesTool(fs: FileStore, options: UpdateRulesToolOpt
       'discover a firm project standard (import style, test conventions, invariant).',
     parameters: UpdateRulesToolParameters,
     tags: ['write'],
-    execute: async (args) => {
+    execute: async (args, ctx) => {
+      assertNotAborted(ctx);
       const { rule, action } = args as { rule?: unknown; action?: unknown; path?: unknown };
       if (typeof rule !== 'string' || rule.trim() === '') {
         return errorResult('Error: update_project_rules requires a non-empty rule string');
@@ -63,13 +82,13 @@ export function createUpdateRulesTool(fs: FileStore, options: UpdateRulesToolOpt
           : rulesPath;
       const mode = action === 'replace' ? 'replace' : 'append';
       const ruleText = rule.trim();
+      const diff = await requiresRead(grounding, fs, target);
+      if (diff && grounding) {
+        return errorResult(grounding.reason(diff));
+      }
+      const exists = await fs.exists(target);
       try {
-        let current = '';
-        try {
-          current = await fs.read(target);
-        } catch {
-          current = '';
-        }
+        const current = exists ? await fs.read(target) : '';
         let next: string;
         if (mode === 'replace') {
           next = `${ruleText}\n`;
@@ -77,7 +96,15 @@ export function createUpdateRulesTool(fs: FileStore, options: UpdateRulesToolOpt
           const body = current.trimEnd();
           next = body.length > 0 ? `${body}\n\n- ${ruleText}\n` : `- ${ruleText}\n`;
         }
-        await fs.write(target, next);
+        const result = await fs.applyEdit(
+          exists
+            ? { kind: 'overwrite', path: target, content: next }
+            : { kind: 'create', path: target, content: next },
+        );
+        if (!result.ok) {
+          return errorResult(`Error updating ${target}: ${result.error} — ${result.details}`);
+        }
+        await recordWrite(grounding, fs, target);
         return textResult(
           `Updated ${target} (${mode}): a new project rule is persisted for future sessions. ` +
             `Review it in ${target} — the file is part of the project.`,

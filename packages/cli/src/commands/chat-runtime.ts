@@ -1,13 +1,10 @@
-import { promises as fsp } from 'node:fs';
-import path from 'node:path';
 import type { Message, ModelProvider, Tool } from '@helion/agent-core';
-import { isErrorToolResult } from '@helion/agent-core';
 import { type McpEvent, McpRegistry, loadMcpConfig } from '@helion/mcp';
 import type { StaticRuleConfig } from '@helion/permissions';
-import { type SessionMetadata, SessionStore } from '@helion/sessions';
+import { type SessionMetadata, SessionMutationJournal, SessionStore } from '@helion/sessions';
 import { render } from 'ink';
 import React from 'react';
-import { loadProjectRules } from '../lib/built-in-tools.js';
+import { builtInFileStore, loadProjectRules } from '../lib/built-in-tools.js';
 import {
   createSessionBranch,
   currentBranch as getCurrentBranch,
@@ -119,6 +116,10 @@ export async function runChat(flags: ChatFlags): Promise<void> {
     }
   }
 
+  // The mutation journal makes every file mutation durably recorded before
+  // it commits — write, edit, and rules updates all restore from it.
+  builtInFileStore()?.setMutationJournal(new SessionMutationJournal(store, sessionId));
+
   let recentSessions: SessionMetadata[] = [];
   try {
     recentSessions = (await store.list()).slice(0, 5);
@@ -169,12 +170,7 @@ export async function runChat(flags: ChatFlags): Promise<void> {
       }
     }
     const mcpTools = registry.tools();
-    const allTools = withFileJournal(
-      mergeTools(flags.tools, mcpTools),
-      store,
-      sessionId,
-      flags.cwd,
-    );
+    const allTools = mergeTools(flags.tools, mcpTools);
     const env = process.env as Record<string, string>;
     const rules = await loadProjectRules(flags.cwd);
     const { repoMapFor, retrieveSnippets } = await import('../lib/retrieval.js');
@@ -270,43 +266,4 @@ function mergeTools(builtin: Tool[], mcp: Tool[]): Tool[] {
     out.push(t);
   }
   return out;
-}
-
-/**
- * Journal every successful `write`/`edit` so the session file-journal is
- * actually populated (undo/redo and audit depend on it). Records the
- * pre-write bytes, so `/undo` restores them. Best-effort: journal failures
- * never fail the tool call.
- */
-function withFileJournal(
-  tools: Tool[],
-  store: SessionStore,
-  sessionId: string,
-  cwd: string,
-): Tool[] {
-  return tools.map((t) => {
-    if (t.name !== 'write' && t.name !== 'edit') return t;
-    const inner = t.execute;
-    return {
-      ...t,
-      execute: async (args, ctx) => {
-        const p = (args as { path?: unknown } | null)?.path;
-        let prev: string | null = null;
-        if (typeof p === 'string') {
-          try {
-            prev = await fsp.readFile(path.resolve(cwd, p), 'utf8');
-          } catch {
-            prev = null;
-          }
-        }
-        const result = await inner(args, ctx);
-        if (!isErrorToolResult(result) && typeof p === 'string') {
-          void store
-            .appendFileSnapshot(sessionId, { path: p, content: prev ?? '' })
-            .catch(() => {});
-        }
-        return result;
-      },
-    };
-  });
 }

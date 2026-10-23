@@ -10,7 +10,8 @@ import {
 } from '@helion/agent-core';
 import { IpcServer } from '@helion/daemon';
 import { StaticPermissionEngine } from '@helion/permissions';
-import type { SessionStore } from '@helion/sessions';
+import { SessionMutationJournal, type SessionStore } from '@helion/sessions';
+import { builtInFileStore } from '../lib/built-in-tools.js';
 
 export type HeadlessOptions = {
   provider: ModelProvider;
@@ -232,6 +233,14 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
   const history: Message[] = [];
 
   const sessionId = opts.sessionId ?? `sess_${Date.now().toString(36)}`;
+
+  // The headless/sidecar surface journals mutations into the same session the
+  // conversation lives in, so the Desktop's undo path sees them too.
+  if (opts.sessionStore) {
+    builtInFileStore()?.setMutationJournal(
+      new SessionMutationJournal(opts.sessionStore, sessionId),
+    );
+  }
 
   const abortController = new AbortController();
   if (opts.signal) {

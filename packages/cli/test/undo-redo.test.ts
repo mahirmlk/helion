@@ -1,32 +1,39 @@
 import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { FileStore } from '@helion/fs';
 import type { FileJournalEntry } from '@helion/sessions';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { newUndoRedoState, pushUndo, redo, undo } from '../src/lib/undo-redo.js';
 
 let tmp: string;
+let fs: FileStore;
 beforeEach(async () => {
   tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-undo-'));
+  fs = await FileStore.create(tmp);
 });
 afterEach(async () => {
   await fsp.rm(tmp, { recursive: true, force: true });
 });
+
+function entry(seq: number, file: string, content: string, nextContent?: string): FileJournalEntry {
+  return {
+    seq,
+    path: file,
+    content,
+    ...(nextContent !== undefined ? { nextContent } : {}),
+    recordedAt: Date.now(),
+  };
+}
 
 describe('undo/redo', () => {
   it('restores a file from the undo stack', async () => {
     const file = path.join(tmp, 'a.txt');
     await fsp.writeFile(file, 'first', 'utf8');
     const state = newUndoRedoState();
-    const entry: FileJournalEntry = {
-      seq: 1,
-      path: file,
-      content: 'first',
-      recordedAt: Date.now(),
-    };
-    pushUndo(state, entry);
+    pushUndo(state, entry(1, file, 'first', 'second'));
     await fsp.writeFile(file, 'second', 'utf8');
-    const result = await undo(state, tmp);
+    const result = await undo(state, fs);
     expect(result.restored?.path).toBe(file);
     const after = await fsp.readFile(file, 'utf8');
     expect(after).toBe('first');
@@ -36,20 +43,68 @@ describe('undo/redo', () => {
     const file = path.join(tmp, 'a.txt');
     await fsp.writeFile(file, 'first', 'utf8');
     const state = newUndoRedoState();
-    pushUndo(state, { seq: 1, path: file, content: 'first', recordedAt: 0 });
+    pushUndo(state, entry(1, file, 'first', 'second'));
     await fsp.writeFile(file, 'second', 'utf8');
-    await undo(state, tmp);
+    await undo(state, fs);
     const after = await fsp.readFile(file, 'utf8');
     expect(after).toBe('first');
-    await redo(state, tmp);
+    await redo(state, fs);
     const finalContent = await fsp.readFile(file, 'utf8');
     expect(finalContent).toBe('second');
   });
 
   it('returns a reason when there is nothing to undo', async () => {
     const state = newUndoRedoState();
-    const result = await undo(state, tmp);
+    const result = await undo(state, fs);
     expect(result.restored).toBeNull();
     expect(result.reason).toBeDefined();
+  });
+
+  it('refuses to restore when the file changed after the snapshot (conflict gate)', async () => {
+    const file = path.join(tmp, 'c.txt');
+    await fsp.writeFile(file, 'first', 'utf8');
+    const state = newUndoRedoState();
+    pushUndo(state, entry(1, file, 'first', 'second'));
+    // The file moved on after the mutation: undoing would clobber this.
+    await fsp.writeFile(file, 'changed-by-someone-else', 'utf8');
+    const result = await undo(state, fs);
+    expect(result.restored).toBeNull();
+    expect(result.reason).toContain('refusing to restore');
+    // The entry is back on the stack — the decision not to clobber is not a
+    // decision to forget the history.
+    expect(state.undoStack).toHaveLength(1);
+    expect(await fsp.readFile(file, 'utf8')).toBe('changed-by-someone-else');
+  });
+
+  it('refuses entries that predate post-image recording', async () => {
+    const file = path.join(tmp, 'legacy.txt');
+    await fsp.writeFile(file, 'legacy-new', 'utf8');
+    const state = newUndoRedoState();
+    pushUndo(state, entry(1, file, 'legacy-old')); // no nextContent
+    const result = await undo(state, fs);
+    expect(result.restored).toBeNull();
+    expect(result.reason).toContain('predates post-image recording');
+    expect(await fsp.readFile(file, 'utf8')).toBe('legacy-new');
+  });
+
+  it('restores are journaled like any other mutation', async () => {
+    const file = path.join(tmp, 'j.txt');
+    await fsp.writeFile(file, 'v1', 'utf8');
+    const state = newUndoRedoState();
+    pushUndo(state, entry(1, file, 'v1', 'v2'));
+    await fsp.writeFile(file, 'v2', 'utf8');
+    const seen: Array<{ path: string; prevContent: string | null; nextContent: string }> = [];
+    fs.setMutationJournal({
+      recordPreImage: async (record) => {
+        seen.push(record);
+      },
+    });
+    await undo(state, fs);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.path.replace(/\\/g, '/')).toBe('j.txt');
+    expect(seen[0]?.prevContent).toBe('v2');
+    expect(seen[0]?.nextContent).toBe('v1');
+    // The undo itself is undoable through the journal it just wrote.
+    expect(state.redoStack[0]?.nextContent).toBe('v1');
   });
 });

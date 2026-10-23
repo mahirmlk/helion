@@ -67,4 +67,29 @@ describe('update_project_rules', () => {
     const st = await fsp.stat(abs);
     expect(st.isFile()).toBe(true);
   });
+
+  it('a grounded tool refuses to overwrite rules it has not read', async () => {
+    await fsp.mkdir(path.join(tmpDir, '.helion'), { recursive: true });
+    await fsp.writeFile(path.join(tmpDir, DEFAULT_RULES_PATH), '- Existing convention\n', 'utf8');
+    const { GroundingTracker } = await import('@helion/fs');
+    const grounding = new GroundingTracker(tmpDir);
+    const tool = createUpdateRulesTool(fs, { grounding });
+
+    const out = await tool.execute({ rule: 'Bulldoze everything.' });
+    expect(stringifyToolResult(out!)).toContain('You must call read');
+    const content = await fsp.readFile(path.join(tmpDir, DEFAULT_RULES_PATH), 'utf8');
+    expect(content).toBe('- Existing convention\n');
+  });
+
+  it('rule updates go through the mutation journal (undoable)', async () => {
+    const seen: Array<{ path: string; nextContent: string }> = [];
+    fs.setMutationJournal({
+      recordPreImage: async (r) => void seen.push({ path: r.path, nextContent: r.nextContent }),
+    });
+    const tool = createUpdateRulesTool(fs);
+    await tool.execute({ rule: 'Journaled rule.' });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.path.replace(/\\/g, '/')).toBe(DEFAULT_RULES_PATH);
+    expect(seen[0]?.nextContent).toContain('Journaled rule.');
+  });
 });

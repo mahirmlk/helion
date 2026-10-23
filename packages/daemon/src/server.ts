@@ -2,6 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { type Server, type Socket, createServer } from 'node:net';
 import path from 'node:path';
 import type { Message, ModelProvider, Tool } from '@helion/agent-core';
+import type { FileStore } from '@helion/fs';
 import {
   type DaemonRequest,
   type DaemonResponse,
@@ -23,6 +24,8 @@ export type DaemonOptions = {
   tools: Tool[];
   systemPrompt: string;
   env?: Readonly<Record<string, string>>;
+  /** The FileStore the built-in tools capture; sessions journal through it. */
+  fileStore?: FileStore;
   /** Optional fixed auth token. When omitted, a random one is generated per instance. */
   authToken?: string;
 };
@@ -227,6 +230,7 @@ export class HelionDaemon {
       env: this.opts.env ?? {},
       sessionId,
       sessionDir: this.opts.sessionDirFor(cwd),
+      ...(this.opts.fileStore !== undefined ? { fileStore: this.opts.fileStore } : {}),
       onEvent: (event) => this.fanOut(sessionId, event),
     });
     this.runners.set(sessionId, runner);

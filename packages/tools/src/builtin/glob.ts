@@ -1,6 +1,7 @@
 import type { JSONSchema, Tool } from '@helion/agent-core';
 import { textResult } from '@helion/agent-core';
 import type { FileStore } from '@helion/fs';
+import { assertNotAborted } from '../grounding.js';
 import { globToRegex } from './glob-utils.js';
 
 export const GlobToolParameters: JSONSchema = {
@@ -19,7 +20,8 @@ export function createGlobTool(fs: FileStore): Tool {
     description: 'List files matching a glob pattern. Respects .gitignore.',
     parameters: GlobToolParameters,
     tags: ['read-only'],
-    execute: async (args) => {
+    execute: async (args, ctx) => {
+      assertNotAborted(ctx);
       const { pattern, path } = args as { pattern: string; path?: string };
       const entries = await fs.list(path ?? '.');
       const re = globToRegex(pattern);

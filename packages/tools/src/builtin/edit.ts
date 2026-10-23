@@ -1,7 +1,12 @@
 import type { JSONSchema, Tool } from '@helion/agent-core';
 import { errorResult, textResult } from '@helion/agent-core';
 import type { EditResult, FileStore } from '@helion/fs';
-import { type GroundingTracker, recordWrite, requiresRead } from '../grounding.js';
+import {
+  type GroundingTracker,
+  assertNotAborted,
+  recordWrite,
+  requiresRead,
+} from '../grounding.js';
 import type { FileWriteHook } from './write.js';
 
 export const EditToolParameters: JSONSchema = {
@@ -71,7 +76,8 @@ export function createEditTool(fs: FileStore, options: EditToolOptions = {}): To
       'The file must be read (or written) in this session before it can be edited.',
     parameters: EditToolParameters,
     tags: ['write'],
-    execute: async (args) => {
+    execute: async (args, ctx) => {
+      assertNotAborted(ctx);
       const {
         path,
         old,

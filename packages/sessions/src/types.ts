@@ -26,7 +26,15 @@ export type SessionRecord = {
 export type FileJournalEntry = {
   seq: number;
   path: string;
+  /** The content before the mutation (the pre-image `/undo` restores). */
   content: string;
+  /**
+   * The content the mutation wrote (the post-image), when the recording
+   * journal provided it. Undo/redo verify the file still holds this state
+   * before restoring, so a later change is reported as a conflict instead
+   * of being clobbered.
+   */
+  nextContent?: string;
   recordedAt: number;
 };
 

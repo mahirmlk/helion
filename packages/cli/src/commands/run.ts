@@ -9,7 +9,8 @@ import {
   recordReplay,
 } from '@helion/agent-core';
 import { StaticPermissionEngine } from '@helion/permissions';
-import { SessionStore } from '@helion/sessions';
+import { SessionMutationJournal, SessionStore } from '@helion/sessions';
+import { builtInFileStore } from '../lib/built-in-tools.js';
 import { HistoryBuilder } from '../lib/history-builder.js';
 import { projectSessionsDir } from '../lib/paths.js';
 
@@ -63,6 +64,12 @@ export async function runOnce(opts: RunOptions): Promise<RunResult> {
     if (!existing) {
       await store.create({ id: opts.sessionId, cwd: opts.cwd, model: opts.provider.model });
     }
+  }
+  // A durable journal needs a session to live in: with --persist/--record the
+  // mutations are journaled before they commit; a plain one-shot run has no
+  // store and its default engine denies writes anyway.
+  if (store && opts.sessionId) {
+    builtInFileStore()?.setMutationJournal(new SessionMutationJournal(store, opts.sessionId));
   }
   process.on('SIGINT', onSigint);
   const agent = new AgentClass({

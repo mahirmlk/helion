@@ -13,7 +13,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@helion/agent-core": "0.1.0"
+    "@helion/agent-core": "0.1.0",
+    "@helion/fs": "0.1.0"
   },
   "devDependencies": {
     "vitest": "^2.1.8"

@@ -1582,8 +1582,16 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             );
             for (const e of entries) undoState.undoStack.push(e);
           }
+          // Restores go through the jailed atomic FileStore path, with the
+          // conflict gate: a file that changed after the snapshot is reported,
+          // never clobbered.
+          const { FileStore } = await import('@helion/fs');
+          const { builtInFileStore } = await import('../lib/built-in-tools.js');
+          const restoreStore = builtInFileStore() ?? (await FileStore.create(opts.cwd));
           const res =
-            cmdName === 'undo' ? await undo(undoState, opts.cwd) : await redo(undoState, opts.cwd);
+            cmdName === 'undo'
+              ? await undo(undoState, restoreStore)
+              : await redo(undoState, restoreStore);
           if (res.restored) pushInfo(`${cmdName}: restored ${res.restored.path}`);
           else pushError(`${cmdName} failed: ${res.reason ?? 'nothing to apply'}`);
           break;

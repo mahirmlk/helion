@@ -15,7 +15,13 @@ import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import type { FileJournalEntry } from './types.js';
 
-export type JournalEntry = { seq: number; path: string; content: string; recordedAt: number };
+export type JournalEntry = {
+  seq: number;
+  path: string;
+  content: string;
+  nextContent?: string;
+  recordedAt: number;
+};
 
 const JOURNAL_SUFFIX = '.journal';
 const JOURNAL_TMP_SUFFIX = '.journal.tmp-';
@@ -33,7 +39,14 @@ export function journalSessionId(name: string): string {
 }
 
 export function serializeJournalEntry(e: JournalEntry): string {
-  return JSON.stringify({ t: 'fs', ...e });
+  return JSON.stringify({
+    t: 'fs',
+    seq: e.seq,
+    path: e.path,
+    content: e.content,
+    ...(e.nextContent !== undefined ? { nextContent: e.nextContent } : {}),
+    recordedAt: e.recordedAt,
+  });
 }
 
 export function parseJournalLine(line: string): JournalEntry | null {
@@ -45,6 +58,7 @@ export function parseJournalLine(line: string): JournalEntry | null {
       seq?: unknown;
       path?: unknown;
       content?: unknown;
+      nextContent?: unknown;
       recordedAt?: unknown;
     };
     if (obj.t !== 'fs') return null;
@@ -59,6 +73,7 @@ export function parseJournalLine(line: string): JournalEntry | null {
       seq: obj.seq,
       path: obj.path,
       content: obj.content,
+      ...(typeof obj.nextContent === 'string' ? { nextContent: obj.nextContent } : {}),
       recordedAt: typeof obj.recordedAt === 'number' ? obj.recordedAt : Date.now(),
     };
   } catch {
