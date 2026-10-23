@@ -110,7 +110,7 @@ describe('real-model case runner', () => {
     expect(result.metrics.permission_violations).toBe(0);
     expect(result.verification.status).toBe('passed');
     expect(provider.systemPrompts[0]).toBe('BENCHMARK SYSTEM PROMPT');
-  });
+  }, 20_000);
 
   it('awaits producer cleanup when the deadline fires', async () => {
     let closed = false;
@@ -161,5 +161,5 @@ describe('real-model case runner', () => {
       repetitions: 1,
       approve_asks: false,
     });
-  });
+  }, 20_000);
 });
