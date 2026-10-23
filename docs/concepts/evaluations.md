@@ -144,16 +144,20 @@ A provider change without that flag produces a warning, not a failure. Real-mode
 
 The Aider adapter reads a local checkout in the standard Aider Polyglot layout. It never downloads the dataset and never installs language dependencies.
 
+The verifier test command runs on the host. The adapter does not provide an OS sandbox, so a real run refuses to start unless `--allow-host-execution` is passed. Only use that flag with a trusted local dataset and test command. `--list` does not execute anything.
+
 ```bash
 bun run evals:aider \
   --dataset /path/to/polyglot-benchmark \
   --language python \
-  --max-cases 1
+  --max-cases 1 \
+  --allow-host-execution
 
 bun run evals:aider \
   --dataset /path/to/polyglot-benchmark \
   --exercise add \
-  --test-command "python -m pytest -q"
+  --test-command "python -m pytest -q" \
+  --allow-host-execution
 ```
 
 The adapter:
@@ -170,12 +174,15 @@ The default is one exercise so a paid run cannot accidentally start the whole be
 
 The SWE-bench adapter reads a local JSONL dataset and local repository checkouts. It never downloads either, and it never installs dependencies.
 
+The verifier applies the hidden test patch and runs the test command on the host. The adapter does not provide an OS sandbox, so a real run refuses to start unless `--allow-host-execution` is passed. Only use that flag with trusted local data and test commands; `--list` does not execute anything.
+
 ```bash
 bun run evals:swebench \
   --dataset /data/swebench_verified.jsonl \
   --repos-dir /data/repos \
   --test-command "python -m pytest -q {tests}" \
-  --max-cases 1
+  --max-cases 1 \
+  --allow-host-execution
 ```
 
 Requirements:
