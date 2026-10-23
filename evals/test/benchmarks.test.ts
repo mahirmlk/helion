@@ -5,8 +5,10 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { aiderExerciseToCase, loadAiderExercises } from '../benchmarks/aider-polyglot.js';
+import { benchmarkHostExecutionError } from '../benchmarks/common.js';
 import { loadSweBenchInstances } from '../benchmarks/swebench.js';
 import { TERMINAL_BENCH_REASON, TERMINAL_BENCH_STATUS } from '../benchmarks/terminal-bench.js';
+import { parseArgs } from '../framework/args.js';
 import { loadSuiteFile } from '../framework/suite.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -67,6 +69,13 @@ describe('SWE-bench adapter', () => {
     );
     await expect(loadSweBenchInstances(file)).rejects.toThrow('FAIL_TO_PASS');
     await fsp.rm(temp, { recursive: true, force: true });
+  });
+});
+
+describe('benchmark host execution gate', () => {
+  it('requires an explicit acknowledgement before a verifier runs', () => {
+    expect(benchmarkHostExecutionError(parseArgs([]), 'aider')).toContain('--allow-host-execution');
+    expect(benchmarkHostExecutionError(parseArgs(['--allow-host-execution']), 'aider')).toBeNull();
   });
 });
 

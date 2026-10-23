@@ -355,7 +355,7 @@ function effectiveConfig(testCase: EvalCase, options: CaseRunOptions): CaseRunCo
   };
 }
 
-async function collectWithDeadline(
+export async function collectWithDeadline(
   stream: AsyncIterable<AgentEvent>,
   timeoutMs: number,
   controller: AbortController,
@@ -386,7 +386,10 @@ async function collectWithDeadline(
     }
   } finally {
     clearTimeout(timer);
-    if (timedOut) void iterator.return?.();
+    // Close the producer before the caller verifies files and deletes the
+    // workspace. Fire-and-forget cleanup races a still-running tool and can
+    // make a timed-out case look like a verifier or path-jail failure.
+    if (timedOut) await iterator.return?.();
   }
   return { events, timedOut };
 }

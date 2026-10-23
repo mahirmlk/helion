@@ -33,7 +33,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await fsp.rm(tmpDir, { recursive: true, force: true });
+  // Windows can hold a directory handle briefly after a sandboxed child exits.
+  await fsp.rm(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('read tool', () => {
