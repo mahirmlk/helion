@@ -33,6 +33,15 @@ const rec = await store.load(sessionId); // flushes any pending journal
 
 The store is the CLI's, so the CLI is what reads it. `helion sessions list --json` and `helion sessions show <id> --json` report the store's own records, and the Desktop asks the binary that owns them rather than reading the store's files itself — one implementation of "what the sessions are", not two that disagree.
 
+## Traces and audit logs
+
+Each session directory can also hold two sidecars next to the SQLite database and journal:
+
+- `<id>.replay` — an opt-in JSONL trace of the run's events. It is written incrementally and fsynced per record; see [Observability & Audit](./observability).
+- `<id>.audit.jsonl` — an append-only, SHA-256 hash-chained security audit log. It is written independently of the trace and is deleted with the session.
+
+Neither sidecar is part of the transcript: `load()` does not read them, and the model never sees them.
+
 ## Schema
 
 `sessions`, `messages`, `compaction_events`, `file_journal`, `journal_seq` (plus `schema_version`). Old `<id>.json` session files are left untouched on disk; migration is out of scope for the current phase.

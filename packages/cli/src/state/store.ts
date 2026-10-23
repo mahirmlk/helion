@@ -1,4 +1,4 @@
-import type { AgentEvent, Message, ToolCall } from '@helion/agent-core';
+import type { AgentEvent, Message, RunMetrics, ToolCall } from '@helion/agent-core';
 import { describeVerification } from '@helion/agent-core';
 
 export type { AgentEvent };
@@ -102,6 +102,8 @@ export type CliState = {
   messages: DisplayMessage[];
   history: Message[];
   stats: AgentStats;
+  /** Last completed run's server-side timing/usage breakdown. */
+  lastRunMetrics: RunMetrics | null;
   pendingPermission: PendingPermission | null;
   exitReason: 'completed' | 'aborted' | 'error' | 'budget_exceeded' | 'max_steps' | 'plan' | null;
   pendingToolCalls: Map<string, { name: string; args: string; resolvedArgs?: unknown }>;
@@ -211,6 +213,7 @@ export const useCliStore = create<CliState>((set, get) => ({
   messages: [],
   history: [],
   stats: { inputTokens: 0, outputTokens: 0, costUsd: 0, steps: 0, startTime: 0 },
+  lastRunMetrics: null,
   pendingPermission: null,
   exitReason: null,
   pendingToolCalls: new Map(),
@@ -375,6 +378,7 @@ export const useCliStore = create<CliState>((set, get) => ({
           running: true,
           phase: 'thinking',
           stats: { inputTokens: 0, outputTokens: 0, costUsd: 0, steps: 0, startTime: Date.now() },
+          lastRunMetrics: null,
         });
         break;
       case 'status':
@@ -642,6 +646,10 @@ export const useCliStore = create<CliState>((set, get) => ({
         break;
       case 'permission_required':
       case 'permission_resolved':
+      case 'permission_decision':
+        break;
+      case 'run_metrics':
+        set({ lastRunMetrics: e.metrics });
         break;
       case 'thinking_end':
         // The CLI accumulates the thinking text as it arrives, so there is
@@ -706,6 +714,7 @@ export const useCliStore = create<CliState>((set, get) => ({
       messages: [],
       history: [],
       stats: { inputTokens: 0, outputTokens: 0, costUsd: 0, steps: 0, startTime: 0 },
+      lastRunMetrics: null,
       pendingPermission: null,
       exitReason: null,
       pendingToolCalls: new Map(),

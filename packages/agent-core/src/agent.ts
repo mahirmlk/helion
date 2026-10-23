@@ -10,8 +10,9 @@ import { isSensitivePath } from '@helion/security';
 import type { SessionStore } from '@helion/sessions';
 import type { CacheStrategy } from './cache.js';
 import { checkContextOverflow } from './context-overflow.js';
-import type { AgentEvent } from './events.js';
+import type { AgentEvent, ModelCallTiming } from './events.js';
 import type { LoopDecision, LoopDetector } from './loop-detector.js';
+import { observeRun } from './observability.js';
 import { isAllowAnswer, normalizePermissionAnswer, scopeForAnswer } from './permission-decision.js';
 import { ReadonlyPermissionEngine } from './permissions.js';
 import {
@@ -42,10 +43,12 @@ import type {
   PermissionAction,
   PermissionAnswer,
   PermissionEngine,
+  PermissionExplanation,
   PermissionRequestHandler,
   Tool,
   ToolCall,
   ToolContext,
+  ToolOrigin,
   ToolResult,
 } from './types.js';
 import { DEFAULT_BUDGET_TOKENS, UsageTracker } from './usage.js';
@@ -136,6 +139,22 @@ export type AgentOptions = {
   contextManager?: ContextManager;
   summarizer?: Compactor;
   sessionStore?: SessionStore;
+  /**
+   * Durable replay/trace sink. Recording is opt-in: a session store keeps the
+   * transcript but does not fsync every event. Pass an explicit store to opt
+   * in.
+   */
+  traceStore?: SessionStore | false;
+  /**
+   * Security audit sink. Defaults to `sessionStore` (or the trace store);
+   * pass `false` to disable audit logging.
+   */
+  auditStore?: SessionStore | false;
+  /** Emit the terminal `run_metrics` event. Defaults to true when observing. */
+  emitRunMetrics?: boolean;
+  /** Stable run/trace IDs for tests or for linking a run to an external trace. */
+  runId?: string;
+  traceId?: string;
   usage?: UsageTracker;
   budgetExceededHalt?: boolean;
   cacheStrategy?: CacheStrategy;
@@ -228,6 +247,11 @@ export class Agent {
   protected readonly contextManager: ContextManager | undefined;
   protected readonly summarizer: Compactor | undefined;
   protected readonly sessionStore: SessionStore | undefined;
+  protected readonly traceStore: SessionStore | undefined;
+  protected readonly auditStore: SessionStore | undefined;
+  protected readonly emitRunMetrics: boolean;
+  protected readonly runId: string | undefined;
+  protected readonly traceId: string | undefined;
   protected readonly usage: UsageTracker;
   protected readonly budgetExceededHalt: boolean;
   protected readonly cacheStrategy: CacheStrategy | undefined;
@@ -273,6 +297,18 @@ export class Agent {
     this.contextManager = options.contextManager;
     this.summarizer = options.summarizer;
     this.sessionStore = options.sessionStore;
+    // Recording is opt-in: every chat turn keeps a transcript, but only an
+    // explicit trace sink pays the per-event fsync.
+    this.traceStore = options.traceStore === false ? undefined : options.traceStore;
+    const auditStore =
+      options.auditStore === false
+        ? undefined
+        : (options.auditStore ?? options.sessionStore ?? this.traceStore);
+    this.auditStore = auditStore;
+    this.emitRunMetrics =
+      options.emitRunMetrics ?? (this.traceStore !== undefined || this.auditStore !== undefined);
+    this.runId = options.runId;
+    this.traceId = options.traceId;
     // Default tracker with the runaway token guard, so burn limits exist even
     // when the embedding never passes a budget (custom/local models compute
     // $0 cost, so only a token ceiling can bound them).
@@ -310,6 +346,11 @@ export class Agent {
       abortSignal: this.abortSignal,
       sessionId: this.sessionId,
       sessionStore: this.sessionStore,
+      ...(this.traceStore ? { traceStore: this.traceStore } : {}),
+      ...(this.auditStore ? { auditStore: this.auditStore } : {}),
+      emitRunMetrics: this.emitRunMetrics,
+      ...(this.runId !== undefined ? { runId: this.runId } : {}),
+      ...(this.traceId !== undefined ? { traceId: this.traceId } : {}),
       contextManager: this.contextManager,
       summarizer: this.summarizer,
       repoMap: this.repoMap,
@@ -349,10 +390,42 @@ export class Agent {
   ): AsyncIterable<{ event: AgentEvent; message: Message | null }> {
     const tool = this.tools.find((t) => t.name === call.name);
     const start = Date.now();
+    const meta = {
+      ...(tool?.origin !== undefined ? { origin: tool.origin } : {}),
+      ...(tool?.source !== undefined ? { source: tool.source } : {}),
+    };
+    const totalMs = () => Math.max(0, Date.now() - start);
+    const fail = (
+      output: string,
+      errorCode: string,
+      spentInPermission: boolean,
+    ): { event: AgentEvent; message: Message } => {
+      const total = totalMs();
+      return this.toolResult(call, output, true, spentInPermission ? 0 : total, undefined, {
+        ...meta,
+        ...(spentInPermission ? { approvalWaitMs: total } : {}),
+        totalDurationMs: total,
+        errorCode,
+      });
+    };
+    const decisionEvent = (
+      action: PermissionAction,
+      explanation: PermissionExplanation,
+      requestId?: string,
+    ): AgentEvent => ({
+      type: 'permission_decision',
+      request: action,
+      decision: explanation.decision,
+      source: explanation.source,
+      ...(requestId !== undefined ? { requestId } : {}),
+      ...(explanation.answer !== undefined ? { answer: explanation.answer } : {}),
+      ...(explanation.scope !== undefined ? { scope: explanation.scope } : {}),
+      tool_call_id: call.id,
+      tool_name: call.name,
+    });
 
     if (!tool) {
-      const output = `Tool not found: ${call.name}`;
-      yield this.toolResult(call, output, true, Date.now() - start);
+      yield fail(`Tool not found: ${call.name}`, 'E_TOOL_NOT_FOUND', false);
       return;
     }
 
@@ -361,12 +434,7 @@ export class Agent {
     // inside the tool (e.g. a blind cast to {command: string}).
     const validationError = validateToolArguments(tool, call.arguments);
     if (validationError !== null) {
-      yield this.toolResult(
-        call,
-        `Invalid arguments for ${call.name}: ${validationError}`,
-        true,
-        Date.now() - start,
-      );
+      yield fail(`Invalid arguments for ${call.name}: ${validationError}`, 'E_SCHEMA', false);
       return;
     }
     // A tool that knows its own actions in advance — the verification tool
@@ -381,9 +449,15 @@ export class Agent {
       // are the real subjects of the prompt, so an `ask` for the tool is
       // deferred to them; a deny is not.
       const baseAction = toolCallToAction(call, this.cwd, tool);
-      const baseDecision = await this.permissions.check(baseAction);
-      if (baseDecision === 'deny' || (baseDecision !== 'allow' && baseDecision !== 'ask')) {
-        yield this.toolResult(call, `Denied by policy: ${call.name}`, true, Date.now() - start);
+      const base = await this.explainAction(baseAction);
+      // An `ask` for the tool itself is deferred to the planned actions below:
+      // the action that actually runs is the meaningful audit subject. A deny
+      // is not deferrable, and an allow is worth recording.
+      if (base.decision !== 'ask') {
+        yield { event: decisionEvent(baseAction, base), message: null };
+      }
+      if (base.decision === 'deny' || (base.decision !== 'allow' && base.decision !== 'ask')) {
+        yield fail(`Denied by policy: ${call.name}`, 'E_PERMISSION_DENIED', true);
         return;
       }
       try {
@@ -393,12 +467,7 @@ export class Agent {
         );
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        yield this.toolResult(
-          call,
-          `Could not plan ${call.name}: ${message}`,
-          true,
-          Date.now() - start,
-        );
+        yield fail(`Could not plan ${call.name}: ${message}`, 'E_TOOL_PLAN', true);
         return;
       }
     } else {
@@ -407,38 +476,60 @@ export class Agent {
 
     for (const action of actions) {
       const description = describePermissionAction(action);
-      const decision = await this.permissions.check(action);
-      if (decision === 'deny') {
-        yield this.toolResult(call, `Denied by policy: ${description}`, true, Date.now() - start);
+      const explanation = await this.explainAction(action);
+      if (explanation.decision !== 'ask') {
+        yield { event: decisionEvent(action, explanation), message: null };
+      }
+      if (explanation.decision === 'deny') {
+        yield fail(`Denied by policy: ${description}`, 'E_PERMISSION_DENIED', true);
         return;
       }
-      if (decision === 'ask') {
+      if (explanation.decision === 'ask') {
+        const requestId = randomId('perm');
+        yield { event: decisionEvent(action, explanation, requestId), message: null };
         if (!this.onPermissionRequest) {
-          yield this.toolResult(
-            call,
+          yield fail(
             `No permission handler configured for ask decision on ${description}`,
+            'E_PERMISSION_NO_HANDLER',
             true,
-            Date.now() - start,
           );
           return;
         }
         const request = { ...action, reason: `tool call: ${call.name}` };
-        const requestId = randomId('perm');
-        yield { event: { type: 'permission_required', request, requestId }, message: null };
+        yield {
+          event: {
+            type: 'permission_required',
+            request,
+            requestId,
+            tool_call_id: call.id,
+            tool_name: call.name,
+            source: explanation.source,
+          },
+          message: null,
+        };
         // The answer crossed a trust boundary (IPC frame, stdin line, prompt),
         // so it is validated before it can grant anything: only the explicit
         // allow answers grant. Anything else denies.
+        const askedAt = Date.now();
         const answer = normalizePermissionAnswer(
           await this.resolvePermissionRequest(this.onPermissionRequest(request, requestId)),
         );
+        const approvalWaitMs = Math.max(0, Date.now() - askedAt);
         const granted = isAllowAnswer(answer);
         const scope = scopeForAnswer(answer);
+        const source = { kind: 'user' as const, label: `user:${answer}` };
         yield {
           event: {
             type: 'permission_resolved',
             request,
             requestId,
             decision: granted ? 'allow' : 'deny',
+            answer,
+            approval_wait_ms: approvalWaitMs,
+            source,
+            ...(scope !== undefined ? { scope } : {}),
+            tool_call_id: call.id,
+            tool_name: call.name,
           },
           message: null,
         };
@@ -446,21 +537,21 @@ export class Agent {
           this.permissions.remember?.(action, granted ? 'allow' : 'deny', scope);
         }
         if (!granted) {
-          yield this.toolResult(call, `Denied by user: ${description}`, true, Date.now() - start);
+          yield fail(`Denied by user: ${description}`, 'E_PERMISSION_DENIED', true);
           return;
         }
-      } else if (decision !== 'allow') {
+      } else if (explanation.decision !== 'allow') {
         // An engine returned a decision outside the closed vocabulary. Fail
         // closed: an unrecognized decision is never permission to execute.
-        yield this.toolResult(
-          call,
+        yield fail(
           `Denied by policy: unrecognized permission decision for ${description}`,
+          'E_PERMISSION_INVALID',
           true,
-          Date.now() - start,
         );
         return;
       }
     }
+    const approvalWaitMs = totalMs();
 
     // Serve a pre-computed speculative result only after the call is allowed,
     // so a permission decision (e.g. a mid-run `deny_always`) always wins over
@@ -468,7 +559,11 @@ export class Agent {
     if (this.speculative && isSpeculatable(call.name)) {
       const hit = await this.speculative.peek(call);
       if (hit?.ok) {
-        yield this.toolResult(call, hit.output, false, 0);
+        yield this.toolResult(call, hit.output, false, 0, undefined, {
+          ...meta,
+          approvalWaitMs,
+          totalDurationMs: totalMs(),
+        });
         return;
       }
     }
@@ -489,15 +584,28 @@ export class Agent {
 
     let output: ToolResult;
     let isError = false;
+    let executionMs = 0;
     try {
       yield {
         event: { type: 'status', status: 'tool_executing', tool: call.name },
         message: null,
       };
-      output = await this.runToolWithTimeout(tool.execute(call.arguments, ctx), toolAbort.signal);
+      const executedAt = Date.now();
+      try {
+        output = await this.runToolWithTimeout(tool.execute(call.arguments, ctx), toolAbort.signal);
+      } finally {
+        executionMs = Math.max(0, Date.now() - executedAt);
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      output = errorResult(`Error executing ${call.name}: ${message}`);
+      const reason = toolAbort.signal.reason;
+      const code =
+        reason === TOOL_TIMEOUT_REASON
+          ? 'E_TOOL_TIMEOUT'
+          : reason === RUN_ABORT_REASON
+            ? 'E_TOOL_ABORTED'
+            : 'E_TOOL_EXEC';
+      output = errorResult(`Error executing ${call.name}: ${message}`, code);
       isError = true;
     } finally {
       if (timeoutId !== undefined) clearTimeout(timeoutId);
@@ -522,7 +630,22 @@ export class Agent {
     if (verification) {
       yield { event: { type: 'verification', result: verification }, message: null };
     }
-    yield this.toolResult(call, capped, isError, Date.now() - start, output);
+    yield this.toolResult(call, capped, isError, executionMs, output, {
+      ...meta,
+      approvalWaitMs,
+      totalDurationMs: totalMs(),
+      ...(isError && output.type === 'error' && output.code !== undefined
+        ? { errorCode: output.code }
+        : {}),
+    });
+  }
+
+  private async explainAction(action: PermissionAction): Promise<PermissionExplanation> {
+    if (this.permissions.explain) return this.permissions.explain(action);
+    return {
+      decision: await this.permissions.check(action),
+      source: { kind: 'engine', label: 'engine' },
+    };
   }
 
   /**
@@ -628,7 +751,16 @@ export class Agent {
     isError: boolean,
     durationMs: number,
     structured?: ToolResult,
+    meta?: {
+      approvalWaitMs?: number;
+      totalDurationMs?: number;
+      errorCode?: string;
+      origin?: ToolOrigin;
+      source?: string;
+    },
   ): { event: AgentEvent; message: Message } {
+    const errorCode =
+      meta?.errorCode ?? (isError && structured?.type === 'error' ? structured.code : undefined);
     return {
       event: {
         type: 'tool_result',
@@ -637,6 +769,11 @@ export class Agent {
         output,
         is_error: isError,
         duration_ms: durationMs,
+        ...(meta?.approvalWaitMs !== undefined ? { approval_wait_ms: meta.approvalWaitMs } : {}),
+        ...(meta?.totalDurationMs !== undefined ? { total_duration_ms: meta.totalDurationMs } : {}),
+        ...(errorCode !== undefined ? { error_code: errorCode } : {}),
+        ...(meta?.origin !== undefined ? { origin: meta.origin } : {}),
+        ...(meta?.source !== undefined ? { source: meta.source } : {}),
         ...(structured !== undefined && structured.type !== 'text' ? { structured } : {}),
       },
       message: {
@@ -661,6 +798,15 @@ export type RunLoopOptions = {
   abortSignal: AbortSignal;
   sessionId: string;
   sessionStore: SessionStore | undefined;
+  /** Durable trace sink. When absent, events are correlated but not recorded. */
+  traceStore?: SessionStore | undefined;
+  /** Security audit sink. When absent, no audit records are written. */
+  auditStore?: SessionStore | undefined;
+  emitRunMetrics?: boolean;
+  runId?: string;
+  traceId?: string;
+  /** Milliseconds the context layer spent retrieving related files. */
+  retrievalMs?: number;
   contextManager: ContextManager | undefined;
   summarizer: Compactor | undefined;
   repoMap: string | undefined;
@@ -695,12 +841,14 @@ type CallModelResult = {
     cache_read_input_tokens?: number;
     cache_creation_input_tokens?: number;
   };
+  timing?: ModelCallTiming;
 };
 
 type PendingCompaction = {
   beforeTokens: number;
   promise: Promise<string | null>;
   result: string | null | undefined;
+  summarizeMs?: number;
   /** Full history before the optimistic truncation — restored if summarization fails. */
   fallbackHistory: Message[];
   /** Length of `history` right after truncation; messages pushed beyond this
@@ -712,6 +860,21 @@ const isEarlierSummary = (m: Message): boolean =>
   m.role === 'system' && typeof m.content === 'string' && m.content.startsWith('<earlier_summary>');
 
 export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
+  const runId = opts.runId ?? randomId('run');
+  const traceId = opts.traceId ?? randomId('trace');
+  yield* observeRun(runLoopInner(opts), {
+    runId,
+    traceId,
+    sessionId: opts.sessionId,
+    cwd: opts.cwd,
+    ...(opts.traceStore ? { traceStore: opts.traceStore } : {}),
+    ...(opts.auditStore ? { auditStore: opts.auditStore } : {}),
+    ...(opts.emitRunMetrics !== undefined ? { emitMetrics: opts.emitRunMetrics } : {}),
+    ...(opts.retrievalMs !== undefined ? { retrievalMs: opts.retrievalMs } : {}),
+  });
+}
+
+async function* runLoopInner(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
   let summary: string | null = null;
   // Session persistence stays fire-and-forget for latency, but the first
   // failure must be surfaced — otherwise a broken store silently truncates
@@ -784,12 +947,26 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
   const endRun = (
     reason: 'completed' | 'aborted' | 'error' | 'budget_exceeded' | 'max_steps' | 'plan',
     message?: string,
-  ): AgentEvent => ({
-    type: 'session_end',
-    reason,
-    ...(message !== undefined ? { message } : {}),
-    ...(lastVerification !== undefined ? { verification: lastVerification } : {}),
-  });
+    error?: { message: string; code?: string },
+  ): AgentEvent => {
+    const usage = opts.usage?.snapshot();
+    return {
+      type: 'session_end',
+      reason,
+      ...(message !== undefined ? { message } : {}),
+      ...(error !== undefined ? { error } : {}),
+      ...(lastVerification !== undefined ? { verification: lastVerification } : {}),
+      ...(usage && (usage.inputTokens > 0 || usage.outputTokens > 0 || usage.costUsd > 0)
+        ? {
+            usage: {
+              input_tokens: usage.inputTokens,
+              output_tokens: usage.outputTokens,
+              cost_usd: usage.costUsd,
+            },
+          }
+        : {}),
+    };
+  };
   /**
    * True once a terminal event has been produced.
    *
@@ -803,17 +980,29 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
   // history: without backoff, the restored (over-budget) history would
   // re-trigger compaction immediately and the model would never see it.
   let noCompactBeforeStep = 0;
+  let lastBuildMs = 0;
+  let lastRetrievalMs = 0;
 
   const buildWindow = async (): Promise<ContextWindow | null> => {
-    if (!opts.contextManager) return null;
-    const related = opts.relatedFilesProvider ? await opts.relatedFilesProvider() : [];
-    return opts.contextManager.build({
+    if (!opts.contextManager) {
+      lastBuildMs = 0;
+      lastRetrievalMs = 0;
+      return null;
+    }
+    const buildStartedAt = Date.now();
+    let related: RelatedFile[] = [];
+    const retrievalStartedAt = Date.now();
+    if (opts.relatedFilesProvider) related = await opts.relatedFilesProvider();
+    lastRetrievalMs = Date.now() - retrievalStartedAt;
+    const window = await opts.contextManager.build({
       system: opts.systemPrompt,
       ...(opts.repoMap ? { repoMap: opts.repoMap } : {}),
       tools: opts.tools,
       history,
       related,
     });
+    lastBuildMs = Date.now() - buildStartedAt;
+    return window;
   };
 
   /**
@@ -846,7 +1035,11 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
     }
   };
 
-  const applyCompaction = async (newSummary: string, beforeTokens: number): Promise<AgentEvent> => {
+  const applyCompaction = async (
+    newSummary: string,
+    beforeTokens: number,
+    summarizeMs?: number,
+  ): Promise<AgentEvent> => {
     summary = mergeSummary(summary, newSummary);
     history = [
       history[0]!,
@@ -865,6 +1058,9 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
       before_tokens: beforeTokens,
       after_tokens: afterTokens,
       summary,
+      build_ms: lastBuildMs,
+      ...(summarizeMs !== undefined ? { summarize_ms: summarizeMs } : {}),
+      duration_ms: lastBuildMs + (summarizeMs ?? 0),
     };
   };
 
@@ -883,7 +1079,9 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
     if (!pending || pending.result === undefined) return [];
     const done = pending;
     pending = undefined;
-    if (done.result) return [await applyCompaction(done.result, done.beforeTokens)];
+    if (done.result) {
+      return [await applyCompaction(done.result, done.beforeTokens, done.summarizeMs)];
+    }
     // Summarizer failed — restore the pre-truncation history so no turns are lost.
     restoreAfterFailedCompaction(done, step);
     return [];
@@ -896,7 +1094,7 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
     const done = pending;
     pending = undefined;
     const result = await done.promise;
-    if (result) return [await applyCompaction(result, done.beforeTokens)];
+    if (result) return [await applyCompaction(result, done.beforeTokens, done.summarizeMs)];
     restoreAfterFailedCompaction(done, step);
     return [];
   };
@@ -934,6 +1132,7 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
             const plan = opts.contextManager.planCompaction(win);
             const fallbackHistory = history;
             history = plan.keep;
+            const summarizeStartedAt = Date.now();
             const promise = opts.contextManager
               .summarizeHierarchy(plan.toSummarize, opts.summarizer, {
                 systemHint: opts.systemPrompt,
@@ -952,6 +1151,7 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
             };
             pending = next;
             void promise.then((s) => {
+              next.summarizeMs = Date.now() - summarizeStartedAt;
               if (pending === next) pending.result = s;
             });
           }
@@ -992,7 +1192,7 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
         `the model's ${opts.provider.capabilities.maxContextTokens}-token context window ` +
         `(limit ${overflow.limit}). The conversation is too long to continue.`;
       yield { type: 'error', error: { message, code: 'context_overflow' } };
-      yield endRun('error', message);
+      yield endRun('error', message, { message, code: 'context_overflow' });
       return;
     }
 
@@ -1017,7 +1217,7 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
 
     if (result.error) {
       for (const ev of await flushPendingCompaction(step)) yield ev;
-      yield endRun('error');
+      yield endRun('error', result.error.message, result.error);
       return;
     }
 
@@ -1045,7 +1245,8 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
       // runaway guard (unknown-priced models compute $0 cost forever).
       if (opts.budgetExceededHalt !== false && opts.usage.wouldExceedBudget(0, 0)) {
         for (const ev of await flushPendingCompaction(step)) yield ev;
-        yield endRun('budget_exceeded');
+        const message = 'usage budget exceeded';
+        yield endRun('budget_exceeded', message, { message, code: 'budget_exceeded' });
         return;
       }
     }
@@ -1057,6 +1258,9 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
       yield {
         type: 'message_end',
         finish_reason: normalizeFinishReason(result.finishReason),
+        context_ms: lastBuildMs,
+        retrieval_ms: lastRetrievalMs,
+        ...(result.timing ?? {}),
       };
       for (const ev of await flushPendingCompaction(step)) yield ev;
       yield endRun('completed');
@@ -1066,6 +1270,9 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
     yield {
       type: 'message_end',
       finish_reason: 'tool_use',
+      context_ms: lastBuildMs,
+      retrieval_ms: lastRetrievalMs,
+      ...(result.timing ?? {}),
     };
 
     const batches = executionBatches(result.pendingCalls, opts.scheduler ?? {});
@@ -1083,7 +1290,10 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
         const stopIndex = decisions.findIndex((d) => d === 'stop');
         if (stopIndex !== -1) {
           for (const ev of await flushPendingCompaction(step)) yield ev;
-          yield endRun('error', LOOP_STOP_MESSAGE);
+          yield endRun('error', LOOP_STOP_MESSAGE, {
+            message: LOOP_STOP_MESSAGE,
+            code: 'loop_detected',
+          });
           return;
         }
       }
@@ -1197,7 +1407,8 @@ export async function* runLoop(opts: RunLoopOptions): AsyncIterable<AgentEvent> 
   }
 
   for (const ev of await flushPendingCompaction()) yield ev;
-  yield endRun('max_steps');
+  const message = 'maximum steps reached';
+  yield endRun('max_steps', message, { message, code: 'max_steps' });
 }
 
 async function callModel(opts: {
@@ -1210,6 +1421,9 @@ async function callModel(opts: {
   cacheStrategy?: CacheStrategy;
   onToolCallDelta?: (info: { id: string; name: string; argumentsBuffer: string }) => void;
 }): Promise<CallModelResult> {
+  const startedAt = Date.now();
+  const retryStats = { retryCount: 0, retryWaitMs: 0 };
+  let firstContentAt: number | undefined;
   const req: CompletionRequest = {
     model: opts.provider.model,
     messages: opts.history,
@@ -1247,7 +1461,10 @@ async function callModel(opts: {
   events.push({ type: 'message_start', role: 'assistant' });
 
   try {
-    for await (const chunk of streamWithRetry(opts.provider, req, opts.abortSignal)) {
+    for await (const chunk of streamWithRetry(opts.provider, req, opts.abortSignal, retryStats)) {
+      if (firstContentAt === undefined && chunk.type !== 'message_start') {
+        firstContentAt = Date.now();
+      }
       switch (chunk.type) {
         case 'message_start':
           break;
@@ -1331,6 +1548,7 @@ async function callModel(opts: {
         finishReason,
         error: undefined,
         aborted: true,
+        timing: modelTiming(startedAt, firstContentAt, retryStats),
       };
     }
     error = {
@@ -1338,6 +1556,17 @@ async function callModel(opts: {
       code: 'provider_threw',
     };
     events.push({ type: 'error', error });
+  }
+
+  const timing = modelTiming(startedAt, firstContentAt, retryStats);
+  for (const ev of events) {
+    if (ev.type === 'error') {
+      ev.duration_ms = timing.duration_ms;
+      if (timing.ttft_ms !== undefined) ev.ttft_ms = timing.ttft_ms;
+      ev.request_ms = timing.request_ms;
+      ev.retry_count = timing.retry_count;
+      ev.retry_wait_ms = timing.retry_wait_ms;
+    }
   }
 
   const calls: ToolCall[] = [];
@@ -1365,6 +1594,30 @@ async function callModel(opts: {
     finishReason,
     error,
     ...(usage ? { usage } : {}),
+    timing,
+  };
+}
+
+type ModelTiming = {
+  duration_ms: number;
+  ttft_ms?: number;
+  request_ms: number;
+  retry_count: number;
+  retry_wait_ms: number;
+};
+
+function modelTiming(
+  startedAt: number,
+  firstContentAt: number | undefined,
+  retry: { retryCount: number; retryWaitMs: number },
+): ModelTiming {
+  const duration = Math.max(0, Date.now() - startedAt);
+  return {
+    duration_ms: duration,
+    ...(firstContentAt !== undefined ? { ttft_ms: Math.max(0, firstContentAt - startedAt) } : {}),
+    request_ms: Math.max(0, duration - retry.retryWaitMs),
+    retry_count: retry.retryCount,
+    retry_wait_ms: retry.retryWaitMs,
   };
 }
 
@@ -1400,10 +1653,13 @@ function streamIdleTimeoutMs(): number {
   return Number(process.env.HELION_STREAM_IDLE_MS) || 120_000;
 }
 
+type RetryStats = { retryCount: number; retryWaitMs: number };
+
 async function* streamWithRetry(
   provider: ModelProvider,
   req: CompletionRequest,
   abortSignal: AbortSignal,
+  stats?: RetryStats,
 ): AsyncIterable<CompletionChunk> {
   let lastError: unknown;
   for (let attempt = 0; attempt <= MAX_PROVIDER_RETRIES; attempt++) {
@@ -1450,7 +1706,12 @@ async function* streamWithRetry(
           return;
         }
         lastError = new ProviderError(retryableError.message, provider.id, retryableError.code);
-        await sleep(BASE_RETRY_DELAY_MS * 2 ** attempt);
+        const delay = BASE_RETRY_DELAY_MS * 2 ** attempt;
+        if (stats) {
+          stats.retryCount += 1;
+          stats.retryWaitMs += delay;
+        }
+        await sleep(delay);
         continue;
       }
       return;
@@ -1463,6 +1724,10 @@ async function* streamWithRetry(
         throw lastError;
       }
       const delay = BASE_RETRY_DELAY_MS * 2 ** attempt;
+      if (stats) {
+        stats.retryCount += 1;
+        stats.retryWaitMs += delay;
+      }
       await sleep(delay);
     } finally {
       if (idleTimer) clearTimeout(idleTimer);

@@ -48,7 +48,7 @@ console.warn(`[bench] binary: ${binPath}`);
 console.warn(`[bench] runs per command: ${runs}`);
 console.warn('');
 
-const out = { name: 'helion', binary: binPath, runs, commands: {} };
+const out = { name: 'helion', binary: binPath, workload: 'cold-start', runs, commands: {} };
 for (const cmd of commands) {
   const times = [];
   for (let i = 0; i < runs; i++) {
@@ -66,16 +66,16 @@ for (const cmd of commands) {
   }
   times.sort((a, b) => a - b);
   const avg = times.reduce((s, t) => s + t, 0) / times.length;
-  const p50 = times[Math.floor(times.length / 2)] ?? times[0] ?? 0;
   const row = {
     minMs: round(times[0] ?? 0),
-    p50Ms: round(p50),
+    p50Ms: round(percentile(times, 50)),
+    p95Ms: round(percentile(times, 95)),
     maxMs: round(times[times.length - 1] ?? 0),
     avgMs: round(avg),
   };
   out.commands[cmd] = row;
   console.warn(
-    `${cmd.padEnd(16)} min=${String(row.minMs).padStart(6)}ms  p50=${String(row.p50Ms).padStart(6)}ms  avg=${String(row.avgMs).padStart(6)}ms  max=${String(row.maxMs).padStart(6)}ms`,
+    `${cmd.padEnd(16)} min=${String(row.minMs).padStart(6)}ms  p50=${String(row.p50Ms).padStart(6)}ms  p95=${String(row.p95Ms).padStart(6)}ms  avg=${String(row.avgMs).padStart(6)}ms  max=${String(row.maxMs).padStart(6)}ms`,
   );
 }
 
@@ -84,6 +84,13 @@ console.warn(JSON.stringify(out, null, 2));
 
 function round(n) {
   return Math.round(n * 10) / 10;
+}
+
+/** Nearest-rank percentile. `sorted` must be ascending; empty is 0. */
+function percentile(sorted, p) {
+  if (sorted.length === 0) return 0;
+  const rank = Math.ceil((Math.min(100, Math.max(0, p)) / 100) * sorted.length) - 1;
+  return sorted[Math.min(sorted.length - 1, Math.max(0, rank))] ?? 0;
 }
 
 function printHelp() {

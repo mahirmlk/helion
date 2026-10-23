@@ -2,6 +2,7 @@ import type {
   PermissionAction,
   PermissionDecision,
   PermissionEngine,
+  PermissionExplanation,
   PermissionScope,
 } from '@helion/agent-core';
 import {
@@ -28,16 +29,31 @@ export class StaticPermissionEngine implements PermissionEngine {
   }
 
   async check(action: PermissionAction): Promise<PermissionDecision> {
-    if (this.matchesAny(this.rules.deny, action)) return 'deny';
+    return (await this.explain(action)).decision;
+  }
+
+  async explain(action: PermissionAction): Promise<PermissionExplanation> {
+    const denied = this.matchAny(this.rules.deny, action);
+    if (denied) return ruleExplanation('deny', denied);
     if (isSensitiveAction(action)) {
       // A file that conventionally holds a secret is never allowed by a
       // blanket rule: it takes a rule that names the file (so the operator
       // decided about *this* file), or an explicit approval.
-      return this.matchesSpecificRule(this.rules.allow, action) ? 'allow' : 'ask';
+      const specific = this.matchSpecific(this.rules.allow, action);
+      if (specific) return ruleExplanation('allow', specific);
+      return {
+        decision: 'ask',
+        source: { kind: 'default', label: 'default:sensitive-file' },
+      };
     }
-    if (this.matchesAny(this.rules.allow, action)) return 'allow';
-    if (this.matchesAny(this.rules.ask, action)) return 'ask';
-    return this.defaultFor(action);
+    const allowed = this.matchAny(this.rules.allow, action);
+    if (allowed) return ruleExplanation('allow', allowed);
+    const asked = this.matchAny(this.rules.ask, action);
+    if (asked) return ruleExplanation('ask', asked);
+    return {
+      decision: this.defaultFor(action),
+      source: { kind: 'default', label: `default:${actionToolName(action) ?? action.kind}` },
+    };
   }
 
   remember(
@@ -46,13 +62,13 @@ export class StaticPermissionEngine implements PermissionEngine {
     _scope: PermissionScope,
   ): void {}
 
-  private matchesAny(rules: Rule[], action: PermissionAction): boolean {
-    return rules.some((r) => matchRule(r, action));
+  private matchAny(rules: Rule[], action: PermissionAction): Rule | undefined {
+    return rules.find((r) => matchRule(r, action));
   }
 
   /** A rule that names the file itself, not just the tool. */
-  private matchesSpecificRule(rules: Rule[], action: PermissionAction): boolean {
-    return rules.some((r) => r.argPattern !== null && matchRule(r, action));
+  private matchSpecific(rules: Rule[], action: PermissionAction): Rule | undefined {
+    return rules.find((r) => r.argPattern !== null && matchRule(r, action));
   }
 
   private defaultFor(action: PermissionAction): PermissionDecision {
@@ -79,8 +95,13 @@ export class AutoApproveWithDeniesEngine implements PermissionEngine {
   }
 
   async check(action: PermissionAction): Promise<PermissionDecision> {
-    if (this.denyRules.some((rule) => matchRule(rule, action))) return 'deny';
-    return 'allow';
+    return (await this.explain(action)).decision;
+  }
+
+  async explain(action: PermissionAction): Promise<PermissionExplanation> {
+    const denied = this.denyRules.find((rule) => matchRule(rule, action));
+    if (denied) return ruleExplanation('deny', denied);
+    return { decision: 'allow', source: { kind: 'engine', label: 'auto-approve' } };
   }
 
   remember(
@@ -88,6 +109,13 @@ export class AutoApproveWithDeniesEngine implements PermissionEngine {
     _decision: PermissionDecision,
     _scope: PermissionScope,
   ): void {}
+}
+
+function ruleExplanation(decision: PermissionDecision, rule: Rule): PermissionExplanation {
+  return {
+    decision,
+    source: { kind: 'rule', label: `rule:${rule.raw}`, rule: rule.raw },
+  };
 }
 
 /**

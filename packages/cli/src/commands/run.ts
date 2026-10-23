@@ -47,6 +47,13 @@ export async function runOnce(opts: RunOptions): Promise<RunResult> {
   const onSigint = (): void => {
     ac.abort();
   };
+  // A durable trace and security audit need a session directory. `--record`
+  // and `--persist` both opt into that; ordinary one-shot runs stay in memory.
+  let store: SessionStore | undefined;
+  if (opts.sessionId && (opts.record || opts.persist)) {
+    store = new SessionStore(projectSessionsDir(opts.cwd, opts.dataDir));
+    await store.init();
+  }
   process.on('SIGINT', onSigint);
   const agent = new AgentClass({
     provider: opts.provider,
@@ -57,6 +64,13 @@ export async function runOnce(opts: RunOptions): Promise<RunResult> {
     permissions: opts.permissions ?? new StaticPermissionEngine({}),
     abortSignal: ac.signal,
     onPermissionRequest: () => Promise.resolve('deny' as const),
+    ...(store && opts.sessionId
+      ? {
+          sessionId: opts.sessionId,
+          traceStore: store,
+          auditStore: store,
+        }
+      : {}),
   });
   // The transcript is rebuilt from the event stream: the agent's events
   // carry the assistant's text, its tool calls and the tool results, which
@@ -69,11 +83,12 @@ export async function runOnce(opts: RunOptions): Promise<RunResult> {
   const planSteps: RunResult['planSteps'] = [];
 
   const replayLines: string[] = [];
-  const source = opts.record
-    ? recordReplay(agent.run([prompt]), (l) => {
-        replayLines.push(l);
-      })
-    : agent.run([prompt]);
+  const source =
+    opts.record && !store
+      ? recordReplay(agent.run([prompt]), (l) => {
+          replayLines.push(l);
+        })
+      : agent.run([prompt]);
 
   try {
     for await (const ev of source) {
@@ -91,30 +106,22 @@ export async function runOnce(opts: RunOptions): Promise<RunResult> {
         break;
       }
     }
-  } finally {
-    // The listener is removed: a run that ends must not leave a handler
-    // behind for the next one.
-    process.off('SIGINT', onSigint);
-  }
 
-  // The prompt is part of the transcript: without it the session would
-  // start with the assistant's answer and no question.
-  const messages: Message[] = [prompt, ...builder.drain()];
+    // The prompt is part of the transcript: without it the session would
+    // start with the assistant's answer and no question.
+    const messages: Message[] = [prompt, ...builder.drain()];
 
-  if (opts.record && opts.sessionId) {
-    const store = new SessionStore(projectSessionsDir(opts.cwd, opts.dataDir));
-    try {
+    if (opts.record && opts.sessionId && !store) {
+      store = new SessionStore(projectSessionsDir(opts.cwd, opts.dataDir));
       await store.init();
       await store.appendReplayLines(opts.sessionId, replayLines);
-    } finally {
-      await store.close();
     }
-  }
 
-  if (opts.persist && opts.sessionId) {
-    const store = new SessionStore(projectSessionsDir(opts.cwd, opts.dataDir));
-    try {
-      await store.init();
+    if (opts.persist && opts.sessionId) {
+      if (!store) {
+        store = new SessionStore(projectSessionsDir(opts.cwd, opts.dataDir));
+        await store.init();
+      }
       const existing = await store.load(opts.sessionId);
       if (existing) {
         existing.messages.push(...messages);
@@ -127,10 +134,11 @@ export async function runOnce(opts: RunOptions): Promise<RunResult> {
           await store.save(created);
         }
       }
-    } finally {
-      await store.close();
     }
-  }
 
-  return { messages, finalText, planSteps, reason };
+    return { messages, finalText, planSteps, reason };
+  } finally {
+    process.off('SIGINT', onSigint);
+    await store?.close();
+  }
 }

@@ -37,6 +37,7 @@
     "connect": "node --import tsx packages/cli/src/bin/helion.ts connect",
     "build:cli": "bun scripts/build-cli.mjs",
     "bench:cold-start": "node scripts/bench-cold-start.mjs",
+    "bench:repomap-10k": "bun run --cwd packages/native bench:repomap-10k",
     "build:sidecar": "bun scripts/build-sidecar.mjs",
     "build:sidecar:all": "bun scripts/build-sidecar.mjs --target bun-darwin-arm64 && bun scripts/build-sidecar.mjs --target bun-darwin-x64 && bun scripts/build-sidecar.mjs --target bun-linux-x64 && bun scripts/build-sidecar.mjs --target bun-linux-arm64 && bun scripts/build-sidecar.mjs --target bun-windows-x64",
     "clean": "node -e \"import('node:fs').then((fs) => { const targets = ['dist', '.tsbuildinfo']; if (fs.existsSync('packages')) { for (const d of fs.readdirSync('packages')) { targets.push('packages/' + d + '/dist', 'packages/' + d + '/.tsbuildinfo'); } } for (const p of targets) { fs.rmSync(p, { recursive: true, force: true }); } })\""

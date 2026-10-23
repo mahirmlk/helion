@@ -766,6 +766,11 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
       set({ lastEventLabel: `session ${ev.session_id}` });
       return;
     }
+    if (ev.type === 'permission_decision' || ev.type === 'run_metrics') {
+      // Policy explanations and timing are available to diagnostics, not the
+      // conversation transcript.
+      return;
+    }
     // Every event variant is handled above. A new one has to be handled
     // deliberately rather than silently ignored, so this line must fail to
     // compile when a variant is added.

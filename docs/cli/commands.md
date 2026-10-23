@@ -8,7 +8,7 @@
 | `helion run --headless --ipc <path>` | Sidecar over IPC instead of stdio: bind a Unix domain socket / Named Pipe at `<path>` and speak MessagePack frames (`packages/daemon/src/ipc/`). This is how the Desktop app starts the sidecar. |
 | `helion resume <id>` | Resume a previous session. |
 | `helion replay <id>` | Replay a recorded session transcript. |
-| `helion sessions {list,show,delete,merge,diff,keep,branches}` | Manage sessions. |
+| `helion sessions {list,show,audit,delete,merge,diff,keep,branches}` | Manage sessions. `sessions audit <id> [--json] [--verify]` prints and verifies the security audit log. |
 | `helion daemon {serve,start,stop,status}` | Manage the background daemon. |
 | `helion bg {start,attach,list}` | Run and monitor detached background tasks. |
 | `helion doctor` | Provider connectivity, model probes, config sanity. |

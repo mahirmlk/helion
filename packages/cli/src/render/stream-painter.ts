@@ -110,6 +110,13 @@ export class StreamPainter {
         this.buffer.write(`\n[?] permission ${ev.decision}\n`, TOOL_STYLE);
         this.dirty = true;
         break;
+      case 'permission_decision':
+        // Policy checks are recorded for the trace/audit log. Prompted
+        // decisions already have their own visible events.
+        break;
+      case 'run_metrics':
+        // Timing is shown on demand with /perf, not in the live stream.
+        break;
       case 'tool_result':
         if (ev.is_error) {
           this.buffer.write(`[tool] ${ev.name} failed\n`, TOOL_STYLE);
@@ -237,6 +244,10 @@ export class StreamPainter {
         break;
       case 'permission_resolved':
         this.stdout.write(`\n[?] permission ${ev.decision}\n`);
+        break;
+      case 'permission_decision':
+        break;
+      case 'run_metrics':
         break;
       case 'tool_result':
         if (ev.is_error) this.stdout.write(`[tool] ${ev.name} failed\n`);
