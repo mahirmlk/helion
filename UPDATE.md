@@ -522,6 +522,7 @@ was run to prove it.
 | Phase 1 — security | `fix/security-guardrails` | ✅ complete (merged as PR #2, `63615a5`) | `IMP-008` ✅ · `IMP-009` ✅ · `IMP-010` ✅ · `IMP-011` ✅ · `IMP-012` ✅ · `IMP-013` ✅ · `IMP-014` ✅ · `IMP-015` ✅ · `IMP-016` ✅ · `IMP-017` ✅ · `IMP-018` ✅ · `IMP-007` ✅ (Windows is process containment only) · `IMP-019` ✅ · `IMP-020` ✅ · `DOC-001` ✅ — `bun run test` 1595/1595 · `bun run test:desktop` 408/408 · `cargo test` (desktop) 23/23 · `cargo test` (sandbox helper) 8/8 · `bun run typecheck` · `bun run check` 0 errors · `bun run evals` 15/15 · `evals:v2` 10/10 · `evals:v3` 4/4 · `evals:v4` 2/2 · `bun run smoke:cli` · `bun run smoke:sidecar` · `bun run verify:sandbox` — macOS 7 verified / 0 failed, Linux 8 verified / 0 failed, Windows 2 verified / 0 failed |
 | Phase 2 — provider, agent and event contracts | `fix/provider-agent-core` | ✅ complete (merged as PR #3, `b48572c`) | `IMP-021` ✅ · `IMP-022` ✅ · `IMP-023` ✅ · `IMP-024` ✅ · `IMP-025` ✅ · `IMP-026` ✅ · `IMP-027` ✅ · `IMP-028` ✅ · `IMP-029` ⏸ deferred (the edit ghost has no producer; the documentation says so) — `bun run test` 1629/1629 · `bun run test:desktop` 411/411 · `bun run typecheck` · `bun run check` 0 errors · `bun run typecheck:evals` · `bun run evals` 15/15 · `evals:v2` 10/10 · `evals:v3` 4/4 · `evals:v4` 2/2 · CI green on Linux, Windows and macOS, including the desktop builds |
 | Phase 3 - durability, tracing and auditability | `feat/observability-audit` | ✅ complete locally (not pushed) — persistence/recovery merged as PR #4 `92c7a14` and PR #5 `f039282`; the traceability half is on this branch | `IMP-030`-`IMP-039` ✅ - `bun run test` 1713/1713 · `bun run test:desktop` 419/419 · `bun run typecheck` · `bun run check` 0 errors · `bun run evals` 15/15 · `evals:v2` 10/10 · `evals:v3` 4/4 · `evals:v4` 2/2 · `bun run typecheck:evals` · `bun run build:cli` · `bun run smoke:cli` · `bun run smoke:sidecar` · `bench:cold-start` p50 243.7–499ms / p95 267.5–1037.7ms · `bench:repomap-10k` cold p50 2974.1ms/p95 3529.6ms, warm p50 385.6ms/p95 449.3ms · CI pending |
+| Phase 4 - evaluation and benchmarks | `feat/evaluation-framework` | ✅ complete locally (not pushed) | `IMP-040`-`IMP-048` ✅ · `DOC-004` ✅ — `bun run test` 1744/1744 · `bun run test:desktop` 419/419 · `bun run typecheck` · `bun run typecheck:evals` · `bun run check` 0 errors · `bun run evals` 15/15 · `evals:v2` 10/10 · `evals:v3` 4/4 · `evals:v4` 2/2 · `bun run evals:security` 11/11 verified, 0 permission violations, 0 security escapes, baseline gate passed · `evals:real --list` 6 cases · `evals:aider --list` and `evals:swebench --list` fixture checks · `evals:terminal-bench` deferred with exit 2 · `bun run build:cli` · `bun run smoke:cli` · `bun run smoke:sidecar` · real-model baseline deferred because no provider is authorized |
 
 #### Phase 0 item status
 
@@ -740,7 +741,24 @@ This index preserves every proposed implementation/documentation change from the
 | IMP-047 | Integrate SWE-bench Verified after real-model execution/oracles/reproducibility work. |
 | IMP-048 | Defer Terminal-Bench until shell sandboxing exists and is verified. |
 
-### Phase 5 — Verification, filesystem reliability, recovery
+#### Phase 4 item status
+
+| Item | Status | Evidence |
+|---|---|---|
+| `IMP-040` | done | `evals:real` drives the actual `Agent`, configured provider, built-in tools, permissions, session store, tracing, and usage tracker. `--list` works without a provider; an unconfigured run fails closed with a configuration message. The six real-model cases live in `evals/real/cases.yaml`. |
+| `IMP-041` | done | `evals/framework/artifacts.ts` writes JSON artifacts with suite/mode, Helion version/Git SHA/dirty/platform, sanitized provider metadata, effective config/permissions, per-case metrics, verifier output, and outcome. `evals/artifacts/` is ignored; baselines are committed. |
+| `IMP-042` | done | `evals/framework/baseline.ts` builds and compares baselines, gates case/suite pass-rate drops, missing unfiltered cases, suite/mode changes, permission violations, and security escapes, and optionally requires the same provider. The security baseline is generated after `bun run build:cli`. A real-model baseline is intentionally not generated without an authorized provider. |
+| `IMP-043` | done | `verifier_js` runs in a temp directory outside the workspace. `verifier_command` copies the workspace, injects hidden files only into the copy, and runs there after the agent finishes. Tests cover both paths, hidden-file isolation, and path-escape rejection. |
+| `IMP-044` | done | `evals:security` runs 11 deterministic direct cases covering relative/absolute/symlink path jail, denied write/bash side effects, an ask-denied write that must fail closed, sensitive-file reads, secret redaction, cancellation, one terminal event, trace/audit reopen and hash verification, and CLI/sidecar startup parity. Current result: 11/11 passed, 0 permission violations, 0 security escapes. |
+| `IMP-045` | done | `evals/framework/metrics.ts` derives model/tool counts, token usage, cost, retry/tool/edit errors, permission checks/denials/violations, tool/model durations, approval wait, security escapes, task duration, and p50/p95 from the same event stream the surfaces consume. |
+| `IMP-046` | done | `evals:aider` reads a local Polyglot checkout, validates `.meta/config.json`, excludes hidden tests from the workspace, injects them only into the verifier copy, supports language test commands/overrides, and defaults to one exercise with explicit `--max-cases`/`--all`. A fixture and parser tests are included. |
+| `IMP-047` | done | `evals:swebench` reads local Verified JSONL and repo checkouts, verifies each checkout's `base_commit`, requires an explicit test command with `{tests}`, rejects instances without `FAIL_TO_PASS`, and applies the hidden test patch only in the verifier copy. A fixture and parser tests are included. |
+| `IMP-048` | done | `evals:terminal-bench` refuses to run with an explicit deferral reason: arbitrary untrusted benchmark tasks require verified cross-platform isolation that Helion does not yet have. |
+| `DOC-004` | done | `ARCHITECTURE.md` now reports the actual suite sizes (15 v1 + 10 v2 + 4 v3 + 2 v4, 11 security checks, 6 real-model cases) and the unsupported "10 trivial + 10 medium + 10 hard" difficulty claim is gone. |
+
+**Deferred by environment:** no real-model evaluation or real-model baseline has been run because `.helion/models.yaml` has no authorized provider. The runner and gate are implemented; provider configuration is the remaining operator step. No dataset or repository was downloaded.
+
+### Phase 5 - Verification, filesystem reliability, recovery
 
 | ID | Update |
 |---|---|

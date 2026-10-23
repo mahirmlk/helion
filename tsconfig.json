@@ -28,6 +28,8 @@
       "@helion/agent-core/*": ["packages/agent-core/src/*"],
       "@helion/tools": ["packages/tools/src/index.ts"],
       "@helion/tools/*": ["packages/tools/src/*"],
+      "@helion/cli": ["packages/cli/src/index.ts"],
+      "@helion/cli/*": ["packages/cli/src/*"],
       "@helion/provider-anthropic": ["packages/provider-anthropic/src/index.ts"],
       "@helion/provider-anthropic/*": ["packages/provider-anthropic/src/*"],
       "@helion/provider-openai": ["packages/provider-openai/src/index.ts"],

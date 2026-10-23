@@ -116,7 +116,7 @@ helion/
 ├── apps/
 │   └── desktop/                 ← Tauri app (React frontend + Rust shell)
 │
-├── evals/                       ← eval cases, runner, results
+├── evals/                       ← deterministic suites, real-model runner, benchmark adapters
 ├── docs/                        ← VitePress site source
 ├── examples/                    ← example mcp.json, models.yaml
 └── scripts/                     ← release, ci helpers
@@ -717,6 +717,25 @@ Dependency-free and offline by default — the lexical path (sparse token vector
 
 **Key files:** `packages/rag/src/{tokenize,chunk,bm25,store,walk,hybrid,ollama,vector}.ts`
 
+### 6.9 Evaluation Framework
+
+`evals/` has three layers with different trust and cost properties.
+
+- **Scripted suites** (`v1`-`v4`) drive the agent with prepared `CompletionChunk` sequences. They are deterministic and run in normal CI. They prove harness behavior, not model quality.
+- **Security suite** (`security/`) calls real built-in tools, permissions, the sandbox, the session store, and the audit chain. Its cases assert real filesystem, process, event, trace, and audit state. It is still model-free and deterministic.
+- **Real-model suite and benchmark adapters** (`real/`, `benchmarks/`) drive the actual `Agent`, configured provider, tools, session store, and verifier. Aider Polyglot and SWE-bench Verified read local datasets only; Terminal-Bench is deferred until cross-platform task isolation is verified.
+
+The shared runner (`framework/runner.ts`) creates a fresh temporary workspace per case, applies setup files or a prepared directory, builds the real built-in tool set, and resolves permissions. It fails closed: a permission rule that returns `ask` becomes `deny` unless the case explicitly sets `approve_asks`. Metrics are derived from the same `AgentEvent` stream the CLI and Desktop consume.
+
+Every case needs an oracle the agent cannot tamper with:
+
+- A `verifier_js` oracle runs in a temporary directory outside the workspace. It receives the workspace path and a read helper, but its source is never written into the agent's workspace.
+- A `verifier_command` oracle runs against a private copy of the workspace. Hidden test files are written into that copy only after the agent finishes.
+
+Artifacts are JSON records of suite and mode, Helion version and Git SHA, sanitized provider configuration, effective permissions, per-case metrics, verifier output, and outcomes. They are written under `evals/artifacts/` (ignored by Git) and retained for review. Baselines live under `evals/baselines/` and are committed. The gate fails on a pass-rate regression, a missing baseline case in an unfiltered run, a suite/mode change, any permission violation, or any security escape; provider changes warn unless `--require-same-provider` is set.
+
+**Key files:** `evals/framework/{runner,verifier,metrics,artifacts,baseline,suite}.ts`, `evals/security/`, `evals/benchmarks/`
+
 ---
 
 ## 7. UI Layer
@@ -994,7 +1013,8 @@ These are the rules every PR must respect. Violations are blocking.
 7. **The CLI and Desktop consume the same `AsyncIterable<AgentEvent>`.** No UI-specific events in the stream.
 8. **No feature is "Desktop-only" or "CLI-only"** — both surfaces expose parity. (Phase 6 exit criterion.)
 9. **Plugins may only interact with the core via the tool list and `HookRegistry`.** No direct imports of `agent-core` internals.
-10. **`ToolResult` is a discriminated union**, not a flat string. Callers switch on `result.type` — `text | json | image | error`.
+10. **`ToolResult` is a discriminated union**, not a flat string. Callers switch on `result.type` - `text | json | image | error`.
+11. **Evaluation oracles are independent of the agent.** A verifier's source and hidden tests never enter the agent workspace. Real-model results are labeled real-model, include provider/model/repetitions, and are never mixed with deterministic scripted results.
 
 ---
 
@@ -1024,7 +1044,7 @@ These are intentionally unresolved. They need user research or in-the-wild exper
 2. **Should context compaction be visible to the user?** Currently it emits a `compaction` event but the summary isn't shown by default. Some users may want to see it.
 3. **Should the CLI be the default or the Desktop?** TBD based on Phase 4–6 feedback.
 4. **How aggressive should the sandbox be by default?** Currently a moderate policy. May need per-OS tuning based on real-world usage.
-5. **What's the right eval-case mix?** Currently 10 trivial + 10 medium + 10 hard. May need domain-specific subsets (frontend, backend, ML).
+5. **What's the right eval-case mix?** The deterministic suites currently hold 15 v1 + 10 v2 + 4 v3 + 2 v4 cases, the security suite holds 11 direct checks, and the real-model suite starts with 6 cases. The benchmark adapters add Aider Polyglot and SWE-bench Verified subsets on demand. May need domain-specific subsets (frontend, backend, ML).
 
 ---
 

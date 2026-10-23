@@ -46,6 +46,7 @@ export default defineConfig({
       'packages/*/src/**/*.test.tsx',
       'packages/mcp-servers/*/test/**/*.test.ts',
       'packages/mcp-servers/*/src/**/*.test.ts',
+      'evals/test/**/*.test.ts',
     ],
     exclude: ['node_modules', 'dist', 'apps/*/src-tauri', 'apps/*/dist'],
     coverage: {

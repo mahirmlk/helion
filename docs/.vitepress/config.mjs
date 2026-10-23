@@ -34,6 +34,7 @@ export default defineConfig({
           { text: 'Retrieval (RAG)', link: '/concepts/retrieval' },
           { text: 'Sessions', link: '/concepts/sessions' },
           { text: 'Observability & Audit', link: '/concepts/observability' },
+          { text: 'Evaluation & Benchmarks', link: '/concepts/evaluations' },
         ],
       },
       {

@@ -68,6 +68,9 @@ sessions.db-shm
 # Eval results (keep the structure, ignore runtime output)
 evals/results/
 evals/.tmp/
+# Retained per-run artifacts are reproducible output, not source. Baselines
+# under evals/baselines/ are committed; artifacts are kept locally for review.
+evals/artifacts/
 
 # Test artifacts
 coverage/

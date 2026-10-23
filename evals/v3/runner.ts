@@ -15,6 +15,7 @@ import {
 import { ApproxTokenizer, ContextManager, DEFAULT_BUDGET } from '@helion/context';
 import { SessionStore } from '@helion/sessions';
 import { load } from 'js-yaml';
+import { runLegacyVerifier } from '../shared/shell.js';
 
 type SetupFile = { path: string; content: string };
 
@@ -207,26 +208,11 @@ async function runCase(
     }
 
     if (c.verify_js) {
-      const verifyFile = path.join(workdir, '.helion-verify.mjs');
-      const prelude = "import fs from 'node:fs';\nimport path from 'node:path';\n";
-      await fsp.writeFile(verifyFile, prelude + c.verify_js, 'utf8');
-      const { spawn } = await import('node:child_process');
-      const exitCode = await new Promise<number>((resolve) => {
-        const child = spawn(process.execPath, [verifyFile], {
-          cwd: workdir,
-          windowsHide: true,
-        });
-        let stderr = '';
-        child.stderr.on('data', (d: Buffer) => {
-          stderr += d.toString('utf8');
-        });
-        child.on('close', (code) => resolve(code ?? -1));
-        void stderr;
-      });
-      if (exitCode !== 0) {
+      const r = await runLegacyVerifier(workdir, c.verify_js);
+      if (r.exitCode !== 0) {
         return {
           status: 'fail',
-          details: `verify_js failed (exit ${exitCode})`,
+          details: `verify_js failed (exit ${r.exitCode})`,
           durationMs: Date.now() - start,
         };
       }

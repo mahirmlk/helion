@@ -149,7 +149,7 @@ helion/
 │   └── ui/                 # shared React components (planned)
 ├── apps/
 │   └── desktop/            # Tauri app (planned)
-├── evals/                  # test cases + runner
+├── evals/                  # deterministic, real-model, and benchmark evaluation
 ├── docs/                   # docs site
 ├── docs/
 │   └── archived-plans/  # historical phased design docs
