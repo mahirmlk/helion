@@ -21,7 +21,7 @@ import { StaticPermissionEngine } from '@helion/permissions';
 import { PromptedProvider } from '@helion/provider-prompted';
 import { createBuiltinTools } from '@helion/tools';
 import { load } from 'js-yaml';
-import { runNodeScript } from '../shared/shell.js';
+import { runLegacyVerifier } from '../shared/shell.js';
 
 type SetupFile = { path: string; content: string };
 
@@ -242,10 +242,7 @@ async function runCase(
     }
 
     if (c.verify_js) {
-      const verifyFile = path.join(workdir, '.helion-verify.mjs');
-      const prelude = "import fs from 'node:fs';\nimport path from 'node:path';\n";
-      await fsp.writeFile(verifyFile, prelude + c.verify_js, 'utf8');
-      const r = await runNodeScript(verifyFile);
+      const r = await runLegacyVerifier(workdir, c.verify_js);
       if (r.exitCode !== 0) {
         return {
           status: 'fail',

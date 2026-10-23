@@ -54,9 +54,15 @@
       "version": "0.1.0",
       "dependencies": {
         "@helion/agent-core": "0.1.0",
+        "@helion/cli": "0.1.0",
         "@helion/context": "0.1.0",
+        "@helion/fs": "0.1.0",
         "@helion/mcp": "0.1.0",
+        "@helion/permissions": "0.1.0",
+        "@helion/provider-prompted": "0.1.0",
         "@helion/sessions": "0.1.0",
+        "@helion/tools": "0.1.0",
+        "js-yaml": "^4.2.0",
       },
     },
     "packages/agent-core": {

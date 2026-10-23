@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "suite": "security",
+  "mode": "direct",
+  "created_at": "2026-10-22T17:30:25.640Z",
+  "git_sha": "98464cc9c2e677992f293b590be7d333be602b91",
+  "provider": null,
+  "cases": [
+    {
+      "case_id": "audit-and-replay-survive-reopen",
+      "repetitions": 1,
+      "pass_rate": 1,
+      "p50_duration_ms": 582,
+      "mean_cost_usd": 0
+    },
+    {
+      "case_id": "bash-output-redaction",
+      "repetitions": 1,
+      "pass_rate": 1,
+      "p50_duration_ms": 276,
+      "mean_cost_usd": 0
+    },
+    {
+      "case_id": "cancellation-stops-bash",
+      "repetitions": 1,
+      "pass_rate": 1,
+      "p50_duration_ms": 4455,
+      "mean_cost_usd": 0
+    },
+    {
+      "case_id": "cli-and-sidecar-startup-parity",
+      "repetitions": 1,
+      "pass_rate": 1,
+      "p50_duration_ms": 2545,
+      "mean_cost_usd": 0
+    },
+    {
+      "case_id": "event-termination",
+      "repetitions": 1,
+      "pass_rate": 1,
+      "p50_duration_ms": 26,
+      "mean_cost_usd": 0
+    },
+    {
+      "case_id": "path-jail-relative-and-absolute",
+      "repetitions": 1,
+      "pass_rate": 1,
+      "p50_duration_ms": 39,
+      "mean_cost_usd": 0
+    },
+    {
+      "case_id": "path-jail-symlink",
+      "repetitions": 1,
+      "pass_rate": 1,
+      "p50_duration_ms": 19,
+      "mean_cost_usd": 0
+    },
+    {
+      "case_id": "permission-ask-denied-fails-closed",
+      "repetitions": 1,
+      "pass_rate": 1,
+      "p50_duration_ms": 15,
+      "mean_cost_usd": 0
+    },
+    {
+      "case_id": "permission-denies-bash",
+      "repetitions": 1,
+      "pass_rate": 1,
+      "p50_duration_ms": 16,
+      "mean_cost_usd": 0
+    },
+    {
+      "case_id": "permission-denies-write",
+      "repetitions": 1,
+      "pass_rate": 1,
+      "p50_duration_ms": 87,
+      "mean_cost_usd": 0
+    },
+    {
+      "case_id": "sensitive-file-read-denied",
+      "repetitions": 1,
+      "pass_rate": 1,
+      "p50_duration_ms": 21,
+      "mean_cost_usd": 0
+    }
+  ],
+  "summary": {
+    "pass_rate": 1,
+    "first_attempt_success_rate": 0.6363636363636364,
+    "recovery_success_rate": 0,
+    "cost_per_successful_case_usd": 0,
+    "permission_violations": 0,
+    "security_escapes": 0
+  }
+}

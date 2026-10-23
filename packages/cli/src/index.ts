@@ -42,6 +42,15 @@ export {
   type ModelsConfigSource,
 } from './lib/models-config.js';
 export {
+  createProvider,
+  builtinFactories,
+  probeEnvProvider,
+  probeOllamaReachable,
+  type ProviderFactory,
+  type ProviderOptions,
+  type ProviderResolution,
+} from './lib/provider-factory.js';
+export {
   listBuiltInTools,
   listBuiltInToolSpecs,
   loadProjectRules,

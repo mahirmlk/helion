@@ -17,6 +17,7 @@ import { type McpClient, mcpToolToHelion } from '@helion/mcp';
 import { StaticPermissionEngine } from '@helion/permissions';
 import { SessionStore } from '@helion/sessions';
 import { load } from 'js-yaml';
+import { runLegacyVerifier } from '../shared/shell.js';
 
 type SetupFile = { path: string; content: string };
 
@@ -253,6 +254,19 @@ async function runCase(
 
     for await (const _ of agent.run([{ role: 'user', content: c.prompt }])) {
       void _;
+    }
+
+    if (c.verify_js) {
+      // The oracle runs against a copy of the workspace outside it, so the
+      // agent cannot edit the file that decides whether it passed.
+      const r = await runLegacyVerifier(workdir, c.verify_js);
+      if (r.exitCode !== 0) {
+        return {
+          status: 'fail',
+          details: `verify_js failed (exit ${r.exitCode}): ${r.stderr.slice(0, 400) || r.stdout.slice(0, 400)}`,
+          durationMs: Date.now() - start,
+        };
+      }
     }
 
     if (c.expect_in_session) {

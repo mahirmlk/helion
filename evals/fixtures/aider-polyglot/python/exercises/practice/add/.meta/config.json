@@ -1,0 +1,9 @@
+{
+  "authors": ["helion"],
+  "files": {
+    "solution": ["add.py"],
+    "test": ["add_test.py"],
+    "example": [".meta/example.py"]
+  },
+  "blurb": "Fix the add function."
+}

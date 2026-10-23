@@ -63,6 +63,19 @@ jobs:
         run: bun run smoke:cli
       - name: Sidecar smoke test
         run: bun run smoke:sidecar
+      # The security suite asserts real filesystem, process, event, trace and
+      # audit state. It runs after the CLI build because the CLI/sidecar
+      # startup-parity case needs `dist/` to exist; without it that case is
+      # reported as unverified rather than passed.
+      - name: Security eval suite
+        run: bun run evals:security
+      - name: Retain the security eval artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-eval-artifact
+          path: evals/artifacts/security/
+          if-no-files-found: ignore
       - name: Native addon build (fallback-tolerant)
         run: bun --cwd packages/native run build:native
       - name: Provider isolation

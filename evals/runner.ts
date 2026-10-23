@@ -13,6 +13,7 @@ import { FileStore } from '@helion/fs';
 import { StaticPermissionEngine } from '@helion/permissions';
 import { createBuiltinTools } from '@helion/tools';
 import { load } from 'js-yaml';
+import { runLegacyVerifier } from './shared/shell.js';
 
 type ScriptedAction =
   | { tool: 'read'; args: Record<string, unknown> }
@@ -173,10 +174,7 @@ async function runCase(
     }
 
     if (c.verify_js) {
-      const verifyFile = path.join(workdir, '.helion-verify.mjs');
-      const prelude = "import fs from 'node:fs';\nimport path from 'node:path';\n";
-      await fsp.writeFile(verifyFile, prelude + c.verify_js, 'utf8');
-      const r = await runNodeScript(verifyFile);
+      const r = await runLegacyVerifier(workdir, c.verify_js);
       if (r.exitCode !== 0) {
         return {
           status: 'fail',
@@ -245,26 +243,5 @@ async function runShell(
   });
 }
 
-async function runNodeScript(
-  scriptPath: string,
-): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  return new Promise((resolve) => {
-    const child = spawn(process.execPath, [scriptPath], {
-      cwd: path.dirname(scriptPath),
-      windowsHide: true,
-    });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', (d: Buffer) => {
-      stdout += d.toString('utf8');
-    });
-    child.stderr.on('data', (d: Buffer) => {
-      stderr += d.toString('utf8');
-    });
-    child.on('close', (code) => resolve({ exitCode: code ?? -1, stdout, stderr }));
-  });
-}
-
 void AutoApprovePermissionEngine;
-
 await main();
