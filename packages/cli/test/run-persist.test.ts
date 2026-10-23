@@ -173,10 +173,11 @@ describe('helion run --persist (IMP-037)', () => {
     }
   });
 
-  it('does not persist a tool call that has no result', async () => {
-    // The plan path ends the turn with a proposed plan and no results: a
-    // `tool_use` with nothing to answer it is not a valid transcript, and
-    // an Anthropic-class API rejects it.
+  it('persists the proposed plan with a result for every call', async () => {
+    // The plan path ends the turn without executing anything, but the stored
+    // transcript still needs an answer for each tool call. A `tool_use` with
+    // nothing to answer it is not a valid transcript, and an Anthropic-class
+    // API rejects it on resume.
     const provider = new ScriptedProvider();
     const result = await runOnce({
       prompt: 'plan it',
@@ -198,12 +199,20 @@ describe('helion run --persist (IMP-037)', () => {
       await store.init();
       const saved = await store.load('sess_plan');
       const messages = saved?.messages ?? [];
-      // Every tool call that was persisted has a result.
-      const calls = messages.flatMap((m) => m.tool_calls ?? []);
-      const results = messages.filter((m) => m.role === 'tool').map((m) => m.tool_call_id);
-      for (const call of calls) {
-        expect(results).toContain(call.id);
+      expect(messages.map((m) => m.role)).toEqual(['user', 'assistant', 'tool']);
+
+      const assistant = messages[1];
+      expect(assistant?.role).toBe('assistant');
+      if (assistant?.role === 'assistant') {
+        expect(assistant.tool_calls?.[0]?.id).toBe('tc_1');
       }
+      const answer = messages[2];
+      expect(answer?.role).toBe('tool');
+      if (answer?.role === 'tool') {
+        expect(answer.tool_call_id).toBe('tc_1');
+        expect(answer.content).toContain('not executed');
+      }
+
       // And no assistant message is empty.
       for (const m of messages) {
         if (m.role !== 'assistant') continue;

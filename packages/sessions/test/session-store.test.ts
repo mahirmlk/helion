@@ -97,6 +97,37 @@ describe('SessionStore — appendMessage / appendMany', () => {
     expect(loaded?.messages).toEqual([]);
   });
 
+  it('appendManyIfUnchanged appends when the loaded snapshot is still current', async () => {
+    const rec = await store.create({});
+    await store.appendMany(rec.metadata.id, sampleMessages);
+    const loaded = await store.load(rec.metadata.id);
+    const synthetic: Message = { role: 'tool', tool_call_id: 't1', name: 'read', content: 'x' };
+
+    const appended = await store.appendManyIfUnchanged(rec.metadata.id, loaded?.messages ?? [], [
+      synthetic,
+    ]);
+
+    expect(appended).not.toBeNull();
+    const after = await store.load(rec.metadata.id);
+    expect(after?.messages.at(-1)).toEqual(synthetic);
+  });
+
+  it('appendManyIfUnchanged refuses to append after a concurrent turn', async () => {
+    const rec = await store.create({});
+    await store.appendMany(rec.metadata.id, sampleMessages);
+    const loaded = await store.load(rec.metadata.id);
+    await store.appendMessage(rec.metadata.id, { role: 'user', content: 'newer turn' });
+
+    const appended = await store.appendManyIfUnchanged(rec.metadata.id, loaded?.messages ?? [], [
+      { role: 'tool', tool_call_id: 't1', name: 'read', content: 'x' },
+    ]);
+
+    expect(appended).toBeNull();
+    const after = await store.load(rec.metadata.id);
+    expect(after?.messages).toHaveLength(sampleMessages.length + 1);
+    expect(after?.messages.at(-1)?.content).toBe('newer turn');
+  });
+
   it('appendMessage auto-creates the session if it does not exist', async () => {
     await store.appendMessage('missing', { role: 'user', content: 'x' });
     const loaded = await store.load('missing');

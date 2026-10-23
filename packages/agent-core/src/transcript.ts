@@ -54,9 +54,10 @@ export function repairTranscript(messages: readonly Message[]): RepairedTranscri
 
   // A system note is legal after a completed tool exchange, not between an
   // assistant tool call and its result. Providers that map system messages
-  // into the sequence (OpenAI-compatible ones) reject that ordering; the
-  // Anthropic adapter silently drops the note. Defer it until the tool
-  // results are settled instead of dropping a real result.
+  // into the sequence (OpenAI-compatible ones) reject that ordering, and
+  // Anthropic would fold the note into the top-level system prompt instead of
+  // leaving it at the point in the turn where it was written. Defer it until
+  // the tool results are settled instead of dropping a real result.
   const settle = (): void => {
     flushMissing();
     flushDeferred();

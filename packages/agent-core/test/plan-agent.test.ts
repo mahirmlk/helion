@@ -13,6 +13,7 @@ import {
   type ProviderId,
   type Tool,
 } from '../src/index.js';
+import { NullProvider } from './fixtures/null-provider.js';
 
 function makeProvider(emit: () => AsyncIterable<CompletionChunk>): ModelProvider {
   return {
@@ -86,6 +87,45 @@ describe('PlanAgent', () => {
     expect(toolResult).toBeUndefined();
   });
 
+  it('keeps project rules and reports usage while planning', async () => {
+    const provider = new NullProvider({
+      scripts: [
+        {
+          toolCalls: [{ id: 'plan-call', name: 'read', arguments: { path: 'a' } }],
+          finishReason: 'tool_use',
+          usage: { input_tokens: 10, output_tokens: 5 },
+        },
+      ],
+    });
+    const agent = new PlanAgent({
+      provider,
+      tools: [
+        {
+          name: 'read',
+          description: 'r',
+          parameters: { type: 'object' },
+          execute: async () => '',
+        },
+      ],
+      systemPrompt: 'Base system prompt.',
+      rules: { content: '- Always use Vitest.', source: '.helion/rules.md', trusted: true },
+    });
+
+    const events = await collectEvents(agent.run([{ role: 'user', content: 'plan' }]));
+
+    const system = provider.expectMessagesOfRole('system')[0]?.content ?? '';
+    expect(system.startsWith('Base system prompt.')).toBe(true);
+    expect(system).toContain('<project_rules source=".helion/rules.md" trust="trusted">');
+    expect(system).toContain('- Always use Vitest.');
+
+    const end = events.find((e) => e.type === 'session_end');
+    expect(end).toBeDefined();
+    if (end?.type === 'session_end') {
+      expect(end.usage?.input_tokens).toBe(10);
+      expect(end.usage?.output_tokens).toBe(5);
+    }
+  });
+
   it('persists an answer for the proposed plan so the session can resume', async () => {
     const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-plan-session-'));
     const store = new SessionStore(dir);
@@ -118,7 +158,7 @@ describe('PlanAgent', () => {
       });
 
       await collectEvents(agent.run([{ role: 'user', content: 'propose a plan' }]));
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await agent.flushSessionWrites();
 
       const loaded = await store.load('plan-session');
       const assistant = loaded?.messages.find((m) => m.role === 'assistant');
@@ -269,7 +309,7 @@ describe('PlanAgent', () => {
       expect(events.filter((e) => e.type === 'session_end')).toHaveLength(1);
       expect(events.at(-1)?.type).toBe('session_end');
 
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await agent.flushSessionWrites();
       const loaded = await store.load('plan-multi');
       const assistant = loaded?.messages.find((m) => m.role === 'assistant');
       expect(assistant?.role).toBe('assistant');

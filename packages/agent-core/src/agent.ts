@@ -277,6 +277,12 @@ export class Agent {
    * is not evidence; this is.
    */
   protected readonly changedPaths = new Set<string>();
+  /**
+   * Session writes are fire-and-forget so a slow disk does not stall the model
+   * loop. Callers that are about to close the store must await this set first;
+   * otherwise a write that has not started yet is lost with the connection.
+   */
+  private readonly pendingSessionWrites = new Set<Promise<unknown>>();
 
   constructor(options: AgentOptions) {
     this.provider = options.provider;
@@ -334,6 +340,28 @@ export class Agent {
     this.dynamicToolSelection = options.dynamicToolSelection ?? false;
   }
 
+  protected trackSessionWrite(write: Promise<unknown>): void {
+    this.pendingSessionWrites.add(write);
+    // `finally` would return a new promise; ignoring that promise turns a
+    // failed write into an unhandled rejection. Handle both outcomes here.
+    void write.then(
+      () => this.pendingSessionWrites.delete(write),
+      () => this.pendingSessionWrites.delete(write),
+    );
+  }
+
+  /**
+   * Wait for every session append started by this agent.
+   *
+   * A caller that closes the store immediately after `run()` would otherwise
+   * race the fire-and-forget appends and lose the last messages.
+   */
+  async flushSessionWrites(): Promise<void> {
+    while (this.pendingSessionWrites.size > 0) {
+      await Promise.allSettled([...this.pendingSessionWrites]);
+    }
+  }
+
   async *run(messages: Message[]): AsyncIterable<AgentEvent> {
     this.changedPaths.clear();
     yield* runLoop({
@@ -368,6 +396,7 @@ export class Agent {
       ...(this.loopDetector ? { loopDetector: this.loopDetector } : {}),
       ...(this.staleReadPruning !== undefined ? { staleReadPruning: this.staleReadPruning } : {}),
       ...(this.dynamicToolSelection ? { dynamicToolSelection: true } : {}),
+      onSessionWrite: (write) => this.trackSessionWrite(write),
     });
   }
 
@@ -830,14 +859,28 @@ export type RunLoopOptions = {
    * appended. The plan path uses it to emit one proposal after all calls,
    * rather than one per call, and to end the run after the turn instead of
    * leaving later calls unanswered.
+   *
+   * `finish` builds the loop's terminal event, so a custom ending still carries
+   * usage and verification metadata.
    */
-  afterToolTurn?: () => AfterToolTurn | Promise<AfterToolTurn>;
+  afterToolTurn?: (finish: FinishRun) => AfterToolTurn | Promise<AfterToolTurn>;
+  /**
+   * Observes a session append. The agent uses this to await writes before a
+   * caller closes the store; run loops without a store never call it.
+   */
+  onSessionWrite?: (write: Promise<unknown>) => void;
 };
 
 type AfterToolTurn = {
   events?: AgentEvent[];
   end?: Extract<AgentEvent, { type: 'session_end' }>;
 };
+
+type FinishRun = (
+  reason: 'completed' | 'aborted' | 'error' | 'budget_exceeded' | 'max_steps' | 'plan',
+  message?: string,
+  error?: { message: string; code?: string },
+) => Extract<AgentEvent, { type: 'session_end' }>;
 
 type CallModelResult = {
   assistantMessage: Message;
@@ -902,7 +945,8 @@ async function* runLoopInner(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
   };
   const appendToStore = (m: Message): void => {
     if (!opts.sessionStore) return;
-    void opts.sessionStore.appendMessage(opts.sessionId, m).catch(warnPersistenceFailure);
+    const write = opts.sessionStore.appendMessage(opts.sessionId, m).catch(warnPersistenceFailure);
+    opts.onSessionWrite?.(write);
   };
   // The operator's instructions lead. Project rules follow, delimited and
   // labelled, so a repository cannot outrank the operator by writing itself
@@ -911,20 +955,33 @@ async function* runLoopInner(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
   let history: Message[] = [{ role: 'system', content: systemPrompt }, ...opts.initialMessages];
 
   if (opts.sessionStore) {
-    const rec = await opts.sessionStore.load(opts.sessionId);
+    let rec = await opts.sessionStore.load(opts.sessionId);
     if (rec) {
-      summary = rec.metadata.summary ?? null;
-      const repaired = repairTranscript(rec.messages);
-      if (repaired.appendable.length > 0) {
-        // The orphan is at the tail of the stored transcript, so appending the
-        // synthetic answers keeps the stored order valid. Earlier repairs stay
-        // in memory because appending them would put a result after later turns.
+      let repaired = repairTranscript(rec.messages);
+      // The orphan is at the tail of the stored transcript, so appending the
+      // synthetic answers keeps the stored order valid — but only if the
+      // transcript still matches the snapshot that was repaired. If another
+      // process appended in between, reload and repair the newer snapshot.
+      // Earlier repairs stay in memory because appending them would put a
+      // result after later turns.
+      for (let attempt = 0; attempt < 3 && repaired.appendable.length > 0; attempt++) {
         try {
-          await opts.sessionStore.appendMany(opts.sessionId, repaired.appendable);
+          const appended = await opts.sessionStore.appendManyIfUnchanged(
+            opts.sessionId,
+            rec.messages,
+            repaired.appendable,
+          );
+          if (appended) break;
         } catch {
           warnPersistenceFailure();
+          break;
         }
+        const latest = await opts.sessionStore.load(opts.sessionId);
+        if (!latest) break;
+        rec = latest;
+        repaired = repairTranscript(rec.messages);
       }
+      summary = rec.metadata.summary ?? null;
       history = [
         { role: 'system', content: systemPrompt },
         ...repaired.messages,
@@ -972,7 +1029,7 @@ async function* runLoopInner(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
     reason: 'completed' | 'aborted' | 'error' | 'budget_exceeded' | 'max_steps' | 'plan',
     message?: string,
     error?: { message: string; code?: string },
-  ): AgentEvent => {
+  ): Extract<AgentEvent, { type: 'session_end' }> => {
     const usage = opts.usage?.snapshot();
     return {
       type: 'session_end',
@@ -1073,9 +1130,10 @@ async function* runLoopInner(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
     const win = await buildWindow();
     const afterTokens = win ? opts.contextManager!.estimate(win) : 0;
     if (opts.sessionStore) {
-      void opts.sessionStore
+      const write = opts.sessionStore
         .appendCompaction(opts.sessionId, { beforeTokens, afterTokens, summary })
         .catch(warnPersistenceFailure);
+      opts.onSessionWrite?.(write);
     }
     return {
       type: 'compaction',
@@ -1356,9 +1414,8 @@ async function* runLoopInner(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
             lastVerification = event.result.status;
           }
           if (event.type === 'session_end') {
-            // A tool path that ended the run (the plan path proposes a plan
-            // and stops) has already produced the terminal event. The loop
-            // must not produce a second one.
+            // A tool executor may end the run itself. If it did, the loop must
+            // not produce a second terminal event.
             terminalEmitted = true;
           }
           if (event.type === 'tool_result') {
@@ -1423,7 +1480,9 @@ async function* runLoopInner(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
     }
 
     if (!terminalEmitted && opts.afterToolTurn) {
-      const tail = await opts.afterToolTurn();
+      const tail = await opts.afterToolTurn((reason, message, error) =>
+        endRun(reason, message, error),
+      );
       for (const event of tail.events ?? []) yield event;
       if (tail.end) {
         for (const event of await flushPendingCompaction()) yield event;

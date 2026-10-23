@@ -54,6 +54,16 @@ export async function runOnce(opts: RunOptions): Promise<RunResult> {
     store = new SessionStore(projectSessionsDir(opts.cwd, opts.dataDir));
     await store.init();
   }
+  // The runner knows the real model and cwd; create the row before the agent's
+  // first append so those values are not replaced by store defaults. The agent
+  // owns the transcript writes for `--persist`, including plan results that the
+  // event-stream HistoryBuilder cannot reconstruct.
+  if (store && opts.persist && opts.sessionId) {
+    const existing = await store.load(opts.sessionId);
+    if (!existing) {
+      await store.create({ id: opts.sessionId, cwd: opts.cwd, model: opts.provider.model });
+    }
+  }
   process.on('SIGINT', onSigint);
   const agent = new AgentClass({
     provider: opts.provider,
@@ -69,6 +79,7 @@ export async function runOnce(opts: RunOptions): Promise<RunResult> {
           sessionId: opts.sessionId,
           traceStore: store,
           auditStore: store,
+          ...(opts.persist ? { sessionStore: store } : {}),
         }
       : {}),
   });
@@ -117,27 +128,11 @@ export async function runOnce(opts: RunOptions): Promise<RunResult> {
       await store.appendReplayLines(opts.sessionId, replayLines);
     }
 
-    if (opts.persist && opts.sessionId) {
-      if (!store) {
-        store = new SessionStore(projectSessionsDir(opts.cwd, opts.dataDir));
-        await store.init();
-      }
-      const existing = await store.load(opts.sessionId);
-      if (existing) {
-        existing.messages.push(...messages);
-        await store.save(existing);
-      } else {
-        await store.create({ id: opts.sessionId, cwd: opts.cwd, model: opts.provider.model });
-        const created = await store.load(opts.sessionId);
-        if (created) {
-          created.messages.push(...messages);
-          await store.save(created);
-        }
-      }
-    }
-
     return { messages, finalText, planSteps, reason };
   } finally {
+    // The agent persists its own transcript for `--persist`. Wait for those
+    // fire-and-forget appends before the store closes.
+    await agent.flushSessionWrites();
     process.off('SIGINT', onSigint);
     await store?.close();
   }

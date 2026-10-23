@@ -40,6 +40,7 @@ export class PlanAgent extends Agent {
       provider,
       tools,
       systemPrompt,
+      ...(this.rules ? { rules: this.rules } : {}),
       maxSteps: 1,
       cwd,
       env,
@@ -57,11 +58,18 @@ export class PlanAgent extends Agent {
       maxTokens,
       ...(temperature !== undefined ? { temperature } : {}),
       initialMessages: messages,
+      usage: this.usage,
+      budgetExceededHalt: this.budgetExceededHalt,
+      ...(this.cacheStrategy ? { cacheStrategy: this.cacheStrategy } : {}),
+      ...(this.onToolCallDelta ? { onToolCallDelta: this.onToolCallDelta } : {}),
+      ...(this.relatedFilesProvider ? { relatedFilesProvider: this.relatedFilesProvider } : {}),
+      ...(this.staleReadPruning !== undefined ? { staleReadPruning: this.staleReadPruning } : {}),
+      ...(this.dynamicToolSelection ? { dynamicToolSelection: true } : {}),
       executeToolCall: (call) => this.planToolCall(call),
       // All calls for the turn are answered before one proposal is emitted,
       // and the run ends once after the whole turn. Ending from the first call
       // would leave later calls unanswered in the stored transcript.
-      afterToolTurn: () => ({
+      afterToolTurn: (finish) => ({
         events: [
           {
             type: 'plan_proposed',
@@ -73,8 +81,9 @@ export class PlanAgent extends Agent {
             finish_reason: 'plan',
           },
         ],
-        end: { type: 'session_end', reason: 'plan' },
+        end: finish('plan'),
       }),
+      onSessionWrite: (write) => this.trackSessionWrite(write),
     });
   }
 

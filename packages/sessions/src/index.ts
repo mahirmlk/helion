@@ -671,6 +671,48 @@ export class SessionStore {
     return this.lightRecord(id);
   }
 
+  /**
+   * Append only when the transcript still matches the snapshot the caller
+   * repaired.
+   *
+   * A resume loads a transcript, synthesizes missing tool results, and then
+   * appends them. Another process may append a newer turn in between. Writing
+   * the synthetic results unconditionally would place them after that turn and
+   * corrupt the order the repair was meant to restore. The compare and append
+   * happen under one immediate transaction, so the check cannot go stale.
+   *
+   * Returns `null` when the transcript changed; the caller should reload and
+   * repair the newer snapshot (or keep the repair in memory only).
+   */
+  async appendManyIfUnchanged(
+    id: string,
+    expected: readonly Message[],
+    messages: Message[],
+  ): Promise<SessionRecord | null> {
+    await this.init();
+    await this.ensureSession(id);
+    const { db, stmt } = this.requireDb();
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const current = readMessages(db, id);
+      if (JSON.stringify(current) !== JSON.stringify(expected)) {
+        db.exec('ROLLBACK');
+        return null;
+      }
+      let seq = nextSeq(stmt, id, 'messages');
+      for (const m of messages) {
+        insertMessageRow(stmt.insertMessage, id, seq, m);
+        seq += 1;
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      rollback(db);
+      throw err;
+    }
+    await this.touch(id);
+    return this.lightRecord(id);
+  }
+
   async appendFileSnapshot(
     id: string,
     entry: Omit<FileJournalEntry, 'seq' | 'recordedAt'>,

@@ -211,6 +211,7 @@ describe('Agent — session persistence', () => {
     for await (const _ of agent.run([{ role: 'user', content: 'continue' }])) {
       void _;
     }
+    await agent.flushSessionWrites();
 
     expect(executed).toBe(0);
     const answered = provider.lastRequest?.messages.filter(
@@ -220,10 +221,16 @@ describe('Agent — session persistence', () => {
     expect(answered?.[0]?.content).toContain('not replayed');
 
     const loaded = await sessionStore.load('interrupted-1');
-    const persisted = loaded?.messages.filter(
-      (m) => m.role === 'tool' && m.tool_call_id === 'tc_crash',
-    );
+    const messages = loaded?.messages ?? [];
+    // The synthetic answer sits between the interrupted call and the new
+    // turn. Appending it after the new user message would leave the stored
+    // transcript invalid and replay the wrong order on the next resume.
+    expect(messages.map((m) => m.role)).toEqual(['user', 'assistant', 'tool', 'user', 'assistant']);
+    const persisted = messages.filter((m) => m.role === 'tool' && m.tool_call_id === 'tc_crash');
     expect(persisted).toHaveLength(1);
+    const newTurn = messages.findIndex((m) => m.role === 'user' && m.content === 'continue');
+    const synthetic = messages.findIndex((m) => m.role === 'tool' && m.tool_call_id === 'tc_crash');
+    expect(synthetic).toBeLessThan(newTurn);
   });
 });
 
