@@ -1,11 +1,12 @@
 import type {
+  AgentEvent,
   CompletionChunk,
   CompletionRequest,
   ModelProvider,
   ProviderId,
 } from '@helion/agent-core';
 import { describe, expect, it } from 'vitest';
-import { runEvalCase } from '../framework/runner.js';
+import { collectWithDeadline, runEvalCase } from '../framework/runner.js';
 import type { ArtifactProvider, EvalCase } from '../framework/types.js';
 
 type Turn = {
@@ -109,6 +110,29 @@ describe('real-model case runner', () => {
     expect(result.metrics.permission_violations).toBe(0);
     expect(result.verification.status).toBe('passed');
     expect(provider.systemPrompts[0]).toBe('BENCHMARK SYSTEM PROMPT');
+  });
+
+  it('awaits producer cleanup when the deadline fires', async () => {
+    let closed = false;
+    const controller = new AbortController();
+    const stream: AsyncIterable<AgentEvent> = {
+      [Symbol.asyncIterator]() {
+        return {
+          next: () => new Promise<IteratorResult<AgentEvent>>(() => {}),
+          return: async () => {
+            await new Promise((resolve) => setTimeout(resolve, 25));
+            closed = true;
+            return { done: true, value: undefined };
+          },
+        };
+      },
+    };
+
+    const result = await collectWithDeadline(stream, 10, controller);
+
+    expect(result.timedOut).toBe(true);
+    expect(controller.signal.aborted).toBe(true);
+    expect(closed).toBe(true);
   });
 
   it('fails closed when an ask is not explicitly approved', async () => {

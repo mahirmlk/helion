@@ -5,7 +5,7 @@ import { booleanArg, numberArg, parseArgs, stringArg } from '../framework/args.j
 import { buildEvalProvider } from '../framework/provider.js';
 import { runProgrammaticCases } from '../framework/suite.js';
 import type { EvalCase } from '../framework/types.js';
-import { workspacePermissions } from './common.js';
+import { benchmarkHostExecutionError, workspacePermissions } from './common.js';
 import { loadSweBenchInstances, sweBenchInstanceToCase, sweBenchSystemPrompt } from './swebench.js';
 
 async function main(): Promise<void> {
@@ -42,6 +42,11 @@ async function main(): Promise<void> {
   if (booleanArg(args, 'list')) {
     for (const instance of limited) console.error(instance.instance_id);
     return;
+  }
+  const hostError = benchmarkHostExecutionError(args, 'swebench');
+  if (hostError !== null) {
+    console.error(hostError);
+    process.exit(2);
   }
   if (selectedInstances.length > limited.length) {
     console.error(
@@ -85,6 +90,7 @@ async function main(): Promise<void> {
         `test command: ${testCommand}`,
         'The adapter does not download datasets or repositories and does not install dependencies.',
         'The hidden test patch is applied only in the verifier copy.',
+        'Host verifier execution was explicitly authorized; the verifier is not OS-sandboxed.',
       ],
     },
     args,
@@ -103,6 +109,7 @@ function printHelp(): void {
       '  --dataset <path>         verified.jsonl (or a compatible instance JSONL)',
       '  --repos-dir <dir>        Directory containing repo checkouts at each base_commit',
       '  --test-command <cmd>     Test command; use {tests} for FAIL_TO_PASS + PASS_TO_PASS ids',
+      '  --allow-host-execution   Run the verifier on this host (no OS sandbox)',
       '',
       'Options:',
       '  --instance <id>          Run one instance',

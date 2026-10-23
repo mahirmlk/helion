@@ -5,7 +5,7 @@ import { booleanArg, numberArg, parseArgs, stringArg } from '../framework/args.j
 import { buildEvalProvider } from '../framework/provider.js';
 import { runProgrammaticCases } from '../framework/suite.js';
 import { aiderExerciseToCase, aiderSystemPrompt, loadAiderExercises } from './aider-polyglot.js';
-import { workspacePermissions } from './common.js';
+import { benchmarkHostExecutionError, workspacePermissions } from './common.js';
 
 async function main(): Promise<void> {
   const args = parseArgs();
@@ -39,6 +39,11 @@ async function main(): Promise<void> {
   if (booleanArg(args, 'list')) {
     for (const exercise of selected) console.error(exercise.id);
     return;
+  }
+  const hostError = benchmarkHostExecutionError(args, 'aider');
+  if (hostError !== null) {
+    console.error(hostError);
+    process.exit(2);
   }
   if (exercises.length > selected.length) {
     console.error(
@@ -79,6 +84,7 @@ async function main(): Promise<void> {
         `dataset git head: ${selected[0]?.datasetHead ?? 'unknown'}`,
         'The adapter does not download datasets or install language dependencies.',
         'Hidden tests are copied only into the verifier copy after the agent finishes.',
+        'Host verifier execution was explicitly authorized; the verifier is not OS-sandboxed.',
       ],
     },
     args,
@@ -100,6 +106,7 @@ function printHelp(): void {
       '  --max-cases <n>          Number of exercises to run (default 1)',
       '  --all                    Run every selected exercise',
       '  --test-command <cmd>     Override the language test command',
+      '  --allow-host-execution   Run the verifier on this host (no OS sandbox)',
       '  --model <provider:model> Override the configured model',
       '  --provider <id>          Override the configured provider',
       '  --config <path>          Use an explicit models.yaml',

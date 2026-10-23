@@ -1,6 +1,21 @@
 import { spawnSync } from 'node:child_process';
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
+import { type CliArgs, booleanArg } from '../framework/args.js';
+
+/**
+ * Benchmark verifiers execute test commands on this host. The adapter does not
+ * provide an OS sandbox, so a run needs an explicit acknowledgement instead of
+ * starting just because a dataset path was supplied. Listing cases is exempt.
+ */
+export function benchmarkHostExecutionError(args: CliArgs, tool: string): string | null {
+  if (booleanArg(args, 'allow-host-execution')) return null;
+  return [
+    `[eval:${tool}] refusing to execute a benchmark verifier on the host without authorization.`,
+    `[eval:${tool}] no OS isolation is applied to the verifier. Pass --allow-host-execution only`,
+    `[eval:${tool}] when the local dataset, repository, and test command are trusted.`,
+  ].join('\n');
+}
 
 export type BenchmarkCaseBuild = {
   evalCase: import('../framework/types.js').EvalCase;
