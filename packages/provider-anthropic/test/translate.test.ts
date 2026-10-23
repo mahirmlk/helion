@@ -25,7 +25,7 @@ describe('toAnthropicMessages', () => {
     expect(out.messages).toEqual([{ role: 'user', content: 'hi' }]);
   });
 
-  it('keeps only the last system message (Anthropic allows one)', () => {
+  it('merges every system message in order (Anthropic allows one field)', () => {
     const msgs: Message[] = [
       { role: 'system', content: 'first' },
       { role: 'user', content: 'a' },
@@ -33,7 +33,25 @@ describe('toAnthropicMessages', () => {
       { role: 'user', content: 'b' },
     ];
     const out = toAnthropicMessages(msgs);
-    expect(out.system).toBe('second');
+    expect(out.system).toBe('first\n\nsecond');
+  });
+
+  it('keeps the operator prompt when a loop warning follows a tool exchange', () => {
+    const msgs: Message[] = [
+      { role: 'system', content: 'operator instructions' },
+      { role: 'user', content: 'go' },
+      {
+        role: 'assistant',
+        content: '',
+        tool_calls: [{ id: 't1', name: 'echo', arguments: { message: 'x' } }],
+        finish_reason: 'tool_use',
+      },
+      { role: 'tool', tool_call_id: 't1', name: 'echo', content: 'failed' },
+      { role: 'system', content: 'loop warning' },
+    ];
+    const out = toAnthropicMessages(msgs);
+    expect(out.system).toBe('operator instructions\n\nloop warning');
+    expect(out.messages).toHaveLength(3);
   });
 
   it('translates assistant text + tool_calls into content blocks', () => {

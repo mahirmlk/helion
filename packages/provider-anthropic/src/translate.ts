@@ -27,14 +27,18 @@ export function toAnthropicMessages(
   messages: Message[],
   cache?: CacheBreakpoint[],
 ): { system?: string | CachedTextBlock[]; messages: CachedMessageParam[] } {
-  let system: string | undefined;
+  const systemParts: string[] = [];
   const out: CachedMessageParam[] = [];
   const outputByInput = new Map<number, CachedMessageParam>();
 
   for (let i = 0; i < messages.length; i++) {
     const msg = messages[i]!;
     if (msg.role === 'system') {
-      system = msg.content;
+      // Anthropic accepts one system prompt, but the history can carry more
+      // than one system message: the operator prompt and project rules, a
+      // resume summary, a loop admonition, or a salvage note. Keep them all,
+      // in order. Last-wins would silently discard the operator's rules.
+      systemParts.push(msg.content);
       continue;
     }
 
@@ -99,6 +103,7 @@ export function toAnthropicMessages(
     }
   }
 
+  const system = systemParts.length > 0 ? systemParts.join('\n\n') : undefined;
   const result: { system?: string | CachedTextBlock[]; messages: CachedMessageParam[] } = {
     messages: out,
   };
