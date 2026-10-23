@@ -16,13 +16,11 @@ type RunLoopFn = typeof runLoop;
 
 export class PlanAgent extends Agent {
   private readonly rationales = new Map<string, string>();
-  /** True once this run has produced its terminal event. */
-  private terminalEmitted = false;
+  private steps: PlanStep[] = [];
 
   override async *run(messages: Message[]): AsyncIterable<AgentEvent> {
     const { runLoop } = (await import('./agent.js')) as { runLoop: RunLoopFn };
-    // Each run ends once.
-    this.terminalEmitted = false;
+    this.steps = [];
     const provider = this.provider;
     const tools = this.tools;
     const systemPrompt = this.systemPrompt;
@@ -60,24 +58,38 @@ export class PlanAgent extends Agent {
       ...(temperature !== undefined ? { temperature } : {}),
       initialMessages: messages,
       executeToolCall: (call) => this.planToolCall(call),
+      // All calls for the turn are answered before one proposal is emitted,
+      // and the run ends once after the whole turn. Ending from the first call
+      // would leave later calls unanswered in the stored transcript.
+      afterToolTurn: () => ({
+        events: [
+          {
+            type: 'plan_proposed',
+            steps: this.steps,
+            text: '',
+          },
+          {
+            type: 'message_end',
+            finish_reason: 'plan',
+          },
+        ],
+        end: { type: 'session_end', reason: 'plan' },
+      }),
     });
   }
 
   private async *planToolCall(
     call: ToolCall,
-  ): AsyncIterable<{ event: AgentEvent; message: Message | null }> {
+  ): AsyncIterable<{ event: AgentEvent | null; message: Message | null }> {
     const step: PlanStep = {
       id: call.id,
       tool: call.name,
       args: call.arguments,
       rationale: this.rationales.get(call.id) ?? '',
     };
+    this.steps.push(step);
     yield {
-      event: {
-        type: 'plan_proposed',
-        steps: [step],
-        text: '',
-      },
+      event: null,
       // The assistant message carrying the call is persisted before the plan
       // path ends. Answer it explicitly so the stored transcript is valid and
       // a resume cannot replay a step that was never approved.
@@ -87,21 +99,6 @@ export class PlanAgent extends Agent {
         name: call.name,
         content: PLAN_TOOL_RESULT,
       },
-    };
-    // The run ends here, and it ends once. A turn with more than one tool
-    // call would otherwise produce a terminal event per call.
-    if (this.terminalEmitted) return;
-    this.terminalEmitted = true;
-    yield {
-      event: {
-        type: 'message_end',
-        finish_reason: 'plan',
-      },
-      message: null,
-    };
-    yield {
-      event: { type: 'session_end', reason: 'plan' },
-      message: null,
     };
   }
 

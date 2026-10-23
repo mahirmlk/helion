@@ -225,6 +225,69 @@ describe('PlanAgent', () => {
     const ends = events.filter((e) => e.type === 'session_end');
     expect(ends).toHaveLength(1);
     expect(events[events.length - 1]?.type).toBe('session_end');
+    const plans = events.filter((e) => e.type === 'plan_proposed');
+    expect(plans).toHaveLength(1);
+    if (plans[0]?.type === 'plan_proposed') {
+      expect(plans[0].steps.map((step) => step.id)).toEqual(['c1', 'c2']);
+    }
+  });
+
+  it('answers every proposed step when calls land in different batches', async () => {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-plan-multi-'));
+    const store = new SessionStore(dir);
+    await store.init();
+    try {
+      const provider = makeProvider(async function* () {
+        yield { type: 'message_start' };
+        yield { type: 'tool_call_start', id: 'c1', name: 'noop' };
+        yield { type: 'tool_call_end', id: 'c1', name: 'noop', arguments: {} };
+        yield { type: 'tool_call_start', id: 'c2', name: 'noop' };
+        yield { type: 'tool_call_end', id: 'c2', name: 'noop', arguments: {} };
+        yield { type: 'message_end', finish_reason: 'tool_use' };
+      });
+      const agent = new PlanAgent({
+        provider,
+        tools: [
+          {
+            name: 'noop',
+            description: 'n',
+            parameters: { type: 'object' },
+            execute: async () => '',
+          },
+        ],
+        systemPrompt: 's',
+        sessionStore: store,
+        sessionId: 'plan-multi',
+      });
+
+      const events = await collectEvents(agent.run([{ role: 'user', content: 'plan' }]));
+      const plans = events.filter((e) => e.type === 'plan_proposed');
+      expect(plans).toHaveLength(1);
+      if (plans[0]?.type === 'plan_proposed') {
+        expect(plans[0].steps.map((step) => step.id)).toEqual(['c1', 'c2']);
+      }
+      expect(events.filter((e) => e.type === 'session_end')).toHaveLength(1);
+      expect(events.at(-1)?.type).toBe('session_end');
+
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      const loaded = await store.load('plan-multi');
+      const assistant = loaded?.messages.find((m) => m.role === 'assistant');
+      expect(assistant?.role).toBe('assistant');
+      if (assistant?.role === 'assistant') {
+        expect(assistant.tool_calls?.map((call) => call.id)).toEqual(['c1', 'c2']);
+      }
+      const answers = (loaded?.messages ?? []).filter((m) => m.role === 'tool');
+      expect(answers.map((m) => (m.role === 'tool' ? m.tool_call_id : undefined))).toEqual([
+        'c1',
+        'c2',
+      ]);
+      for (const answer of answers) {
+        if (answer.role === 'tool') expect(answer.content).toContain('not executed');
+      }
+    } finally {
+      await store.close();
+      await fsp.rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('ends the run once when the calls run in the same batch (IMP-024)', async () => {

@@ -228,7 +228,7 @@ const SUBAGENT_TOOLS = new Set(['subagent', 'review']);
 
 type ToolExecutor = (
   call: ToolCall,
-) => AsyncIterable<{ event: AgentEvent; message: Message | null }>;
+) => AsyncIterable<{ event: AgentEvent | null; message: Message | null }>;
 
 export class Agent {
   protected readonly provider: ModelProvider;
@@ -825,6 +825,18 @@ export type RunLoopOptions = {
   loopDetector?: LoopDetector;
   staleReadPruning?: boolean;
   dynamicToolSelection?: boolean;
+  /**
+   * Optional tail run once after every tool result for a model turn has been
+   * appended. The plan path uses it to emit one proposal after all calls,
+   * rather than one per call, and to end the run after the turn instead of
+   * leaving later calls unanswered.
+   */
+  afterToolTurn?: () => AfterToolTurn | Promise<AfterToolTurn>;
+};
+
+type AfterToolTurn = {
+  events?: AgentEvent[];
+  end?: Extract<AgentEvent, { type: 'session_end' }>;
 };
 
 type CallModelResult = {
@@ -1288,6 +1300,7 @@ async function* runLoopInner(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
     };
 
     const batches = executionBatches(result.pendingCalls, opts.scheduler ?? {});
+    let warnedThisTurn = false;
     for (const batch of batches) {
       if (opts.abortSignal.aborted) {
         yield* abortRun();
@@ -1329,34 +1342,37 @@ async function* runLoopInner(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
       for (let i = 0; i < batch.length; i++) {
         if (decisions?.[i] === 'warn') warnedIds.add(batch[i]!.id);
       }
+      if (warnedIds.size > 0) warnedThisTurn = true;
 
       const resultFlags = new Map<string, { isError: boolean; errorType: string | undefined }>();
       const bufferedMessages = new Map<string, Message[]>();
       const unattributed: Message[] = [];
       for await (const { event, message, callId } of mergeToolExecutions(entries)) {
-        yield event;
-        if (event.type === 'verification') {
-          // The run's outcome is what the checks showed, not that the loop
-          // reached the end.
-          lastVerification = event.result.status;
-        }
-        if (event.type === 'session_end') {
-          // A tool path that ended the run (the plan path proposes a plan
-          // and stops) has already produced the terminal event. The loop must
-          // not produce a second one.
-          terminalEmitted = true;
-        }
-        if (event.type === 'tool_result') {
-          if (!event.is_error && WRITE_TOOLS.has(event.name)) {
-            // A verification describes the tree at the moment it ran. A
-            // later successful mutation makes that description stale.
-            lastVerification = undefined;
+        if (event !== null) {
+          yield event;
+          if (event.type === 'verification') {
+            // The run's outcome is what the checks showed, not that the loop
+            // reached the end.
+            lastVerification = event.result.status;
           }
-          resultFlags.set(event.id, {
-            isError: event.is_error,
-            errorType:
-              event.structured?.type === 'error' ? (event.structured.code ?? 'error') : undefined,
-          });
+          if (event.type === 'session_end') {
+            // A tool path that ended the run (the plan path proposes a plan
+            // and stops) has already produced the terminal event. The loop
+            // must not produce a second one.
+            terminalEmitted = true;
+          }
+          if (event.type === 'tool_result') {
+            if (!event.is_error && WRITE_TOOLS.has(event.name)) {
+              // A verification describes the tree at the moment it ran. A
+              // later successful mutation makes that description stale.
+              lastVerification = undefined;
+            }
+            resultFlags.set(event.id, {
+              isError: event.is_error,
+              errorType:
+                event.structured?.type === 'error' ? (event.structured.code ?? 'error') : undefined,
+            });
+          }
         }
         if (message !== null) {
           if (callId) {
@@ -1383,15 +1399,6 @@ async function* runLoopInner(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
         history.push(m);
         appendToStore(m);
       }
-      // The admonition must follow the tool results, not sit between an
-      // assistant tool call and its answer: OpenAI-compatible providers reject
-      // that sequence, and a persisted session would be invalid on resume.
-      if (warnedIds.size > 0) {
-        const admonition: Message = { role: 'system', content: LOOP_WARNING_MESSAGE };
-        history.push(admonition);
-        appendToStore(admonition);
-      }
-
       // Learn the executed calls into the loop detector and the speculative
       // index so the next model turn is guided by what actually happened.
       // Intercepted (warned) calls count as failed attempts too, so a third
@@ -1413,6 +1420,26 @@ async function* runLoopInner(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
       // The tool path ended the run (the plan path). Its terminal event is
       // the run's terminal event, so no further batch runs.
       if (terminalEmitted) break;
+    }
+
+    if (!terminalEmitted && opts.afterToolTurn) {
+      const tail = await opts.afterToolTurn();
+      for (const event of tail.events ?? []) yield event;
+      if (tail.end) {
+        for (const event of await flushPendingCompaction()) yield event;
+        yield tail.end;
+        terminalEmitted = true;
+      }
+    }
+
+    // The admonition must follow every tool result in the turn, not sit
+    // between an assistant tool call and one of its answers: OpenAI-compatible
+    // providers reject that sequence, and a persisted session would be invalid
+    // on resume.
+    if (warnedThisTurn && !terminalEmitted) {
+      const admonition: Message = { role: 'system', content: LOOP_WARNING_MESSAGE };
+      history.push(admonition);
+      appendToStore(admonition);
     }
 
     if (terminalEmitted) {
@@ -1758,7 +1785,7 @@ function randomId(prefix: string): string {
 
 type ToolExecutionEntry = {
   call: ToolCall;
-  iter: AsyncIterator<{ event: AgentEvent; message: Message | null }>;
+  iter: AsyncIterator<{ event: AgentEvent | null; message: Message | null }>;
 };
 
 /**
@@ -1792,7 +1819,7 @@ function loopWarningIteration(
 }
 
 type MergedToolEvent = {
-  event: AgentEvent;
+  event: AgentEvent | null;
   message: Message | null;
   callId: string;
 };
@@ -1837,7 +1864,7 @@ async function* mergeToolExecutions(entries: ToolExecutionEntry[]): AsyncIterabl
         while (true) {
           const next = await entry.iter.next();
           if (next.done) break;
-          if (next.value.event.type === 'tool_result') producedResult = true;
+          if (next.value.event?.type === 'tool_result') producedResult = true;
           push({ event: next.value.event, message: next.value.message, callId: entry.call.id });
         }
       } catch {
