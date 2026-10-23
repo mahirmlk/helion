@@ -1,3 +1,7 @@
+import { promises as fsp } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { SessionStore } from '@helion/sessions';
 import { describe, expect, it } from 'vitest';
 import {
   AutoApprovePermissionEngine,
@@ -80,6 +84,59 @@ describe('PlanAgent', () => {
     }
     const toolResult = events.find((e) => e.type === 'tool_result');
     expect(toolResult).toBeUndefined();
+  });
+
+  it('persists an answer for the proposed plan so the session can resume', async () => {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-plan-session-'));
+    const store = new SessionStore(dir);
+    await store.init();
+    try {
+      const provider = makeProvider(async function* () {
+        yield { type: 'message_start' };
+        yield { type: 'tool_call_start', id: 'plan-call', name: 'write' };
+        yield {
+          type: 'tool_call_end',
+          id: 'plan-call',
+          name: 'write',
+          arguments: { path: 'file.txt', content: 'x' },
+        };
+        yield { type: 'message_end', finish_reason: 'tool_use' };
+      });
+      const agent = new PlanAgent({
+        provider,
+        tools: [
+          {
+            name: 'write',
+            description: 'write',
+            parameters: { type: 'object' },
+            execute: async () => 'should never run',
+          },
+        ],
+        systemPrompt: 's',
+        sessionStore: store,
+        sessionId: 'plan-session',
+      });
+
+      await collectEvents(agent.run([{ role: 'user', content: 'propose a plan' }]));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+      const loaded = await store.load('plan-session');
+      const assistant = loaded?.messages.find((m) => m.role === 'assistant');
+      expect(assistant?.role).toBe('assistant');
+      if (assistant?.role === 'assistant') {
+        expect(assistant.tool_calls?.[0]?.id).toBe('plan-call');
+      }
+      const answer = loaded?.messages.find(
+        (m) => m.role === 'tool' && m.tool_call_id === 'plan-call',
+      );
+      expect(answer).toBeDefined();
+      if (answer?.role === 'tool') {
+        expect(answer.content).toContain('not executed');
+      }
+    } finally {
+      await store.close();
+      await fsp.rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('emits finish_reason: plan and session_end reason: plan', async () => {

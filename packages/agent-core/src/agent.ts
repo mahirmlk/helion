@@ -36,6 +36,7 @@ import { pruneStaleReads } from './stale-context.js';
 import { limitToolOutput } from './tool-output.js';
 import { selectToolsForTurn } from './tool-select.js';
 import { validateToolArguments } from './tool-validate.js';
+import { repairTranscript } from './transcript.js';
 import { errorResult, isErrorToolResult, stringifyToolResult } from './types.js';
 import type {
   AgentRules,
@@ -901,9 +902,20 @@ async function* runLoopInner(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
     const rec = await opts.sessionStore.load(opts.sessionId);
     if (rec) {
       summary = rec.metadata.summary ?? null;
+      const repaired = repairTranscript(rec.messages);
+      if (repaired.appendable.length > 0) {
+        // The orphan is at the tail of the stored transcript, so appending the
+        // synthetic answers keeps the stored order valid. Earlier repairs stay
+        // in memory because appending them would put a result after later turns.
+        try {
+          await opts.sessionStore.appendMany(opts.sessionId, repaired.appendable);
+        } catch {
+          warnPersistenceFailure();
+        }
+      }
       history = [
         { role: 'system', content: systemPrompt },
-        ...rec.messages,
+        ...repaired.messages,
         ...opts.initialMessages,
       ];
       if (summary) {
@@ -1317,11 +1329,6 @@ async function* runLoopInner(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
       for (let i = 0; i < batch.length; i++) {
         if (decisions?.[i] === 'warn') warnedIds.add(batch[i]!.id);
       }
-      if (warnedIds.size > 0) {
-        const admonition: Message = { role: 'system', content: LOOP_WARNING_MESSAGE };
-        history.push(admonition);
-        appendToStore(admonition);
-      }
 
       const resultFlags = new Map<string, { isError: boolean; errorType: string | undefined }>();
       const bufferedMessages = new Map<string, Message[]>();
@@ -1375,6 +1382,14 @@ async function* runLoopInner(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
       for (const m of unattributed) {
         history.push(m);
         appendToStore(m);
+      }
+      // The admonition must follow the tool results, not sit between an
+      // assistant tool call and its answer: OpenAI-compatible providers reject
+      // that sequence, and a persisted session would be invalid on resume.
+      if (warnedIds.size > 0) {
+        const admonition: Message = { role: 'system', content: LOOP_WARNING_MESSAGE };
+        history.push(admonition);
+        appendToStore(admonition);
       }
 
       // Learn the executed calls into the loop detector and the speculative

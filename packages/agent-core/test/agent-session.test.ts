@@ -29,13 +29,15 @@ class ScriptedProvider implements ModelProvider {
     supportsPromptCache: false,
   };
   public callCount = 0;
+  public lastRequest: CompletionRequest | undefined;
   constructor(
     private readonly scripts: Array<{
       text?: string;
       toolCalls?: Array<{ id: string; name: string; arguments: unknown }>;
     }>,
   ) {}
-  async *complete(_req: CompletionRequest): AsyncIterable<CompletionChunk> {
+  async *complete(req: CompletionRequest): AsyncIterable<CompletionChunk> {
+    this.lastRequest = req;
     const script = this.scripts[this.callCount];
     this.callCount += 1;
     yield { type: 'message_start' };
@@ -158,6 +160,70 @@ describe('Agent — session persistence', () => {
     expect(lastRequest.messages.find((m) => m.content === 'prior message')).toBeDefined();
     expect(lastRequest.messages.find((m) => m.content === 'prior response')).toBeDefined();
     expect(lastRequest.messages.find((m) => m.content === 'new turn')).toBeDefined();
+  });
+
+  it('repairs an interrupted tool call instead of replaying its side effect', async () => {
+    await sessionStore.save({
+      metadata: {
+        id: 'interrupted-1',
+        title: 'interrupted',
+        cwd: '/tmp',
+        model: 'm',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      },
+      messages: [
+        { role: 'user', content: 'write the file' },
+        {
+          role: 'assistant',
+          content: '',
+          tool_calls: [
+            { id: 'tc_crash', name: 'write', arguments: { path: 'file.txt', content: 'x' } },
+          ],
+          finish_reason: 'tool_use',
+        },
+      ],
+      fileJournal: [],
+      compactionEvents: [],
+    });
+
+    let executed = 0;
+    const provider = new ScriptedProvider([{ text: 'resumed safely' }]);
+    const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
+      provider,
+      tools: [
+        {
+          name: 'write',
+          description: 'write',
+          parameters: { type: 'object' },
+          execute: async () => {
+            executed += 1;
+            return 'written';
+          },
+        },
+      ],
+      systemPrompt: 'be brief',
+      sessionStore,
+      sessionId: 'interrupted-1',
+    });
+
+    for await (const _ of agent.run([{ role: 'user', content: 'continue' }])) {
+      void _;
+    }
+
+    expect(executed).toBe(0);
+    const answered = provider.lastRequest?.messages.filter(
+      (m) => m.role === 'tool' && m.tool_call_id === 'tc_crash',
+    );
+    expect(answered).toHaveLength(1);
+    expect(answered?.[0]?.content).toContain('not replayed');
+
+    const loaded = await sessionStore.load('interrupted-1');
+    const persisted = loaded?.messages.filter(
+      (m) => m.role === 'tool' && m.tool_call_id === 'tc_crash',
+    );
+    expect(persisted).toHaveLength(1);
   });
 });
 

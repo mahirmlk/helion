@@ -134,8 +134,12 @@ describe('Agent — loop circuit breaker', () => {
     expect(intercepted).toBeDefined();
     expect(intercepted?.is_error).toBe(true);
 
-    const systemMessages = provider.lastRequest?.messages.filter((m) => m.role === 'system');
-    expect(systemMessages?.some((m) => m.content.includes('in a loop'))).toBe(true);
+    const messages = provider.lastRequest?.messages ?? [];
+    const admonition = messages.findIndex(
+      (m) => m.role === 'system' && m.content.includes('in a loop'),
+    );
+    expect(admonition).toBeGreaterThan(0);
+    expect(messages[admonition - 1]?.role).toBe('tool');
   });
 
   it('without a loop detector, repeated failing calls run to max_steps', async () => {

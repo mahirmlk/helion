@@ -27,6 +27,11 @@ export {
   stringifyToolResult,
   textResult,
 } from './types.js';
+export {
+  repairTranscript,
+  INTERRUPTED_TOOL_RESULT,
+  type RepairedTranscript,
+} from './transcript.js';
 
 export type {
   AgentEvent,

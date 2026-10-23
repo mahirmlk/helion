@@ -10,6 +10,8 @@ export type PlanStep = {
   rationale: string;
 };
 
+const PLAN_TOOL_RESULT = 'Plan proposed; this step was not executed. Approve the plan to run it.';
+
 type RunLoopFn = typeof runLoop;
 
 export class PlanAgent extends Agent {
@@ -76,7 +78,15 @@ export class PlanAgent extends Agent {
         steps: [step],
         text: '',
       },
-      message: null,
+      // The assistant message carrying the call is persisted before the plan
+      // path ends. Answer it explicitly so the stored transcript is valid and
+      // a resume cannot replay a step that was never approved.
+      message: {
+        role: 'tool',
+        tool_call_id: call.id,
+        name: call.name,
+        content: PLAN_TOOL_RESULT,
+      },
     };
     // The run ends here, and it ends once. A turn with more than one tool
     // call would otherwise produce a terminal event per call.
