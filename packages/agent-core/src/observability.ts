@@ -316,10 +316,9 @@ class RunObserver {
       await store.appendReplayLine(this.opts.sessionId, replayLine(record));
       return [];
     } catch (err) {
-      // Keep the in-memory run alive. Surface the failure once as a typed
-      // error event; the incomplete trace will also be reported by replay
-      // integrity checks (missing terminal / sequence gap).
-      this.traceSeq -= 1;
+      // Keep the in-memory run alive and leave the sequence number consumed.
+      // Reusing it would make the persisted trace look contiguous and hide
+      // the missing record from replay integrity checks.
       if (this.traceFailure !== null) return [];
       this.traceFailure = errorMessage(err);
       return [
