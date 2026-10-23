@@ -333,6 +333,37 @@ describe('durable trace and audit', () => {
     expect(events.at(-1)?.type).toBe('session_end');
   });
 
+  it('leaves a sequence gap so a failed trace write is visible later', async () => {
+    const original = store.appendReplayLine.bind(store);
+    vi.spyOn(store, 'appendReplayLine')
+      .mockRejectedValueOnce(new Error('disk full'))
+      .mockImplementation((id, line) => original(id, line));
+    const provider = new NullProvider({ scripts: [{ textDeltas: ['hi'] }] });
+    const agent = new Agent({
+      provider,
+      tools: [],
+      systemPrompt: 'x',
+      traceStore: store,
+      sessionId: 's1',
+      runId: 'run_trace_gap',
+      traceId: 'trace_trace_gap',
+    });
+
+    const events = await collect(agent);
+    expect(events.some((e) => e.type === 'error' && e.error.code === 'trace_write_failed')).toBe(
+      true,
+    );
+
+    const lines = await store.loadReplayLines('s1');
+    expect(lines).not.toBeNull();
+    const integrity = inspectReplayLines(lines ?? []);
+    expect(integrity.gaps).toContainEqual({
+      run_id: 'run_trace_gap',
+      expected: 1,
+      actual: 2,
+    });
+  });
+
   it('surfaces an audit write failure without killing the run', async () => {
     vi.spyOn(store, 'appendAuditEvent').mockRejectedValue(new Error('audit disk full'));
     const provider = new NullProvider({ scripts: [{ textDeltas: ['hi'] }] });
