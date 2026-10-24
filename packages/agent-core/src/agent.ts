@@ -111,6 +111,21 @@ export function composeSystemPrompt(systemPrompt: string, rules?: AgentRules): s
   ].join('\n');
 }
 
+/**
+ * Wraps the ranked repository overview in its delimited block. It follows the
+ * operator's instructions and the project rules: the map is a navigation aid
+ * the surfaces generate, never instructions of its own. The text is escaped
+ * so a repo-authored filename cannot break out of the block.
+ */
+export function composeRepoMapBlock(repoMap: string): string {
+  const body = repoMap.trim();
+  if (body.length === 0) return '';
+  return `<repo_map>\n${body
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')}\n</repo_map>`;
+}
+
 export type AgentOptions = {
   provider: ModelProvider;
   tools: Tool[];
@@ -951,7 +966,12 @@ async function* runLoopInner(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
   // The operator's instructions lead. Project rules follow, delimited and
   // labelled, so a repository cannot outrank the operator by writing itself
   // into the system prompt.
-  const systemPrompt = composeSystemPrompt(opts.systemPrompt, opts.rules);
+  const systemPrompt = [
+    composeSystemPrompt(opts.systemPrompt, opts.rules),
+    ...(opts.repoMap ? [composeRepoMapBlock(opts.repoMap)] : []),
+  ]
+    .filter((part) => part.length > 0)
+    .join('\n\n');
   let history: Message[] = [{ role: 'system', content: systemPrompt }, ...opts.initialMessages];
 
   if (opts.sessionStore) {
