@@ -316,7 +316,6 @@
   color: var(--hl-danger);
 }
 
-.placeholder-view,
 .home {
   flex: 1;
   display: flex;

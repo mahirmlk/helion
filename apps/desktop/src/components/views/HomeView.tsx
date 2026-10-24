@@ -4,7 +4,7 @@ import { groupSessions } from '../../state/slices/workspace.js';
 import { useAppStore } from '../../state/store.js';
 import { Badge, Button, EmptyState } from '../../ui/index.js';
 import { Composer } from '../chat/Composer.js';
-import { basename } from '../files/format.js';
+import { basename, formatModified } from '../files/format.js';
 
 function greetingFor(hour: number): string {
   if (hour < 12) return 'Good morning';
@@ -15,6 +15,7 @@ function greetingFor(hour: number): string {
 export function HomeView(): React.ReactElement {
   const cwd = useAppStore((s) => s.cwd);
   const sessions = useAppStore((s) => s.sessions);
+  const projects = useAppStore((s) => s.projects);
   const overrides = useAppStore((s) => s.sessionOverrides);
   const changedFiles = useAppStore((s) => s.changedFiles);
   const startSession = useAppStore((s) => s.startSession);
@@ -26,13 +27,36 @@ export function HomeView(): React.ReactElement {
   };
 
   if (cwd.length === 0) {
+    const recentProjects = projects.slice(0, 5);
     return (
       <main className="home">
-        <EmptyState
-          title="No workspace yet"
-          description="Open a project to give Helion a place to work."
-          action={<Button onClick={() => void openProject()}>Open project</Button>}
-        />
+        <div className="home-inner">
+          <EmptyState
+            title="No workspace yet"
+            description="Open a project to give Helion a place to work."
+            action={<Button onClick={() => void openProject()}>Open project</Button>}
+          />
+          {recentProjects.length > 0 ? (
+            <section className="home-recent" aria-label="Recent projects">
+              <h2 className="home-recent-title">Recent projects</h2>
+              <ul className="home-recent-list">
+                {recentProjects.map((project) => (
+                  <li key={project.path} className="home-recent-row">
+                    <button
+                      type="button"
+                      className="home-recent-open"
+                      title={project.path}
+                      onClick={() => void startSession(project.path)}
+                    >
+                      <span className="home-recent-session">{project.name}</span>
+                      <Badge>{formatModified(project.lastOpenedAt) ?? ''}</Badge>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+        </div>
       </main>
     );
   }

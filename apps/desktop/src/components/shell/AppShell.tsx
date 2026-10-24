@@ -20,7 +20,7 @@ import { FilesWorkspace } from '../files/FilesWorkspace.js';
 import { OverlayHost } from '../overlays/OverlayHost.js';
 import { TasksView } from '../tasks/TasksView.js';
 import { HomeView } from '../views/HomeView.js';
-import { ProjectsView } from '../views/PlaceholderViews.js';
+import { ProjectsView } from '../views/ProjectsView.js';
 import { SettingsView } from '../views/SettingsView.js';
 import { ContextSidebar } from './ContextSidebar.js';
 import { GlobalHeader } from './GlobalHeader.js';
