@@ -47,6 +47,7 @@ export function MessageStream({ maxVisible = 200 }: MessageStreamProps) {
   const contextWidth = useCliStore((s) => s.contextWidth);
   const overlay = useCliStore((s) => s.overlay);
   const pendingPermission = useCliStore((s) => s.pendingPermission);
+  const showThinking = useCliStore((s) => s.showThinking);
   const { stdout } = useStdout();
   const { stdin } = useStdin();
   const theme = useTheme();
@@ -72,8 +73,11 @@ export function MessageStream({ maxVisible = 200 }: MessageStreamProps) {
 
   const heights = useMemo(
     () =>
-      estimateMessageHeights(messages, contentWidth, { expandedToolCallIds: expandedToolCalls }),
-    [messages, contentWidth, expandedToolCalls],
+      estimateMessageHeights(messages, contentWidth, {
+        expandedToolCallIds: expandedToolCalls,
+        showThinking,
+      }),
+    [messages, contentWidth, expandedToolCalls, showThinking],
   );
   const window = useMemo(
     () => windowForPosition(messages, heights, position, viewportRows, BUFFER_ROWS),
@@ -223,6 +227,7 @@ function capInfoText(text: string): string {
 
 const MessageRow = memo(function MessageRow({ message }: { message: DisplayMessage }) {
   const theme = useTheme();
+  const showThinking = useCliStore((s) => s.showThinking);
   switch (message.kind) {
     case 'user':
       return (
@@ -321,6 +326,15 @@ const MessageRow = memo(function MessageRow({ message }: { message: DisplayMessa
       );
 
     case 'thinking':
+      if (!showThinking) {
+        return (
+          <Box marginLeft={2} marginTop={1}>
+            <Text color={theme.textMuted('')} dimColor>
+              {'\u{1F4AD}'} thinking hidden — Alt+T to show
+            </Text>
+          </Box>
+        );
+      }
       return (
         <Box marginLeft={2} marginTop={1}>
           <Text color="gray" dimColor>

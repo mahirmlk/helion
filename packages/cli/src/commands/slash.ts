@@ -46,6 +46,11 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   { name: 'unpin', description: 'Unpin the current session', category: 'session' },
   { name: 'init', description: 'Generate a project .helion/AGENTS.md', category: 'session' },
   { name: 'share', description: 'Export session as portable tar.gz', category: 'session' },
+  {
+    name: 'export',
+    description: 'Write the transcript to a markdown file',
+    category: 'session',
+  },
 
   // Model
   {
@@ -125,6 +130,11 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   // Info
   { name: 'usage', description: 'Show token usage for this session', category: 'info' },
   { name: 'cost', description: 'Show $ spent in this session', category: 'info' },
+  {
+    name: 'copy',
+    description: 'Copy the last response to the clipboard',
+    category: 'info',
+  },
 
   // Workspace
   {

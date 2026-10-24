@@ -59,6 +59,8 @@ function safeStringify(value: unknown): string {
 export type HeightEstimateOptions = {
   /** Tool-call message ids currently expanded by the user. */
   expandedToolCallIds?: ReadonlySet<string>;
+  /** When false, thinking blocks render as a single hidden marker row. */
+  showThinking?: boolean;
 };
 
 export function estimateMessageHeight(
@@ -113,6 +115,8 @@ export function estimateMessageHeight(
       return 2 + countLines(message.text, width) + message.steps.length;
 
     case 'thinking':
+      // Collapsed thinking shows one dim marker row (see MessageRow).
+      if (opts?.showThinking === false) return 1;
       return 1 + countLines(message.text, width);
   }
 }

@@ -44,12 +44,15 @@ import { initKeyBindings, useKeyBindings } from '../hooks/use-keybindings.js';
 import { useTheme } from '../hooks/use-theme.js';
 import type { InkKeyLike } from '../lib/keybindings.js';
 
+import { copyToClipboard } from '../lib/clipboard.js';
 import { formatTokens } from '../lib/format.js';
 import { gitCommit, gitDiff, gitLog, gitStatus } from '../lib/git.js';
 import { clampPanelWidths, loadLayout, saveLayout } from '../lib/layout.js';
+import { mentionSummary, resolveMentions } from '../lib/mentions.js';
 import { getContextWindow } from '../lib/model-context.js';
 import { engineForAutonomy } from '../lib/permissions.js';
 import { createRelatedFilesProvider } from '../lib/related-files.js';
+import { renderTranscript } from '../lib/transcript.js';
 import type { UndoRedoState } from '../lib/undo-redo.js';
 import { animationLoop, renderCore } from '../render/runtime.js';
 import {
@@ -90,6 +93,22 @@ let undoState: UndoRedoState | null = null;
 let undoSessionId = '';
 
 const TERMINAL_BG = '#161616';
+
+/** Ring the terminal bell — attention without stealing focus. */
+function ringBell(): void {
+  if (!process.stdout.isTTY) return;
+  process.stdout.write('\u0007');
+}
+
+/** Update the terminal window title so the run state is visible in the tab. */
+function setTerminalTitle(title: string): void {
+  if (!process.stdout.isTTY) return;
+  process.stdout.write(`\u001b]0;${title}\u0007`);
+}
+
+/** A run longer than this rings the bell when it settles, so switching away
+ *  from the terminal never means babysitting. */
+const BELL_AFTER_MS = 8000;
 
 // ---------------------------------------------------------------------------
 // Inline autocomplete candidates
@@ -306,6 +325,8 @@ export function ChatApp(opts: ChatAppOptions) {
   const abortRef = useRef<AbortController | null>(null);
   /** Synchronous double-submit guard (see handleSubmit). */
   const submitRef = useRef(false);
+  /** Set once exitApp runs: queued prompts must not start new provider calls. */
+  const exitingRef = useRef(false);
 
   /** Permission engine for this turn: the autonomy level combined with the
    *  rules loaded from `permissions.json`. High autonomy and --yolo
@@ -381,6 +402,7 @@ export function ChatApp(opts: ChatAppOptions) {
   const exitApp = (): void => {
     // Abort first so a running turn can settle; denyAll settles any open
     // permission prompt so the agent never hangs on an unsettled promise.
+    exitingRef.current = true;
     abortRef.current?.abort();
     useCliStore.getState().denyAllPermissions();
     if (opts.onExit) opts.onExit(exitReason ?? 'completed');
@@ -507,6 +529,10 @@ export function ChatApp(opts: ChatAppOptions) {
           text: `mode: ${next}`,
           at: Date.now(),
         });
+        break;
+      }
+      case 'toggleThinking': {
+        useCliStore.getState().toggleThinking();
         break;
       }
       case 'switchWorkspace':
@@ -667,6 +693,19 @@ export function ChatApp(opts: ChatAppOptions) {
         setDoctorOutput(null);
         return;
       }
+      if (key.escape) {
+        // Esc peels the newest queued prompt back into the input line for
+        // editing; with an empty queue it interrupts the running turn.
+        const popped = st.popQueuedInput();
+        if (popped !== null) {
+          st.setInput(popped);
+          return;
+        }
+        if (st.running) {
+          abortRef.current?.abort();
+          return;
+        }
+      }
       if (acMode && items.length > 0 && key.tab) {
         acceptAutocomplete(items[Math.min(st.autocompleteSelectedIdx, items.length - 1)]!);
         return;
@@ -790,7 +829,8 @@ export function ChatApp(opts: ChatAppOptions) {
     pushMessage({ kind: 'error', id: useCliStore.getState().newId(), message, at: Date.now() });
   };
 
-  /** Inline `contextFiles` contents into the outgoing user message (best-effort). */
+  /** Inline `contextFiles` contents into the outgoing user message (best-effort),
+   *  plus the content of any `@path` mention typed into the prompt. */
   const withContextFiles = async (text: string): Promise<string> => {
     const blocks: string[] = [];
     if (contextFiles.length > 0) {
@@ -804,6 +844,13 @@ export function ChatApp(opts: ChatAppOptions) {
           blocks.push(`<context_file path="${rel}" error="unreadable"/>`);
         }
       }
+    }
+    const agents = subagents.map((a) => a.name);
+    const mentions = await resolveMentions(text, opts.cwd, agents);
+    const summary = mentionSummary(mentions);
+    if (summary.length > 0) pushInfo(summary);
+    for (const m of mentions) {
+      if (m.block) blocks.push(m.block);
     }
     if (opts.retrieveSnippets) {
       try {
@@ -831,16 +878,24 @@ export function ChatApp(opts: ChatAppOptions) {
   };
 
   async function handleSubmit(text: string): Promise<void> {
+    if (exitingRef.current) return;
     setHistoryNav({ list: [text, ...historyNav.list], idx: null, draft: '' });
     const parsed = parseCommand(text);
     if (parsed) {
+      // Commands run immediately, even mid-run: /stop, /model, panel toggles
+      // and the rest check the running state themselves.
       await runSlashCommand(parsed.name, parsed.args);
       return;
     }
-    // Double-submit guard: two Enters in the same tick would both pass the
-    // render-closure `running` check before the first await yields. The check
-    // and the lock are synchronous, so no keypress can interleave them.
-    if (submitRef.current || useCliStore.getState().running) return;
+    // A prompt typed while the agent works is queued, not dropped; it is sent
+    // automatically when the current turn settles (see the finally below).
+    // The check and the lock are synchronous, so no keypress can interleave.
+    if (submitRef.current || useCliStore.getState().running) {
+      useCliStore.getState().enqueueInput(text);
+      const n = useCliStore.getState().queuedInputs.length;
+      pushInfo(`queued (${n} in line) — sent when the current turn finishes; Esc to peel back`);
+      return;
+    }
     if (!controller.currentProvider) {
       pushMessage({
         kind: 'error',
@@ -856,6 +911,8 @@ export function ChatApp(opts: ChatAppOptions) {
     pushMessage({ kind: 'user', id: useCliStore.getState().newId(), text, at: Date.now() });
     useCliStore.getState().appendHistory(userMsg);
     setRunning(true);
+    setTerminalTitle('Helion — working…');
+    const startedAt = Date.now();
     const ac = new AbortController();
     abortRef.current = ac;
     const agent = buildAgent({
@@ -878,6 +935,7 @@ export function ChatApp(opts: ChatAppOptions) {
       onPermissionRequest: (request: PermissionAction) =>
         new Promise<'allow' | 'deny' | 'allow_session' | 'allow_always' | 'deny_always'>(
           (resolve) => {
+            ringBell();
             const id = useCliStore.getState().newId();
             useCliStore.getState().enqueuePermission({
               id,
@@ -892,16 +950,27 @@ export function ChatApp(opts: ChatAppOptions) {
     // messages AND appends initialMessages to the store — so pass only the
     // new turn. Without a store, pass the full in-memory history.
     const initial = opts.sessionStore ? [userMsg] : [...history, userMsg];
+    let errored = false;
     try {
       for await (const ev of agent.run(initial)) {
         applyEvent(ev);
       }
     } catch (err) {
+      errored = true;
       pushError(messageOf(err));
     } finally {
       if (abortRef.current === ac) abortRef.current = null;
       submitRef.current = false;
       setRunning(false);
+      setTerminalTitle('Helion');
+      if (errored || Date.now() - startedAt >= BELL_AFTER_MS) ringBell();
+      // Send the oldest queued follow-up once the turn has settled. An
+      // interrupt keeps the queue (Esc peels entries back) — auto-sending
+      // right after the user stopped the agent would take them by surprise.
+      if (!exitingRef.current && !ac.signal.aborted) {
+        const queued = useCliStore.getState().shiftQueuedInput();
+        if (queued !== null) void handleSubmit(queued);
+      }
     }
   }
 
@@ -924,6 +993,8 @@ export function ChatApp(opts: ChatAppOptions) {
       at: Date.now(),
     });
     setRunning(true);
+    setTerminalTitle('Helion — executing plan…');
+    const startedAt = Date.now();
     const ac = new AbortController();
     abortRef.current = ac;
     const executor = new PlanExecutor({
@@ -940,6 +1011,7 @@ export function ChatApp(opts: ChatAppOptions) {
       onPermissionRequest: (request: PermissionAction) =>
         new Promise<'allow' | 'deny' | 'allow_session' | 'allow_always' | 'deny_always'>(
           (resolve) => {
+            ringBell();
             const id = useCliStore.getState().newId();
             useCliStore.getState().enqueuePermission({
               id,
@@ -965,7 +1037,13 @@ export function ChatApp(opts: ChatAppOptions) {
     } finally {
       if (abortRef.current === ac) abortRef.current = null;
       setRunning(false);
+      setTerminalTitle('Helion');
+      if (Date.now() - startedAt >= BELL_AFTER_MS) ringBell();
       useCliStore.getState().setExecutingPlan(false);
+      if (!exitingRef.current && !ac.signal.aborted) {
+        const queued = useCliStore.getState().shiftQueuedInput();
+        if (queued !== null) void handleSubmit(queued);
+      }
     }
   }
 
@@ -1046,6 +1124,40 @@ export function ChatApp(opts: ChatAppOptions) {
           at: Date.now(),
         });
         break;
+      case 'copy': {
+        const msgs = useCliStore.getState().messages;
+        let last = '';
+        for (let i = msgs.length - 1; i >= 0; i--) {
+          const m = msgs[i]!;
+          if (m.kind === 'assistant-complete' || m.kind === 'assistant-streaming') {
+            last = m.text;
+            break;
+          }
+        }
+        if (last.length === 0) {
+          pushInfo('nothing to copy yet — no assistant response in this session');
+          break;
+        }
+        const copied = await copyToClipboard(last);
+        pushInfo(
+          copied === 'copied'
+            ? 'copied the last response to the clipboard'
+            : 'could not copy — no clipboard helper or OSC 52 support',
+        );
+        break;
+      }
+      case 'export': {
+        const est = useCliStore.getState();
+        const md = renderTranscript(est.messages, { sessionId: est.sessionId, model: est.model });
+        const { promises: fsp } = await import('node:fs');
+        const { default: path } = await import('node:path');
+        const raw = args.trim() || `helion-${est.sessionId}.md`;
+        const joined = path.isAbsolute(raw) ? raw : path.join(opts.cwd, raw);
+        const outPath = joined.endsWith('.md') ? joined : `${joined}.md`;
+        await fsp.writeFile(outPath, md, 'utf8');
+        pushInfo(`transcript exported to ${outPath}`);
+        break;
+      }
       case 'doctor': {
         const fn = opts.doctorFn ?? (() => runDoctor({ cwd: opts.cwd }));
         const r = await fn();

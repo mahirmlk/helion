@@ -11,6 +11,7 @@ export function Footer(): React.ReactElement {
   const running = useCliStore((s) => s.running);
   const planMode = useCliStore((s) => s.planMode);
   const model = useCliStore((s) => s.model);
+  const queuedCount = useCliStore((s) => s.queuedInputs.length);
   const hints = useFooterHints();
   const totalTokens = stats.inputTokens + stats.outputTokens;
   const active = running || planMode;
@@ -37,6 +38,7 @@ export function Footer(): React.ReactElement {
         <Text color={theme.brand('')}>{model}</Text>
         <Text color={theme.dim('')}> · </Text>
         <Text color={theme.dim('')}>{formatTokens(totalTokens)} Tokens</Text>
+        {queuedCount > 0 && <Text color={theme.accent('')}> · {queuedCount} queued</Text>}
         <Text color={theme.dim('')}> · </Text>
         <Text color={statusColor}>
           {pulseDot} {statusText}

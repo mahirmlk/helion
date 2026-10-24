@@ -142,6 +142,10 @@ export type CliState = {
   modelCycle: ModelCycleEntry[];
   /** Tool-call message ids the user has expanded (persists across virtualization). */
   expandedToolCalls: Set<string>;
+  /** Follow-up prompts queued while a run is active; auto-sent as each run settles. */
+  queuedInputs: string[];
+  /** Whether thinking blocks render inline; collapsed blocks show one marker row. */
+  showThinking: boolean;
 
   setInput: (s: string, cursor?: number) => void;
   /** Move the input cursor (code point index, clamped to the input length). */
@@ -193,6 +197,16 @@ export type CliState = {
   newAssistantId: () => string;
   newId: () => string;
   toggleExpandedToolCall: (id: string) => void;
+  /** Queue a follow-up prompt while a run is active. */
+  enqueueInput: (text: string) => void;
+  /** Remove and return the newest queued input (Esc peels it back), or null. */
+  popQueuedInput: () => string | null;
+  /** Remove and return the oldest queued input (auto-submit path), or null. */
+  shiftQueuedInput: () => string | null;
+  /** Drop every queued input; returns how many were dropped. */
+  clearQueuedInputs: () => number;
+  /** Toggle inline rendering of thinking blocks. */
+  toggleThinking: () => void;
 };
 
 let counter = 0;
@@ -237,6 +251,8 @@ export const useCliStore = create<CliState>((set, get) => ({
   lastUserAt: 0,
   modelCycle: [],
   expandedToolCalls: new Set<string>(),
+  queuedInputs: [],
+  showThinking: true,
 
   setInput: (s, cursor) =>
     set({
@@ -291,6 +307,7 @@ export const useCliStore = create<CliState>((set, get) => ({
       phase: 'idle',
       diffEntries: [],
       expandedToolCalls: new Set<string>(),
+      queuedInputs: [],
     });
   },
   setSessionId: (id) => set({ sessionId: id }),
@@ -370,6 +387,7 @@ export const useCliStore = create<CliState>((set, get) => ({
 
   applyEvent: (e) => {
     if (e.type !== 'text_delta') flushTextDeltas();
+    if (e.type !== 'thinking_delta') flushThinkingDeltas();
     switch (e.type) {
       case 'session_start':
         set({
@@ -418,29 +436,30 @@ export const useCliStore = create<CliState>((set, get) => ({
       }
       case 'thinking_delta': {
         const msgs = get().messages;
-        let found = false;
+        let targetId: string | null = null;
         for (let i = msgs.length - 1; i >= 0; i--) {
-          if (msgs[i]!.kind === 'thinking') {
-            found = true;
-            const targetId = msgs[i]!.id;
-            set({
-              messages: msgs.map((mm) =>
-                mm.id === targetId && mm.kind === 'thinking'
-                  ? { ...mm, text: mm.text + e.delta }
-                  : mm,
-              ),
-            });
+          const m = msgs[i]!;
+          if (m.kind === 'thinking') {
+            targetId = m.id;
             break;
           }
         }
-        if (!found) {
+        if (!targetId) {
           set({
             messages: [
               ...msgs,
               { kind: 'thinking', id: makeId('think'), text: e.delta, at: Date.now() },
             ],
           });
+          break;
         }
+        if (pendingThinking && pendingThinking.id !== targetId) flushThinkingDeltas();
+        if (pendingThinking && pendingThinking.id === targetId) {
+          pendingThinking.text += e.delta;
+        } else {
+          pendingThinking = { id: targetId, text: e.delta };
+        }
+        scheduleThinkingFlush();
         break;
       }
       case 'tool_call_start': {
@@ -731,6 +750,7 @@ export const useCliStore = create<CliState>((set, get) => ({
       diffEntries: [],
       bgCount: 0,
       overlay: 'none',
+      queuedInputs: [],
     });
   },
 
@@ -746,6 +766,26 @@ export const useCliStore = create<CliState>((set, get) => ({
       }
       return { expandedToolCalls: next };
     }),
+
+  enqueueInput: (text) => set({ queuedInputs: [...get().queuedInputs, text] }),
+  popQueuedInput: () => {
+    const q = get().queuedInputs;
+    if (q.length === 0) return null;
+    set({ queuedInputs: q.slice(0, -1) });
+    return q[q.length - 1] ?? null;
+  },
+  shiftQueuedInput: () => {
+    const q = get().queuedInputs;
+    if (q.length === 0) return null;
+    set({ queuedInputs: q.slice(1) });
+    return q[0] ?? null;
+  },
+  clearQueuedInputs: () => {
+    const n = get().queuedInputs.length;
+    set({ queuedInputs: [] });
+    return n;
+  },
+  toggleThinking: () => set((s) => ({ showThinking: !s.showThinking })),
 }));
 
 // ---------------------------------------------------------------------------
@@ -929,6 +969,40 @@ function scheduleDeltaFlush(): void {
   deltaFlushQueued = true;
   queueMicrotask(() => {
     flushTextDeltas();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// thinking_delta batching
+//
+// Same pattern as text_delta: reasoning tokens arrive one per event, and
+// applying each immediately rebuilt the messages array per token. Deltas are
+// accumulated in `pendingThinking` and flushed once per microtask. A thinking
+// block is never created here twice for the same target: the first delta of a
+// fresh block is applied synchronously so `flushThinkingDeltas` can always
+// find its target by id.
+// ---------------------------------------------------------------------------
+
+let pendingThinking: { id: string; text: string } | null = null;
+let thinkingFlushQueued = false;
+
+function flushThinkingDeltas(): void {
+  const pending = pendingThinking;
+  if (!pending) return;
+  pendingThinking = null;
+  thinkingFlushQueued = false;
+  useCliStore.setState((s) => ({
+    messages: s.messages.map((m) =>
+      m.kind === 'thinking' && m.id === pending.id ? { ...m, text: m.text + pending.text } : m,
+    ),
+  }));
+}
+
+function scheduleThinkingFlush(): void {
+  if (thinkingFlushQueued) return;
+  thinkingFlushQueued = true;
+  queueMicrotask(() => {
+    flushThinkingDeltas();
   });
 }
 
