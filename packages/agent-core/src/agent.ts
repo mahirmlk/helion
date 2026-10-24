@@ -1061,6 +1061,8 @@ async function* runLoopInner(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
   // history: without backoff, the restored (over-budget) history would
   // re-trigger compaction immediately and the model would never see it.
   let noCompactBeforeStep = 0;
+  /** Step at which a compaction was last applied, for the one-step grace period. */
+  let compactionAppliedAtStep = -1;
   let lastBuildMs = 0;
   let lastRetrievalMs = 0;
 
@@ -1162,6 +1164,7 @@ async function* runLoopInner(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
     const done = pending;
     pending = undefined;
     if (done.result) {
+      compactionAppliedAtStep = step;
       return [await applyCompaction(done.result, done.beforeTokens, done.summarizeMs)];
     }
     // Summarizer failed — restore the pre-truncation history so no turns are lost.
@@ -1205,9 +1208,18 @@ async function* runLoopInner(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
     }
 
     if (opts.contextManager && opts.summarizer) {
-      for (const ev of await consumePendingCompaction(step)) yield ev;
+      const appliedHere = await consumePendingCompaction(step);
 
-      if (!pending && step >= noCompactBeforeStep) {
+      // A compaction applied this step inserted a fresh summary the model
+      // has not seen yet. Re-planning immediately would truncate history
+      // again — filtering that summary out — so the request would carry
+      // neither the old context nor the new summary. Give the model one
+      // step on the compacted window; if it is still over budget next
+      // step, compaction re-triggers with the full picture.
+      const recompactBlocked = compactionAppliedAtStep === step;
+      for (const ev of appliedHere) yield ev;
+
+      if (!pending && step >= noCompactBeforeStep && !recompactBlocked) {
         const win = await buildWindow();
         if (win && opts.contextManager.needsCompaction(win)) {
           if (await shouldCompact(win)) {

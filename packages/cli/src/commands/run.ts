@@ -1,18 +1,18 @@
 import {
-  Agent,
   type AgentEvent,
   type Message,
   type ModelProvider,
   type PermissionEngine,
-  PlanAgent,
   type Tool,
   recordReplay,
 } from '@helion/agent-core';
+import { buildAgent } from '@helion/context';
 import { StaticPermissionEngine } from '@helion/permissions';
-import { SessionMutationJournal, SessionStore } from '@helion/sessions';
+import { SessionStore } from '@helion/sessions';
 import { builtInFileStore } from '../lib/built-in-tools.js';
 import { HistoryBuilder } from '../lib/history-builder.js';
 import { projectSessionsDir } from '../lib/paths.js';
+import { attachSessionJournal } from '../lib/session-journal.js';
 
 export type RunOptions = {
   prompt: string;
@@ -41,7 +41,6 @@ export type RunResult = {
 };
 
 export async function runOnce(opts: RunOptions): Promise<RunResult> {
-  const AgentClass = opts.plan ? PlanAgent : Agent;
   // Ctrl-C aborts the run: the signal reaches the agent, so a tool in
   // flight is cancelled rather than the run finishing anyway.
   const ac = new AbortController();
@@ -69,10 +68,10 @@ export async function runOnce(opts: RunOptions): Promise<RunResult> {
   // mutations are journaled before they commit; a plain one-shot run has no
   // store and its default engine denies writes anyway.
   if (store && opts.sessionId) {
-    builtInFileStore()?.setMutationJournal(new SessionMutationJournal(store, opts.sessionId));
+    attachSessionJournal(builtInFileStore(), store, opts.sessionId, opts.cwd);
   }
   process.on('SIGINT', onSigint);
-  const agent = new AgentClass({
+  const agent = buildAgent({
     provider: opts.provider,
     tools: opts.tools,
     systemPrompt: opts.systemPrompt,
@@ -81,6 +80,7 @@ export async function runOnce(opts: RunOptions): Promise<RunResult> {
     permissions: opts.permissions ?? new StaticPermissionEngine({}),
     abortSignal: ac.signal,
     onPermissionRequest: () => Promise.resolve('deny' as const),
+    ...(opts.plan !== undefined ? { plan: opts.plan } : {}),
     ...(store && opts.sessionId
       ? {
           sessionId: opts.sessionId,

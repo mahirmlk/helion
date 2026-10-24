@@ -1,7 +1,7 @@
 import type { Message, ModelProvider, Tool } from '@helion/agent-core';
 import { type McpEvent, McpRegistry, loadMcpConfig } from '@helion/mcp';
 import type { StaticRuleConfig } from '@helion/permissions';
-import { type SessionMetadata, SessionMutationJournal, SessionStore } from '@helion/sessions';
+import { type SessionMetadata, SessionStore } from '@helion/sessions';
 import { render } from 'ink';
 import React from 'react';
 import { builtInFileStore, loadProjectRules } from '../lib/built-in-tools.js';
@@ -14,6 +14,7 @@ import {
 import { shouldStartMcp, stripUntrustedLocalhostOptIn } from '../lib/mcp-guard.js';
 import { projectSessionsDir } from '../lib/paths.js';
 import { loadRuntimePermissions } from '../lib/permissions.js';
+import { attachSessionJournal } from '../lib/session-journal.js';
 import { useCliStore } from '../state/store.js';
 import { loadTheme, themeRegistry } from '../theme.js';
 import { ChatApp } from './chat.js';
@@ -117,8 +118,9 @@ export async function runChat(flags: ChatFlags): Promise<void> {
   }
 
   // The mutation journal makes every file mutation durably recorded before
-  // it commits — write, edit, and rules updates all restore from it.
-  builtInFileStore()?.setMutationJournal(new SessionMutationJournal(store, sessionId));
+  // it commits — write, edit, and rules updates all restore from it — and
+  // drops the stale retrieval index when the tree changes.
+  attachSessionJournal(builtInFileStore(), store, sessionId, flags.cwd);
 
   let recentSessions: SessionMetadata[] = [];
   try {

@@ -262,15 +262,27 @@ export class ContextManager {
   }
 
   private countMessageTokens(m: Message): number {
+    let total = this.tokenizer.count(`${m.role}\n`);
     if (typeof m.content === 'string') {
-      return this.tokenizer.count(`${m.role}\n${m.content}\n`);
+      total += this.tokenizer.count(`${m.content}\n`);
+    } else {
+      for (const block of m.content) {
+        if (block.type === 'text') {
+          total += this.tokenizer.count(block.text);
+        } else {
+          // Images are tokenized by modality and resolution, not by their
+          // base64 length; a flat per-image cost is the honest local estimate.
+          total += IMAGE_TOKEN_ESTIMATE;
+        }
+      }
     }
-    let total = this.tokenizer.count(m.role);
-    for (const block of m.content) {
-      if (block.type === 'text') {
-        total += this.tokenizer.count(block.text);
-      } else {
-        total += 200;
+    // An assistant turn's tool calls are part of the request the provider
+    // sees; the serialized arguments are usually the bulk of it.
+    if (m.role === 'assistant') {
+      for (const call of m.tool_calls ?? []) {
+        total += this.tokenizer.count(call.name);
+        total += this.tokenizer.count(stringifyForEstimate(call.arguments));
+        total += TOOL_CALL_OVERHEAD_TOKENS;
       }
     }
     return total;
@@ -353,4 +365,24 @@ function adjustCutForToolPairs(conversation: Message[], cut: number): number {
     else break;
   }
   return next;
+}
+
+/**
+ * Flat local estimate for one image block. Providers bill images by
+ * resolution, which the message alone does not carry; the estimate errs
+ * high (a typical screenshot costs ~1.1–1.6k tokens on current APIs).
+ */
+const IMAGE_TOKEN_ESTIMATE = 1_600;
+
+/** Per-call framing cost of a tool call (id, name field, JSON framing). */
+const TOOL_CALL_OVERHEAD_TOKENS = 8;
+
+function stringifyForEstimate(args: unknown): string {
+  if (args === undefined || args === null) return '';
+  if (typeof args === 'string') return args;
+  try {
+    return JSON.stringify(args) ?? '';
+  } catch {
+    return '';
+  }
 }

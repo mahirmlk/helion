@@ -1,11 +1,11 @@
 import {
-  Agent,
   type AgentEvent,
   AskAllPermissionEngine,
   type Message,
   type ModelProvider,
   type Tool,
 } from '@helion/agent-core';
+import { buildAgent } from '@helion/context';
 import type { FileStore } from '@helion/fs';
 import { SessionMutationJournal, SessionStore } from '@helion/sessions';
 import type { DaemonStdinLine } from './protocol.js';
@@ -134,7 +134,7 @@ export class SessionRunner {
           new SessionMutationJournal(this.store, this.deps.sessionId),
         );
       }
-      const agent = new Agent({
+      const agent = buildAgent({
         provider: this.deps.provider,
         tools: this.deps.tools,
         systemPrompt: this.deps.systemPrompt,

@@ -1,17 +1,19 @@
 import { randomBytes } from 'node:crypto';
 import { createInterface } from 'node:readline';
-import {
+import type {
   Agent,
-  type AgentEvent,
-  type Message,
-  type ModelProvider,
-  type PermissionEngine,
-  type Tool,
+  AgentEvent,
+  Message,
+  ModelProvider,
+  PermissionEngine,
+  Tool,
 } from '@helion/agent-core';
+import { buildAgent } from '@helion/context';
 import { IpcServer } from '@helion/daemon';
 import { StaticPermissionEngine } from '@helion/permissions';
-import { SessionMutationJournal, type SessionStore } from '@helion/sessions';
+import type { SessionStore } from '@helion/sessions';
 import { builtInFileStore } from '../lib/built-in-tools.js';
+import { attachSessionJournal } from '../lib/session-journal.js';
 
 export type HeadlessOptions = {
   provider: ModelProvider;
@@ -237,9 +239,7 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
   // The headless/sidecar surface journals mutations into the same session the
   // conversation lives in, so the Desktop's undo path sees them too.
   if (opts.sessionStore) {
-    builtInFileStore()?.setMutationJournal(
-      new SessionMutationJournal(opts.sessionStore, sessionId),
-    );
+    attachSessionJournal(builtInFileStore(), opts.sessionStore, sessionId, opts.cwd);
   }
 
   const abortController = new AbortController();
@@ -367,7 +367,7 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
   let provider: ModelProvider = opts.provider;
 
   const makeAgent = (): Agent =>
-    new Agent({
+    buildAgent({
       provider,
       tools,
       systemPrompt: opts.systemPrompt,

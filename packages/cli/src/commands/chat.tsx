@@ -1,19 +1,18 @@
 import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import {
-  Agent,
   type AgentRules,
   type ContentBlock,
   type Message,
   type ModelProvider,
   type PermissionAction,
   type PermissionEngine,
-  PlanAgent,
   PlanExecutor,
   type PlanStep,
   type Tool,
   messageOf,
 } from '@helion/agent-core';
+import { buildAgent } from '@helion/context';
 import type { StaticRuleConfig } from '@helion/permissions';
 import type { SessionStore } from '@helion/sessions';
 import { loadSubagents } from '@helion/subagents';
@@ -859,8 +858,7 @@ export function ChatApp(opts: ChatAppOptions) {
     setRunning(true);
     const ac = new AbortController();
     abortRef.current = ac;
-    const AgentClass = opts.plan ? PlanAgent : Agent;
-    const agent = new AgentClass({
+    const agent = buildAgent({
       provider: controller.currentProvider,
       tools: opts.tools,
       systemPrompt: opts.systemPrompt,
@@ -871,6 +869,7 @@ export function ChatApp(opts: ChatAppOptions) {
       sessionId,
       ...(opts.sessionStore ? { sessionStore: opts.sessionStore } : {}),
       ...(opts.repoMap ? { repoMap: opts.repoMap } : {}),
+      ...(opts.plan !== undefined ? { plan: opts.plan } : {}),
       permissions: engineForTurn(),
       relatedFilesProvider: createRelatedFilesProvider(() => ({
         history: [...history],
