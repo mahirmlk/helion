@@ -2,7 +2,7 @@ import type React from 'react';
 import { pickProjectFolder } from '../../lib/project-dialog.js';
 import { groupSessions } from '../../state/slices/workspace.js';
 import { useAppStore } from '../../state/store.js';
-import { Badge, Button, EmptyState } from '../../ui/index.js';
+import { Badge, Button, EmptyState, IconChat, IconLogoMark } from '../../ui/index.js';
 import { Composer } from '../chat/Composer.js';
 import { basename, formatModified } from '../files/format.js';
 
@@ -32,6 +32,7 @@ export function HomeView(): React.ReactElement {
       <main className="home">
         <div className="home-inner">
           <EmptyState
+            icon={<IconLogoMark size={32} />}
             title="No workspace yet"
             description="Open a project to give Helion a place to work."
             action={<Button onClick={() => void openProject()}>Open project</Button>}
@@ -100,6 +101,7 @@ export function HomeView(): React.ReactElement {
         {recent.length === 0 ? (
           <EmptyState
             className="home-empty"
+            icon={<IconChat size={24} />}
             title="Ready when you are."
             description="Start a new session or continue recent work."
             action={<Button onClick={() => void startSession(cwd)}>New session</Button>}

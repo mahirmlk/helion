@@ -343,6 +343,7 @@
   color: var(--hl-text);
   font-size: var(--text-page-title);
   font-weight: var(--weight-title);
+  letter-spacing: -0.011em;
 }
 
 .home-question {
@@ -379,8 +380,13 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: var(--space-2) 0;
+  padding: var(--space-2) var(--space-3);
   border-bottom: 1px solid var(--hl-border);
+  border-radius: var(--radius-sm);
+}
+
+.home-recent-row:hover {
+  background: var(--hl-surface-hover);
 }
 
 .home-recent-open {
@@ -416,6 +422,7 @@
   margin: 0 0 var(--space-5);
   font-size: var(--text-page-title);
   font-weight: var(--weight-title);
+  letter-spacing: -0.011em;
 }
 
 .settings-layout {

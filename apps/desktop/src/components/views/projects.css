@@ -25,6 +25,7 @@
   color: var(--hl-text);
   font-size: var(--text-page-title);
   font-weight: var(--weight-title);
+  letter-spacing: -0.011em;
 }
 
 .projects-subtitle {

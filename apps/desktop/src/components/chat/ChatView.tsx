@@ -8,7 +8,9 @@ import {
   Button,
   EmptyState,
   IconButton,
+  IconChat,
   IconChevronLeft,
+  IconLogoMark,
   IconMoreHorizontal,
   Menu,
   type MenuEntry,
@@ -147,6 +149,7 @@ export function ChatView(): React.ReactElement {
             cwd.length === 0 ? (
               <EmptyState
                 className="chat-empty"
+                icon={<IconLogoMark size={32} />}
                 title="No workspace yet"
                 description="Open a project to give Helion a place to work."
                 action={<Button onClick={() => void openProject()}>Open project</Button>}
@@ -154,6 +157,7 @@ export function ChatView(): React.ReactElement {
             ) : (
               <EmptyState
                 className="chat-empty"
+                icon={<IconChat size={24} />}
                 title="Ready when you are."
                 description="Start a new session or continue recent work."
                 action={<Button onClick={() => void startSession(cwd)}>New session</Button>}

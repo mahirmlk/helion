@@ -799,3 +799,11 @@
     transform: translateY(0);
   }
 }
+
+.hl-input:focus,
+.hl-textarea:focus,
+.hl-select:focus {
+  border-color: var(--hl-accent);
+  box-shadow: 0 0 0 3px var(--hl-accent-soft);
+  outline: none;
+}

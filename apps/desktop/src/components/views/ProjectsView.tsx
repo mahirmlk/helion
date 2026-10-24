@@ -82,6 +82,7 @@ export function ProjectsView(): React.ReactElement {
         </header>
         {projects.length === 0 ? (
           <EmptyState
+            icon={<IconFolder size={24} />}
             title="No projects yet"
             description="Projects you open with Helion are listed here."
           />

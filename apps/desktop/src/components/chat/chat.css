@@ -34,6 +34,7 @@
   color: var(--hl-text);
   font-size: var(--text-section-title);
   font-weight: var(--weight-title);
+  letter-spacing: -0.011em;
 }
 
 .chat-header-status {
@@ -528,6 +529,8 @@
 
 .composer-textarea:focus {
   border-color: var(--hl-accent);
+  box-shadow: 0 0 0 3px var(--hl-accent-soft);
+  outline: none;
 }
 
 .composer-textarea:disabled {

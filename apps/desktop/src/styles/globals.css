@@ -74,3 +74,8 @@ code {
 .status-bar-summary {
   font-variant-numeric: tabular-nums;
 }
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--hl-border-strong) transparent;
+}
