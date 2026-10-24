@@ -23,6 +23,8 @@
       "name": "@helion/desktop",
       "version": "0.1.0",
       "dependencies": {
+        "@fontsource-variable/inter": "^5.3.0",
+        "@fontsource-variable/jetbrains-mono": "^5.3.0",
         "@helion/agent-core": "0.1.0",
         "@helion/ui": "0.1.0",
         "@monaco-editor/react": "^4.6.0",
@@ -71,7 +73,6 @@
       "dependencies": {
         "@helion/context": "0.1.0",
         "@helion/security": "0.1.0",
-        "@helion/sessions": "0.1.0",
         "ajv": "^8.17.1",
       },
       "devDependencies": {
@@ -124,6 +125,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@helion/agent-core": "0.1.0",
+        "@helion/sessions": "0.1.0",
       },
       "devDependencies": {
         "vitest": "^2.1.8",
@@ -134,6 +136,8 @@
       "version": "0.1.0",
       "dependencies": {
         "@helion/agent-core": "0.1.0",
+        "@helion/context": "0.1.0",
+        "@helion/fs": "0.1.0",
         "@helion/sessions": "0.1.0",
         "@msgpack/msgpack": "^3.0.0",
       },
@@ -316,6 +320,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@helion/agent-core": "0.1.0",
+        "@helion/fs": "0.1.0",
       },
       "devDependencies": {
         "vitest": "^2.1.8",
@@ -516,6 +521,10 @@
     "@esbuild/win32-ia32": ["@esbuild/win32-ia32@0.28.1", "", { "os": "win32", "cpu": "ia32" }, "sha512-zvb/mB2bSCoJOpoCBgYKKpX6YM6mJBlBUVUtVj41DlZJVEB6/0CKlRYxP5wWl1C1ILiCoAU5wZZ4q1P3qeS6Eg=="],
 
     "@esbuild/win32-x64": ["@esbuild/win32-x64@0.28.1", "", { "os": "win32", "cpu": "x64" }, "sha512-bm4Mowrv+GXMlpWX++EcXw/iLyd1o3+bJkC2DkWXYVvgZCqD/bSj9ctZeAMC3cIxgjRVR2Dufaiu4YPxr5gW1A=="],
+
+    "@fontsource-variable/inter": ["@fontsource-variable/inter@5.3.0", "", {}, "sha512-OupL48va4JNofb97w6NYeF9S7W/kHNKM0Er8Dem5nqi4jeOLrVJDoE8tZEpnMJmtkvNbB1EIPPwHcdkF6b1oUA=="],
+
+    "@fontsource-variable/jetbrains-mono": ["@fontsource-variable/jetbrains-mono@5.3.0", "", {}, "sha512-F32xpS2NsGYoQi2ADSkKTgpJj7ozajsGgDJ8woTnqjmIB+dxDIqImjl4pXZVEExu8UFZ2ndhmX18EBS/hdz3Lw=="],
 
     "@helion/agent-core": ["@helion/agent-core@workspace:packages/agent-core"],
 

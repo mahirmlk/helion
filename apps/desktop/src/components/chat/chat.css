@@ -570,3 +570,7 @@
   border: none;
   background: transparent;
 }
+
+.message-assistant > div {
+  line-height: var(--leading-relaxed);
+}

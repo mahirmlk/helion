@@ -15,7 +15,7 @@ function IconBase({ size = 16, children }: IconBaseProps): React.ReactElement {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.6"
+      strokeWidth="1.75"
       strokeLinecap="round"
       strokeLinejoin="round"
     >
@@ -315,6 +315,27 @@ export function IconHelp(props: IconProps): React.ReactElement {
       <circle cx="12" cy="12" r="9" />
       <path d="M9.5 9a2.5 2.5 0 1 1 3.7 2.2c-.8.4-1.2 1-1.2 1.8" />
       <path d="M12 16.5v.01" />
+    </IconBase>
+  );
+}
+
+export function IconAtSign(props: IconProps): React.ReactElement {
+  return (
+    <IconBase {...props}>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94" />
+    </IconBase>
+  );
+}
+
+export function IconListChecks(props: IconProps): React.ReactElement {
+  return (
+    <IconBase {...props}>
+      <path d="m3 7 2 2 4-4" />
+      <path d="m3 17 2 2 4-4" />
+      <path d="M13 6h8" />
+      <path d="M13 12h8" />
+      <path d="M13 18h8" />
     </IconBase>
   );
 }

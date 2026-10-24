@@ -6,13 +6,13 @@ import { COMPOSER_MAX_LENGTH } from '../../state/slices/composer.js';
 import { useAppStore } from '../../state/store.js';
 import {
   Button,
+  IconAtSign,
   IconButton,
   IconChevronDown,
   IconChevronUp,
   IconCommand,
   IconEdit,
   IconPlus,
-  IconSearch,
   IconSend,
   IconStop,
   IconTrash,
@@ -362,7 +362,7 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
             <IconPlus size={16} />
           </IconButton>
           <IconButton label="Add context" aria-haspopup="menu" onClick={contextMenu.openFrom}>
-            <IconSearch size={16} />
+            <IconAtSign size={16} />
           </IconButton>
           <IconButton label="Commands" aria-haspopup="menu" onClick={commandMenu.openFrom}>
             <IconCommand size={16} />
