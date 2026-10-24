@@ -7,7 +7,6 @@ import {
   mergeSummary,
 } from '@helion/context';
 import { isSensitivePath } from '@helion/security';
-import type { SessionStore } from '@helion/sessions';
 import type { CacheStrategy } from './cache.js';
 import { checkContextOverflow } from './context-overflow.js';
 import type { AgentEvent, ModelCallTiming } from './events.js';
@@ -15,6 +14,7 @@ import type { LoopDecision, LoopDetector } from './loop-detector.js';
 import { observeRun } from './observability.js';
 import { isAllowAnswer, normalizePermissionAnswer, scopeForAnswer } from './permission-decision.js';
 import { ReadonlyPermissionEngine } from './permissions.js';
+import type { AgentSessionStore } from './persistence.js';
 import {
   type CompletionChunk,
   type CompletionRequest,
@@ -139,18 +139,18 @@ export type AgentOptions = {
   repoMap?: string;
   contextManager?: ContextManager;
   summarizer?: Compactor;
-  sessionStore?: SessionStore;
+  sessionStore?: AgentSessionStore;
   /**
    * Durable replay/trace sink. Recording is opt-in: a session store keeps the
    * transcript but does not fsync every event. Pass an explicit store to opt
    * in.
    */
-  traceStore?: SessionStore | false;
+  traceStore?: AgentSessionStore | false;
   /**
    * Security audit sink. Defaults to `sessionStore` (or the trace store);
    * pass `false` to disable audit logging.
    */
-  auditStore?: SessionStore | false;
+  auditStore?: AgentSessionStore | false;
   /** Emit the terminal `run_metrics` event. Defaults to true when observing. */
   emitRunMetrics?: boolean;
   /** Stable run/trace IDs for tests or for linking a run to an external trace. */
@@ -247,9 +247,9 @@ export class Agent {
   protected readonly repoMap: string | undefined;
   protected readonly contextManager: ContextManager | undefined;
   protected readonly summarizer: Compactor | undefined;
-  protected readonly sessionStore: SessionStore | undefined;
-  protected readonly traceStore: SessionStore | undefined;
-  protected readonly auditStore: SessionStore | undefined;
+  protected readonly sessionStore: AgentSessionStore | undefined;
+  protected readonly traceStore: AgentSessionStore | undefined;
+  protected readonly auditStore: AgentSessionStore | undefined;
   protected readonly emitRunMetrics: boolean;
   protected readonly runId: string | undefined;
   protected readonly traceId: string | undefined;
@@ -827,11 +827,11 @@ export type RunLoopOptions = {
   env: Readonly<Record<string, string>>;
   abortSignal: AbortSignal;
   sessionId: string;
-  sessionStore: SessionStore | undefined;
+  sessionStore: AgentSessionStore | undefined;
   /** Durable trace sink. When absent, events are correlated but not recorded. */
-  traceStore?: SessionStore | undefined;
+  traceStore?: AgentSessionStore | undefined;
   /** Security audit sink. When absent, no audit records are written. */
-  auditStore?: SessionStore | undefined;
+  auditStore?: AgentSessionStore | undefined;
   emitRunMetrics?: boolean;
   runId?: string;
   traceId?: string;
@@ -1270,9 +1270,9 @@ async function* runLoopInner(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
     // compaction above has already run, so anything still too large cannot
     // be fixed here — say so instead of making an invalid request.
     //
-    // No surface wires a context manager, so in practice this is the only
-    // guard: a long conversation stops with an explanation instead of an
-    // opaque provider error.
+    // Every surface builds its agent through `buildAgent` (@helion/context),
+    // so a context manager is wired in practice; this guard is the backstop
+    // for a window that compaction alone cannot bring back under.
     const overflow = checkContextOverflow({
       provider: opts.provider,
       messages: requestHistory,

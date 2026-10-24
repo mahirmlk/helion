@@ -103,14 +103,14 @@ helion/
 │   ├── sandbox-helper/          ← Windows Job Object helper (Rust)
 
 │   ├── subagents/               ← user-defined @-invoked subagents
-│   ├── skills/                  ← reusable procedures (markdown)
-│   ├── hooks/                   ← pre/post-tool-event shell hooks
-│   ├── plugins/                 ← installable bundles
+│   ├── skills/                  ← reusable procedures (markdown) — library, not wired into any surface
+│   ├── hooks/                   ← pre/post-tool-event shell hooks — library, not wired into any surface
+│   ├── plugins/                 ← installable bundles — library, not wired into any surface
 │   ├── daemon/                  ← persistent background daemon
 │   ├── lsp/                     ← LSP client (diagnostics, semantic queries)
-│   ├── reach/                   ← internet-access tools for agents
-│   ├── mcp-servers/             ← in-repo MCP servers (examples)
-│   ├── telemetry/               ← opt-in telemetry
+│   ├── reach/                   ← internet-access tools — library, not wired into any surface (its URL guard moved to @helion/security)
+│   ├── mcp-servers/             ← in-repo MCP servers (examples, used by the eval suites)
+│   ├── telemetry/               ← opt-in telemetry — library, not wired into any surface (see TELEMETRY.md)
 │   └── ui/                      ← shared React components
 │
 ├── apps/
@@ -211,8 +211,18 @@ export type ToolContext = {
   env: Readonly<Record<string, string>>;
   abortSignal: AbortSignal;
   permissions: PermissionEngine;
-  fs: FileStore;
-  shell: ShellExecutor;
+  provider?: ModelProvider;
+  onPermissionRequest?: PermissionRequestHandler;
+  /** The parent run's usage tracker, so delegated work (subagents) counts
+   *  against the same budget as the parent. */
+  usage?: UsageTracker;
+  /** The files this run has successfully written or edited so far — the
+   *  run's own ledger, not a model-supplied list. */
+  changedPaths?: ReadonlyArray<string>;
+  /** The actions the agent approved for this call. Present only when the
+   *  tool declared `planPermissionActions`; a tool that runs commands must
+   *  run these and nothing else. */
+  approvedActions?: ReadonlyArray<PermissionAction>;
 };
 
 export type ToolResult =
@@ -638,6 +648,8 @@ Lives in `packages/context/`. Operates in three modes:
 
 The summary is itself a `Message` of role `system` with a `<summary>...</summary>` body, so it can be re-summarized or expanded later.
 
+**Wiring:** every surface constructs its agent through one shared builder — `buildAgent()` in `@helion/context` — which derives the budget from the provider's real `maxContextTokens` (with a 5% margin), wires a summarizer backed by the run's own provider, and passes the manager to the agent. Interactive chat, `helion run`, the headless sidecar (Desktop), and the daemon all get the same compaction behavior; there is no per-surface context configuration to drift. A compaction applied at one step gets a one-step grace period before another may start, so the fresh summary is never filtered back out of the live request.
+
 **Retrieval (RAG):** `build()` accepts a `retrieved` string of pre-rendered snippets (produced by `@helion/rag`'s `formatRetrievedSnippets`). The snippets are embedded in the system prompt as `<retrieved_snippets>` and counted in the token estimate, so compaction reacts to retrieval overflow just like it does to working files.
 
 ### 6.3 Repo Map
@@ -657,7 +669,7 @@ The single source of truth for project files. All path operations are relative t
 
 **Atomic writes:** every mutation goes through `tmpfile → fsync → rename`. The agent cannot leave a half-written file even if the process is killed mid-write.
 
-**Journaling:** every successful write appends a content snapshot to the session's file journal, enabling undo. Under rapid edits the journal is an append-only JSONL log that is batch-flushed into SQLite (see §6.6); old entries are GC'd with the session.
+**Journaling:** every mutation records its pre-image — the previous content, with the post-image beside it — to the session's file journal *before* the disk write commits, and a journal failure vetoes the mutation: a change that cannot be made recoverable does not happen. Undo restores the pre-image through the same jailed atomic path and refuses the restore when the file no longer matches the recorded post-image (a conflict, reported — never clobbered). Under rapid edits the journal is an append-only JSONL log that is batch-flushed into SQLite (see §6.6); old entries are GC'd with the session.
 
 **Edit engine:** the `applyEdit()` function is the *only* way the agent modifies a file. It implements the validated search/replace algorithm (see `docs/archived-plans/02-phase-1-tooling.md`).
 
@@ -694,7 +706,7 @@ A thin wrapper around `@modelcontextprotocol/sdk` that:
 - Loads `mcp.json` (project + user)
 - Spawns stdio servers or connects to HTTP+SSE servers
 - On `listTools()`, converts MCP `Tool` schemas to Helion `Tool` (prefixed with `mcp_<server>_`)
-- On disconnect, marks tools as unavailable and emits a `mcp_server_crashed` event
+- On disconnect the client's status moves to `error` and its tools stop being advertised. **There is no `mcp_server_crashed` `AgentEvent`** — no producer emits one; status changes surface through `/mcp` and the registry summary, and an event variant is the right mechanism only when a consumer needs it, which is why it remains planned rather than half-wired. Reconnection is likewise not automatic: a crashed server stays down until the surface restarts it.
 
 **The MCP layer is *not* a separate tool type** — its tools go into the same registry and are indistinguishable from built-in tools. This is the whole point of normalizing at the boundary.
 
@@ -996,7 +1008,7 @@ models:
 
 ### 9.5 Telemetry
 
-`packages/telemetry` is opt-in. When enabled, it transmits only anonymized usage metrics (token counts, tool call frequencies, session durations). No file contents, prompts, or paths leave the device. Enterprises can disable telemetry at build time via `HELION_TELEMETRY=none`.
+**Telemetry is not implemented.** `packages/telemetry` is a tested library, but no product surface constructs a `TelemetryClient` — the CLI, the Desktop, the daemon, and `helion run` never instantiate it, no event leaves the device, and there is no `telemetry:` config key or `HELION_TELEMETRY` build flag. The intended contract (opt-in only, strict payload allowlist, HTTPS-only endpoints) is documented in [`TELEMETRY.md`](./TELEMETRY.md); that file flips to present tense in the PR that wires a surface.
 
 ---
 
@@ -1011,7 +1023,7 @@ These are the rules every PR must respect. Violations are blocking.
 5. **Every shell command runs inside the OS sandbox.** No raw `child_process.exec`, and no path that runs a command without a sandbox plan. This covers the shell tool, the project hooks, and the slash-command shell snippets. When the platform's mechanism is unavailable the command is refused — it never falls back to running unrestricted. What each platform's mechanism actually enforces is listed in §7.2; the Windows backend contains the process tree but does not isolate the filesystem or the network.
 6. **Every `AgentEvent` is a tagged union variant.** Adding a new variant is a single-file change but the compiler enforces exhaustive handling.
 7. **The CLI and Desktop consume the same `AsyncIterable<AgentEvent>`.** No UI-specific events in the stream.
-8. **No feature is "Desktop-only" or "CLI-only"** — both surfaces expose parity. (Phase 6 exit criterion.)
+8. **Surface parity, with explicit bounded exceptions.** Both surfaces share the agent core, the permission contract, the session store, abort, and the event stream; the Desktop's sidecar receives the same project rules and repository map the CLI builds. The deliberate exceptions, each CLI-only today: **MCP servers** (the sidecar does not start them — wiring them means sidecar lifecycle management for server processes), **retrieval `@`-mentions** (an interactive-input feature), and the **slash-command surface** (`/undo`, `/diff`, sessions, workspaces — CLI host commands, not agent capabilities). A capability joins this list only with a written reason; it is not a place to park work.
 9. **Plugins may only interact with the core via the tool list and `HookRegistry`.** No direct imports of `agent-core` internals.
 10. **`ToolResult` is a discriminated union**, not a flat string. Callers switch on `result.type` - `text | json | image | error`.
 11. **Evaluation oracles are independent of the agent.** A verifier's source and hidden tests never enter the agent workspace. Real-model results are labeled real-model, include provider/model/repetitions, and are never mixed with deterministic scripted results.

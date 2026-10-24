@@ -89,6 +89,14 @@ export async function runRun(flags: RunFlags): Promise<void> {
     return;
   }
 
+  // The headless surface (the Desktop's sidecar) gets the same project rules
+  // and repository map the interactive CLI does, so the model's context does
+  // not depend on which surface the user typed into.
+  const { loadProjectRules } = await import('../lib/built-in-tools.js');
+  const { repoMapFor } = await import('../lib/retrieval.js');
+  const rules = await loadProjectRules(flags.cwd).catch(() => undefined);
+  const repoMap = (await repoMapFor(flags.cwd).catch(() => null)) ?? undefined;
+
   // `--persist` and `--record` write into a session. Without one they
   // would silently do nothing, so a session id is generated — and printed,
   // because the user needs it to resume the session afterwards.
@@ -115,6 +123,8 @@ export async function runRun(flags: RunFlags): Promise<void> {
         providerFactory: flags.providerFactory,
         tools: flags.tools,
         systemPrompt: flags.systemPrompt,
+        ...(rules ? { rules } : {}),
+        ...(repoMap ? { repoMap } : {}),
         cwd: flags.cwd,
         env,
         initialPrompt: prompt,

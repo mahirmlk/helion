@@ -19,7 +19,7 @@ MCP servers are programs. When you add one to `mcp.json`, you're giving it permi
 - **Path-jail for the bundled filesystem server.** Every operation rejects paths that escape the configured root.
 - **Per-server supervisor.** Stdio processes are spawned with explicit `command` and `args`. The supervisor logs the exact spawn line so unexpected replacements are visible.
 - **Permission engine integration.** MCP tools go through the same `permissions.json` rules as built-in tools. A `mcp_github_create_issue` rule is checked before every call.
-- **Crash visibility.** A crashed server is reported as `error` in `/mcp`. The model can't call its tools; you'll see a `mcp_server_crashed` event in the session log.
+- **Crash visibility.** A crashed server is reported as `error` in `/mcp` and its tools stop being advertised. The `mcp_server_crashed` event is planned, not shipped — no producer emits it today.
 - **SSRF guard on HTTP/SSE servers.** A server URL may not point at a loopback, private, link-local, CGNAT, unique-local, or cloud-metadata address, in any numeric form. Every redirect is re-checked before it is followed. A local server is possible with `"allowLocalhost": true`, but only in configuration the operator controls — a project-local `mcp.json` cannot grant itself that opt-in. See [`configuration.md`](./configuration.md#network-destinations).
 
 ## Mitigations you should apply

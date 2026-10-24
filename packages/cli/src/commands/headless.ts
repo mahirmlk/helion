@@ -3,6 +3,7 @@ import { createInterface } from 'node:readline';
 import type {
   Agent,
   AgentEvent,
+  AgentRules,
   Message,
   ModelProvider,
   PermissionEngine,
@@ -23,6 +24,10 @@ export type HeadlessOptions = {
   systemPrompt: string;
   cwd: string;
   env: Readonly<Record<string, string>>;
+  /** Project rules injected after the operator's system prompt. */
+  rules?: AgentRules;
+  /** Ranked repository map prepended to the system prompt. */
+  repoMap?: string;
   initialPrompt?: string;
   stdin?: NodeJS.ReadableStream;
   stdout?: NodeJS.WritableStream;
@@ -371,6 +376,8 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
       provider,
       tools,
       systemPrompt: opts.systemPrompt,
+      ...(opts.rules ? { rules: opts.rules } : {}),
+      ...(opts.repoMap ? { repoMap: opts.repoMap } : {}),
       cwd: opts.cwd,
       env: opts.env,
       abortSignal: acSignal,

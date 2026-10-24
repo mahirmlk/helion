@@ -7,8 +7,8 @@
 
 import nodePath from 'node:path';
 import { redactSecrets } from '@helion/security';
-import type { SecurityAuditEvent, SessionStore } from '@helion/sessions';
 import type { AgentEvent, RunMetrics } from './events.js';
+import type { AgentSessionStore, AuditEventInput } from './persistence.js';
 import { REPLAY_MAGIC, type ReplayRecord, replayLine } from './replay.js';
 import { SHELL_TOOLS, WRITE_TOOLS } from './scheduler.js';
 import type { PermissionAction, PermissionSource, ToolOrigin } from './types.js';
@@ -19,13 +19,13 @@ export type ObservabilityOptions = {
   sessionId: string;
   cwd: string;
   /** Durable replay/trace sink. Absent means events are not recorded. */
-  traceStore?: SessionStore;
+  traceStore?: AgentSessionStore;
   /**
    * Append-only security audit sink. This is separate from the trace: audit
    * records are security decisions, not a debugging feed, and writing one
    * per event would fsync every text delta.
    */
-  auditStore?: SessionStore;
+  auditStore?: AgentSessionStore;
   /** Emit `run_metrics` even when no store is configured. */
   emitMetrics?: boolean;
   /** Milliseconds the context layer spent retrieving related files. */
@@ -396,7 +396,7 @@ function auditEntries(
   event: AgentEvent,
   calls: Map<string, ToolCallInfo>,
   cwd: string,
-): SecurityAuditEvent[] {
+): AuditEventInput[] {
   switch (event.type) {
     case 'permission_decision':
       return [

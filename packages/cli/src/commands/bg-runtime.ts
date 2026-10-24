@@ -17,6 +17,7 @@ export type BgClient = {
   list: () => Promise<unknown>;
   subscribe: (sessionId: string) => Promise<unknown>;
   snapshot: (sessionId: string) => Promise<unknown>;
+  abort: (sessionId: string) => Promise<unknown>;
   onEvent: (handler: (sessionId: string, event: AgentEvent) => void) => void;
 };
 
@@ -38,6 +39,12 @@ export type BgListFlags = {
 };
 
 export type BgAttachFlags = {
+  sessionId: string;
+  cwd: string;
+  dataDir?: string;
+};
+
+export type BgAbortFlags = {
   sessionId: string;
   cwd: string;
   dataDir?: string;
@@ -107,6 +114,30 @@ export async function runBgList(
   try {
     const res = (await client.list()) as { sessions: BgSessionSummary[] };
     return res.sessions ?? [];
+  } finally {
+    client.close();
+  }
+}
+
+/**
+ * Abort a background session gracefully. The daemon's abort reaches the
+ * session's abort controller, so tools in flight are cancelled (the same
+ * path the Desktop Stop button uses) rather than the process being killed.
+ */
+export async function runBgAbort(
+  flags: BgAbortFlags,
+  deps: BgRuntimeDeps = {},
+): Promise<{ ok: boolean; running: boolean }> {
+  const dataDir = flags.dataDir ?? defaultDataDir();
+  const ensureClient = deps.ensureClient ?? defaultEnsureClient;
+  const client = await ensureClient(dataDir);
+  try {
+    await client.abort(flags.sessionId);
+    const snap = (await client.snapshot(flags.sessionId)) as {
+      messages: Message[];
+      running: boolean;
+    };
+    return { ok: true, running: snap.running };
   } finally {
     client.close();
   }

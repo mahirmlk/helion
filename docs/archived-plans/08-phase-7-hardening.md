@@ -2,7 +2,7 @@
 
 ---
 
-> **DELIVERY STATUS: ✅ DELIVERED** — Phase 7 was completed as planned. Sandboxing (`@helion/security`), cost tracking (`UsageTracker`), telemetry (`@helion/telemetry`), eval suite (30 cases), and distribution (build scripts, CI/CD) are fully implemented. The security policy system evaluates binary, path, and network access. See `packages/security/`, `packages/telemetry/`, and `evals/` for the current implementations.
+> **DELIVERY STATUS: partially delivered.** The checklist below is the source of truth; against it, the phase was **not** completed as written. What actually shipped, and when: the security policy and a real OS sandbox landed with the verification program (`UPDATE.md` Phase 1, `IMP-007`–`IMP-020`) — the 50+-command escape suite exists as canary-based probes run by `bun run verify:sandbox`; cost tracking (`UsageTracker`) and the eval suites shipped (see `UPDATE.md` Phase 4 for the real counts — the "30 cases" figure in this plan was wrong); distribution builds and CI exist. **Telemetry did not ship**: `@helion/telemetry` is an unwired library — no surface constructs a client, and no endpoint or build flag exists (see `TELEMETRY.md`). The unchecked boxes below remain an accurate record of what this phase did not deliver on its own.
 
 ---
 

@@ -309,6 +309,24 @@ export function buildProgram(opts: ProgramOptions): Command {
       }
     });
 
+  bg.command('abort <id>')
+    .description('Abort a running background session gracefully (tools in flight are cancelled)')
+    .option('--cwd <path>', 'working directory', process.cwd())
+    .option('--data-dir <path>', 'data directory')
+    .action(async (id, flags) => {
+      const { runBgAbort } = await import('./commands/bg-runtime.js');
+      const res = await runBgAbort({
+        sessionId: id,
+        cwd: flags.cwd,
+        ...(flags.dataDir ? { dataDir: flags.dataDir } : {}),
+      });
+      process.stdout.write(
+        res.running
+          ? `abort sent to ${id}: the session is unwinding (in-flight tools are cancelled)\n`
+          : `abort sent to ${id}: the session is idle\n`,
+      );
+    });
+
   bg.command('list')
     .description('List background daemon sessions')
     .option('--cwd <path>', 'working directory', process.cwd())

@@ -18,6 +18,12 @@ export type {
   ToolContext,
   ToolResult,
 } from './types.js';
+export type {
+  AgentSessionStore,
+  AuditEventInput,
+  CompactionInput,
+  StoredSessionInfo,
+} from './persistence.js';
 export {
   isMessage,
   isToolCall,
