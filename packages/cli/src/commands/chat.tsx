@@ -52,7 +52,7 @@ import { mentionSummary, resolveMentions } from '../lib/mentions.js';
 import { getContextWindow } from '../lib/model-context.js';
 import { engineForAutonomy } from '../lib/permissions.js';
 import { createRelatedFilesProvider } from '../lib/related-files.js';
-import { renderTranscript } from '../lib/transcript.js';
+import { extractCopyText, parseCopyTarget, renderTranscript } from '../lib/transcript.js';
 import type { UndoRedoState } from '../lib/undo-redo.js';
 import { animationLoop, renderCore } from '../render/runtime.js';
 import {
@@ -1125,23 +1125,34 @@ export function ChatApp(opts: ChatAppOptions) {
         });
         break;
       case 'copy': {
-        const msgs = useCliStore.getState().messages;
-        let last = '';
-        for (let i = msgs.length - 1; i >= 0; i--) {
-          const m = msgs[i]!;
-          if (m.kind === 'assistant-complete' || m.kind === 'assistant-streaming') {
-            last = m.text;
-            break;
-          }
-        }
-        if (last.length === 0) {
-          pushInfo('nothing to copy yet — no assistant response in this session');
+        const cst = useCliStore.getState();
+        const target = parseCopyTarget(args);
+        const text = extractCopyText(cst.messages, target, {
+          sessionId: cst.sessionId,
+          model: cst.model,
+        });
+        if (text === null || text.length === 0) {
+          pushInfo(
+            target === 'last'
+              ? 'nothing to copy yet — no assistant response in this session'
+              : target === 'tool'
+                ? 'no tool output to copy yet'
+                : target === 'user'
+                  ? 'no prompt to copy yet'
+                  : 'transcript is empty — nothing to copy',
+          );
           break;
         }
-        const copied = await copyToClipboard(last);
+        const copied = await copyToClipboard(text);
+        const label =
+          target === 'last'
+            ? 'the last response'
+            : target === 'all'
+              ? `the transcript (${text.length} chars)`
+              : `the last ${target} message`;
         pushInfo(
           copied === 'copied'
-            ? 'copied the last response to the clipboard'
+            ? `copied ${label} to the clipboard`
             : 'could not copy — no clipboard helper or OSC 52 support',
         );
         break;
@@ -1387,7 +1398,20 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
         }
         const { runBgAttach } = await import('./bg-runtime.js');
         try {
-          const res = await runBgAttach({ sessionId: idArg, cwd: opts.cwd });
+          const res = await runBgAttach(
+            { sessionId: idArg, cwd: opts.cwd },
+            {
+              // Live progress while the background run works; the final
+              // transcript lands in the info message below.
+              onEvent: (ev) => {
+                if (ev.type === 'tool_call_start') {
+                  pushInfo(`bg ${idArg}: ${ev.name}…`);
+                } else if (ev.type === 'error') {
+                  pushError(`bg ${idArg}: ${ev.error.message}`);
+                }
+              },
+            },
+          );
           const transcript = res.messages
             .filter((m) => m.role === 'user' || m.role === 'assistant')
             .map((m) =>
@@ -1409,6 +1433,33 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             kind: 'error',
             id: useCliStore.getState().newId(),
             message: `/attach failed: ${messageOf(err)}`,
+            at: Date.now(),
+          });
+        }
+        break;
+      }
+      case 'send': {
+        const space = args.search(/\s/);
+        const sendId = space === -1 ? '' : args.slice(0, space);
+        const sendMsg = space === -1 ? '' : args.slice(space + 1).trim();
+        if (!sendId || !sendMsg) {
+          pushMessage({
+            kind: 'error',
+            id: useCliStore.getState().newId(),
+            message: '/send requires a session id and a message, e.g. /send bg_xxxx also add tests',
+            at: Date.now(),
+          });
+          break;
+        }
+        const { runBgSend } = await import('./bg-runtime.js');
+        try {
+          await runBgSend({ sessionId: sendId, message: sendMsg, cwd: opts.cwd });
+          pushInfo(`sent to ${sendId}: ${sendMsg} — /attach ${sendId} to watch it work`);
+        } catch (err) {
+          pushMessage({
+            kind: 'error',
+            id: useCliStore.getState().newId(),
+            message: `/send failed: ${messageOf(err)} — the session may have ended (try /bg-list)`,
             at: Date.now(),
           });
         }

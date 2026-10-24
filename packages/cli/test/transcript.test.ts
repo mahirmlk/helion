@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { renderTranscript } from '../src/lib/transcript.js';
+import { extractCopyText, parseCopyTarget, renderTranscript } from '../src/lib/transcript.js';
 import type { DisplayMessage } from '../src/state/store.js';
 
 const base = { sessionId: 'sess_test', model: 'test-model' };
@@ -99,5 +99,63 @@ describe('renderTranscript', () => {
     expect(text).toContain('error: bad');
     expect(text).toContain('100 → 20 tokens');
     expect(text).toContain('💭 hmm');
+  });
+});
+
+describe('parseCopyTarget', () => {
+  it('maps aliases and falls back to last', () => {
+    expect(parseCopyTarget('')).toBe('last');
+    expect(parseCopyTarget('tool')).toBe('tool');
+    expect(parseCopyTarget('output')).toBe('tool');
+    expect(parseCopyTarget('user')).toBe('user');
+    expect(parseCopyTarget('prompt')).toBe('user');
+    expect(parseCopyTarget('all')).toBe('all');
+    expect(parseCopyTarget('transcript')).toBe('all');
+    expect(parseCopyTarget('nonsense')).toBe('last');
+  });
+});
+
+describe('extractCopyText', () => {
+  const opts = { sessionId: 's', model: 'm' };
+  const messages: DisplayMessage[] = [
+    { kind: 'user', id: '1', text: 'my question', at: 0 },
+    {
+      kind: 'tool-call',
+      id: '2',
+      name: 'bash',
+      args: '',
+      status: 'done',
+      output: 'tool output',
+      at: 0,
+    },
+    { kind: 'assistant-complete', id: '3', text: 'final answer', toolCalls: [], at: 0 },
+  ];
+
+  it('extracts the last assistant response', () => {
+    expect(extractCopyText(messages, 'last', opts)).toBe('final answer');
+  });
+
+  it('extracts the newest non-empty tool output', () => {
+    const withEmptyTool: DisplayMessage[] = [
+      ...messages,
+      { kind: 'tool-call', id: '4', name: 'grep', args: '', status: 'done', output: '', at: 0 },
+    ];
+    expect(extractCopyText(withEmptyTool, 'tool', opts)).toBe('tool output');
+  });
+
+  it('extracts the last user prompt', () => {
+    expect(extractCopyText(messages, 'user', opts)).toBe('my question');
+  });
+
+  it('renders the whole transcript for all', () => {
+    const text = extractCopyText(messages, 'all', opts);
+    expect(text).toContain('# Helion transcript');
+    expect(text).toContain('final answer');
+  });
+
+  it('returns null when there is nothing to copy', () => {
+    expect(extractCopyText([], 'last', opts)).toBeNull();
+    expect(extractCopyText([], 'tool', opts)).toBeNull();
+    expect(extractCopyText([], 'user', opts)).toBeNull();
   });
 });

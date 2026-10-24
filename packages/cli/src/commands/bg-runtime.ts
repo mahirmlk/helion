@@ -2,6 +2,7 @@ import type { AgentEvent, Message } from '@helion/agent-core';
 import {
   type DaemonAddress,
   DaemonClient,
+  type DaemonStdinLine,
   isPidAlive,
   readDaemonAddress,
   startDetached,
@@ -17,6 +18,7 @@ export type BgClient = {
   list: () => Promise<unknown>;
   subscribe: (sessionId: string) => Promise<unknown>;
   snapshot: (sessionId: string) => Promise<unknown>;
+  send: (sessionId: string, line: DaemonStdinLine) => Promise<unknown>;
   abort: (sessionId: string) => Promise<unknown>;
   onEvent: (handler: (sessionId: string, event: AgentEvent) => void) => void;
 };
@@ -46,6 +48,13 @@ export type BgAttachFlags = {
 
 export type BgAbortFlags = {
   sessionId: string;
+  cwd: string;
+  dataDir?: string;
+};
+
+export type BgSendFlags = {
+  sessionId: string;
+  message: string;
   cwd: string;
   dataDir?: string;
 };
@@ -144,6 +153,26 @@ export async function runBgAbort(
 }
 
 /**
+ * Send a follow-up prompt to a background session that the daemon still holds
+ * as an active runner. The daemon enqueues it as the next user message; the
+ * session runs it on its own (use /attach to watch it work).
+ */
+export async function runBgSend(
+  flags: BgSendFlags,
+  deps: BgRuntimeDeps = {},
+): Promise<{ ok: true }> {
+  const dataDir = flags.dataDir ?? defaultDataDir();
+  const ensureClient = deps.ensureClient ?? defaultEnsureClient;
+  const client = await ensureClient(dataDir);
+  try {
+    await client.send(flags.sessionId, { type: 'user_message', content: flags.message });
+    return { ok: true };
+  } finally {
+    client.close();
+  }
+}
+
+/**
  * Attach to a background session: print its persisted transcript, then stream
  * live events until the session ends. When the session is already idle, the
  * stored messages are returned without waiting.
@@ -165,7 +194,6 @@ export async function runBgAttach(
     events.push(ev);
     deps.onEvent?.(ev);
     if (ev.type === 'session_end' || ev.type === 'error') {
-      client.close();
       doneResolve?.();
     }
   });
@@ -178,13 +206,18 @@ export async function runBgAttach(
     };
     const running = sub.running || snap.running;
     if (!running) {
-      client.close();
       return { messages: snap.messages ?? [], running: false };
     }
     await done;
-    return { messages: snap.messages ?? [], running: false };
-  } catch (err) {
+    // The attach-time snapshot predates the run we just watched; pick up the
+    // final transcript (best-effort — the daemon may already be gone).
+    const fresh = await (client.snapshot(flags.sessionId) as Promise<{ messages?: Message[] }>)
+      .then((s) =>
+        Array.isArray(s.messages) && s.messages.length > 0 ? s.messages : (snap.messages ?? []),
+      )
+      .catch(() => snap.messages ?? []);
+    return { messages: fresh, running: false };
+  } finally {
     client.close();
-    throw err;
   }
 }

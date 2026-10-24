@@ -8,6 +8,63 @@ import type { DisplayMessage } from '../state/store.js';
 
 const MAX_TOOL_OUTPUT_CHARS = 4_000;
 
+/** What `/copy [target]` extracts from the transcript. */
+export type CopyTarget = 'last' | 'tool' | 'user' | 'all';
+
+/** Parse the `/copy` argument; unknown words fall back to `last`. */
+export function parseCopyTarget(arg: string): CopyTarget {
+  switch (arg.trim().toLowerCase()) {
+    case 'tool':
+    case 'output':
+      return 'tool';
+    case 'user':
+    case 'prompt':
+      return 'user';
+    case 'all':
+    case 'transcript':
+      return 'all';
+    default:
+      return 'last';
+  }
+}
+
+function lastOf<T extends DisplayMessage>(
+  messages: readonly DisplayMessage[],
+  kind: T['kind'],
+): T | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!;
+    if (m.kind === kind) return m as T;
+  }
+  return null;
+}
+
+/** The text `/copy <target>` places on the clipboard, or null when there is
+ *  nothing to copy for that target. */
+export function extractCopyText(
+  messages: readonly DisplayMessage[],
+  target: CopyTarget,
+  opts: { sessionId: string; model: string },
+): string | null {
+  if (target === 'all') return renderTranscript(messages, opts);
+  if (target === 'tool') {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i]!;
+      if (m.kind === 'tool-call' && (m.output ?? '').trim().length > 0) {
+        return m.output ?? null;
+      }
+    }
+    return null;
+  }
+  if (target === 'user') {
+    const m = lastOf(messages, 'user');
+    return m?.kind === 'user' ? m.text : null;
+  }
+  const m = lastOf(messages, 'assistant-complete') ?? lastOf(messages, 'assistant-streaming');
+  if (m && (m.kind === 'assistant-complete' || m.kind === 'assistant-streaming')) return m.text;
+  return null;
+}
+
 function fence(body: string): string {
   // Pick a fence the body cannot collide with.
   let ticks = '```';

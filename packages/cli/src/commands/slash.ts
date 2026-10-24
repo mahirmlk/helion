@@ -84,6 +84,12 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     description: 'List background daemon sessions',
     category: 'agent',
   },
+  {
+    name: 'send',
+    args: '<id> <message>',
+    description: 'Send a follow-up to a background session',
+    category: 'agent',
+  },
 
   // Context
   {
@@ -132,7 +138,8 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   { name: 'cost', description: 'Show $ spent in this session', category: 'info' },
   {
     name: 'copy',
-    description: 'Copy the last response to the clipboard',
+    args: '[last|tool|user|all]',
+    description: 'Copy the last response, tool output, prompt, or transcript',
     category: 'info',
   },
 
