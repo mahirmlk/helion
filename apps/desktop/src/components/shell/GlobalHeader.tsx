@@ -3,7 +3,8 @@ import { useEffect, useState } from 'react';
 import type React from 'react';
 import { useMenuAnchor } from '../../lib/menu-anchor.js';
 import { pickProjectFolder } from '../../lib/project-dialog.js';
-import type { AppInfo } from '../../state/ipc.js';
+import { getRecentModels, pushRecentModel } from '../../lib/recent-models.js';
+import { type AppInfo, deleteSession } from '../../state/ipc.js';
 import { deriveAgentStatus, sessionDisplayTitle } from '../../state/slices/workspace.js';
 import { useAppStore } from '../../state/store.js';
 import {
@@ -31,6 +32,7 @@ import {
   SegmentedControl,
   StatusDot,
 } from '../../ui/index.js';
+import { useNotifier } from '../overlays/toastBridge.js';
 import { RenameDialog } from './RenameDialog.js';
 import type { LayoutMode } from './layout.js';
 
@@ -86,7 +88,9 @@ export function GlobalHeader({
   const renameSession = useAppStore((s) => s.renameSession);
   const togglePin = useAppStore((s) => s.togglePin);
   const archiveSession = useAppStore((s) => s.archiveSession);
+  const refreshSessions = useAppStore((s) => s.refreshSessions);
   const openOverlay = useAppStore((s) => s.openOverlay);
+  const notify = useNotifier();
 
   const identityMenu = useMenuAnchor();
   const projectMenu = useMenuAnchor();
@@ -97,6 +101,9 @@ export function GlobalHeader({
   const [renameOpen, setRenameOpen] = useState(false);
   const [switchModelOpen, setSwitchModelOpen] = useState(false);
   const [switchModelValue, setSwitchModelValue] = useState('');
+  const [recentModels, setRecentModels] = useState<string[]>(() => getRecentModels());
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
   const [pendingSwitch, setPendingSwitch] = useState<string | null>(null);
   const [theme, setTheme] = useState<ThemeSetting>(() => getThemeSetting());
 
@@ -130,6 +137,36 @@ export function GlobalHeader({
   const copySessionId = (): void => {
     if (id === null) return;
     void navigator.clipboard?.writeText(id).catch(() => undefined);
+  };
+
+  const confirmDeleteSession = async (): Promise<void> => {
+    const sessionId = id;
+    if (sessionId === null || cwd.length === 0) return;
+    setDeleteBusy(true);
+    try {
+      const removed = await deleteSession(cwd, sessionId);
+      setConfirmDelete(false);
+      if (removed) {
+        navigate({ name: 'home' });
+      } else {
+        notify('error', 'Session was not found. The session list has been refreshed.');
+      }
+      await refreshSessions();
+    } catch (err) {
+      setConfirmDelete(false);
+      notify('error', err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
+
+  const confirmSwitchModel = (value: string): void => {
+    const trimmed = value.trim();
+    if (trimmed.length === 0) return;
+    pushRecentModel(trimmed);
+    setRecentModels(getRecentModels());
+    void switchToModel(trimmed);
+    setSwitchModelOpen(false);
   };
 
   const identityEntries: MenuEntry[] = [
@@ -198,7 +235,13 @@ export function GlobalHeader({
     { kind: 'separator' },
     { id: 'duplicate', label: 'Duplicate (not yet available)', disabled: true },
     { id: 'export', label: 'Export (not yet available)', disabled: true },
-    { id: 'delete', label: 'Delete (not yet available)', disabled: true },
+    {
+      id: 'delete',
+      label: 'Delete',
+      danger: true,
+      disabled: id === null,
+      onSelect: () => setConfirmDelete(true),
+    },
   ];
 
   const modelEntries: MenuEntry[] = [
@@ -375,24 +418,65 @@ export function GlobalHeader({
         open={switchModelOpen}
         onClose={() => setSwitchModelOpen(false)}
         title="Switch model"
-        onConfirm={() => {
-          const value = switchModelValue.trim();
-          if (value.length === 0) return;
-          void switchToModel(value);
-          setSwitchModelOpen(false);
-        }}
+        onConfirm={() => confirmSwitchModel(switchModelValue)}
         footer={
           <Button variant="secondary" onClick={() => setSwitchModelOpen(false)}>
             Cancel
           </Button>
         }
       >
+        {recentModels.length > 0 ? (
+          <div className="model-recent">
+            <span className="model-recent-label">Recent</span>
+            <div className="model-recent-list">
+              {recentModels.map((entry) => (
+                <button
+                  key={entry}
+                  type="button"
+                  className="model-recent-item"
+                  onClick={() => confirmSwitchModel(entry)}
+                >
+                  {entry}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
         <Input
           value={switchModelValue}
           onChange={(e) => setSwitchModelValue(e.target.value)}
           label="Model id"
           placeholder="e.g. claude-sonnet-4-5"
         />
+      </Dialog>
+
+      <Dialog
+        open={confirmDelete}
+        onClose={() => {
+          if (!deleteBusy) setConfirmDelete(false);
+        }}
+        title="Delete session"
+        onConfirm={() => void confirmDeleteSession()}
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              disabled={deleteBusy}
+              onClick={() => setConfirmDelete(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              loading={deleteBusy}
+              onClick={() => void confirmDeleteSession()}
+            >
+              Delete
+            </Button>
+          </>
+        }
+      >
+        <p>{`Delete "${sessionTitle}"? This cannot be undone.`}</p>
       </Dialog>
 
       <Dialog

@@ -22,6 +22,7 @@ import { Composer } from './Composer.js';
 import { ContextStack } from './ContextStack.js';
 import { ConversationTimeline } from './ConversationTimeline.js';
 import { MessageList } from './MessageList.js';
+import { PlanProgress } from './PlanProgress.js';
 import { RunHeader } from './RunHeader.js';
 import './chat-power.css';
 
@@ -192,6 +193,7 @@ export function ChatView(): React.ReactElement {
         <ConversationTimeline />
       </ChatSearchProvider>
       <AgentActivity />
+      <PlanProgress />
       <RunHeader />
       <ContextStack />
       <Composer />

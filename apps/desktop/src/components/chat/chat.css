@@ -213,6 +213,91 @@
   align-self: center;
 }
 
+.plan-progress {
+  margin: 0 var(--space-6);
+  max-width: 760px;
+  width: 100%;
+  align-self: center;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--hl-border);
+  border-radius: var(--radius-md);
+  background: var(--hl-surface);
+}
+
+.plan-progress-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
+}
+
+.plan-progress-title {
+  color: var(--hl-text-tertiary);
+  font-size: var(--text-micro);
+  font-weight: var(--weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.plan-progress-meta {
+  color: var(--hl-text-secondary);
+  font-size: var(--text-metadata);
+}
+
+.plan-progress-bar {
+  height: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--hl-bg-muted);
+  overflow: hidden;
+}
+
+.plan-progress-bar-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--hl-accent);
+  transition: width 200ms ease;
+}
+
+.plan-progress-steps {
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.plan-progress-step {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--hl-text-secondary);
+  font-size: var(--text-metadata);
+  font-family: var(--font-mono);
+}
+
+.plan-progress-step-done {
+  color: var(--hl-text-tertiary);
+}
+
+.plan-progress-step-done .plan-progress-glyph {
+  color: var(--hl-success);
+}
+
+.plan-progress-step-running .plan-progress-tool {
+  color: var(--hl-text);
+  font-weight: var(--weight-semibold);
+}
+
+.plan-progress-step-running .plan-progress-glyph {
+  color: var(--hl-accent);
+}
+
+.plan-progress-step-error .plan-progress-glyph {
+  color: var(--hl-danger);
+}
+
 .agent-activity-toggle {
   display: inline-flex;
   align-items: center;
