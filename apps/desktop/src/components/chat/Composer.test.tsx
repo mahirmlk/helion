@@ -12,6 +12,10 @@ beforeEach(() => {
     cwd: '/proj',
     running: false,
     error: null,
+    messages: [],
+    tabs: [],
+    openFile: null,
+    changedFiles: [],
     sessions: [],
     sessionOverrides: {},
     sendUserMessage: vi.fn().mockResolvedValue(undefined),
@@ -142,5 +146,108 @@ describe('Composer', () => {
     ]) {
       expect(screen.getByRole('menuitem', { name: label })).toHaveProperty('disabled', true);
     }
+  });
+});
+
+describe('Composer suggestions', () => {
+  it('suggests commands while typing a slash command and inserts on Enter', () => {
+    render(<Composer />);
+    const textarea = screen.getByLabelText('Message Helion');
+    fireEvent.change(textarea, { target: { value: '/p' } });
+    expect(screen.getByRole('listbox', { name: 'Slash commands' })).toBeDefined();
+    expect(screen.getByRole('option', { name: /\/plan/ })).toBeDefined();
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    expect(useAppStore.getState().draft).toBe('/plan ');
+  });
+
+  it('navigates the command list with arrow keys instead of recalling history', () => {
+    useAppStore.setState({ history: ['/old message'] });
+    render(<Composer />);
+    const textarea = screen.getByLabelText('Message Helion');
+    fireEvent.change(textarea, { target: { value: '/' } });
+    expect(screen.getByRole('listbox', { name: 'Slash commands' })).toBeDefined();
+    fireEvent.keyDown(textarea, { key: 'ArrowDown' });
+    expect(useAppStore.getState().draft).toBe('/');
+    fireEvent.keyDown(textarea, { key: 'ArrowUp' });
+    expect(useAppStore.getState().draft).toBe('/');
+  });
+
+  it('Escape dismisses the suggestions until the query changes', () => {
+    render(<Composer />);
+    const textarea = screen.getByLabelText('Message Helion');
+    fireEvent.change(textarea, { target: { value: '/p' } });
+    fireEvent.keyDown(textarea, { key: 'Escape' });
+    expect(screen.queryByRole('listbox', { name: 'Slash commands' })).toBeNull();
+    expect(useAppStore.getState().draft).toBe('/p');
+    fireEvent.change(textarea, { target: { value: '/pl' } });
+    expect(screen.getByRole('listbox', { name: 'Slash commands' })).toBeDefined();
+  });
+
+  it('executes /new by starting a session and clearing the draft', () => {
+    render(<Composer />);
+    const textarea = screen.getByLabelText('Message Helion');
+    fireEvent.change(textarea, { target: { value: '/new' } });
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    expect(useAppStore.getState().startSession).toHaveBeenCalledWith('/proj');
+    expect(useAppStore.getState().draft).toBe('');
+  });
+
+  it('executes /clear by clearing the conversation', () => {
+    useAppStore.setState({
+      messages: [{ id: 'm1', role: 'user', text: 'hi', createdAt: 0 }],
+    });
+    render(<Composer />);
+    const textarea = screen.getByLabelText('Message Helion');
+    fireEvent.change(textarea, { target: { value: '/clear' } });
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    expect(useAppStore.getState().messages).toEqual([]);
+  });
+
+  it('executes /model by opening model settings', () => {
+    render(<Composer />);
+    const textarea = screen.getByLabelText('Message Helion');
+    fireEvent.change(textarea, { target: { value: '/model' } });
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    expect(useAppStore.getState().route).toEqual({ name: 'settings', section: 'models' });
+  });
+
+  it('still sends the raw command text with Ctrl+Enter instead of accepting the suggestion', async () => {
+    render(<Composer />);
+    const textarea = screen.getByLabelText('Message Helion');
+    fireEvent.change(textarea, { target: { value: '/plan' } });
+    fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true });
+    await waitFor(() => {
+      expect(useAppStore.getState().sendUserMessage).toHaveBeenCalledWith('/plan');
+    });
+  });
+
+  it('suggests files and sessions for @ mentions and completes the mention', () => {
+    useAppStore.setState({
+      tabs: [{ id: 't1', path: 'src/fix.ts', pinned: false }],
+      openFile: null,
+      changedFiles: ['src/other.ts'],
+      sessions: [{ id: 's1', title: 'Fix streaming bug', model: 'm', createdAt: 1, updatedAt: 2 }],
+    });
+    render(<Composer />);
+    const textarea = screen.getByLabelText('Message Helion');
+    fireEvent.change(textarea, { target: { value: 'look at @fix' } });
+    expect(screen.getByRole('listbox', { name: 'Mentions' })).toBeDefined();
+    expect(screen.getByText('src/fix.ts')).toBeDefined();
+    expect(screen.getByText('Fix streaming bug')).toBeDefined();
+    fireEvent.click(screen.getByText('src/fix.ts'));
+    expect(useAppStore.getState().draft).toBe('look at @src/fix.ts ');
+  });
+
+  it('completes a session mention with Enter', () => {
+    useAppStore.setState({
+      tabs: [],
+      changedFiles: [],
+      sessions: [{ id: 's1', title: 'Auth refactor', model: 'm', createdAt: 1, updatedAt: 2 }],
+    });
+    render(<Composer />);
+    const textarea = screen.getByLabelText('Message Helion');
+    fireEvent.change(textarea, { target: { value: 'continue @auth' } });
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    expect(useAppStore.getState().draft).toBe('continue @Auth refactor ');
   });
 });

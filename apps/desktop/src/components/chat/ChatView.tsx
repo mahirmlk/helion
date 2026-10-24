@@ -16,6 +16,7 @@ import {
 import { useNotifier } from '../overlays/toastBridge.js';
 import { RenameDialog } from '../shell/RenameDialog.js';
 import { AgentActivity } from './AgentActivity.js';
+import { ChatScroll } from './ChatScroll.js';
 import { ChatSearchProvider } from './ChatSearch.js';
 import { Composer } from './Composer.js';
 import { ContextStack } from './ContextStack.js';
@@ -140,7 +141,7 @@ export function ChatView(): React.ReactElement {
         />
       </header>
       <ChatSearchProvider>
-        <div className="chat-scroll">
+        <ChatScroll>
           {messages.length === 0 ? (
             cwd.length === 0 ? (
               <EmptyState
@@ -187,7 +188,7 @@ export function ChatView(): React.ReactElement {
               </div>
             </div>
           ) : null}
-        </div>
+        </ChatScroll>
         <ConversationTimeline />
       </ChatSearchProvider>
       <AgentActivity />
