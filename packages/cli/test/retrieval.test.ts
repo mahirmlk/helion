@@ -58,6 +58,7 @@ describe('CLI retrieval — index invalidation on mutation (IMP-058)', () => {
 
 describe('CLI retrieval — mode-aware fallback (IMP-060)', () => {
   it('hybrid mode without a dense component still answers (lexical fallback)', async () => {
+    const previous = process.env.HELION_RETRIEVAL;
     process.env.HELION_RETRIEVAL = 'hybrid';
     try {
       // No warning spy here: the degraded flag is asserted at the rag layer;
@@ -65,7 +66,11 @@ describe('CLI retrieval — mode-aware fallback (IMP-060)', () => {
       const out = await retrieveSnippets(tmpRoot, 'login auth');
       expect(out).toContain('export function login()');
     } finally {
-      delete process.env.HELION_RETRIEVAL;
+      if (previous === undefined) {
+        Reflect.deleteProperty(process.env, 'HELION_RETRIEVAL');
+      } else {
+        process.env.HELION_RETRIEVAL = previous;
+      }
     }
   });
 });
