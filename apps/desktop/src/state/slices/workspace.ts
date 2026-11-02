@@ -88,6 +88,30 @@ function overridesStorageKey(cwd: string): string {
   return `helion.sessions.${encodeURIComponent(cwd)}`;
 }
 
+const PROJECTS_STORAGE_KEY = 'helion.projects';
+
+function parseProjects(value: unknown): SidebarProject[] {
+  if (!Array.isArray(value)) return [];
+  const projects: SidebarProject[] = [];
+  for (const item of value) {
+    if (typeof item !== 'object' || item === null) continue;
+    const record = item as Record<string, unknown>;
+    if (typeof record.path !== 'string' || record.path.length === 0) continue;
+    if (typeof record.name !== 'string') continue;
+    projects.push({
+      path: record.path,
+      name: record.name,
+      sessionCount: typeof record.sessionCount === 'number' ? record.sessionCount : 0,
+      lastOpenedAt: typeof record.lastOpenedAt === 'number' ? record.lastOpenedAt : 0,
+    });
+  }
+  return projects;
+}
+
+function persistProjects(projects: SidebarProject[]): void {
+  saveJson(PROJECTS_STORAGE_KEY, projects);
+}
+
 function persistOverrides(cwd: string, overrides: Record<string, SessionOverride>): void {
   if (cwd.length === 0) return;
   saveJson(overridesStorageKey(cwd), overrides);
@@ -129,12 +153,13 @@ export type WorkspaceState = {
   togglePin(sessionId: string): void;
   archiveSession(sessionId: string): void;
   setOpenFile(file: OpenFile | null): void;
+  removeProject(path: string): void;
   refreshSessions(): Promise<void>;
   cycleSession(delta: 1 | -1): void;
 };
 
 export const createWorkspaceSlice: StateCreator<AppStore, [], [], WorkspaceState> = (set, get) => ({
-  projects: [],
+  projects: parseProjects(loadJson<unknown>(PROJECTS_STORAGE_KEY, [])),
   cwd: '',
   sessions: [],
   sessionOverrides: {},
@@ -142,6 +167,13 @@ export const createWorkspaceSlice: StateCreator<AppStore, [], [], WorkspaceState
 
   setProjects(projects) {
     set({ projects });
+    persistProjects(projects);
+  },
+
+  removeProject(path) {
+    const projects = get().projects.filter((p) => p.path !== path);
+    set({ projects });
+    persistProjects(projects);
   },
 
   setActiveProject(cwd) {

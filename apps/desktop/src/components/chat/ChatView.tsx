@@ -8,7 +8,9 @@ import {
   Button,
   EmptyState,
   IconButton,
+  IconChat,
   IconChevronLeft,
+  IconLogoMark,
   IconMoreHorizontal,
   Menu,
   type MenuEntry,
@@ -16,11 +18,13 @@ import {
 import { useNotifier } from '../overlays/toastBridge.js';
 import { RenameDialog } from '../shell/RenameDialog.js';
 import { AgentActivity } from './AgentActivity.js';
+import { ChatScroll } from './ChatScroll.js';
 import { ChatSearchProvider } from './ChatSearch.js';
 import { Composer } from './Composer.js';
 import { ContextStack } from './ContextStack.js';
 import { ConversationTimeline } from './ConversationTimeline.js';
 import { MessageList } from './MessageList.js';
+import { PlanProgress } from './PlanProgress.js';
 import { RunHeader } from './RunHeader.js';
 import './chat-power.css';
 
@@ -140,11 +144,12 @@ export function ChatView(): React.ReactElement {
         />
       </header>
       <ChatSearchProvider>
-        <div className="chat-scroll">
+        <ChatScroll>
           {messages.length === 0 ? (
             cwd.length === 0 ? (
               <EmptyState
                 className="chat-empty"
+                icon={<IconLogoMark size={32} />}
                 title="No workspace yet"
                 description="Open a project to give Helion a place to work."
                 action={<Button onClick={() => void openProject()}>Open project</Button>}
@@ -152,6 +157,7 @@ export function ChatView(): React.ReactElement {
             ) : (
               <EmptyState
                 className="chat-empty"
+                icon={<IconChat size={24} />}
                 title="Ready when you are."
                 description="Start a new session or continue recent work."
                 action={<Button onClick={() => void startSession(cwd)}>New session</Button>}
@@ -187,10 +193,11 @@ export function ChatView(): React.ReactElement {
               </div>
             </div>
           ) : null}
-        </div>
+        </ChatScroll>
         <ConversationTimeline />
       </ChatSearchProvider>
       <AgentActivity />
+      <PlanProgress />
       <RunHeader />
       <ContextStack />
       <Composer />

@@ -1,13 +1,34 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { startSession as startSessionIpc } from '../../state/ipc.js';
 import { useAppStore } from '../../state/store.js';
 import { HomeView } from './HomeView.js';
+
+vi.mock('../../state/ipc.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../state/ipc.js')>();
+  return {
+    ...actual,
+    startSession: vi.fn(async () => ({
+      id: 's-new',
+      model: 'test-model',
+      cwd: '/work/helion',
+      startedAt: 0,
+    })),
+    subscribeToAgentEvents: vi.fn(async () => () => undefined),
+    subscribeToFileChanges: vi.fn(async () => () => undefined),
+    listSessions: vi.fn(async () => []),
+  };
+});
+
+const startSessionMock = vi.mocked(startSessionIpc);
 
 afterEach(() => cleanup());
 
 beforeEach(() => {
+  startSessionMock.mockClear();
   useAppStore.setState({
     cwd: '',
+    projects: [],
     sessions: [],
     sessionOverrides: {},
     changedFiles: [],
@@ -20,6 +41,41 @@ describe('HomeView', () => {
     expect(screen.getByText('No workspace yet')).toBeDefined();
     expect(screen.getByText('Open a project to give Helion a place to work.')).toBeDefined();
     expect(screen.getByRole('button', { name: 'Open project' })).toBeDefined();
+  });
+
+  it('offers recent projects when no workspace is open', () => {
+    useAppStore.setState({
+      projects: [
+        {
+          path: '/work/helion',
+          name: 'helion',
+          sessionCount: 3,
+          lastOpenedAt: Date.now() - 60_000,
+        },
+      ],
+    });
+    render(<HomeView />);
+    expect(screen.getByText('Recent projects')).toBeDefined();
+    expect(screen.getByRole('button', { name: /helion/ })).toBeDefined();
+  });
+
+  it('opens a recent project from the no-workspace home', async () => {
+    useAppStore.setState({
+      projects: [
+        {
+          path: '/work/helion',
+          name: 'helion',
+          sessionCount: 3,
+          lastOpenedAt: Date.now() - 60_000,
+        },
+      ],
+    });
+    render(<HomeView />);
+    fireEvent.click(screen.getByRole('button', { name: /helion/ }));
+    await waitFor(() => {
+      expect(useAppStore.getState().route).toEqual({ name: 'chat', sessionId: 's-new' });
+    });
+    expect(startSessionMock).toHaveBeenCalledWith({ cwd: '/work/helion' });
   });
 
   it('renders the composer as the primary focus when a project is open', () => {

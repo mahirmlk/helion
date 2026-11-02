@@ -1,9 +1,14 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAppStore } from '../store.js';
+import type { SidebarProject } from '../types.js';
 import { type SessionEntry, deriveAgentStatus, groupSessions, startOfDay } from './workspace.js';
 
 function entry(id: string, updatedAt: number): SessionEntry {
   return { id, title: `Session ${id}`, model: 'm', createdAt: updatedAt, updatedAt };
+}
+
+function project(path: string): SidebarProject {
+  return { path, name: path.slice(1), sessionCount: 1, lastOpenedAt: 5 };
 }
 
 beforeEach(() => {
@@ -132,5 +137,38 @@ describe('session override actions', () => {
     expect(useAppStore.getState().sessionOverrides).toEqual({});
     useAppStore.getState().setActiveProject('/proj-a');
     expect(useAppStore.getState().sessionOverrides.s1!.pinned).toBe(true);
+  });
+});
+
+describe('projects persistence', () => {
+  it('persists the projects list whenever it changes', () => {
+    useAppStore.getState().setProjects([project('/a'), project('/b')]);
+    expect(JSON.parse(window.localStorage.getItem('helion.projects') ?? '[]')).toHaveLength(2);
+
+    useAppStore.getState().removeProject('/a');
+    const stored = JSON.parse(window.localStorage.getItem('helion.projects') ?? '[]') as Array<{
+      path: string;
+    }>;
+    expect(stored.map((p) => p.path)).toEqual(['/b']);
+    expect(useAppStore.getState().projects.map((p) => p.path)).toEqual(['/b']);
+  });
+
+  it('restores the persisted projects list at startup', async () => {
+    window.localStorage.setItem('helion.projects', JSON.stringify([project('/a')]));
+    vi.resetModules();
+    const { useAppStore: freshStore } = await import('../store.js');
+    expect(freshStore.getState().projects).toEqual([project('/a')]);
+  });
+
+  it('drops malformed persisted entries instead of crashing', async () => {
+    window.localStorage.setItem(
+      'helion.projects',
+      JSON.stringify([{ path: '/ok', name: 'ok' }, { nope: true }, 'junk']),
+    );
+    vi.resetModules();
+    const { useAppStore: freshStore } = await import('../store.js');
+    expect(freshStore.getState().projects).toEqual([
+      { path: '/ok', name: 'ok', sessionCount: 0, lastOpenedAt: 0 },
+    ]);
   });
 });

@@ -7,6 +7,7 @@ export {
   IconFiles,
   IconActivity,
   IconArtifact,
+  IconAtSign,
   IconCheck,
   IconSettings,
   IconCommand,
@@ -34,6 +35,7 @@ export {
   IconSplit,
   IconDiff,
   IconHelp,
+  IconListChecks,
   type IconProps,
 } from './icons.jsx';
 export { Button, type ButtonProps, type ButtonSize, type ButtonVariant } from './Button.js';

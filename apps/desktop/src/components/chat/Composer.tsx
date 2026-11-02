@@ -6,13 +6,13 @@ import { COMPOSER_MAX_LENGTH } from '../../state/slices/composer.js';
 import { useAppStore } from '../../state/store.js';
 import {
   Button,
+  IconAtSign,
   IconButton,
   IconChevronDown,
   IconChevronUp,
   IconCommand,
   IconEdit,
   IconPlus,
-  IconSearch,
   IconSend,
   IconStop,
   IconTrash,
@@ -21,6 +21,7 @@ import {
   type MenuEntry,
 } from '../../ui/index.js';
 import { useNotifier } from '../overlays/toastBridge.js';
+import { ComposerSuggestMenu, useComposerSuggest } from './ComposerSuggest.js';
 
 const COMMANDS = ['/plan', '/review', '/fix', '/test', '/explain', '/search', '/commit'];
 
@@ -55,6 +56,8 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
   const plusMenu = useMenuAnchor();
   const contextMenu = useMenuAnchor();
   const commandMenu = useMenuAnchor();
+  const suggest = useComposerSuggest();
+  const suggestOpen = suggest.menu !== null;
   const [sending, setSending] = useState(false);
   const [dropActive, setDropActive] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -197,6 +200,15 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
         }
       }}
     >
+      {suggest.menu !== null ? (
+        <ComposerSuggestMenu
+          kind={suggest.menu.kind}
+          items={suggest.menu.items}
+          activeIndex={suggest.activeIndex}
+          onHover={suggest.setActiveIndex}
+          onSelect={suggest.acceptIndex}
+        />
+      ) : null}
       {queue.length > 0 ? (
         <div className="composer-queue" role="region" aria-label="Queued messages">
           <div className="composer-queue-head">
@@ -291,6 +303,28 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
           setDraft(e.target.value);
         }}
         onKeyDown={(e) => {
+          if (suggestOpen) {
+            if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              suggest.moveActive(1);
+              return;
+            }
+            if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              suggest.moveActive(-1);
+              return;
+            }
+            if (e.key === 'Tab' || (e.key === 'Enter' && !e.metaKey && !e.ctrlKey)) {
+              e.preventDefault();
+              suggest.accept();
+              return;
+            }
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              suggest.close();
+              return;
+            }
+          }
           if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
             e.preventDefault();
             if (running) handleQueue();
@@ -328,7 +362,7 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
             <IconPlus size={16} />
           </IconButton>
           <IconButton label="Add context" aria-haspopup="menu" onClick={contextMenu.openFrom}>
-            <IconSearch size={16} />
+            <IconAtSign size={16} />
           </IconButton>
           <IconButton label="Commands" aria-haspopup="menu" onClick={commandMenu.openFrom}>
             <IconCommand size={16} />
