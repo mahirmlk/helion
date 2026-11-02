@@ -141,7 +141,7 @@ export function GlobalHeader({
 
   const confirmDeleteSession = async (): Promise<void> => {
     const sessionId = id;
-    if (sessionId === null || cwd.length === 0) return;
+    if (sessionId === null || cwd.length === 0 || running || deleteBusy) return;
     setDeleteBusy(true);
     try {
       const removed = await deleteSession(cwd, sessionId);
@@ -239,7 +239,7 @@ export function GlobalHeader({
       id: 'delete',
       label: 'Delete',
       danger: true,
-      disabled: id === null,
+      disabled: id === null || running,
       onSelect: () => setConfirmDelete(true),
     },
   ];
@@ -486,7 +486,7 @@ export function GlobalHeader({
         onConfirm={() => {
           const path = pendingSwitch;
           setPendingSwitch(null);
-          if (path !== null) void startSession(path);
+          if (path !== null) void startSession(path, undefined, true);
         }}
         footer={
           <>
@@ -506,7 +506,7 @@ export function GlobalHeader({
         }
       >
         <p>Helion is working in {cwd ? basename(cwd) : 'the current project'}.</p>
-        <p>Switching projects will leave this run in the background.</p>
+        <p>Switching projects will stop this run.</p>
       </Dialog>
 
       <Dialog

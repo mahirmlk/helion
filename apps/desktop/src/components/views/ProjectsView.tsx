@@ -128,7 +128,7 @@ export function ProjectsView(): React.ReactElement {
         }
       >
         <p>Helion is working in {cwd ? basename(cwd) : 'the current project'}.</p>
-        <p>Switching projects will leave this run in the background.</p>
+        <p>Switching projects will stop this run.</p>
       </Dialog>
     </main>
   );

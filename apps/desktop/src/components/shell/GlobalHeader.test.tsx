@@ -81,9 +81,7 @@ describe('GlobalHeader project-switch guard', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: 'b' }));
     expect(screen.getByText('Switch project?')).toBeDefined();
     expect(screen.getByText('Helion is working in a.')).toBeDefined();
-    expect(
-      screen.getByText('Switching projects will leave this run in the background.'),
-    ).toBeDefined();
+    expect(screen.getByText('Switching projects will stop this run.')).toBeDefined();
     expect(startSession).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Switch anyway' }));
     await waitFor(() => {
@@ -197,6 +195,16 @@ describe('GlobalHeader session delete', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog', { name: 'Delete session' })).toBeNull();
+    expect(deleteSessionMock).not.toHaveBeenCalled();
+  });
+
+  it('does not offer deletion while the session is running', async () => {
+    useAppStore.setState({ id: 's1', running: true });
+    renderHeader();
+    const sessionButton = document.querySelector('.header-session') as HTMLElement;
+    fireEvent.click(sessionButton);
+    const deleteItem = await screen.findByRole('menuitem', { name: 'Delete' });
+    expect((deleteItem as HTMLButtonElement).disabled).toBe(true);
     expect(deleteSessionMock).not.toHaveBeenCalled();
   });
 
