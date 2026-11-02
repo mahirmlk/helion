@@ -3,8 +3,10 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 jobs:
   verify:
@@ -113,6 +115,9 @@ jobs:
 
   verify-windows:
     name: Verify (Windows)
+    # Keep PR feedback on the Linux verifier. Run native Windows coverage on
+    # main and for manual audits so every platform remains regularly tested.
+    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -136,6 +141,7 @@ jobs:
 
   verify-macos:
     name: Verify (macOS)
+    if: github.event_name != 'pull_request'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -157,6 +163,7 @@ jobs:
 
   rust:
     name: Rust tests
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -184,6 +191,9 @@ jobs:
 
   desktop:
     name: Desktop lint & test
+    # Desktop build/test is covered by the Windows/macOS package job on main;
+    # keep PRs focused on the shared Linux verification suite.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -204,6 +214,9 @@ jobs:
 
   desktop-build:
     name: Desktop build (matrix)
+    # Packaging consumes the most runner minutes. Release/manual runs validate
+    # all three package formats; ordinary pushes still exercise platform tests.
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
     needs: [verify, verify-windows, verify-macos, rust, desktop]
     strategy:
       fail-fast: false
