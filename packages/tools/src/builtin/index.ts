@@ -1,6 +1,6 @@
 import type { Tool } from '@helion/agent-core';
 import type { FileStore } from '@helion/fs';
-import type { Policy } from '@helion/security';
+import type { Policy } from '@helion/security/policy';
 import type { GroundingTracker } from '../grounding.js';
 import { type BashToolOptions, createBashTool } from './bash.js';
 import { type EditDiagnosticsProvider, type EditToolOptions, createEditTool } from './edit.js';

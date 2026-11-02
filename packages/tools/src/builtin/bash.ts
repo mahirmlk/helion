@@ -1,13 +1,8 @@
 import path from 'node:path';
 import type { JSONSchema, Tool } from '@helion/agent-core';
 import { errorResult, textResult } from '@helion/agent-core';
-import {
-  type Policy,
-  evaluateBinary,
-  evaluatePath,
-  policyFromEnv,
-  redactSecrets,
-} from '@helion/security';
+import { redactSecrets } from '@helion/security';
+import { type Policy, evaluateBinary, evaluatePath, policyFromEnv } from '@helion/security/policy';
 import {
   type SandboxPlan,
   type ShellResult,

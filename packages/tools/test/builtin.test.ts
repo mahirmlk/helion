@@ -7,7 +7,7 @@ import {
   stringifyToolResult,
 } from '@helion/agent-core';
 import { FileStore } from '@helion/fs';
-import { defaultPolicy } from '@helion/security';
+import { defaultPolicy } from '@helion/security/policy';
 import { sandboxAvailable } from '@helion/shell';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createBuiltinTools, createEditTool } from '../src/index.js';

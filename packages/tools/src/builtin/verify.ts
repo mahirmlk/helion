@@ -15,7 +15,7 @@ import {
   type VerificationResult,
   errorResult,
 } from '@helion/agent-core';
-import { type Policy, policyFromEnv } from '@helion/security';
+import { type Policy, policyFromEnv } from '@helion/security/policy';
 import { type SandboxPlan, exec, pathDirectories, planSandbox } from '@helion/shell';
 import { assertNotAborted } from '../grounding.js';
 import { type VerificationPlan, planVerification, runVerification } from '../verify.js';
