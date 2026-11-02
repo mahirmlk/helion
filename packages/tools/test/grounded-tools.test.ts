@@ -103,30 +103,33 @@ describe('grounded: edit', () => {
     expect(await fs.read('e.ts')).toBe('beta');
   });
 
-  it('forces a re-read when the mtime changed externally', async () => {
+  it('forces a re-read when the file changed externally', async () => {
     await fs.write('e.ts', 'const v = 1;');
     await byName().get('read')?.execute({ path: 'e.ts' }, ctx());
-    await fsp.writeFile(path.join(tmpDir, 'e.ts'), 'const v = 2;', 'utf8');
+    // The replacement is deliberately a different length: with the full
+    // fingerprint (mtime + size + ctime) even a same-tick rewrite is stale,
+    // so the test does not depend on timestamp resolution.
+    await fsp.writeFile(path.join(tmpDir, 'e.ts'), 'const v = 222;', 'utf8');
     const out = await byName()
       .get('edit')
       ?.execute({ path: 'e.ts', old: 'v = 2', new: 'v = 3' }, ctx());
     expect(stringifyToolResult(out!)).toContain('re-read');
-    expect(await fs.read('e.ts')).toBe('const v = 2;');
+    expect(await fs.read('e.ts')).toBe('const v = 222;');
   });
 
   it('a failed edit does not refresh grounding (TOCTOU race stays gated)', async () => {
-    // Simulates: gate stat sees T1 (grounded) → disk moves to T2 mid-edit →
-    // applyEdit fails on the new bytes. The tracker must keep T1 so the next
+    // Simulates: gate stat sees V1 (grounded) → disk moves to V2 mid-edit →
+    // applyEdit fails on the new bytes. The tracker must keep V1 so the next
     // attempt is `stale` (must re-read), not silently grounded on unseen bytes.
-    const T1 = 1_000;
-    const T2 = 2_000;
-    grounding.recordRead('race.ts', T1);
+    const V1 = { mtimeMs: 1_000, size: 10, ctimeMs: 1_000 };
+    const V2 = { mtimeMs: 2_000, size: 10, ctimeMs: 2_000 };
+    grounding.recordRead('race.ts', V1);
     let stats = 0;
     const fakeFs = {
       exists: async () => true,
       stat: async () => {
         stats += 1;
-        return { mtimeMs: stats === 1 ? T1 : T2 };
+        return stats === 1 ? V1 : V2;
       },
       read: async () => 'new-bytes',
       applyEdit: async () => ({
@@ -140,8 +143,8 @@ describe('grounded: edit', () => {
     const tool = createEditTool(fakeFs as unknown as FileStore, { grounding });
     const out = await tool.execute({ path: 'race.ts', old: 'x', new: 'y' }, ctx());
     expect(stringifyToolResult(out)).toContain('no match');
-    expect(grounding.tracked('race.ts')?.mtimeMs).toBe(T1);
-    expect(grounding.statusFor('race.ts', T2).kind).toBe('stale');
+    expect(grounding.tracked('race.ts')?.fingerprint?.mtimeMs).toBe(V1.mtimeMs);
+    expect(grounding.statusFor('race.ts', V2).kind).toBe('stale');
   });
 });
 

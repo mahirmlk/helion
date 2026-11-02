@@ -129,7 +129,7 @@ export async function listBuiltInTools(opts: ListBuiltInToolsOptions): Promise<T
     .filter((t): t is Tool => t !== undefined);
   return [
     ...tools,
-    createUpdateRulesTool(fs),
+    createUpdateRulesTool(fs, { grounding }),
     createSubagentTool({ tools: subagentTools }),
     createReviewTool({ tools: reviewTools }),
     ...(lspEnabled ? createLspTools({ manager: lspManager }) : []),
@@ -159,7 +159,20 @@ async function buildFileStore(cwd: string): Promise<FileStore> {
   await fsp.access(root).catch(() => {
     // cwd missing is non-fatal; tools will report errors when invoked.
   });
-  return new FileStore(root, matcher);
+  const store = new FileStore(root, matcher);
+  activeFileStore = store;
+  return store;
+}
+
+/**
+ * The FileStore the built-in tools were built around, if they were. Surfaces
+ * attach the session's mutation journal to it (`setMutationJournal`) once the
+ * session exists, so every file mutation is journaled before it commits.
+ */
+let activeFileStore: FileStore | undefined;
+
+export function builtInFileStore(): FileStore | undefined {
+  return activeFileStore;
 }
 
 export type { ToolContext };

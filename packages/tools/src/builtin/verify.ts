@@ -17,6 +17,7 @@ import {
 } from '@helion/agent-core';
 import { type Policy, policyFromEnv } from '@helion/security';
 import { type SandboxPlan, exec, pathDirectories, planSandbox } from '@helion/shell';
+import { assertNotAborted } from '../grounding.js';
 import { type VerificationPlan, planVerification, runVerification } from '../verify.js';
 
 export const VerifyToolParameters: JSONSchema = {
@@ -75,6 +76,7 @@ export function createVerifyTool(options: VerifyToolOptions = {}): Tool {
       );
     },
     execute: async (args, ctx) => {
+      assertNotAborted(ctx);
       const { timeout_ms } = args as { timeout_ms?: number };
       const timeoutMs = Math.min(600_000, Math.max(1_000, timeout_ms ?? defaultTimeout));
 

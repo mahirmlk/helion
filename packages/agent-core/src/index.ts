@@ -18,6 +18,12 @@ export type {
   ToolContext,
   ToolResult,
 } from './types.js';
+export type {
+  AgentSessionStore,
+  AuditEventInput,
+  CompactionInput,
+  StoredSessionInfo,
+} from './persistence.js';
 export {
   isMessage,
   isToolCall,
@@ -27,6 +33,11 @@ export {
   stringifyToolResult,
   textResult,
 } from './types.js';
+export {
+  repairTranscript,
+  INTERRUPTED_TOOL_RESULT,
+  type RepairedTranscript,
+} from './transcript.js';
 
 export type {
   AgentEvent,

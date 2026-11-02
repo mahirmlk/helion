@@ -1,8 +1,25 @@
-import { type RagIndex, buildIndexFromDir, formatRetrievedSnippets } from '@helion/rag';
+import {
+  type RagIndex,
+  type RetrievalMode,
+  buildIndexFromDir,
+  formatRetrievedSnippets,
+  retrieveByMode,
+} from '@helion/rag';
 import { buildRepoMap, formatRepoMap, rankSymbols } from '@helion/repo-map';
 
 const ragDisabled = (): boolean => process.env.HELION_RAG === '0';
 const repoMapDisabled = (): boolean => process.env.HELION_REPO_MAP === '0';
+
+/**
+ * The retrieval mode. Lexical BM25 is the default: it needs no embedding
+ * model. `hybrid` and `semantic` need a dense component attached to the
+ * index; when it is missing they degrade to lexical with a visible warning
+ * rather than silently returning worse results.
+ */
+function retrievalMode(): RetrievalMode {
+  const raw = process.env.HELION_RETRIEVAL?.trim().toLowerCase();
+  return raw === 'hybrid' || raw === 'semantic' ? raw : 'lexical';
+}
 
 /**
  * The maximum number of files the retrieval index may contain.
@@ -30,9 +47,20 @@ function ragIndexFor(cwd: string): Promise<RagIndex | null> {
 }
 
 /**
- * Local, offline code retrieval (BM25 over the workspace). The index builds
- * lazily on first use and is cached per cwd; failures degrade to `null` so
- * retrieval never breaks a turn. Disable with `HELION_RAG=0`.
+ * Drops the cached index so the next query rebuilds it from the tree as it
+ * is now. Called when the session mutates a file: an index that never
+ * notices writes keeps serving snippets of code that no longer exists.
+ */
+export function invalidateRetrievalIndex(cwd?: string): void {
+  if (cwd === undefined) indexCache.clear();
+  else indexCache.delete(cwd);
+}
+
+/**
+ * Local, offline code retrieval over the workspace. The index builds lazily
+ * on first use and is cached per cwd until invalidated by a mutation;
+ * failures degrade to `null` so retrieval never breaks a turn. Disable with
+ * `HELION_RAG=0`; switch modes with `HELION_RETRIEVAL=lexical|hybrid|semantic`.
  */
 export async function retrieveSnippets(
   cwd: string,
@@ -43,7 +71,16 @@ export async function retrieveSnippets(
   const index = await ragIndexFor(cwd);
   if (!index) return null;
   try {
-    const hits = index.retrieve(query, topK);
+    const result = retrieveByMode({ index, query, mode: retrievalMode(), topK });
+    if (result.degraded) {
+      process.stderr.write(
+        `helion: retrieval mode "${retrievalMode()}" requested but no embedding model is configured; using lexical search\n`,
+      );
+    }
+    const hits = result.chunks.map((c) => ({
+      ...c,
+      score: c.score ?? 0,
+    }));
     const out = formatRetrievedSnippets(hits, topK);
     return out.length > 0 ? out : null;
   } catch {

@@ -1,14 +1,22 @@
 # Helion — Telemetry & Privacy Policy
 
-> **Purpose:** Documents what Helion collects, what it never collects, and how
-> users can control telemetry.
+> **Status: telemetry is not implemented.** The `packages/telemetry` library
+> exists and is tested in isolation, but **no product surface constructs a
+> `TelemetryClient`** — the CLI, the Desktop, the daemon, and `helion run`
+> never instantiate it, and no telemetry event leaves the device. There is
+> no `telemetry:` config key to enable and no `HELION_TELEMETRY` build flag;
+> any document that says otherwise described a plan, not the product.
+>
+> The design below is what the package *will* do if and when a surface wires
+> it. Until then, treat every claim in this file as the intended contract,
+> not current behavior.
 
 ---
 
-## What we collect
+## What we would collect
 
-Helion collects **operational metrics only** — data needed to diagnose
-performance issues and improve reliability:
+Operational metrics only — data needed to diagnose performance issues and
+improve reliability:
 
 | Category | Examples | Why |
 |---|---|---|
@@ -18,9 +26,7 @@ performance issues and improve reliability:
 | **Error codes** | `provider_threw`, `RAG_FALLBACK` | Reliability monitoring |
 | **Model identifiers** | `claude-sonnet-4-5`, `gpt-4o` | Provider compatibility tracking |
 
----
-
-## What we never collect
+## What we would never collect
 
 - **Source code** — never transmitted, not even hashes
 - **File paths** — never included in telemetry events
@@ -28,42 +34,11 @@ performance issues and improve reliability:
 - **Authentication tokens** — API keys are never logged or sent
 - **Personal information** — no PII is collected
 
----
-
 ## Opt-in / Opt-out
 
-Telemetry is **opt-in**. It is disabled by default.
-
-To enable telemetry, set in your config:
-
-```yaml
-telemetry:
-  enabled: true
-```
-
-To disable:
-
-```yaml
-telemetry:
-  enabled: false
-```
-
-Or set the environment variable:
-
-```bash
-HELION_TELEMETRY=0   # disable
-HELION_TELEMETRY=1   # enable
-```
-
----
-
-## Data destination
-
-Telemetry is sent to the Helion project's telemetry endpoint (configured in
-`models.yaml` under `telemetry.endpoint`).传输使用 HTTPS，数据在传输中加密。
-
-No telemetry data is stored locally beyond the current session unless the user
-explicitly opts into local analytics (future feature).
+Telemetry is designed to be **opt-in** and disabled by default. Because no
+surface wires the client today, there is nothing to enable or disable and
+no endpoint is configured anywhere.
 
 ---
 
@@ -75,12 +50,14 @@ data with third-party providers.
 
 ---
 
-## Compliance
+## For implementers
 
-Helion's telemetry system is designed to be:
+When wiring telemetry into a surface, the requirements are:
 
-- **GDPR-compliant**: no PII, opt-in only, right to deletion
-- **SOC 2-ready**: encrypted transport, access controls, audit logging
-- **HIPAA-aware**: no health data collected by design
-
-For questions about telemetry, open an issue in the Helion repository.
+1. **Opt-in only** — no event is recorded unless the operator explicitly
+   enables telemetry in their own (not the repository's) configuration.
+2. **Strict payload allowlist** — only the fields listed above; the event
+   types are the closed set in `TelemetryEvent`.
+3. **HTTPS-only endpoints** — the flush POST must refuse plain HTTP.
+4. **This file flips to present tense** in the same PR that wires it, and
+   the architecture's telemetry section is updated with it.

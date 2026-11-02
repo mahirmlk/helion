@@ -1,7 +1,12 @@
-import type { JSONSchema, Tool } from '@helion/agent-core';
+import type { JSONSchema, Tool, ToolContext } from '@helion/agent-core';
 import { errorResult, textResult } from '@helion/agent-core';
 import type { FileStore } from '@helion/fs';
-import { type GroundingTracker, recordWrite, requiresRead } from '../grounding.js';
+import {
+  type GroundingTracker,
+  assertNotAborted,
+  recordWrite,
+  requiresRead,
+} from '../grounding.js';
 
 export const WriteToolParameters: JSONSchema = {
   type: 'object',
@@ -14,18 +19,19 @@ export const WriteToolParameters: JSONSchema = {
 };
 
 export type WriteToolOptions = {
-  /** When set, existin-file writes require a prior read (read-before-write). */
+  /** When set, existing-file writes require a prior read (read-before-write). */
   grounding?: GroundingTracker;
   /**
-   * When set, invoked (best-effort) after a successful write with the path,
-   * the previous content (`null` when the file did not exist), and the new
-   * content. Used by embeddings to journal file snapshots for undo/audit.
-   * A throwing hook never fails the write.
+   * When set, invoked after a successful write with the path, the previous
+   * content (`null` when the file did not exist), and the new content. The
+   * durable pre-image journal lives in the FileStore now; this hook is for
+   * post-write observers (speculative caches, tests). A throwing hook never
+   * fails the write.
    */
   onWrite?: FileWriteHook;
 };
 
-/** Best-effort post-write notification (shared by the write and edit tools). */
+/** Post-write notification (shared by the write and edit tools). */
 export type FileWriteHook = (info: {
   path: string;
   prevContent: string | null;
@@ -41,20 +47,30 @@ export function createWriteTool(fs: FileStore, options: WriteToolOptions = {}): 
       'to project root. Overwriting an existing file requires having read it first.',
     parameters: WriteToolParameters,
     tags: ['write', 'destructive'],
-    execute: async (args) => {
+    execute: async (args, ctx: ToolContext | undefined) => {
+      assertNotAborted(ctx);
       const { path, content } = args as { path: string; content: string };
       const diff = await requiresRead(grounding, fs, path);
       if (diff && grounding) {
         return errorResult(grounding.reason(diff));
       }
       const prevContent = await fs.read(path).catch(() => null);
-      await fs.write(path, content);
+      // The controlled mutation path: same jail, guards, grounding, and
+      // journal as the edit tool — `write` is not a second way to move bytes.
+      const result = await fs.applyEdit(
+        prevContent !== null
+          ? { kind: 'overwrite', path, content }
+          : { kind: 'create', path, content },
+      );
+      if (!result.ok) {
+        return errorResult(`error: ${result.error} — ${result.details}`);
+      }
       await recordWrite(grounding, fs, path);
       if (onWrite) {
         try {
           await onWrite({ path, prevContent, newContent: content });
         } catch {
-          // best-effort: journal failures never fail the write
+          // post-write observers never fail the write itself
         }
       }
       return textResult(`wrote ${path} (${content.length} bytes)`);

@@ -1,14 +1,33 @@
+import type { ToolContext } from '@helion/agent-core';
 import type { FileStore } from '@helion/fs';
 import { GroundingTracker } from '@helion/fs';
 import type { GroundingDiff } from '@helion/fs';
 
 export { GroundingTracker };
-export type { GroundingDiff, TrackedFile } from '@helion/fs';
+export type { GroundingDiff, TrackedFile, FileFingerprint } from '@helion/fs';
+
+/**
+ * Throws when the run was cancelled, so every tool stops before doing work
+ * the run will never consume. The agent maps the resulting failure onto the
+ * run-abort error code; the point is that a cancelled run must not keep
+ * walking a tree or mutating a file it is no longer waiting on.
+ */
+export function assertNotAborted(ctx: ToolContext | undefined): void {
+  if (ctx?.abortSignal?.aborted) {
+    throw new Error('aborted: the run was cancelled');
+  }
+}
+
+/** True while the run is cancelled — used between loop iterations. */
+export function isAborted(ctx: ToolContext | undefined): boolean {
+  return ctx?.abortSignal?.aborted === true;
+}
 
 /**
  * Returns the blocking diff when a write/edit on `path` is not grounded, else
  * `null`. Creating a brand-new file needs no prior read; overwriting an
- * existing file or editing it does.
+ * existing file or editing it does. A file whose state cannot be stat'ed is
+ * never grounded: the gate fails closed.
  */
 export function requiresRead(
   tracker: GroundingTracker | undefined,
@@ -27,12 +46,17 @@ async function checkGrounded(
   const exists = await fs.exists(path);
   if (!exists) return null; // creating a new file needs no prior read
   const stat = await fs.stat(path).catch(() => null);
-  const diskMtime = stat?.mtimeMs ?? null;
-  const diff = tracker.statusFor(path, diskMtime);
+  if (stat === null) return { kind: 'stat_failed', path };
+  const diff = tracker.statusFor(path, stat);
   return diff.kind === 'ok' ? null : diff;
 }
 
-/** Record that the agent read the file (called by the read tool). */
+/**
+ * Record that the agent read the file (called by the read tool). The
+ * fingerprint observed through the same handle as the content is preferred —
+ * `observeRead` — so this stat-based variant is only for callers that read
+ * through `fs.read` directly.
+ */
 export function recordRead(
   tracker: GroundingTracker | undefined,
   fs: FileStore,
@@ -41,7 +65,7 @@ export function recordRead(
   if (!tracker) return Promise.resolve();
   return fs
     .stat(path)
-    .then((s) => tracker.recordRead(path, s.mtimeMs))
+    .then((s) => tracker.recordRead(path, s))
     .catch(() => tracker.recordRead(path, null));
 }
 
@@ -54,6 +78,6 @@ export function recordWrite(
   if (!tracker) return Promise.resolve();
   return fs
     .stat(path)
-    .then((s) => tracker.recordWrite(path, s.mtimeMs))
+    .then((s) => tracker.recordWrite(path, s))
     .catch(() => tracker.recordWrite(path, null));
 }

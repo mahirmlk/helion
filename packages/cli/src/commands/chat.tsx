@@ -1,19 +1,18 @@
 import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import {
-  Agent,
   type AgentRules,
   type ContentBlock,
   type Message,
   type ModelProvider,
   type PermissionAction,
   type PermissionEngine,
-  PlanAgent,
   PlanExecutor,
   type PlanStep,
   type Tool,
   messageOf,
 } from '@helion/agent-core';
+import { buildAgent } from '@helion/context';
 import type { StaticRuleConfig } from '@helion/permissions';
 import type { SessionStore } from '@helion/sessions';
 import { loadSubagents } from '@helion/subagents';
@@ -859,8 +858,7 @@ export function ChatApp(opts: ChatAppOptions) {
     setRunning(true);
     const ac = new AbortController();
     abortRef.current = ac;
-    const AgentClass = opts.plan ? PlanAgent : Agent;
-    const agent = new AgentClass({
+    const agent = buildAgent({
       provider: controller.currentProvider,
       tools: opts.tools,
       systemPrompt: opts.systemPrompt,
@@ -871,6 +869,7 @@ export function ChatApp(opts: ChatAppOptions) {
       sessionId,
       ...(opts.sessionStore ? { sessionStore: opts.sessionStore } : {}),
       ...(opts.repoMap ? { repoMap: opts.repoMap } : {}),
+      ...(opts.plan !== undefined ? { plan: opts.plan } : {}),
       permissions: engineForTurn(),
       relatedFilesProvider: createRelatedFilesProvider(() => ({
         history: [...history],
@@ -1582,8 +1581,16 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             );
             for (const e of entries) undoState.undoStack.push(e);
           }
+          // Restores go through the jailed atomic FileStore path, with the
+          // conflict gate: a file that changed after the snapshot is reported,
+          // never clobbered.
+          const { FileStore } = await import('@helion/fs');
+          const { builtInFileStore } = await import('../lib/built-in-tools.js');
+          const restoreStore = builtInFileStore() ?? (await FileStore.create(opts.cwd));
           const res =
-            cmdName === 'undo' ? await undo(undoState, opts.cwd) : await redo(undoState, opts.cwd);
+            cmdName === 'undo'
+              ? await undo(undoState, restoreStore)
+              : await redo(undoState, restoreStore);
           if (res.restored) pushInfo(`${cmdName}: restored ${res.restored.path}`);
           else pushError(`${cmdName} failed: ${res.reason ?? 'nothing to apply'}`);
           break;

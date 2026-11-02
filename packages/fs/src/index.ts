@@ -1,4 +1,5 @@
-export { FileStore, type FileStat } from './store.js';
+export { FileStore, type FileStat, type FileStoreOptions } from './store.js';
+export type { FileMutationJournal, FileMutationRecord } from './journal.js';
 export {
   applyEdit,
   countOccurrences,
@@ -23,4 +24,4 @@ export {
 } from './path-jail.js';
 export { SpeculativeVfs, type VfsChange } from './speculative-vfs.js';
 export { GroundingTracker } from './grounding.js';
-export type { TrackedFile, GroundingDiff } from './grounding.js';
+export type { TrackedFile, GroundingDiff, FileFingerprint } from './grounding.js';

@@ -503,3 +503,68 @@ describe('runHeadless — malformed permission decisions deny (IMP-010)', () => 
     expect(events[events.length - 1]?.type).toBe('session_end');
   }, 15_000);
 });
+
+describe('runHeadless — project rules and repo map reach the model (IMP-062)', () => {
+  it('injects the rules block and repo map into the system message', async () => {
+    const requests: Message[][] = [];
+    const capture = (): ModelProvider => ({
+      id: 'test',
+      model: 'capture-1',
+      capabilities: {
+        toolCalling: 'native',
+        streaming: 'sse',
+        maxContextTokens: 4096,
+        supportsImages: false,
+        supportsPromptCache: false,
+      },
+      async *complete(req: { messages: Message[] }) {
+        requests.push(req.messages);
+        yield { type: 'text_delta', text: 'ok' };
+        yield { type: 'message_end', finish_reason: 'stop' };
+        yield { type: 'session_end', reason: 'completed' };
+      },
+      estimateTokens: () => 0,
+      async countTokens() {
+        return 0;
+      },
+    });
+
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    const done = runHeadless({
+      provider: capture(),
+      tools: NO_TOOLS,
+      systemPrompt: 'operator instructions',
+      rules: {
+        content: 'Always run tests before declaring done.',
+        source: '.helion/rules.md',
+        trusted: true,
+      },
+      repoMap: 'src/a.ts: fnA()\nsrc/b.ts: fnB()',
+      cwd: process.cwd(),
+      env: {},
+      initialPrompt: 'go',
+      stdin: stdin as unknown as NodeJS.ReadableStream,
+      stdout: stdout as unknown as NodeJS.WritableStream,
+      stderr: stderr as unknown as NodeJS.WritableStream,
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    stdin.end();
+    stdin.destroy();
+    await done;
+
+    expect(requests.length).toBeGreaterThan(0);
+    const system = requests[0]![0]!;
+    expect(system.role).toBe('system');
+    const text = String(system.content);
+    // The operator leads, the rules follow in their delimited block, and the
+    // repo map is present — the sidecar model sees what the CLI model sees.
+    expect(text).toContain('operator instructions');
+    expect(text).toContain('<project_rules source=".helion/rules.md" trust="trusted">');
+    expect(text).toContain('Always run tests before declaring done.');
+    expect(text.indexOf('operator instructions')).toBeLessThan(text.indexOf('<project_rules'));
+    expect(text).toContain('<repo_map>');
+    expect(text).toContain('src/a.ts: fnA()');
+  }, 15_000);
+});

@@ -1,12 +1,19 @@
 import type { AgentEvent, Message } from '@helion/agent-core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { type BgClient, runBgAttach, runBgList, runBgStart } from '../src/commands/bg-runtime.js';
+import {
+  type BgClient,
+  runBgAbort,
+  runBgAttach,
+  runBgList,
+  runBgStart,
+} from '../src/commands/bg-runtime.js';
 
 class FakeBgClient implements BgClient {
   sessions = new Map<string, { running: boolean; messages: Message[] }>();
   events: AgentEvent[] = [];
   handler: ((sessionId: string, event: AgentEvent) => void) | null = null;
   started: string[] = [];
+  aborted: string[] = [];
   closed = false;
 
   async connect(): Promise<void> {
@@ -40,6 +47,11 @@ class FakeBgClient implements BgClient {
   async snapshot(sessionId: string): Promise<unknown> {
     const s = this.sessions.get(sessionId);
     return { messages: s?.messages ?? [], running: s?.running ?? false };
+  }
+
+  async abort(sessionId: string): Promise<unknown> {
+    this.aborted.push(sessionId);
+    return { ok: true };
   }
 
   onEvent(handler: (sessionId: string, event: AgentEvent) => void): void {
@@ -120,6 +132,33 @@ describe('bg-runtime', () => {
     client.complete('bg_live');
     const res = await attachPromise;
     expect(seen.some((e) => e.type === 'text_delta')).toBe(true);
+    expect(res.running).toBe(false);
+  });
+
+  it('abort sends the abort and reports whether the session is unwinding', async () => {
+    client.sessions.set('bg_x', {
+      running: true,
+      messages: [{ role: 'user', content: 'long task' }],
+    });
+    const res = await runBgAbort(
+      { sessionId: 'bg_x', cwd: '/tmp' },
+      { ensureClient: async () => client },
+    );
+    expect(res.ok).toBe(true);
+    expect(res.running).toBe(true);
+    expect(client.aborted).toEqual(['bg_x']);
+  });
+
+  it('abort on an idle session reports idle', async () => {
+    client.sessions.set('bg_idle', {
+      running: false,
+      messages: [{ role: 'user', content: 'done task' }],
+    });
+    const res = await runBgAbort(
+      { sessionId: 'bg_idle', cwd: '/tmp' },
+      { ensureClient: async () => client },
+    );
+    expect(res.ok).toBe(true);
     expect(res.running).toBe(false);
   });
 });

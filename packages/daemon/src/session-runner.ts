@@ -1,12 +1,13 @@
 import {
-  Agent,
   type AgentEvent,
   AskAllPermissionEngine,
   type Message,
   type ModelProvider,
   type Tool,
 } from '@helion/agent-core';
-import { SessionStore } from '@helion/sessions';
+import { buildAgent } from '@helion/context';
+import type { FileStore } from '@helion/fs';
+import { SessionMutationJournal, SessionStore } from '@helion/sessions';
 import type { DaemonStdinLine } from './protocol.js';
 import { messageOf } from './protocol.js';
 
@@ -18,6 +19,13 @@ export type RunnerDeps = {
   env: Readonly<Record<string, string>>;
   sessionId: string;
   sessionDir: string;
+  /**
+   * The FileStore the built-in tools capture. The runner attaches its own
+   * session's mutation journal around each run, so daemon sessions journal
+   * into their own session log. Only one run mutates at a time — the
+   * single-writer rule the surfaces already observe.
+   */
+  fileStore?: FileStore;
   onEvent: (event: AgentEvent) => void;
 };
 
@@ -118,7 +126,15 @@ export class SessionRunner {
       }
 
       this.abort = new AbortController();
-      const agent = new Agent({
+      // Journal this session's mutations while the run is live. The slot is
+      // per-process; the single-writer rule keeps two runs from interleaving
+      // their mutations, and with it their journal records.
+      if (this.deps.fileStore) {
+        this.deps.fileStore.setMutationJournal(
+          new SessionMutationJournal(this.store, this.deps.sessionId),
+        );
+      }
+      const agent = buildAgent({
         provider: this.deps.provider,
         tools: this.deps.tools,
         systemPrompt: this.deps.systemPrompt,

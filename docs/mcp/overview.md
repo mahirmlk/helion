@@ -7,7 +7,7 @@ The [Model Context Protocol](https://modelcontextprotocol.io) (MCP) is a JSON-RP
 - **Any tool, any source.** GitHub, Postgres, Playwright, Figma, your team's internal APIs. If it speaks MCP, it works in Helion.
 - **Zero glue code.** The client spawns stdio servers, opens HTTP/SSE connections, and registers the resulting tools under the prefix `mcp_<server>_<tool>`.
 - **Permissions and display for free.** MCP tools show up in `/mcp`, get color-coded in the tool-call view, and go through the same permission engine as built-in tools (`mcp_github_create_issue` is a valid rule in `permissions.json`).
-- **Crashes are recoverable.** The supervisor auto-reconnects with exponential backoff and emits a `mcp_server_crashed` event so the UI can flag unavailable tools.
+- **Crashes are visible.** A server that exits moves to `error` in `/mcp` and its tools stop being advertised. Reconnection is not automatic (restart the session or re-run with the same config); an `mcp_server_crashed` event is planned, not shipped — no producer emits it today.
 
 ## Quick start
 

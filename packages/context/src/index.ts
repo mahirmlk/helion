@@ -27,3 +27,9 @@ export {
   type RepoSnapshot,
   type RelatedFile,
 } from './related.js';
+export {
+  buildAgent,
+  createSummarizer,
+  renderTranscriptForSummary,
+  type BuildAgentOptions,
+} from './agent-builder.js';

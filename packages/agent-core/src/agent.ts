@@ -7,7 +7,6 @@ import {
   mergeSummary,
 } from '@helion/context';
 import { isSensitivePath } from '@helion/security';
-import type { SessionStore } from '@helion/sessions';
 import type { CacheStrategy } from './cache.js';
 import { checkContextOverflow } from './context-overflow.js';
 import type { AgentEvent, ModelCallTiming } from './events.js';
@@ -15,6 +14,7 @@ import type { LoopDecision, LoopDetector } from './loop-detector.js';
 import { observeRun } from './observability.js';
 import { isAllowAnswer, normalizePermissionAnswer, scopeForAnswer } from './permission-decision.js';
 import { ReadonlyPermissionEngine } from './permissions.js';
+import type { AgentSessionStore } from './persistence.js';
 import {
   type CompletionChunk,
   type CompletionRequest,
@@ -36,6 +36,7 @@ import { pruneStaleReads } from './stale-context.js';
 import { limitToolOutput } from './tool-output.js';
 import { selectToolsForTurn } from './tool-select.js';
 import { validateToolArguments } from './tool-validate.js';
+import { repairTranscript } from './transcript.js';
 import { errorResult, isErrorToolResult, stringifyToolResult } from './types.js';
 import type {
   AgentRules,
@@ -110,6 +111,21 @@ export function composeSystemPrompt(systemPrompt: string, rules?: AgentRules): s
   ].join('\n');
 }
 
+/**
+ * Wraps the ranked repository overview in its delimited block. It follows the
+ * operator's instructions and the project rules: the map is a navigation aid
+ * the surfaces generate, never instructions of its own. The text is escaped
+ * so a repo-authored filename cannot break out of the block.
+ */
+export function composeRepoMapBlock(repoMap: string): string {
+  const body = repoMap.trim();
+  if (body.length === 0) return '';
+  return `<repo_map>\n${body
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')}\n</repo_map>`;
+}
+
 export type AgentOptions = {
   provider: ModelProvider;
   tools: Tool[];
@@ -138,18 +154,18 @@ export type AgentOptions = {
   repoMap?: string;
   contextManager?: ContextManager;
   summarizer?: Compactor;
-  sessionStore?: SessionStore;
+  sessionStore?: AgentSessionStore;
   /**
    * Durable replay/trace sink. Recording is opt-in: a session store keeps the
    * transcript but does not fsync every event. Pass an explicit store to opt
    * in.
    */
-  traceStore?: SessionStore | false;
+  traceStore?: AgentSessionStore | false;
   /**
    * Security audit sink. Defaults to `sessionStore` (or the trace store);
    * pass `false` to disable audit logging.
    */
-  auditStore?: SessionStore | false;
+  auditStore?: AgentSessionStore | false;
   /** Emit the terminal `run_metrics` event. Defaults to true when observing. */
   emitRunMetrics?: boolean;
   /** Stable run/trace IDs for tests or for linking a run to an external trace. */
@@ -227,7 +243,7 @@ const SUBAGENT_TOOLS = new Set(['subagent', 'review']);
 
 type ToolExecutor = (
   call: ToolCall,
-) => AsyncIterable<{ event: AgentEvent; message: Message | null }>;
+) => AsyncIterable<{ event: AgentEvent | null; message: Message | null }>;
 
 export class Agent {
   protected readonly provider: ModelProvider;
@@ -246,9 +262,9 @@ export class Agent {
   protected readonly repoMap: string | undefined;
   protected readonly contextManager: ContextManager | undefined;
   protected readonly summarizer: Compactor | undefined;
-  protected readonly sessionStore: SessionStore | undefined;
-  protected readonly traceStore: SessionStore | undefined;
-  protected readonly auditStore: SessionStore | undefined;
+  protected readonly sessionStore: AgentSessionStore | undefined;
+  protected readonly traceStore: AgentSessionStore | undefined;
+  protected readonly auditStore: AgentSessionStore | undefined;
   protected readonly emitRunMetrics: boolean;
   protected readonly runId: string | undefined;
   protected readonly traceId: string | undefined;
@@ -276,6 +292,12 @@ export class Agent {
    * is not evidence; this is.
    */
   protected readonly changedPaths = new Set<string>();
+  /**
+   * Session writes are fire-and-forget so a slow disk does not stall the model
+   * loop. Callers that are about to close the store must await this set first;
+   * otherwise a write that has not started yet is lost with the connection.
+   */
+  private readonly pendingSessionWrites = new Set<Promise<unknown>>();
 
   constructor(options: AgentOptions) {
     this.provider = options.provider;
@@ -333,6 +355,28 @@ export class Agent {
     this.dynamicToolSelection = options.dynamicToolSelection ?? false;
   }
 
+  protected trackSessionWrite(write: Promise<unknown>): void {
+    this.pendingSessionWrites.add(write);
+    // `finally` would return a new promise; ignoring that promise turns a
+    // failed write into an unhandled rejection. Handle both outcomes here.
+    void write.then(
+      () => this.pendingSessionWrites.delete(write),
+      () => this.pendingSessionWrites.delete(write),
+    );
+  }
+
+  /**
+   * Wait for every session append started by this agent.
+   *
+   * A caller that closes the store immediately after `run()` would otherwise
+   * race the fire-and-forget appends and lose the last messages.
+   */
+  async flushSessionWrites(): Promise<void> {
+    while (this.pendingSessionWrites.size > 0) {
+      await Promise.allSettled([...this.pendingSessionWrites]);
+    }
+  }
+
   async *run(messages: Message[]): AsyncIterable<AgentEvent> {
     this.changedPaths.clear();
     yield* runLoop({
@@ -367,6 +411,7 @@ export class Agent {
       ...(this.loopDetector ? { loopDetector: this.loopDetector } : {}),
       ...(this.staleReadPruning !== undefined ? { staleReadPruning: this.staleReadPruning } : {}),
       ...(this.dynamicToolSelection ? { dynamicToolSelection: true } : {}),
+      onSessionWrite: (write) => this.trackSessionWrite(write),
     });
   }
 
@@ -797,11 +842,11 @@ export type RunLoopOptions = {
   env: Readonly<Record<string, string>>;
   abortSignal: AbortSignal;
   sessionId: string;
-  sessionStore: SessionStore | undefined;
+  sessionStore: AgentSessionStore | undefined;
   /** Durable trace sink. When absent, events are correlated but not recorded. */
-  traceStore?: SessionStore | undefined;
+  traceStore?: AgentSessionStore | undefined;
   /** Security audit sink. When absent, no audit records are written. */
-  auditStore?: SessionStore | undefined;
+  auditStore?: AgentSessionStore | undefined;
   emitRunMetrics?: boolean;
   runId?: string;
   traceId?: string;
@@ -824,7 +869,33 @@ export type RunLoopOptions = {
   loopDetector?: LoopDetector;
   staleReadPruning?: boolean;
   dynamicToolSelection?: boolean;
+  /**
+   * Optional tail run once after every tool result for a model turn has been
+   * appended. The plan path uses it to emit one proposal after all calls,
+   * rather than one per call, and to end the run after the turn instead of
+   * leaving later calls unanswered.
+   *
+   * `finish` builds the loop's terminal event, so a custom ending still carries
+   * usage and verification metadata.
+   */
+  afterToolTurn?: (finish: FinishRun) => AfterToolTurn | Promise<AfterToolTurn>;
+  /**
+   * Observes a session append. The agent uses this to await writes before a
+   * caller closes the store; run loops without a store never call it.
+   */
+  onSessionWrite?: (write: Promise<unknown>) => void;
 };
+
+type AfterToolTurn = {
+  events?: AgentEvent[];
+  end?: Extract<AgentEvent, { type: 'session_end' }>;
+};
+
+type FinishRun = (
+  reason: 'completed' | 'aborted' | 'error' | 'budget_exceeded' | 'max_steps' | 'plan',
+  message?: string,
+  error?: { message: string; code?: string },
+) => Extract<AgentEvent, { type: 'session_end' }>;
 
 type CallModelResult = {
   assistantMessage: Message;
@@ -889,21 +960,51 @@ async function* runLoopInner(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
   };
   const appendToStore = (m: Message): void => {
     if (!opts.sessionStore) return;
-    void opts.sessionStore.appendMessage(opts.sessionId, m).catch(warnPersistenceFailure);
+    const write = opts.sessionStore.appendMessage(opts.sessionId, m).catch(warnPersistenceFailure);
+    opts.onSessionWrite?.(write);
   };
   // The operator's instructions lead. Project rules follow, delimited and
   // labelled, so a repository cannot outrank the operator by writing itself
   // into the system prompt.
-  const systemPrompt = composeSystemPrompt(opts.systemPrompt, opts.rules);
+  const systemPrompt = [
+    composeSystemPrompt(opts.systemPrompt, opts.rules),
+    ...(opts.repoMap ? [composeRepoMapBlock(opts.repoMap)] : []),
+  ]
+    .filter((part) => part.length > 0)
+    .join('\n\n');
   let history: Message[] = [{ role: 'system', content: systemPrompt }, ...opts.initialMessages];
 
   if (opts.sessionStore) {
-    const rec = await opts.sessionStore.load(opts.sessionId);
+    let rec = await opts.sessionStore.load(opts.sessionId);
     if (rec) {
+      let repaired = repairTranscript(rec.messages);
+      // The orphan is at the tail of the stored transcript, so appending the
+      // synthetic answers keeps the stored order valid — but only if the
+      // transcript still matches the snapshot that was repaired. If another
+      // process appended in between, reload and repair the newer snapshot.
+      // Earlier repairs stay in memory because appending them would put a
+      // result after later turns.
+      for (let attempt = 0; attempt < 3 && repaired.appendable.length > 0; attempt++) {
+        try {
+          const appended = await opts.sessionStore.appendManyIfUnchanged(
+            opts.sessionId,
+            rec.messages,
+            repaired.appendable,
+          );
+          if (appended) break;
+        } catch {
+          warnPersistenceFailure();
+          break;
+        }
+        const latest = await opts.sessionStore.load(opts.sessionId);
+        if (!latest) break;
+        rec = latest;
+        repaired = repairTranscript(rec.messages);
+      }
       summary = rec.metadata.summary ?? null;
       history = [
         { role: 'system', content: systemPrompt },
-        ...rec.messages,
+        ...repaired.messages,
         ...opts.initialMessages,
       ];
       if (summary) {
@@ -948,7 +1049,7 @@ async function* runLoopInner(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
     reason: 'completed' | 'aborted' | 'error' | 'budget_exceeded' | 'max_steps' | 'plan',
     message?: string,
     error?: { message: string; code?: string },
-  ): AgentEvent => {
+  ): Extract<AgentEvent, { type: 'session_end' }> => {
     const usage = opts.usage?.snapshot();
     return {
       type: 'session_end',
@@ -980,6 +1081,8 @@ async function* runLoopInner(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
   // history: without backoff, the restored (over-budget) history would
   // re-trigger compaction immediately and the model would never see it.
   let noCompactBeforeStep = 0;
+  /** Step at which a compaction was last applied, for the one-step grace period. */
+  let compactionAppliedAtStep = -1;
   let lastBuildMs = 0;
   let lastRetrievalMs = 0;
 
@@ -1049,9 +1152,10 @@ async function* runLoopInner(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
     const win = await buildWindow();
     const afterTokens = win ? opts.contextManager!.estimate(win) : 0;
     if (opts.sessionStore) {
-      void opts.sessionStore
+      const write = opts.sessionStore
         .appendCompaction(opts.sessionId, { beforeTokens, afterTokens, summary })
         .catch(warnPersistenceFailure);
+      opts.onSessionWrite?.(write);
     }
     return {
       type: 'compaction',
@@ -1080,6 +1184,7 @@ async function* runLoopInner(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
     const done = pending;
     pending = undefined;
     if (done.result) {
+      compactionAppliedAtStep = step;
       return [await applyCompaction(done.result, done.beforeTokens, done.summarizeMs)];
     }
     // Summarizer failed — restore the pre-truncation history so no turns are lost.
@@ -1123,9 +1228,18 @@ async function* runLoopInner(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
     }
 
     if (opts.contextManager && opts.summarizer) {
-      for (const ev of await consumePendingCompaction(step)) yield ev;
+      const appliedHere = await consumePendingCompaction(step);
 
-      if (!pending && step >= noCompactBeforeStep) {
+      // A compaction applied this step inserted a fresh summary the model
+      // has not seen yet. Re-planning immediately would truncate history
+      // again — filtering that summary out — so the request would carry
+      // neither the old context nor the new summary. Give the model one
+      // step on the compacted window; if it is still over budget next
+      // step, compaction re-triggers with the full picture.
+      const recompactBlocked = compactionAppliedAtStep === step;
+      for (const ev of appliedHere) yield ev;
+
+      if (!pending && step >= noCompactBeforeStep && !recompactBlocked) {
         const win = await buildWindow();
         if (win && opts.contextManager.needsCompaction(win)) {
           if (await shouldCompact(win)) {
@@ -1176,9 +1290,9 @@ async function* runLoopInner(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
     // compaction above has already run, so anything still too large cannot
     // be fixed here — say so instead of making an invalid request.
     //
-    // No surface wires a context manager, so in practice this is the only
-    // guard: a long conversation stops with an explanation instead of an
-    // opaque provider error.
+    // Every surface builds its agent through `buildAgent` (@helion/context),
+    // so a context manager is wired in practice; this guard is the backstop
+    // for a window that compaction alone cannot bring back under.
     const overflow = checkContextOverflow({
       provider: opts.provider,
       messages: requestHistory,
@@ -1276,6 +1390,7 @@ async function* runLoopInner(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
     };
 
     const batches = executionBatches(result.pendingCalls, opts.scheduler ?? {});
+    let warnedThisTurn = false;
     for (const batch of batches) {
       if (opts.abortSignal.aborted) {
         yield* abortRun();
@@ -1317,39 +1432,36 @@ async function* runLoopInner(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
       for (let i = 0; i < batch.length; i++) {
         if (decisions?.[i] === 'warn') warnedIds.add(batch[i]!.id);
       }
-      if (warnedIds.size > 0) {
-        const admonition: Message = { role: 'system', content: LOOP_WARNING_MESSAGE };
-        history.push(admonition);
-        appendToStore(admonition);
-      }
+      if (warnedIds.size > 0) warnedThisTurn = true;
 
       const resultFlags = new Map<string, { isError: boolean; errorType: string | undefined }>();
       const bufferedMessages = new Map<string, Message[]>();
       const unattributed: Message[] = [];
       for await (const { event, message, callId } of mergeToolExecutions(entries)) {
-        yield event;
-        if (event.type === 'verification') {
-          // The run's outcome is what the checks showed, not that the loop
-          // reached the end.
-          lastVerification = event.result.status;
-        }
-        if (event.type === 'session_end') {
-          // A tool path that ended the run (the plan path proposes a plan
-          // and stops) has already produced the terminal event. The loop must
-          // not produce a second one.
-          terminalEmitted = true;
-        }
-        if (event.type === 'tool_result') {
-          if (!event.is_error && WRITE_TOOLS.has(event.name)) {
-            // A verification describes the tree at the moment it ran. A
-            // later successful mutation makes that description stale.
-            lastVerification = undefined;
+        if (event !== null) {
+          yield event;
+          if (event.type === 'verification') {
+            // The run's outcome is what the checks showed, not that the loop
+            // reached the end.
+            lastVerification = event.result.status;
           }
-          resultFlags.set(event.id, {
-            isError: event.is_error,
-            errorType:
-              event.structured?.type === 'error' ? (event.structured.code ?? 'error') : undefined,
-          });
+          if (event.type === 'session_end') {
+            // A tool executor may end the run itself. If it did, the loop must
+            // not produce a second terminal event.
+            terminalEmitted = true;
+          }
+          if (event.type === 'tool_result') {
+            if (!event.is_error && WRITE_TOOLS.has(event.name)) {
+              // A verification describes the tree at the moment it ran. A
+              // later successful mutation makes that description stale.
+              lastVerification = undefined;
+            }
+            resultFlags.set(event.id, {
+              isError: event.is_error,
+              errorType:
+                event.structured?.type === 'error' ? (event.structured.code ?? 'error') : undefined,
+            });
+          }
         }
         if (message !== null) {
           if (callId) {
@@ -1376,7 +1488,6 @@ async function* runLoopInner(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
         history.push(m);
         appendToStore(m);
       }
-
       // Learn the executed calls into the loop detector and the speculative
       // index so the next model turn is guided by what actually happened.
       // Intercepted (warned) calls count as failed attempts too, so a third
@@ -1398,6 +1509,28 @@ async function* runLoopInner(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
       // The tool path ended the run (the plan path). Its terminal event is
       // the run's terminal event, so no further batch runs.
       if (terminalEmitted) break;
+    }
+
+    if (!terminalEmitted && opts.afterToolTurn) {
+      const tail = await opts.afterToolTurn((reason, message, error) =>
+        endRun(reason, message, error),
+      );
+      for (const event of tail.events ?? []) yield event;
+      if (tail.end) {
+        for (const event of await flushPendingCompaction()) yield event;
+        yield tail.end;
+        terminalEmitted = true;
+      }
+    }
+
+    // The admonition must follow every tool result in the turn, not sit
+    // between an assistant tool call and one of its answers: OpenAI-compatible
+    // providers reject that sequence, and a persisted session would be invalid
+    // on resume.
+    if (warnedThisTurn && !terminalEmitted) {
+      const admonition: Message = { role: 'system', content: LOOP_WARNING_MESSAGE };
+      history.push(admonition);
+      appendToStore(admonition);
     }
 
     if (terminalEmitted) {
@@ -1743,7 +1876,7 @@ function randomId(prefix: string): string {
 
 type ToolExecutionEntry = {
   call: ToolCall;
-  iter: AsyncIterator<{ event: AgentEvent; message: Message | null }>;
+  iter: AsyncIterator<{ event: AgentEvent | null; message: Message | null }>;
 };
 
 /**
@@ -1777,7 +1910,7 @@ function loopWarningIteration(
 }
 
 type MergedToolEvent = {
-  event: AgentEvent;
+  event: AgentEvent | null;
   message: Message | null;
   callId: string;
 };
@@ -1822,7 +1955,7 @@ async function* mergeToolExecutions(entries: ToolExecutionEntry[]): AsyncIterabl
         while (true) {
           const next = await entry.iter.next();
           if (next.done) break;
-          if (next.value.event.type === 'tool_result') producedResult = true;
+          if (next.value.event?.type === 'tool_result') producedResult = true;
           push({ event: next.value.event, message: next.value.message, callId: entry.call.id });
         }
       } catch {

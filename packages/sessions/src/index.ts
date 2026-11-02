@@ -46,6 +46,7 @@ import type {
 } from './types.js';
 
 export type { CompactionEvent, CreateOptions, FileJournalEntry, SessionMetadata, SessionRecord };
+export { SessionMutationJournal } from './file-journal.js';
 export type {
   AuditCategory,
   AuditOutcome,
@@ -66,7 +67,7 @@ export type SessionStoreOptions = {
   journalFlushIntervalMs?: number;
 };
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 const DEFAULT_FLUSH_THRESHOLD = 50;
 const DEFAULT_FLUSH_INTERVAL_MS = 100;
@@ -118,6 +119,7 @@ const CREATE_SQL = `
     seq INTEGER NOT NULL,
     path TEXT NOT NULL,
     content TEXT NOT NULL,
+    next_content TEXT,
     recorded_at INTEGER NOT NULL,
     PRIMARY KEY (session_id, seq)
   );
@@ -233,6 +235,17 @@ export class SessionStore {
     } catch {
       // best-effort: fresh DBs already have the column via CREATE_SQL
     }
+    // v4 migration: existing file_journal tables lack the post-image column
+    // undo/redo verify against. Old rows keep NULL — undo then reports the
+    // entry as unverifiable instead of clobbering a state it cannot check.
+    try {
+      const cols = db.prepare('PRAGMA table_info(file_journal)').all() as Array<{ name: string }>;
+      if (!cols.some((c) => c.name === 'next_content')) {
+        db.exec('ALTER TABLE file_journal ADD COLUMN next_content TEXT');
+      }
+    } catch {
+      // best-effort: fresh DBs already have the column via CREATE_SQL
+    }
     this.db = db;
     this.stmt = {
       upsertSession: db.prepare(
@@ -259,7 +272,7 @@ export class SessionStore {
       insertJournal: db.prepare(
         // OR IGNORE: a flush replays the same journal file after a failed
         // truncate, so a duplicate sequence number must not explode.
-        'INSERT OR IGNORE INTO file_journal (session_id, seq, path, content, recorded_at)\n         VALUES (?, ?, ?, ?, ?)',
+        'INSERT OR IGNORE INTO file_journal (session_id, seq, path, content, next_content, recorded_at)\n         VALUES (?, ?, ?, ?, ?, ?)',
       ),
       deleteMessages: db.prepare('DELETE FROM messages WHERE session_id = ?'),
       deleteCompaction: db.prepare('DELETE FROM compaction_events WHERE session_id = ?'),
@@ -452,7 +465,14 @@ export class SessionStore {
       // what is already stored — and the journal file is left alone:
       // consuming it is the flush path's job, not this one's.
       for (const e of fileJournal) {
-        stmt.insertJournal.run(metadata.id, e.seq, e.path, e.content, e.recordedAt);
+        stmt.insertJournal.run(
+          metadata.id,
+          e.seq,
+          e.path,
+          e.content,
+          e.nextContent ?? null,
+          e.recordedAt,
+        );
       }
       db.exec('COMMIT');
     } catch (err) {
@@ -671,6 +691,48 @@ export class SessionStore {
     return this.lightRecord(id);
   }
 
+  /**
+   * Append only when the transcript still matches the snapshot the caller
+   * repaired.
+   *
+   * A resume loads a transcript, synthesizes missing tool results, and then
+   * appends them. Another process may append a newer turn in between. Writing
+   * the synthetic results unconditionally would place them after that turn and
+   * corrupt the order the repair was meant to restore. The compare and append
+   * happen under one immediate transaction, so the check cannot go stale.
+   *
+   * Returns `null` when the transcript changed; the caller should reload and
+   * repair the newer snapshot (or keep the repair in memory only).
+   */
+  async appendManyIfUnchanged(
+    id: string,
+    expected: readonly Message[],
+    messages: Message[],
+  ): Promise<SessionRecord | null> {
+    await this.init();
+    await this.ensureSession(id);
+    const { db, stmt } = this.requireDb();
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const current = readMessages(db, id);
+      if (JSON.stringify(current) !== JSON.stringify(expected)) {
+        db.exec('ROLLBACK');
+        return null;
+      }
+      let seq = nextSeq(stmt, id, 'messages');
+      for (const m of messages) {
+        insertMessageRow(stmt.insertMessage, id, seq, m);
+        seq += 1;
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      rollback(db);
+      throw err;
+    }
+    await this.touch(id);
+    return this.lightRecord(id);
+  }
+
   async appendFileSnapshot(
     id: string,
     entry: Omit<FileJournalEntry, 'seq' | 'recordedAt'>,
@@ -847,7 +909,7 @@ export class SessionStore {
       try {
         const journal = await readJournalEntries(this.dir, id);
         for (const e of journal) {
-          stmt.insertJournal.run(id, e.seq, e.path, e.content, e.recordedAt);
+          stmt.insertJournal.run(id, e.seq, e.path, e.content, e.nextContent ?? null, e.recordedAt);
         }
         await truncateJournal(this.dir, id);
         db.exec('COMMIT');
@@ -1027,6 +1089,7 @@ function readFileJournal(db: SqliteDatabase, id: string): FileJournalEntry[] {
     seq: Number(row.seq),
     path: String(row.path),
     content: String(row.content),
+    ...(typeof row.next_content === 'string' ? { nextContent: row.next_content } : {}),
     recordedAt: Number(row.recorded_at),
   }));
 }

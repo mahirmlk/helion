@@ -23,6 +23,17 @@ const FailingToolCall: Tool = {
   },
 };
 
+const ReadTool: Tool = {
+  name: 'read',
+  description: 'Reads a file',
+  parameters: {
+    type: 'object',
+    properties: { path: { type: 'string' } },
+    required: ['path'],
+  },
+  execute: async () => 'contents',
+};
+
 async function collect(agent: Agent, input: string) {
   const events: unknown[] = [];
   for await (const ev of agent.run([{ role: 'user', content: input }])) {
@@ -134,8 +145,52 @@ describe('Agent — loop circuit breaker', () => {
     expect(intercepted).toBeDefined();
     expect(intercepted?.is_error).toBe(true);
 
-    const systemMessages = provider.lastRequest?.messages.filter((m) => m.role === 'system');
-    expect(systemMessages?.some((m) => m.content.includes('in a loop'))).toBe(true);
+    const messages = provider.lastRequest?.messages ?? [];
+    const admonition = messages.findIndex(
+      (m) => m.role === 'system' && m.content.includes('in a loop'),
+    );
+    expect(admonition).toBeGreaterThan(0);
+    expect(messages[admonition - 1]?.role).toBe('tool');
+  });
+
+  it('appends the loop admonition after every tool result in the turn', async () => {
+    const detector = new LoopDetector();
+    detector.record({ id: 'prior', name: 'bash', arguments: { command: 'npm test' } }, true);
+    const provider = new NullProvider({
+      scripts: [
+        {
+          toolCalls: [
+            { id: 'bash-2', name: 'bash', arguments: { command: 'npm test' } },
+            { id: 'read-1', name: 'read', arguments: { path: 'a.ts' } },
+          ],
+          finishReason: 'tool_use',
+        },
+        { textDeltas: ['done'], finishReason: 'stop' },
+      ],
+    });
+    const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
+      provider,
+      tools: [FailingToolCall, ReadTool],
+      systemPrompt: 'x',
+      loopDetector: detector,
+      maxSteps: 3,
+    });
+
+    await collect(agent, 'run the tests');
+    const messages = provider.lastRequest?.messages ?? [];
+    const admonition = messages.findIndex(
+      (m) =>
+        m.role === 'system' && typeof m.content === 'string' && m.content.includes('in a loop'),
+    );
+    expect(admonition).toBeGreaterThan(0);
+    expect(messages[admonition - 1]).toMatchObject({ role: 'tool', tool_call_id: 'read-1' });
+    expect(
+      messages.filter(
+        (m) =>
+          m.role === 'system' && typeof m.content === 'string' && m.content.includes('in a loop'),
+      ),
+    ).toHaveLength(1);
   });
 
   it('without a loop detector, repeated failing calls run to max_steps', async () => {

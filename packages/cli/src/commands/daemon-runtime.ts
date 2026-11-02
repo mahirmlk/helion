@@ -12,6 +12,7 @@ import {
   stopDaemon,
   writeDaemonAddress,
 } from '@helion/daemon';
+import { builtInFileStore } from '../lib/built-in-tools.js';
 import { defaultDataDir, projectSessionsDir } from '../lib/paths.js';
 
 export type DaemonFlags = {
@@ -38,6 +39,7 @@ export async function runDaemonServe(flags: DaemonFlags, deps: DaemonRuntimeDeps
     process.exitCode = 1;
     return;
   }
+  const fileStore = builtInFileStore();
   const daemon = new HelionDaemon({
     dataDir,
     sessionDirFor: (cwd: string) => projectSessionsDir(cwd, dataDir),
@@ -45,6 +47,7 @@ export async function runDaemonServe(flags: DaemonFlags, deps: DaemonRuntimeDeps
     tools: deps.tools,
     systemPrompt: deps.systemPrompt,
     env: process.env as Record<string, string>,
+    ...(fileStore !== undefined ? { fileStore } : {}),
   });
   const port = await daemon.listen();
   await writeDaemonAddress(dataDir, {

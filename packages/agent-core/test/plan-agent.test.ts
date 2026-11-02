@@ -1,3 +1,7 @@
+import { promises as fsp } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { SessionStore } from '@helion/sessions';
 import { describe, expect, it } from 'vitest';
 import {
   AutoApprovePermissionEngine,
@@ -9,6 +13,7 @@ import {
   type ProviderId,
   type Tool,
 } from '../src/index.js';
+import { NullProvider } from './fixtures/null-provider.js';
 
 function makeProvider(emit: () => AsyncIterable<CompletionChunk>): ModelProvider {
   return {
@@ -80,6 +85,98 @@ describe('PlanAgent', () => {
     }
     const toolResult = events.find((e) => e.type === 'tool_result');
     expect(toolResult).toBeUndefined();
+  });
+
+  it('keeps project rules and reports usage while planning', async () => {
+    const provider = new NullProvider({
+      scripts: [
+        {
+          toolCalls: [{ id: 'plan-call', name: 'read', arguments: { path: 'a' } }],
+          finishReason: 'tool_use',
+          usage: { input_tokens: 10, output_tokens: 5 },
+        },
+      ],
+    });
+    const agent = new PlanAgent({
+      provider,
+      tools: [
+        {
+          name: 'read',
+          description: 'r',
+          parameters: { type: 'object' },
+          execute: async () => '',
+        },
+      ],
+      systemPrompt: 'Base system prompt.',
+      rules: { content: '- Always use Vitest.', source: '.helion/rules.md', trusted: true },
+    });
+
+    const events = await collectEvents(agent.run([{ role: 'user', content: 'plan' }]));
+
+    const system = provider.expectMessagesOfRole('system')[0]?.content ?? '';
+    expect(system.startsWith('Base system prompt.')).toBe(true);
+    expect(system).toContain('<project_rules source=".helion/rules.md" trust="trusted">');
+    expect(system).toContain('- Always use Vitest.');
+
+    const end = events.find((e) => e.type === 'session_end');
+    expect(end).toBeDefined();
+    if (end?.type === 'session_end') {
+      expect(end.usage?.input_tokens).toBe(10);
+      expect(end.usage?.output_tokens).toBe(5);
+    }
+  });
+
+  it('persists an answer for the proposed plan so the session can resume', async () => {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-plan-session-'));
+    const store = new SessionStore(dir);
+    await store.init();
+    try {
+      const provider = makeProvider(async function* () {
+        yield { type: 'message_start' };
+        yield { type: 'tool_call_start', id: 'plan-call', name: 'write' };
+        yield {
+          type: 'tool_call_end',
+          id: 'plan-call',
+          name: 'write',
+          arguments: { path: 'file.txt', content: 'x' },
+        };
+        yield { type: 'message_end', finish_reason: 'tool_use' };
+      });
+      const agent = new PlanAgent({
+        provider,
+        tools: [
+          {
+            name: 'write',
+            description: 'write',
+            parameters: { type: 'object' },
+            execute: async () => 'should never run',
+          },
+        ],
+        systemPrompt: 's',
+        sessionStore: store,
+        sessionId: 'plan-session',
+      });
+
+      await collectEvents(agent.run([{ role: 'user', content: 'propose a plan' }]));
+      await agent.flushSessionWrites();
+
+      const loaded = await store.load('plan-session');
+      const assistant = loaded?.messages.find((m) => m.role === 'assistant');
+      expect(assistant?.role).toBe('assistant');
+      if (assistant?.role === 'assistant') {
+        expect(assistant.tool_calls?.[0]?.id).toBe('plan-call');
+      }
+      const answer = loaded?.messages.find(
+        (m) => m.role === 'tool' && m.tool_call_id === 'plan-call',
+      );
+      expect(answer).toBeDefined();
+      if (answer?.role === 'tool') {
+        expect(answer.content).toContain('not executed');
+      }
+    } finally {
+      await store.close();
+      await fsp.rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('emits finish_reason: plan and session_end reason: plan', async () => {
@@ -168,6 +265,69 @@ describe('PlanAgent', () => {
     const ends = events.filter((e) => e.type === 'session_end');
     expect(ends).toHaveLength(1);
     expect(events[events.length - 1]?.type).toBe('session_end');
+    const plans = events.filter((e) => e.type === 'plan_proposed');
+    expect(plans).toHaveLength(1);
+    if (plans[0]?.type === 'plan_proposed') {
+      expect(plans[0].steps.map((step) => step.id)).toEqual(['c1', 'c2']);
+    }
+  });
+
+  it('answers every proposed step when calls land in different batches', async () => {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-plan-multi-'));
+    const store = new SessionStore(dir);
+    await store.init();
+    try {
+      const provider = makeProvider(async function* () {
+        yield { type: 'message_start' };
+        yield { type: 'tool_call_start', id: 'c1', name: 'noop' };
+        yield { type: 'tool_call_end', id: 'c1', name: 'noop', arguments: {} };
+        yield { type: 'tool_call_start', id: 'c2', name: 'noop' };
+        yield { type: 'tool_call_end', id: 'c2', name: 'noop', arguments: {} };
+        yield { type: 'message_end', finish_reason: 'tool_use' };
+      });
+      const agent = new PlanAgent({
+        provider,
+        tools: [
+          {
+            name: 'noop',
+            description: 'n',
+            parameters: { type: 'object' },
+            execute: async () => '',
+          },
+        ],
+        systemPrompt: 's',
+        sessionStore: store,
+        sessionId: 'plan-multi',
+      });
+
+      const events = await collectEvents(agent.run([{ role: 'user', content: 'plan' }]));
+      const plans = events.filter((e) => e.type === 'plan_proposed');
+      expect(plans).toHaveLength(1);
+      if (plans[0]?.type === 'plan_proposed') {
+        expect(plans[0].steps.map((step) => step.id)).toEqual(['c1', 'c2']);
+      }
+      expect(events.filter((e) => e.type === 'session_end')).toHaveLength(1);
+      expect(events.at(-1)?.type).toBe('session_end');
+
+      await agent.flushSessionWrites();
+      const loaded = await store.load('plan-multi');
+      const assistant = loaded?.messages.find((m) => m.role === 'assistant');
+      expect(assistant?.role).toBe('assistant');
+      if (assistant?.role === 'assistant') {
+        expect(assistant.tool_calls?.map((call) => call.id)).toEqual(['c1', 'c2']);
+      }
+      const answers = (loaded?.messages ?? []).filter((m) => m.role === 'tool');
+      expect(answers.map((m) => (m.role === 'tool' ? m.tool_call_id : undefined))).toEqual([
+        'c1',
+        'c2',
+      ]);
+      for (const answer of answers) {
+        if (answer.role === 'tool') expect(answer.content).toContain('not executed');
+      }
+    } finally {
+      await store.close();
+      await fsp.rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('ends the run once when the calls run in the same batch (IMP-024)', async () => {

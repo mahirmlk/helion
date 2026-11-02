@@ -1,7 +1,7 @@
 import type { JSONSchema, Tool } from '@helion/agent-core';
 import { textResult } from '@helion/agent-core';
 import type { FileStore } from '@helion/fs';
-import { type GroundingTracker, recordRead } from '../grounding.js';
+import { type GroundingTracker, assertNotAborted } from '../grounding.js';
 
 export const ReadToolParameters: JSONSchema = {
   type: 'object',
@@ -28,14 +28,18 @@ export function createReadTool(fs: FileStore, options: ReadToolOptions = {}): To
       'Must be called before editing a file.',
     parameters: ReadToolParameters,
     tags: ['read-only'],
-    execute: async (args) => {
+    execute: async (args, ctx) => {
+      assertNotAborted(ctx);
       const { path, start_line, end_line } = args as {
         path: string;
         start_line?: number;
         end_line?: number;
       };
-      const content = await fs.read(path);
-      await recordRead(grounding, fs, path);
+      // One handle yields both the content and its stat, so the grounding
+      // tracker records exactly the version the model was shown — a stat
+      // taken after the read could bless the file's *newer* state.
+      const { content, stat } = await fs.readWithStat(path);
+      grounding?.recordRead(path, stat);
       const lines = content.split(/\r?\n/);
       if (start_line === undefined && end_line === undefined) {
         return textResult(
