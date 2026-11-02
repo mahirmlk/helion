@@ -67,8 +67,17 @@ jobs:
       # audit state. It runs after the CLI build because the CLI/sidecar
       # startup-parity case needs `dist/` to exist; without it that case is
       # reported as unverified rather than passed.
+      #
+      # The runner's AppArmor profile blocks the user-namespace uid map, so
+      # bubblewrap cannot create a sandbox on the host. Run the suite in the
+      # same privileged-container shape as `verify:sandbox`, where the Linux
+      # sandbox is actually exercised, rather than weakening the suite or
+      # marking its shell cases as unverified.
       - name: Security eval suite
-        run: bun run evals:security
+        run: |
+          docker run --rm --privileged --security-opt seccomp=unconfined \
+            -v "$PWD:/repo" -w /repo node:22-bookworm \
+            bash -lc "apt-get update -qq >/dev/null && apt-get install -y -qq bubblewrap >/dev/null && node --import tsx evals/security/runner.ts"
       - name: Retain the security eval artifact
         if: always()
         uses: actions/upload-artifact@v4

@@ -99,6 +99,7 @@ export async function redo(state: UndoRedoState, fs: FileStore): Promise<UndoRes
  * outcome it deserves.
  */
 function toStorePath(entryPath: string, fs: FileStore): string {
+  if (!path.isAbsolute(entryPath)) return entryPath;
   const abs = path.resolve(entryPath);
   const rel = path.relative(fs.root, abs);
   if (rel === '' || isEscapeRel(rel)) return entryPath;

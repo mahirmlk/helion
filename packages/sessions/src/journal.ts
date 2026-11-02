@@ -90,7 +90,13 @@ export async function appendJournalEntry(
 ): Promise<FileJournalEntry> {
   const full: JournalEntry = { seq: nextSeq(), recordedAt: Date.now(), ...entry };
   const line = `${serializeJournalEntry(full)}\n`;
-  await fsp.appendFile(journalPath(dir, sessionId), line, 'utf8');
+  const handle = await fsp.open(journalPath(dir, sessionId), 'a');
+  try {
+    await handle.writeFile(line, 'utf8');
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
   return full;
 }
 

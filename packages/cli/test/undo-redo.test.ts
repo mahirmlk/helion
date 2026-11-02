@@ -27,6 +27,19 @@ function entry(seq: number, file: string, content: string, nextContent?: string)
 }
 
 describe('undo/redo', () => {
+  it('restores a project-relative journal entry when the process cwd differs', async () => {
+    const file = path.join(tmp, 'relative.txt');
+    await fsp.writeFile(file, 'second', 'utf8');
+    const state = newUndoRedoState();
+    pushUndo(state, entry(1, 'relative.txt', 'first', 'second'));
+    const undone = await undo(state, fs);
+    expect(undone.restored?.path).toBe('relative.txt');
+    expect(await fsp.readFile(file, 'utf8')).toBe('first');
+    const redone = await redo(state, fs);
+    expect(redone.restored?.path).toBe('relative.txt');
+    expect(await fsp.readFile(file, 'utf8')).toBe('second');
+  });
+
   it('restores a file from the undo stack', async () => {
     const file = path.join(tmp, 'a.txt');
     await fsp.writeFile(file, 'first', 'utf8');
