@@ -2,7 +2,7 @@ import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { resolveReal } from '@helion/fs';
-import { policyFromEnv } from '@helion/security';
+import { policyFromEnv } from '@helion/security/policy';
 import {
   type SandboxPlan,
   exec,

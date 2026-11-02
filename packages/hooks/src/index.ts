@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import process from 'node:process';
-import { policyFromEnv } from '@helion/security';
+import { policyFromEnv } from '@helion/security/policy';
 import { type SandboxPlan, pathDirectories, planSandbox, sanitizeChildEnv } from '@helion/shell';
 
 export type HookConfig = {
