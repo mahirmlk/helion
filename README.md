@@ -1,10 +1,20 @@
-# Helion
+# <img src="docs/helion-mark.svg" width="44" height="44" alt="Helion sun mark" valign="middle"> Helion
 
-> A dual-interface (CLI + Desktop) AI agent harness for cloud and local models.
+> **A coding agent for the terminal and desktop.** Bring a cloud provider or run a local model; keep tools, permissions, sessions, and evaluations in your own workspace.
+
+[![CI](https://github.com/mahirmlk/helion/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mahirmlk/helion/actions/workflows/ci.yml) · TypeScript · Rust · MIT
 
 Helion is an open-source coding agent that works equally well with **Anthropic, OpenAI, and Groq** in the cloud, and with **Ollama, vLLM, and LM Studio** on your own machine. One headless core, multiple surfaces — a fast Ink-based CLI, a Tauri-based desktop app, an HTTP server, and gateways for chat platforms.
 
-The name *Helion* reflects what the agent does: it co-authors the story of a codebase. It reads, writes, refactors, tests, and reasons — turn after turn, across long sessions, on real work.
+Helion provides an interactive CLI and a Tauri desktop app, with Anthropic, OpenAI-compatible, and local model providers. Tools run through permission checks; file changes use a jailed store and durable session journal.
+
+## Evaluations and performance
+
+The committed security baseline passes **11/11 deterministic cases**, checking filesystem boundaries, denied side effects, cancellation, secret redaction, event termination, audit replay, and startup parity. Scripted quality suites currently report **15/15, 10/10, 4/4, and 2/2** cases across evals v1–v4. These are deterministic contract checks; they do not measure real-model coding quality.
+
+Measured on the development host (not a cross-machine guarantee): CLI cold start `--version` p50 **499 ms** / p95 **1,038 ms**; `providers list` p50 **244 ms** / p95 **268 ms**. The 10k-file repo-map benchmark reports cold p50 **2,974 ms** / p95 **3,530 ms**, and warm p50 **386 ms** / p95 **449 ms**. Reproduce with `bun run bench:cold-start` and `bun run bench:repomap-10k`.
+
+Real-model and Aider/SWE-bench baselines are not published: they need an authorized provider or local benchmark data. Windows currently verifies process-tree containment; filesystem and network isolation are still in progress.
 
 ---
 
