@@ -688,7 +688,7 @@ This index preserves every proposed implementation/documentation change from the
 
 | ID | Update |
 |---|---|
-| IMP-007 | Implement an actual OS shell sandbox in the real TypeScript execution path and fail closed on setup failure. |
+| IMP-007 | Implement an actual OS shell sandbox in the real TypeScript execution path and fail closed on setup failure. Linux/macOS isolation is implemented; Windows currently enforces process-tree containment only. Full AppContainer filesystem/network isolation remains open: a temporary project DACL grant alone is insufficient for the AppContainer's Low integrity level, and changing the required integrity label was denied under the current user token. Loopback/private-network policy also requires verified host-level enforcement. |
 | IMP-008 | Make policy loading and `HELION_POLICY_FILE` failure behavior fail closed and preserve intended overrides. |
 | IMP-009 | Authenticate sidecar IPC, reject untrusted connectors, and validate permission-decision frames. |
 | IMP-010 | Allow execution only for explicit recognized allow decisions at the agent boundary. |
@@ -761,7 +761,7 @@ This index preserves every proposed implementation/documentation change from the
 | `IMP-048` | done | `evals:terminal-bench` refuses to run with an explicit deferral reason: arbitrary untrusted benchmark tasks require verified cross-platform isolation that Helion does not yet have. |
 | `DOC-004` | done | `ARCHITECTURE.md` now reports the actual suite sizes (15 v1 + 10 v2 + 4 v3 + 2 v4, 11 security checks, 6 real-model cases) and the unsupported "10 trivial + 10 medium + 10 hard" difficulty claim is gone. |
 
-**Current real-model evidence:** one six-case run used OpenCode `deepseek-v4.1-flash` with a process-only API key and a temporary provider config. It passed 1/6 full gates; all six independent oracles passed; zero permission violations and zero security escapes were recorded. The five full-gate failures came from denied commands and incomplete tool-call lifecycles. Helion did not report provider cost because custom-provider pricing is not configured. Do not treat this single run as a stable baseline. No benchmark dataset or repository was downloaded.
+**Current real-model evidence:** two one-repetition six-case runs used OpenCode `deepseek-v4.1-flash` with a process-scoped API key and temporary provider config. The first passed 1/6 full gates; the retry against `https://opencode.ai/inference/openai/v1` passed 2/6. All six independent oracles passed in both runs, with zero permission violations and zero security escapes. The retry's four failed cases included policy-denied commands; one also had an incomplete tool-call result lifecycle. Helion did not report the API account's charge because custom-provider pricing is not configured. Treat these two runs as preliminary observations, not a stable baseline. No benchmark dataset or repository was downloaded.
 
 ### Phase 5 - Verification, filesystem reliability, recovery
 
