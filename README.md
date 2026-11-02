@@ -10,11 +10,19 @@ Helion provides an interactive CLI and a Tauri desktop app, with Anthropic, Open
 
 ## Evaluations and performance
 
-The committed security baseline passes **11/11 deterministic cases**, checking filesystem boundaries, denied side effects, cancellation, secret redaction, event termination, audit replay, and startup parity. Scripted quality suites currently report **15/15, 10/10, 4/4, and 2/2** cases across evals v1–v4. These are deterministic contract checks; they do not measure real-model coding quality.
+The committed security baseline passes **11/11 deterministic cases**, checking filesystem boundaries, denied side effects, cancellation, secret redaction, event termination, audit replay, and startup parity. Scripted suites report **15/15, 10/10, 4/4, and 2/2** cases across evals v1–v4; they check contracts, not model coding quality.
+
+One real-model run on **2026-11-02** used OpenCode's `deepseek-v4.1-flash` with the six-case `evals:real` suite (one repetition). **1/6 cases passed all gates (16.7%)**. All six independent task verifiers passed, and there were **0 permission violations and 0 security escapes**. The other five cases failed acceptance checks after policy-denied commands; two also had incomplete tool-call lifecycles. This is one observed run, not a stable baseline or a model-quality claim.
+
+| Run | Cases passed | Independent verifiers | p50 / p95 | Input / output tokens | Cost |
+|---|---:|---:|---:|---:|---|
+| OpenCode `deepseek-v4.1-flash`, 1 repetition | 1/6 (16.7%) | 6/6 | 7.9s / 19.3s | 66,325 / 5,300 | Not reported by Helion's custom-provider price table |
 
 Measured on the development host (not a cross-machine guarantee): CLI cold start `--version` p50 **499 ms** / p95 **1,038 ms**; `providers list` p50 **244 ms** / p95 **268 ms**. The 10k-file repo-map benchmark reports cold p50 **2,974 ms** / p95 **3,530 ms**, and warm p50 **386 ms** / p95 **449 ms**. Reproduce with `bun run bench:cold-start` and `bun run bench:repomap-10k`.
 
-Real-model and Aider/SWE-bench baselines are not published: they need an authorized provider or local benchmark data. Windows currently verifies process-tree containment; filesystem and network isolation are still in progress.
+To reproduce the real-model run, set `OPENCODE_ZEN_API_KEY` and use a temporary models config with provider `opencode`, `type: custom`, `baseURL: https://opencode.ai/inference/openai/v1`, and model `deepseek-v4.1-flash`; then run `bun run evals:real --model opencode:deepseek-v4.1-flash --config <config-path> --repetitions 1`. OpenCode documents [the model endpoint](https://dev.opencode.ai/v2/docs/console/models/) and [the OpenAI-compatible inference API](https://dev.opencode.ai/v2/docs/console/api/inference/).
+
+The real-model result is not a regression baseline; repeated runs and provider price metadata are still needed. Aider/SWE-bench results are not published because no local benchmark data was used. Windows currently verifies process-tree containment; filesystem and network isolation are still in progress.
 
 ---
 
