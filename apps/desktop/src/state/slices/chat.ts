@@ -539,9 +539,6 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
         };
         set({ messages: [...get().messages, note] });
       }
-      if (ev.path && !get().changedFiles.includes(ev.path)) {
-        set({ changedFiles: [...get().changedFiles, ev.path] });
-      }
       return;
     }
     if (ev.type === 'tool_call_start') {

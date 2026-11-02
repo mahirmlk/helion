@@ -8,6 +8,8 @@ import {
 import { StaticPermissionEngine } from '@helion/permissions';
 import { useEffect, useRef, useState } from 'react';
 import { resolvePermissionViaUI } from '../components/permission-bridge.js';
+import { builtInFileStore } from '../lib/built-in-tools.js';
+import { createEditGhostCallbacks } from '../lib/edit-ghost.js';
 import { useCliStore } from '../state/store.js';
 
 export type RunAgentOptions = {
@@ -66,6 +68,7 @@ export function useAgent(options: RunAgentOptions): AgentController {
       return;
     }
 
+    const ghost = createEditGhostCallbacks(builtInFileStore(), applyEvent);
     const agent = new Agent({
       provider: providerRef.current,
       tools: options.tools,
@@ -76,6 +79,8 @@ export function useAgent(options: RunAgentOptions): AgentController {
       abortSignal: signal,
       permissions: new StaticPermissionEngine({}),
       onPermissionRequest: (request: PermissionAction) => resolvePermissionViaUI(request),
+      onToolCallDelta: ghost.onToolCallDelta,
+      onToolCallEnd: ghost.onToolCallEnd,
     });
 
     try {
@@ -87,6 +92,7 @@ export function useAgent(options: RunAgentOptions): AgentController {
       setError(msg);
       applyEvent({ type: 'error', error: { message: msg } });
     } finally {
+      ghost.reset();
       runningRef.current = false;
       setRunning(false);
     }

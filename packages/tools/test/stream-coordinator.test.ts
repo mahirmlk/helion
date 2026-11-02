@@ -43,22 +43,47 @@ describe('StreamingEditCoordinator', () => {
     expect(previews).toContain('a.txt:true');
   });
 
-  it('commits the ghost edit via the VFS on end', async () => {
-    await fs.write('a.txt', 'hello world');
+  it('accepts cumulative provider buffers and previews only the changed block', async () => {
+    await fs.write('a.txt', 'secret surrounding text');
+    const first = '{"path":"a.txt","old":"secret","new":"public"';
+    const preview = await coordinator.onDelta({
+      id: 'tc_cumulative',
+      name: 'edit',
+      argumentsBuffer: first,
+    });
+    expect(preview?.preview).toBe('- secret\n+ public');
+    expect(preview?.preview).not.toContain('surrounding text');
     await coordinator.onDelta({
+      id: 'tc_cumulative',
+      name: 'edit',
+      argumentsBuffer: `${first}}`,
+    });
+    const final = await coordinator.onEnd({
+      id: 'tc_cumulative',
+      name: 'edit',
+      arguments: { path: 'a.txt', old: 'secret', new: 'public' },
+    });
+    expect(final).toBeNull();
+    expect(vfs.dirty).toBe(false);
+    expect(await fs.read('a.txt')).toBe('secret surrounding text');
+  });
+
+  it('discards the streamed ghost overlay on end', async () => {
+    await fs.write('a.txt', 'hello world');
+    const deltaPreview = await coordinator.onDelta({
       id: 'tc_1',
       name: 'edit',
       argumentsBuffer: '{"path": "a.txt", "old": "hello", "new": "hi"}',
     });
+    expect(deltaPreview?.ready).toBe(true);
     const ghost = await coordinator.onEnd({
       id: 'tc_1',
       name: 'edit',
       arguments: { path: 'a.txt', old: 'hello', new: 'hi' },
     });
-    expect(ghost?.ready).toBe(true);
-
-    await vfs.commit();
-    expect(await fs.read('a.txt')).toBe('hi world');
+    expect(ghost).toBeNull();
+    expect(vfs.dirty).toBe(false);
+    expect(await fs.read('a.txt')).toBe('hello world');
   });
 
   it('uses the final arguments if the streamed block never completed', async () => {
@@ -71,7 +96,9 @@ describe('StreamingEditCoordinator', () => {
       arguments: { path: 'a.txt', old: 'abc', new: 'xyz' },
     });
     expect(ghost?.ready).toBe(true);
-    expect(await vfs.read('a.txt')).toBe('xyz');
+    expect(ghost?.preview).toBe('- abc\n+ xyz');
+    expect(vfs.dirty).toBe(false);
+    expect(await fs.read('a.txt')).toBe('abc');
   });
 
   it('does nothing for non-edit tools', async () => {
@@ -96,7 +123,7 @@ describe('StreamingEditCoordinator', () => {
     expect(ghost).toBeNull();
   });
 
-  it('commits the authoritative final arguments, not the streamed block', async () => {
+  it('uses authoritative final arguments and never mutates the real file', async () => {
     await fs.write('a.txt', 'x y z');
     // A complete block streams in and applies, but with stale text.
     await coordinator.onDelta({
@@ -106,16 +133,17 @@ describe('StreamingEditCoordinator', () => {
     });
     expect(await vfs.read('a.txt')).toBe('1 y z');
     // The host's final parsed arguments are authoritative and differ.
-    await coordinator.onEnd({
+    const ghost = await coordinator.onEnd({
       id: 'tc_1',
       name: 'edit',
       arguments: { path: 'a.txt', old: 'x', new: '2' },
     });
-    await vfs.commit();
-    expect(await fs.read('a.txt')).toBe('2 y z');
+    expect(ghost?.preview).toBe('- x\n+ 2');
+    expect(vfs.dirty).toBe(false);
+    expect(await fs.read('a.txt')).toBe('x y z');
   });
 
-  it('reverts a stale ghost after a mid-stream revision, then commits the final edit', async () => {
+  it('reverts a stale ghost after a mid-stream revision and leaves commit to the tool', async () => {
     await fs.write('a.txt', 'foo foo');
     await coordinator.onDelta({
       id: 'tc_1',
@@ -130,12 +158,13 @@ describe('StreamingEditCoordinator', () => {
       argumentsBuffer: '{"path": "a.txt", "old": "f',
     });
     // Final arguments target the ORIGINAL content, not the stale ghost.
-    await coordinator.onEnd({
+    const ghost = await coordinator.onEnd({
       id: 'tc_1',
       name: 'edit',
       arguments: { path: 'a.txt', old: 'foo', new: 'baz', replace_all: true },
     });
-    await vfs.commit();
-    expect(await fs.read('a.txt')).toBe('baz baz');
+    expect(ghost?.preview).toBe('- foo\n+ baz');
+    expect(vfs.dirty).toBe(false);
+    expect(await fs.read('a.txt')).toBe('foo foo');
   });
 });

@@ -10,6 +10,7 @@ import { buildAgent } from '@helion/context';
 import { StaticPermissionEngine } from '@helion/permissions';
 import { SessionStore } from '@helion/sessions';
 import { builtInFileStore } from '../lib/built-in-tools.js';
+import { createEditGhostCallbacks } from '../lib/edit-ghost.js';
 import { HistoryBuilder } from '../lib/history-builder.js';
 import { projectSessionsDir } from '../lib/paths.js';
 import { attachSessionJournal } from '../lib/session-journal.js';
@@ -70,6 +71,10 @@ export async function runOnce(opts: RunOptions): Promise<RunResult> {
   if (store && opts.sessionId) {
     attachSessionJournal(builtInFileStore(), store, opts.sessionId, opts.cwd);
   }
+  const ghost =
+    opts.plan === true
+      ? undefined
+      : createEditGhostCallbacks(builtInFileStore(), (event) => opts.onEvent?.(event));
   process.on('SIGINT', onSigint);
   const agent = buildAgent({
     provider: opts.provider,
@@ -80,6 +85,12 @@ export async function runOnce(opts: RunOptions): Promise<RunResult> {
     permissions: opts.permissions ?? new StaticPermissionEngine({}),
     abortSignal: ac.signal,
     onPermissionRequest: () => Promise.resolve('deny' as const),
+    ...(ghost
+      ? {
+          onToolCallDelta: ghost.onToolCallDelta,
+          onToolCallEnd: ghost.onToolCallEnd,
+        }
+      : {}),
     ...(opts.plan !== undefined ? { plan: opts.plan } : {}),
     ...(store && opts.sessionId
       ? {
@@ -137,6 +148,7 @@ export async function runOnce(opts: RunOptions): Promise<RunResult> {
 
     return { messages, finalText, planSteps, reason };
   } finally {
+    ghost?.reset();
     // The agent persists its own transcript for `--persist`. Wait for those
     // fire-and-forget appends before the store closes.
     await agent.flushSessionWrites();

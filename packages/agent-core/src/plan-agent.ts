@@ -62,6 +62,7 @@ export class PlanAgent extends Agent {
       budgetExceededHalt: this.budgetExceededHalt,
       ...(this.cacheStrategy ? { cacheStrategy: this.cacheStrategy } : {}),
       ...(this.onToolCallDelta ? { onToolCallDelta: this.onToolCallDelta } : {}),
+      ...(this.onToolCallEnd ? { onToolCallEnd: this.onToolCallEnd } : {}),
       ...(this.relatedFilesProvider ? { relatedFilesProvider: this.relatedFilesProvider } : {}),
       ...(this.staleReadPruning !== undefined ? { staleReadPruning: this.staleReadPruning } : {}),
       ...(this.dynamicToolSelection ? { dynamicToolSelection: true } : {}),

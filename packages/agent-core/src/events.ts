@@ -185,14 +185,7 @@ type AgentEventPayload =
       /** Total compaction time. */
       duration_ms?: number;
     } & ModelCallTiming)
-  /**
-   * A preview of an edit the model is still streaming.
-   *
-   * The event is part of the contract and both surfaces render it, but
-   * nothing produces it yet: the streaming edit parser and its coordinator
-   * exist as a library capability (`@helion/tools`), and no surface feeds
-   * them the stream. Until one does, this event never occurs.
-   */
+  /** A preview of the changed content from an edit or write call being streamed. */
   | {
       type: 'edit_ghost';
       id: string;
