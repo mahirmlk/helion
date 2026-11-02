@@ -32,6 +32,12 @@ export type BuildAgentOptions = {
   permissions: PermissionEngine;
   abortSignal?: AbortSignal;
   onPermissionRequest?: PermissionRequestHandler;
+  onToolCallDelta?: (info: {
+    id: string;
+    name: string;
+    argumentsBuffer: string;
+  }) => void | Promise<void>;
+  onToolCallEnd?: (info: { id: string; name: string; arguments: unknown }) => void | Promise<void>;
   sessionStore?: SessionStore;
   sessionId?: string;
   traceStore?: SessionStore | false;
@@ -159,6 +165,8 @@ export function buildAgent(opts: BuildAgentOptions): Agent {
     ...(opts.onPermissionRequest !== undefined
       ? { onPermissionRequest: opts.onPermissionRequest }
       : {}),
+    ...(opts.onToolCallDelta !== undefined ? { onToolCallDelta: opts.onToolCallDelta } : {}),
+    ...(opts.onToolCallEnd !== undefined ? { onToolCallEnd: opts.onToolCallEnd } : {}),
     ...(opts.sessionStore !== undefined ? { sessionStore: opts.sessionStore } : {}),
     ...(opts.sessionId !== undefined ? { sessionId: opts.sessionId } : {}),
     ...(opts.traceStore !== undefined ? { traceStore: opts.traceStore } : {}),

@@ -185,7 +185,12 @@ export type AgentOptions = {
    */
   toolTimeoutMs?: number;
   /** Invoked as tool-call arguments stream, before the call completes. */
-  onToolCallDelta?: (info: { id: string; name: string; argumentsBuffer: string }) => void;
+  onToolCallDelta?: (info: {
+    id: string;
+    name: string;
+    argumentsBuffer: string;
+  }) => void | Promise<void>;
+  onToolCallEnd?: (info: { id: string; name: string; arguments: unknown }) => void | Promise<void>;
   /**
    * Provides auto-included related files (Phase 9-E). Invoked per context-window
    * build; the resolved files are embedded in the system message.
@@ -275,7 +280,10 @@ export class Agent {
   protected readonly speculative: SpeculativeExecutor | undefined;
   protected readonly toolTimeoutMs: number | undefined;
   protected readonly onToolCallDelta:
-    | ((info: { id: string; name: string; argumentsBuffer: string }) => void)
+    | ((info: { id: string; name: string; argumentsBuffer: string }) => void | Promise<void>)
+    | undefined;
+  protected readonly onToolCallEnd:
+    | ((info: { id: string; name: string; arguments: unknown }) => void | Promise<void>)
     | undefined;
   protected readonly relatedFilesProvider:
     | (() => Promise<RelatedFile[]> | RelatedFile[])
@@ -348,6 +356,7 @@ export class Agent {
       : undefined;
     this.toolTimeoutMs = options.toolTimeoutMs;
     this.onToolCallDelta = options.onToolCallDelta;
+    this.onToolCallEnd = options.onToolCallEnd;
     this.relatedFilesProvider = options.relatedFilesProvider;
     this.loopDetector = options.loopDetector === false ? undefined : options.loopDetector;
     this.maxToolOutputTokens = options.maxToolOutputTokens ?? DEFAULT_MAX_TOOL_OUTPUT_TOKENS;
@@ -407,6 +416,7 @@ export class Agent {
       ...(this.scheduler ? { scheduler: this.scheduler } : {}),
       ...(this.speculative ? { speculative: this.speculative } : {}),
       ...(this.onToolCallDelta ? { onToolCallDelta: this.onToolCallDelta } : {}),
+      ...(this.onToolCallEnd ? { onToolCallEnd: this.onToolCallEnd } : {}),
       ...(this.relatedFilesProvider ? { relatedFilesProvider: this.relatedFilesProvider } : {}),
       ...(this.loopDetector ? { loopDetector: this.loopDetector } : {}),
       ...(this.staleReadPruning !== undefined ? { staleReadPruning: this.staleReadPruning } : {}),
@@ -864,7 +874,12 @@ export type RunLoopOptions = {
   cacheStrategy?: CacheStrategy;
   scheduler?: SchedulerOptions;
   speculative?: SpeculativeExecutor;
-  onToolCallDelta?: (info: { id: string; name: string; argumentsBuffer: string }) => void;
+  onToolCallDelta?: (info: {
+    id: string;
+    name: string;
+    argumentsBuffer: string;
+  }) => void | Promise<void>;
+  onToolCallEnd?: (info: { id: string; name: string; arguments: unknown }) => void | Promise<void>;
   relatedFilesProvider?: () => Promise<RelatedFile[]> | RelatedFile[];
   loopDetector?: LoopDetector;
   staleReadPruning?: boolean;
@@ -1319,6 +1334,7 @@ async function* runLoopInner(opts: RunLoopOptions): AsyncIterable<AgentEvent> {
       abortSignal: opts.abortSignal,
       ...(opts.cacheStrategy ? { cacheStrategy: opts.cacheStrategy } : {}),
       ...(opts.onToolCallDelta ? { onToolCallDelta: opts.onToolCallDelta } : {}),
+      ...(opts.onToolCallEnd ? { onToolCallEnd: opts.onToolCallEnd } : {}),
     });
     // Mid-stream interruption: the generation was cut off by the abort signal.
     // The partial assistant message and its events are discarded; nothing
@@ -1552,7 +1568,12 @@ async function callModel(opts: {
   temperature?: number;
   abortSignal: AbortSignal;
   cacheStrategy?: CacheStrategy;
-  onToolCallDelta?: (info: { id: string; name: string; argumentsBuffer: string }) => void;
+  onToolCallDelta?: (info: {
+    id: string;
+    name: string;
+    argumentsBuffer: string;
+  }) => void | Promise<void>;
+  onToolCallEnd?: (info: { id: string; name: string; arguments: unknown }) => void | Promise<void>;
 }): Promise<CallModelResult> {
   const startedAt = Date.now();
   const retryStats = { retryCount: 0, retryWaitMs: 0 };
@@ -1627,7 +1648,7 @@ async function callModel(opts: {
             id: chunk.id,
             arguments_delta: chunk.arguments_delta,
           });
-          opts.onToolCallDelta?.({
+          await opts.onToolCallDelta?.({
             id: chunk.id,
             name: pending?.name ?? '',
             argumentsBuffer: pending?.argsBuffer ?? '',
@@ -1642,6 +1663,11 @@ async function callModel(opts: {
           }
           events.push({
             type: 'tool_call_end',
+            id: chunk.id,
+            name: chunk.name,
+            arguments: chunk.arguments,
+          });
+          await opts.onToolCallEnd?.({
             id: chunk.id,
             name: chunk.name,
             arguments: chunk.arguments,

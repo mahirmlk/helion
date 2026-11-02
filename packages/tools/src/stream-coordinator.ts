@@ -2,7 +2,8 @@
 //
 // Connects the incremental argument parser (`StreamingEditParser`) with a
 // `SpeculativeVfs` so a host can render ghost diffs while the model is still
-// streaming an `edit` / `write` call, then commit once on `tool_call_end`.
+// streaming an `edit` / `write` call. The overlay is discarded; the real tool
+// call remains the only writer to the filesystem.
 //
 // Usage from an agent host:
 //   const coordinator = new StreamingEditCoordinator(vfs);
@@ -21,6 +22,7 @@ export type StreamEditDelta = { id: string; name: string; argumentsBuffer: strin
 
 export type GhostPreview = {
   id: string;
+  name: string;
   path?: string;
   ready: boolean;
   preview?: string;
@@ -28,6 +30,7 @@ export type GhostPreview = {
 
 type ActiveStream = {
   parser: StreamingEditParser;
+  argumentsBuffer: string;
   applied: boolean;
   lastAppliedEdit: FileEdit | null;
   lastPreview: GhostPreview;
@@ -35,6 +38,7 @@ type ActiveStream = {
 
 export class StreamingEditCoordinator {
   private readonly active = new Map<string, ActiveStream>();
+  private readonly discarded = new Set<string>();
   private readonly listeners = new Set<(preview: GhostPreview) => void>();
 
   constructor(private readonly vfs: SpeculativeVfs) {}
@@ -52,21 +56,39 @@ export class StreamingEditCoordinator {
   /**
    * Feeds a streaming argument delta for an `edit`/`write` call. When a
    * complete search/replace (or create) block is detected it is applied to the
-   * speculative VFS and a ghost preview is emitted.
+   * speculative VFS and a ghost preview is emitted. It contains only the
+   * proposed content, never the unchanged surrounding file text.
    */
-  async onDelta({ id, name, argumentsBuffer }: StreamEditDelta): Promise<void> {
-    if (!isEditableTool(name)) return;
+  async onDelta({ id, name, argumentsBuffer }: StreamEditDelta): Promise<GhostPreview | null> {
+    if (!isEditableTool(name)) return null;
     let stream = this.active.get(id);
     if (!stream) {
       stream = {
         parser: new StreamingEditParser(),
+        argumentsBuffer: '',
         applied: false,
         lastAppliedEdit: null,
-        lastPreview: { id, ready: false },
+        lastPreview: { id, name, ready: false },
       };
       this.active.set(id, stream);
     }
-    stream.parser.feed(argumentsBuffer);
+    const isCumulative = argumentsBuffer.startsWith(stream.argumentsBuffer);
+    const isReplacement =
+      !isCumulative &&
+      argumentsBuffer.trimStart().startsWith('{') &&
+      stream.argumentsBuffer.length > 0;
+    const delta = isCumulative
+      ? argumentsBuffer.slice(stream.argumentsBuffer.length)
+      : argumentsBuffer;
+    if (isReplacement) {
+      if (stream.applied && stream.lastAppliedEdit) this.vfs.revert(stream.lastAppliedEdit.path);
+      stream.parser = new StreamingEditParser();
+      stream.applied = false;
+      stream.lastAppliedEdit = null;
+    }
+    stream.parser.feed(delta);
+    stream.argumentsBuffer =
+      isCumulative || isReplacement ? argumentsBuffer : stream.argumentsBuffer + argumentsBuffer;
     const args = stream.parser.snapshotArgs();
     if (args) {
       const edit = toFileEdit(args);
@@ -82,16 +104,17 @@ export class StreamingEditCoordinator {
           stream.lastAppliedEdit = edit;
           const preview: GhostPreview = {
             id,
+            name,
             path: edit.path,
             ready: true,
-            preview: result.newContent,
+            preview: previewEdit(edit),
           };
           stream.lastPreview = preview;
           this.emit(preview);
-        } else {
-          stream.applied = false;
-          stream.lastAppliedEdit = null;
+          return preview;
         }
+        stream.applied = false;
+        stream.lastAppliedEdit = null;
       }
     } else if (stream.applied && stream.lastAppliedEdit) {
       // Block became incomplete mid-stream (revision in progress): roll back the
@@ -100,12 +123,12 @@ export class StreamingEditCoordinator {
       stream.applied = false;
       stream.lastAppliedEdit = null;
     }
+    return null;
   }
 
   /**
-   * Finalizes a completed edit/write call. Returns the file edit to commit
-   * (if any) plus the final ghost preview. The caller decides whether to commit
-   * (via `vfs.commit()`) or discard.
+   * Finalizes a completed edit/write call. The final arguments are authoritative
+   * for the preview. The overlay is discarded and never committed.
    */
   async onEnd(info: {
     id: string;
@@ -113,15 +136,25 @@ export class StreamingEditCoordinator {
     arguments: unknown;
   }): Promise<GhostPreview | null> {
     if (!isEditableTool(info.name)) return null;
-    const stream = this.active.get(info.id);
-    if (!stream) return null;
+    if (this.discarded.delete(info.id)) return null;
+    let stream = this.active.get(info.id);
+    if (!stream) {
+      stream = {
+        parser: new StreamingEditParser(),
+        argumentsBuffer: '',
+        applied: false,
+        lastAppliedEdit: null,
+        lastPreview: { id: info.id, name: info.name, ready: false },
+      };
+    }
     this.active.delete(info.id);
     // The final parsed arguments are authoritative. Build the edit directly from
     // them (no parser round-trip) and re-apply if it differs from the last
     // speculative block — a late `replace_all` or a mid-stream revision must not
     // commit a stale edit.
-    const edit = toFileEdit(info.arguments as EditArgs);
-    if (edit && !sameEdit(edit, stream.lastAppliedEdit)) {
+    const edit = toFileEdit(info.arguments);
+    const changed = edit !== null && !sameEdit(edit, stream.lastAppliedEdit);
+    if (edit && changed) {
       if (stream.applied && stream.lastAppliedEdit) {
         this.vfs.revert(stream.lastAppliedEdit.path);
       }
@@ -130,17 +163,24 @@ export class StreamingEditCoordinator {
         stream.lastAppliedEdit = edit;
         stream.lastPreview = {
           id: info.id,
+          name: info.name,
           path: edit.path,
           ready: true,
-          preview: result.newContent,
+          preview: previewEdit(edit),
         };
       }
     }
-    return stream.lastPreview;
+    const preview = changed && stream.lastPreview.ready ? stream.lastPreview : null;
+    if (stream.lastAppliedEdit) this.vfs.revert(stream.lastAppliedEdit.path);
+    return preview;
   }
 
   /** Drops all in-flight streams (e.g. turn aborted mid-stream). */
   reset(): void {
+    for (const [id, stream] of this.active) {
+      this.discarded.add(id);
+      if (stream.lastAppliedEdit) this.vfs.revert(stream.lastAppliedEdit.path);
+    }
     this.active.clear();
   }
 }
@@ -149,16 +189,10 @@ function isEditableTool(name: string): boolean {
   return name === 'edit' || name === 'write';
 }
 
-type EditArgs = {
-  kind?: 'replace' | 'create';
-  path: string;
-  old?: string;
-  new?: string;
-  content?: string;
-  replace_all?: boolean;
-};
-
-function toFileEdit(args: EditArgs): FileEdit | null {
+function toFileEdit(value: unknown): FileEdit | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const args = value as Record<string, unknown>;
+  if (typeof args.path !== 'string') return null;
   const kind =
     args.kind ??
     (typeof args.content === 'string'
@@ -175,10 +209,21 @@ function toFileEdit(args: EditArgs): FileEdit | null {
       path: args.path,
       old: args.old,
       new: args.new,
-      ...(args.replace_all ? { replace_all: true } : {}),
+      ...(args.replace_all === true ? { replace_all: true } : {}),
     };
   }
   return null;
+}
+
+function previewEdit(edit: FileEdit): string {
+  switch (edit.kind) {
+    case 'create':
+      return edit.content;
+    case 'overwrite':
+      return `+ ${edit.content}`;
+    case 'replace':
+      return `- ${edit.old}\n+ ${edit.new}`;
+  }
 }
 
 function sameEdit(a: FileEdit | null, b: FileEdit | null): boolean {

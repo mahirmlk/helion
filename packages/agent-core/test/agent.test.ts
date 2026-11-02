@@ -107,6 +107,36 @@ describe('Agent — tool call turn', () => {
     expect(toolMessage?.content).toBe('echo: ping');
   });
 
+  it('awaits the streamed tool-call finalizer before exposing the call event', async () => {
+    const provider = new NullProvider({
+      scripts: [
+        {
+          toolCalls: [{ id: 'tc_ghost', name: 'echo', arguments: { message: 'ping' } }],
+          finishReason: 'tool_use',
+        },
+        { textDeltas: ['done'], finishReason: 'stop' },
+      ],
+    });
+    let finalized = false;
+    const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
+      provider,
+      tools: [EchoTool],
+      systemPrompt: 'Use the echo tool when asked.',
+      onToolCallEnd: async () => {
+        await Promise.resolve();
+        finalized = true;
+      },
+    });
+
+    let finalizedBeforeCallEvent = false;
+    for await (const event of agent.run([{ role: 'user', content: 'echo ping' }])) {
+      if (event.type === 'tool_call_end') finalizedBeforeCallEvent = finalized;
+    }
+
+    expect(finalizedBeforeCallEvent).toBe(true);
+  });
+
   it('returns is_error=true when the tool throws', async () => {
     const provider = new NullProvider({
       scripts: [

@@ -169,7 +169,7 @@ The `usage` event carries prompt-cache metrics when the provider reports them: `
 
 `reason: 'plan'` on `session_end` indicates the session ended because the agent finished by proposing a plan that requires user approval before execution. It is not a pause; the session terminates and a new run begins after approval.
 
-**`edit_ghost` lifecycle:** (1) Agent emits `edit_ghost { ready: false }` when proposing. (2) Preview computed → `edit_ghost { ready: true, preview }`. (3) User accepts via UI input channel → agent applies edit → normal `tool_result`. (4) User rejects → ghost discarded.
+**`edit_ghost` lifecycle:** while provider tool-call arguments stream, the shared agent callback feeds edit/write deltas to `StreamingEditCoordinator`. Once a complete change is available, CLI and Desktop receive an `edit_ghost` preview containing the changed block only. The coordinator stages changes in `SpeculativeVfs` but discards the overlay at tool-call end or run cancellation; it never writes the project tree. The ordinary permission engine remains authoritative: only the real tool call can write after its permission decision, and a denied call has no filesystem side effect. Ghost previews are informational and are not stored as conversation history.
 
 ### 3.2 `Message` — the conversation log
 
@@ -570,19 +570,18 @@ There is no separate `ToolRegistry` object: it existed, with an `ajv`-based
 validation and selection are the ones that run, so the class was removed
 rather than wired in alongside them.
 
-**Not enabled: the edit preview and speculative execution.** Both are
-library capabilities with tests, and neither is switched on:
+The edit ghost preview is produced from streamed tool arguments in CLI and
+headless/Desktop runs. Its in-memory speculative overlay is discarded before
+permission-gated tool execution; it does not preview unchanged file context,
+commit edits, or add transcript history. Speculative read execution remains
+disabled:
 
-- the *edit ghost* — a preview of an edit while the model is still
-  streaming it — has a parser (`@helion/tools`), a coordinator, an
-  `edit_ghost` event and rendering in both surfaces, but no producer: no
-  surface feeds the stream to the coordinator, so the event never occurs;
 - the *speculative executor* — pre-executing a read the model is likely to
   ask for — is wired into the agent, which calls it when it is given one,
   but no surface constructs one.
 
-The agent accepts both hooks, so a host can enable them; the product does
-not, and nothing in the UI suggests otherwise.
+The agent accepts the speculative read hook, so a host can enable it; the
+product does not construct one.
 
 ### 6.1.1 Tool Execution Constraints (Forced Grounding)
 

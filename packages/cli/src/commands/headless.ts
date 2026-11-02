@@ -14,6 +14,7 @@ import { IpcServer } from '@helion/daemon';
 import { StaticPermissionEngine } from '@helion/permissions';
 import type { SessionStore } from '@helion/sessions';
 import { builtInFileStore } from '../lib/built-in-tools.js';
+import { createEditGhostCallbacks } from '../lib/edit-ghost.js';
 import { attachSessionJournal } from '../lib/session-journal.js';
 
 export type HeadlessOptions = {
@@ -331,6 +332,7 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
     if (ipcServer) ipcServer.send(ev);
     else stdout.write(`${JSON.stringify(ev)}\n`);
   };
+  const ghost = createEditGhostCallbacks(builtInFileStore(), write);
 
   write({ type: 'session_start', session_id: sessionId, model: opts.provider.model });
 
@@ -384,6 +386,8 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
       permissions: opts.permissions ?? new StaticPermissionEngine({}),
       ...(opts.sessionStore ? { sessionStore: opts.sessionStore } : {}),
       sessionId,
+      onToolCallDelta: ghost.onToolCallDelta,
+      onToolCallEnd: ghost.onToolCallEnd,
       onPermissionRequest: (request, requestId) => {
         void request;
         return new Promise<'allow' | 'deny'>((resolve) => {
@@ -483,6 +487,7 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
   }
   rl?.close();
   await ipcServer?.close();
+  ghost.reset();
   return reason === 'error' ? 1 : 0;
 }
 
