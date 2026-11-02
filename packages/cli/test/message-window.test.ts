@@ -251,3 +251,15 @@ describe('anchor scroll positions', () => {
     expect(down).toEqual({ mode: 'anchor', anchorId: 'm5', offsetWithin: 0 });
   });
 });
+
+describe('estimateMessageHeight showThinking', () => {
+  const thinking: DisplayMessage = { kind: 'thinking', id: 't', text: 'a\nb\nc', at: 0 };
+
+  it('counts thinking rows by default', () => {
+    expect(estimateMessageHeight(thinking, 80)).toBe(4);
+  });
+
+  it('collapses to one marker row when hidden', () => {
+    expect(estimateMessageHeight(thinking, 80, { showThinking: false })).toBe(1);
+  });
+});

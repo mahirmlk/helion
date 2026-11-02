@@ -17,6 +17,9 @@ const BASICS: Shortcut[] = [
   { key: 'Enter', action: 'Send message' },
   { key: 'Tab', action: 'Accept suggestion / autocomplete' },
   { key: 'Up/Down', action: 'Navigate history / suggestions' },
+  { key: 'Esc', action: 'Interrupt run / peel back a queued prompt' },
+  { key: '@file', action: 'Attach a file to the prompt' },
+  { key: 'While running', action: 'Prompts are queued and sent when the turn ends' },
   { key: 'Esc', action: 'Cancel / close overlay' },
   DISMISS_ROW,
 ];
@@ -77,7 +80,7 @@ export function HelpOverlay({ onDismiss }: HelpOverlayProps): React.ReactElement
       <Box flexDirection="column" width="50%">
         <Section title="Basics">
           {BASICS.map((s) => (
-            <ShortcutRow key={s.key} shortcut={s} width={keyWidth} />
+            <ShortcutRow key={`${s.key}-${s.action}`} shortcut={s} width={keyWidth} />
           ))}
         </Section>
         <Section title="Shortcuts" marginTop={1}>

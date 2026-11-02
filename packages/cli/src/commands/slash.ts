@@ -46,6 +46,11 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   { name: 'unpin', description: 'Unpin the current session', category: 'session' },
   { name: 'init', description: 'Generate a project .helion/AGENTS.md', category: 'session' },
   { name: 'share', description: 'Export session as portable tar.gz', category: 'session' },
+  {
+    name: 'export',
+    description: 'Write the transcript to a markdown file',
+    category: 'session',
+  },
 
   // Model
   {
@@ -77,6 +82,12 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     name: 'bg-list',
     aliases: ['bgl'],
     description: 'List background daemon sessions',
+    category: 'agent',
+  },
+  {
+    name: 'send',
+    args: '<id> <message>',
+    description: 'Send a follow-up to a background session',
     category: 'agent',
   },
 
@@ -125,6 +136,12 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   // Info
   { name: 'usage', description: 'Show token usage for this session', category: 'info' },
   { name: 'cost', description: 'Show $ spent in this session', category: 'info' },
+  {
+    name: 'copy',
+    args: '[last|tool|user|all]',
+    description: 'Copy the last response, tool output, prompt, or transcript',
+    category: 'info',
+  },
 
   // Workspace
   {

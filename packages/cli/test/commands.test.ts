@@ -122,3 +122,10 @@ describe('COMMANDS registry', () => {
     }
   });
 });
+
+describe('TUI utility commands', () => {
+  it('registers /copy and /export', () => {
+    expect(COMMANDS.find((c) => c.name === 'copy')).toBeDefined();
+    expect(COMMANDS.find((c) => c.name === 'export')).toBeDefined();
+  });
+});

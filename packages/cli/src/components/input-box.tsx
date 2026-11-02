@@ -18,6 +18,7 @@ export function InputBox({
   const theme = useTheme();
   const input = useCliStore((s) => s.input);
   const cursorPos = useCliStore((s) => s.cursorPos);
+  const queued = useCliStore((s) => s.queuedInputs.length);
   const { stdout } = useStdout();
   const chars = Array.from(input);
   const cursor = Math.min(Math.max(cursorPos, 0), chars.length);
@@ -73,7 +74,9 @@ export function InputBox({
         </Text>
       )}
       {showCursorCell && !atCursor && <Text color={theme.accent('')}>{'\u2588'}</Text>}
-      {disabled && <Text color={theme.textMuted('')}> [working]</Text>}
+      {disabled && (
+        <Text color={theme.textMuted('')}>[working{queued > 0 ? ` · ${queued} queued` : ''}]</Text>
+      )}
     </Box>
   );
 }

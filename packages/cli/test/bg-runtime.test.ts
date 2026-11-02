@@ -1,10 +1,12 @@
 import type { AgentEvent, Message } from '@helion/agent-core';
+import type { DaemonStdinLine } from '@helion/daemon';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   type BgClient,
   runBgAbort,
   runBgAttach,
   runBgList,
+  runBgSend,
   runBgStart,
 } from '../src/commands/bg-runtime.js';
 
@@ -14,6 +16,8 @@ class FakeBgClient implements BgClient {
   handler: ((sessionId: string, event: AgentEvent) => void) | null = null;
   started: string[] = [];
   aborted: string[] = [];
+  sent: Array<{ sessionId: string; content: string }> = [];
+  failSendFor = new Set<string>();
   closed = false;
 
   async connect(): Promise<void> {
@@ -51,6 +55,15 @@ class FakeBgClient implements BgClient {
 
   async abort(sessionId: string): Promise<unknown> {
     this.aborted.push(sessionId);
+    return { ok: true };
+  }
+
+  async send(sessionId: string, line: DaemonStdinLine): Promise<unknown> {
+    if (this.failSendFor.has(sessionId)) {
+      throw new Error(`no active session: ${sessionId}`);
+    }
+    const content = line.type === 'user_message' ? line.content : '';
+    this.sent.push({ sessionId, content });
     return { ok: true };
   }
 
@@ -160,5 +173,67 @@ describe('bg-runtime', () => {
     );
     expect(res.ok).toBe(true);
     expect(res.running).toBe(false);
+  });
+});
+
+describe('bg-runtime send', () => {
+  let client: FakeBgClient;
+
+  beforeEach(() => {
+    client = new FakeBgClient();
+  });
+
+  afterEach(() => {
+    client.close();
+  });
+
+  it('sends a follow-up user message to a running session', async () => {
+    await runBgSend(
+      { sessionId: 'bg_live', message: 'also run the linter', cwd: '/tmp' },
+      { ensureClient: async () => client },
+    );
+    expect(client.sent).toEqual([{ sessionId: 'bg_live', content: 'also run the linter' }]);
+    expect(client.closed).toBe(true);
+  });
+
+  it('propagates the daemon error when the session is gone', async () => {
+    client.failSendFor.add('bg_dead');
+    await expect(
+      runBgSend(
+        { sessionId: 'bg_dead', message: 'hi', cwd: '/tmp' },
+        { ensureClient: async () => client },
+      ),
+    ).rejects.toThrow('no active session: bg_dead');
+  });
+});
+
+describe('bg-runtime attach final transcript', () => {
+  let client: FakeBgClient;
+
+  beforeEach(() => {
+    client = new FakeBgClient();
+  });
+
+  afterEach(() => {
+    client.close();
+  });
+
+  it('re-snapshots after the run ends so the transcript includes what happened', async () => {
+    client.sessions.set('bg_run', {
+      running: true,
+      messages: [{ role: 'user', content: 'go' }],
+    });
+    const attachPromise = runBgAttach(
+      { sessionId: 'bg_run', cwd: '/tmp' },
+      { ensureClient: async () => client },
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    client.sessions.get('bg_run')?.messages.push({ role: 'assistant', content: 'all done' });
+    client.complete('bg_run');
+    const res = await attachPromise;
+    expect(res.messages).toEqual([
+      { role: 'user', content: 'go' },
+      { role: 'assistant', content: 'all done' },
+    ]);
   });
 });
