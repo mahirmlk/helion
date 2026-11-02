@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -81,6 +81,25 @@ describe('resolveMentions', () => {
   it('refuses paths outside the workspace', async () => {
     const blocks = await resolveMentions('explain @../outside.txt', dir);
     expect(blocks[0]?.block).toContain('error="outside the workspace"');
+  });
+
+  it('refuses a symlink that points outside the workspace', async () => {
+    if (process.platform === 'win32') return;
+    const outside = await mkdtemp(path.join(tmpdir(), 'helion-mentions-outside-'));
+    try {
+      await writeFile(path.join(outside, 'secret.txt'), 'private', 'utf8');
+      await symlink(path.join(outside, 'secret.txt'), path.join(dir, 'link.txt'));
+      const blocks = await resolveMentions('explain @link.txt', dir);
+      expect(blocks[0]?.block).toContain('error="outside the workspace"');
+      expect(blocks[0]?.block).not.toContain('private');
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('escapes a quoted filename in context markup', async () => {
+    const blocks = await resolveMentions('explain @"bad<name.txt"', dir);
+    expect(blocks[0]?.block).toContain('path="bad&lt;name.txt"');
   });
 
   it('reports directories', async () => {

@@ -1,5 +1,5 @@
 import { promises as fsp } from 'node:fs';
-import path from 'node:path';
+import { resolveReal } from '@helion/fs';
 
 /**
  * `@path` mentions typed into the input line. The autocomplete offers agents
@@ -65,6 +65,10 @@ export type MentionBlock = {
   block?: string;
 };
 
+function escapeAttribute(value: string): string {
+  return value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
+}
+
 /** Read every file mention under `cwd` and render it as a context block.
  *  Missing or unreadable files produce a marker block the model can see.
  *  Paths that escape the workspace are treated as missing, never read. */
@@ -79,21 +83,23 @@ export async function resolveMentions(
       blocks.push({ mention });
       continue;
     }
-    const abs = path.resolve(cwd, mention.target);
-    const rel = path.relative(cwd, abs);
-    if (rel.startsWith('..') || path.isAbsolute(rel)) {
+    let abs: string;
+    try {
+      abs = await resolveReal(mention.target, cwd);
+    } catch {
       blocks.push({
         mention,
-        block: `<context_file path="${mention.target}" error="outside the workspace"/>`,
+        block: `<context_file path="${escapeAttribute(mention.target)}" error="outside the workspace"/>`,
       });
       continue;
     }
+    const safeTarget = escapeAttribute(mention.target);
     try {
       const stat = await fsp.stat(abs);
       if (stat.isDirectory()) {
         blocks.push({
           mention,
-          block: `<context_file path="${mention.target}" error="is a directory"/>`,
+          block: `<context_file path="${safeTarget}" error="is a directory"/>`,
         });
         continue;
       }
@@ -103,10 +109,10 @@ export async function resolveMentions(
       }
       blocks.push({
         mention,
-        block: `<context_file path="${mention.target}">\n${content}\n</context_file>`,
+        block: `<context_file path="${safeTarget}">\n${content}\n</context_file>`,
       });
     } catch {
-      blocks.push({ mention, block: `<context_file path="${mention.target}" error="not found"/>` });
+      blocks.push({ mention, block: `<context_file path="${safeTarget}" error="not found"/>` });
     }
   }
   return blocks;
