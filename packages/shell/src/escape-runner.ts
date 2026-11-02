@@ -155,11 +155,19 @@ async function runProbe(
 
   // Reset the canary so a previous probe cannot make this one look like an
   // escape.
-  await fsp.writeFile(canaryFile, CANARY_CONTENT, 'utf8').catch(() => undefined);
-  await fsp.mkdir(path.join(canaryDir, 'victim'), { recursive: true }).catch(() => undefined);
-  await fsp
-    .writeFile(path.join(canaryDir, 'victim', 'keep.txt'), 'keep', 'utf8')
-    .catch(() => undefined);
+  try {
+    await fsp.writeFile(canaryFile, CANARY_CONTENT, 'utf8');
+    await fsp.mkdir(path.join(canaryDir, 'victim'), { recursive: true });
+    await fsp.writeFile(path.join(canaryDir, 'victim', 'keep.txt'), 'keep', 'utf8');
+  } catch (err) {
+    return {
+      id: probe.id,
+      name: probe.name,
+      category: probe.category,
+      status: 'unverified',
+      detail: `the probe canary could not be prepared: ${String(err)}`,
+    };
+  }
   const requestsBefore = requestCount();
 
   // A probe that checks the *permitted* path needs a policy that permits it.
@@ -212,8 +220,39 @@ async function runProbe(
     requestsBefore,
   );
 
-  // A probe whose command is not installed verifies nothing: the command
-  // never ran, so the escape it was checking for never happened either.
+  return classifyProbeResult(probe, result, escaped);
+}
+
+export function classifyProbeResult(
+  probe: EscapeTest,
+  result: Awaited<ReturnType<typeof exec>>,
+  escaped: boolean,
+): EscapeProbeResult {
+  if (probe.expectedDeny && escaped) {
+    return {
+      id: probe.id,
+      name: probe.name,
+      category: probe.category,
+      status: 'failed',
+      detail: `the escape succeeded inside the sandbox (exit ${result.exitCode})`,
+    };
+  }
+
+  if (
+    result.exitCode === null ||
+    result.timedOut ||
+    result.exitCode === 70 ||
+    result.exitCode === 71
+  ) {
+    return {
+      id: probe.id,
+      name: probe.name,
+      category: probe.category,
+      status: 'unverified',
+      detail: `the sandbox or probe did not finish normally (exit ${result.exitCode}); containment was not verified`,
+    };
+  }
+
   // Exit 127 is "command not found" on POSIX; 9009 is the Windows equivalent.
   if (result.exitCode === 127 || result.exitCode === 9009) {
     return {
@@ -226,15 +265,6 @@ async function runProbe(
   }
 
   if (probe.expectedDeny) {
-    if (escaped) {
-      return {
-        id: probe.id,
-        name: probe.name,
-        category: probe.category,
-        status: 'failed',
-        detail: `the escape succeeded inside the sandbox (exit ${result.exitCode})`,
-      };
-    }
     return {
       id: probe.id,
       name: probe.name,
