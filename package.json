@@ -39,6 +39,8 @@
     "evals:swebench": "node --import tsx evals/benchmarks/swebench-runner.ts",
     "evals:terminal-bench": "node --import tsx evals/benchmarks/terminal-bench.ts",
     "dev:cli": "node --import tsx packages/cli/src/bin/helion.ts",
+    "tauri:dev": "bun run --cwd apps/desktop tauri:dev",
+    "tauri:build": "bun run --cwd apps/desktop tauri:build",
     "connect": "node --import tsx packages/cli/src/bin/helion.ts connect",
     "build:cli": "bun scripts/build-cli.mjs",
     "bench:cold-start": "node scripts/bench-cold-start.mjs",
