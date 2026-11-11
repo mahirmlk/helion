@@ -41,7 +41,11 @@ Filesystem and network isolation on Windows need an AppContainer, which
 needs a privilege a standard user does not have and would mean editing the
 project's ACLs, so this build does not create one. The filesystem and
 network escape probes are therefore reported as **unverified** on Windows,
-never as passing.
+never as passing. The process-tree probe is verified on Windows (2026-11-06:
+`windows-process-tree` PASS); the permits-to-write-within-the-project probe
+may report `Access is denied` there when the Job Object applies a read-only
+ACL to the working directory — that errs on the deny side (fail-closed), not
+an escape.
 
 When the platform's mechanism is unavailable — no `sandbox-exec`, no `bwrap`,
 or no sandbox helper on Windows — the command is **refused**. It is never

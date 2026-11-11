@@ -375,20 +375,33 @@ with a *different* error type no longer counts against the loop.
 | Streaming token output | Comparable CLI (Ink) | Direct-buffer `--stream` path (`render.StreamBuffer` + `StreamPainter`) bypasses React on the hot path; only changed ANSI runs are blitted (fix 1) |
 | RAG retrieval recall | BM25 blind to synonyms | Hybrid: BM25 fused with Ollama/`VectorIndex` cosine scores; BM25 is the offline fallback (fix 4) |
 
-Measured on the Windows development host (2026-10-22, 9 runs for cold start and
+Measured on the Windows development host (2026-11-06, 9 runs for cold start and
 5 for the repo map):
 
-- **Cold start** (`bun run bench:cold-start`): `--version` p50 499ms / p95
-  1037.7ms; `providers list` p50 243.7ms / p95 267.5ms.
-- **Repo map, 10k files** (`bun run bench:repomap-10k`): cold p50 2974.1ms /
-  p95 3529.6ms; warm (mtime cache) p50 385.6ms / p95 449.3ms.
+- **Cold start** (`bun scripts/bench-cold-start.mjs`, minified `dist/helion.exe`):
+  `--version` p50 449ms / p95 532ms; `--help` p50 480ms; `daemon status` p50
+  488ms; `sessions list` p50 507ms; `providers list` p50 475ms.
+- **Repo map, 10k files** (`bun packages/native/scripts/bench-repomap-10k.ts`,
+  run via bun — the `node --import tsx` form is blocked on some sandboxed
+  hosts): cold p50 2392ms / p95 2617ms; warm (mtime cache) p50 457ms /
+  p95 622ms.
 
-The cold-start numbers are well above the original 200ms target; the compiled
-Bun binary is ~105MB and pays process-start and image-load cost before `main`.
-Within the 5s repo-map target, cold and warm. The warm path parallelises the
-10k `stat` calls and reads a ~3.2MB JSON cache; the benchmark synthesizes a
-10k-file/100-directory tree, so absolute numbers vary with filesystem and
-antivirus.
+The cold-start numbers are still above the original 200ms target. Minification
+(`HELION_MINIFY=1 bun scripts/build-cli.mjs`) cut the binary from 105.7MB to
+103.8MB and p50 from ~515ms to ~449ms (~13%). A `bun --version` baseline on
+the same host is 268–521ms (9 runs), so process-start plus image-load of a
+~104MB single-file Bun binary is the floor here; the remaining gap needs a
+lazy-init pass (deferring module top-levels off the `--version`/`--help` path),
+not more minification. Within the 5s repo-map target, cold and warm. The warm
+path parallelises the 10k `stat` calls and reads a ~3.2MB JSON cache; the
+benchmark synthesizes a 10k-file/100-directory tree, so absolute numbers vary
+with filesystem and antivirus.
+
+That lazy-init pass has since been done for `--version`: the command registry
+and the system prompt are imported dynamically, so `--version` never evaluates
+them. On the compiled binary that is a modest saving — the image load dominates,
+and the warm `--version` p50 went from ~359ms to ~301ms — but on the source
+path it is the difference between ~3.3s and ~1.7s (`node --import tsx`).
 
 ---
 
