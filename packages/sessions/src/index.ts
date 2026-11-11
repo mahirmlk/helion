@@ -16,7 +16,9 @@
 // callers and tests keep working. Old `<id>.json` session files are left
 // untouched on disk (migration is out of scope for this phase).
 
+import { createHash } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { ContentBlock, Message } from '@helion/agent-core';
 import {
@@ -185,15 +187,37 @@ export class SessionStore {
   private initPromise: Promise<void> | null = null;
   /** The timer that keeps the documented flush interval. */
   private flushTimer: NodeJS.Timeout | null = null;
+  /** The directory the store was asked to use. */
+  private readonly requestedDir: string;
+  /** The directory it ended up using, when the requested one was unusable. */
+  private activeDir: string | null = null;
 
-  constructor(
-    public readonly dir: string,
-    opts: SessionStoreOptions = {},
-  ) {
+  constructor(requestedDir: string, opts: SessionStoreOptions = {}) {
+    this.requestedDir = requestedDir;
     this.opts = {
       journalFlushThreshold: opts.journalFlushThreshold ?? DEFAULT_FLUSH_THRESHOLD,
       journalFlushIntervalMs: opts.journalFlushIntervalMs ?? DEFAULT_FLUSH_INTERVAL_MS,
     };
+  }
+
+  /**
+   * Where the store's files actually live.
+   *
+   * This is the directory the store was asked for, unless that directory
+   * could not be created — see `initInner`.
+   */
+  get dir(): string {
+    return this.activeDir ?? this.requestedDir;
+  }
+
+  /**
+   * True when the store could not use the directory it was asked for and
+   * fell back to a temporary one. The surface tells the user, because a
+   * session that lives somewhere else is a session that will not be there
+   * next time.
+   */
+  get usedFallbackDir(): boolean {
+    return this.activeDir !== null && this.activeDir !== this.requestedDir;
   }
 
   static forDirectory(dir: string): SessionStore {
@@ -220,8 +244,8 @@ export class SessionStore {
   }
 
   private async initInner(): Promise<void> {
-    if (!this.dir) throw new Error('SessionStore: dir is required');
-    await fsp.mkdir(this.dir, { recursive: true, mode: 0o700 });
+    if (!this.requestedDir) throw new Error('SessionStore: dir is required');
+    await this.ensureDir();
     // Best-effort on Windows, where mode bits are not enforced.
     await fsp.chmod(this.dir, 0o700).catch(() => {});
     const db = await openDatabase(path.join(this.dir, 'helion.db'));
@@ -976,6 +1000,80 @@ export class SessionStore {
     this.journalAppendChains.clear();
     this.auditChains.clear();
   }
+
+  /**
+   * Makes the store's directory exist, falling back to a temporary one.
+   *
+   * The directory the store was asked for is the one the user expects: it
+   * is where `helion sessions` looks, where the Desktop's session list
+   * comes from, and where a resumed session has to be found. Losing it is
+   * bad, but losing the whole session store is worse: an unwritable
+   * directory must not stop the agent from running.
+   *
+   * The fallback is a per-request-directory folder under the OS temporary
+   * directory, so two projects do not share one store, and it is reported
+   * through `usedFallbackDir` so the surface can say where the sessions
+   * went.
+   */
+  private async ensureDir(): Promise<void> {
+    try {
+      await mkdirWithRetry(this.requestedDir);
+      this.activeDir = null;
+      return;
+    } catch (err) {
+      const fallback = path.join(os.tmpdir(), 'helion-sessions', shortHash(this.requestedDir));
+      try {
+        await mkdirWithRetry(fallback);
+        this.activeDir = fallback;
+      } catch {
+        // The fallback failed too: the original error is the informative one.
+        throw err;
+      }
+    }
+  }
+}
+
+/**
+ * A short, stable digest of a path, used to name the fallback directory.
+ */
+function shortHash(value: string): string {
+  return createHash('sha256').update(value).digest('hex').slice(0, 12);
+}
+
+/**
+ * Creates the store's directory, retrying the transient failures.
+ *
+ * On Windows a freshly written executable is scanned before it is allowed
+ * to do anything, and the process can be refused a write while that
+ * happens: `mkdir` fails with `EPERM` even though the directory could be
+ * created a moment later. A single failed `mkdir` used to take the whole
+ * CLI down — `helion sessions list`, `helion run` and the Tauri sidecar
+ * all died on it, and the sidecar's transport never came up.
+ *
+ * The retry is bounded, and it only repeats the errors that mean "try
+ * again": a path that is genuinely not creatable still fails, and still
+ * says why.
+ */
+const MKDIR_RETRY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY', 'ENOTEMPTY']);
+const MKDIR_RETRY_DELAYS_MS = [25, 75, 200, 500, 1200];
+
+async function mkdirWithRetry(dir: string): Promise<void> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= MKDIR_RETRY_DELAYS_MS.length; attempt++) {
+    try {
+      await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
+      return;
+    } catch (err) {
+      lastError = err;
+      const code =
+        typeof err === 'object' && err !== null ? (err as NodeJS.ErrnoException).code : undefined;
+      if (code === undefined || !MKDIR_RETRY_CODES.has(code)) throw err;
+      const delay = MKDIR_RETRY_DELAYS_MS[attempt];
+      if (delay === undefined) break;
+      await new Promise((r) => setTimeout(r, delay));
+    }
+  }
+  throw lastError;
 }
 
 /**
@@ -984,8 +1082,7 @@ export class SessionStore {
  * A rollback can itself fail — there may be no transaction to roll back
  * when the `BEGIN` was the statement that failed — and that failure must
  * not replace the informative error the caller is waiting for.
- */
-function rollback(db: SqliteDatabase): void {
+ */ function rollback(db: SqliteDatabase): void {
   try {
     db.exec('ROLLBACK');
   } catch {

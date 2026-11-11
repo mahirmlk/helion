@@ -138,6 +138,21 @@ jobs:
         run: bun run build:sandbox-helper
       - name: Verify the sandbox
         run: bun run verify:sandbox
+      # The shipped Windows binaries must actually work. A binary compiled
+      # with the repository root as the build's working directory starts and
+      # prints its version, but every absolute-path filesystem mutation fails
+      # with EPERM — so the CLI cannot create its session directory and the
+      # Tauri sidecar cannot start. That defect shipped because only the
+      # Linux job exercised the artifacts; the Windows job now builds them
+      # and runs the same smoke tests.
+      - name: Build CLI
+        run: bun run build:cli
+      - name: CLI smoke test
+        run: bun run smoke:cli
+      - name: Build sidecar
+        run: bun run build:sidecar
+      - name: Sidecar smoke test
+        run: bun run smoke:sidecar
 
   verify-macos:
     name: Verify (macOS)

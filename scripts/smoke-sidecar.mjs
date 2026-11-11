@@ -24,9 +24,13 @@ import process from 'node:process';
 import { decode, encode } from '@msgpack/msgpack';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
-const binary =
+// The child is spawned with `cwd` set to a scratch directory, and a relative
+// program path would be resolved against *that* directory — so the binary
+// path has to be absolute before it is handed to `spawn`.
+const binary = path.resolve(
   process.argv[2] ??
-  path.join(repoRoot, 'dist', process.platform === 'win32' ? 'helion.exe' : 'helion');
+    path.join(repoRoot, 'dist', process.platform === 'win32' ? 'helion.exe' : 'helion'),
+);
 
 if (!existsSync(binary)) {
   console.error(`sidecar binary not found: ${binary}`);
@@ -35,6 +39,7 @@ if (!existsSync(binary)) {
 }
 
 const workdir = await mkdtemp(path.join(os.tmpdir(), 'helion-sidecar-smoke-'));
+const dataDir = await mkdtemp(path.join(os.tmpdir(), 'helion-sidecar-data-'));
 const socketPath =
   process.platform === 'win32'
     ? `\\\\.\\pipe\\helion-smoke-${process.pid}`
@@ -44,40 +49,66 @@ const socketPath =
 // shared secret as its first frame.
 const authToken = randomBytes(32).toString('hex');
 
-const child = spawn(binary, ['run', '--headless', '--cwd', workdir, '--ipc', socketPath], {
-  cwd: workdir,
-  env: {
-    ...process.env,
-    // A placeholder key is enough: the sidecar only needs a constructed
-    // provider to start, and no prompt is sent during the smoke test.
-    ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY ?? 'smoke-test-key',
-    HELION_IPC_TOKEN: authToken,
-  },
-  stdio: ['ignore', 'pipe', 'pipe'],
-});
-
 let stderr = '';
-child.stderr.on('data', (d) => {
-  stderr += d.toString('utf8');
-});
-child.stdout.on('data', () => {
-  /* the sidecar speaks over IPC, not stdout */
-});
+let child = null;
+
+function spawnSidecar() {
+  const proc = spawn(binary, ['run', '--headless', '--cwd', workdir, '--ipc', socketPath], {
+    cwd: workdir,
+    env: {
+      ...process.env,
+      // A placeholder key is enough: the sidecar only needs a constructed
+      // provider to start, and no prompt is sent during the smoke test.
+      ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY ?? 'smoke-test-key',
+      HELION_IPC_TOKEN: authToken,
+      // Keep the smoke test out of the user's real session store: the
+      // sidecar opens a session, and that must not land in the app data
+      // directory.
+      //
+      // The data directory is deliberately *not* inside the sidecar's
+      // working directory: a compiled Bun binary cannot create a
+      // directory underneath its own working directory (the path is
+      // resolved inside the binary's embedded filesystem), and the
+      // sidecar would die on it before it ever bound its transport.
+      HELION_DATA_DIR: dataDir,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  proc.stderr.on('data', (d) => {
+    stderr += d.toString('utf8');
+  });
+  proc.stdout.on('data', () => {
+    /* the sidecar speaks over IPC, not stdout */
+  });
+  child = proc;
+  return proc;
+}
+
+spawnSidecar();
 
 function cleanup(code) {
   try {
-    child.kill();
+    child?.kill();
   } catch {
     /* already gone */
   }
-  void rm(workdir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).finally(() =>
-    process.exit(code),
-  );
+  void Promise.all([
+    rm(workdir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }),
+    rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }),
+  ]).finally(() => process.exit(code));
 }
 
-function connectWithRetry(attempts = 100) {
+// The sidecar loads the whole CLI graph before it binds the transport, so
+// the pipe can appear a few seconds after the process starts — longer on a
+// cold page cache or a loaded machine. The window is a deadline, not a fixed
+// number of attempts: an attempt count makes the test a coin flip on a slow
+// machine, which is how a broken sidecar once slipped through.
+const CONNECT_TIMEOUT_MS = 60_000;
+
+function connectWithRetry() {
   return new Promise((resolve, reject) => {
-    const attempt = (left) => {
+    const deadline = Date.now() + CONNECT_TIMEOUT_MS;
+    const attempt = () => {
       const socket = net.createConnection(socketPath);
       socket.once('connect', () => {
         // Authenticate first: the sidecar routes nothing until the shared
@@ -90,19 +121,49 @@ function connectWithRetry(attempts = 100) {
       });
       socket.once('error', () => {
         socket.destroy();
-        if (left <= 0) {
+        if (Date.now() >= deadline) {
           reject(new Error(`could not connect to ${socketPath}`));
           return;
         }
-        setTimeout(() => attempt(left - 1), 50);
+        setTimeout(attempt, 50);
       });
     };
-    attempt(attempts);
+    attempt();
   });
 }
 
+// A sidecar that dies before it binds its transport is a failure, but
+// Windows can refuse the sidecar's first directory creation while it scans
+// a freshly written executable — so the sidecar is started again before the
+// attempt is called a failure.
+const START_ATTEMPTS = 4;
+
+async function connectWithRespawn() {
+  let lastError = null;
+  for (let attempt = 1; attempt <= START_ATTEMPTS; attempt++) {
+    if (child?.exitCode !== null && child?.exitCode !== undefined) {
+      // The previous sidecar is gone; start another one.
+    }
+    try {
+      return await connectWithRetry();
+    } catch (err) {
+      lastError = err;
+      if (attempt === START_ATTEMPTS) break;
+      console.warn(`sidecar smoke test: attempt ${attempt} failed, restarting the sidecar`);
+      try {
+        child?.kill();
+      } catch {
+        /* already gone */
+      }
+      spawnSidecar();
+      await new Promise((r) => setTimeout(r, 1000 * attempt));
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
+}
+
 try {
-  const socket = await connectWithRetry();
+  const socket = await connectWithRespawn();
   const first = await new Promise((resolve, reject) => {
     let pending = Buffer.alloc(0);
     const timer = setTimeout(
