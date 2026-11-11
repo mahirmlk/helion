@@ -2,8 +2,19 @@
 import process from 'node:process';
 import type { ModelProvider, Tool } from '@helion/agent-core';
 import type { ConfigSource, ProviderConfig, ProvidersConfig } from '../lib/models-config.js';
-import { defaultSystemPrompt } from '../lib/system-prompt.js';
-import { buildProgram } from '../program.js';
+import { version } from '../version.js';
+
+// Fast path: `--version` must not pay for loading the whole CLI graph
+// (commander + command registry + system prompt). The command registry is
+// imported dynamically, so answering it here means its module — and every
+// module it pulls in — is never evaluated. The bundle still parses once.
+//
+// The process is *not* exited here: `process.stdout.write` to a pipe is
+// asynchronous, and exiting straight after it truncates the output
+// (`helion --version | head` can print nothing). Returning instead lets
+// the write flush and the process end on its own.
+const wantsVersionOnly =
+  process.argv.length === 3 && (process.argv[2] === '--version' || process.argv[2] === '-V');
 
 type ProviderOptions = Record<string, unknown>;
 type ResolvedConfig = Awaited<
@@ -67,8 +78,13 @@ async function main(): Promise<void> {
     return toolsPromise;
   };
 
-  const systemPrompt = defaultSystemPrompt();
-  const program = buildProgram({ providerFactory, toolsLoader, systemPrompt });
+  const { defaultSystemPrompt } = await import('../lib/system-prompt.js');
+  const { buildProgram } = await import('../program.js');
+  const program = buildProgram({
+    providerFactory,
+    toolsLoader,
+    systemPrompt: defaultSystemPrompt(),
+  });
   await program.parseAsync(process.argv);
 }
 
@@ -148,8 +164,13 @@ export async function resolveEnvInterpolation(
 
 export type { ProviderConfig, ProvidersConfig };
 
-main().catch((err) => {
-  const msg = err instanceof Error ? (err.stack ?? err.message) : String(err);
-  process.stderr.write(`helion: ${msg}\n`);
-  process.exitCode = 1;
-});
+if (wantsVersionOnly) {
+  // The fast path: no command registry, no system prompt, no provider.
+  process.stdout.write(`${version}\n`);
+} else {
+  main().catch((err) => {
+    const msg = err instanceof Error ? (err.stack ?? err.message) : String(err);
+    process.stderr.write(`helion: ${msg}\n`);
+    process.exitCode = 1;
+  });
+}
