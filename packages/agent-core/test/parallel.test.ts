@@ -4,13 +4,15 @@ import { Agent, AutoApprovePermissionEngine } from '../src/index.js';
 import type { Tool, ToolCall } from '../src/types.js';
 import { NullProvider } from './fixtures/null-provider.js';
 
-type AsyncTool = Tool & { runs: () => number };
+type AsyncTool = Tool & { runs: () => number; starts: () => number[] };
 
 function asyncTool(name: string, delayMs: number): AsyncTool {
   let runs = 0;
+  const starts: number[] = [];
   const execute = async () => {
     runs += 1;
     const started = Date.now();
+    starts.push(started);
     await new Promise((r) => setTimeout(r, delayMs));
     return `${name}:${Date.now() - started}ms`;
   };
@@ -20,6 +22,7 @@ function asyncTool(name: string, delayMs: number): AsyncTool {
     parameters: { type: 'object', properties: {} },
     execute,
     runs: () => runs,
+    starts: () => starts,
   };
 }
 
@@ -52,7 +55,6 @@ describe('Parallel Safe Tool Execution', () => {
     const b = asyncTool('grep', 200);
     const c = asyncTool('glob', 200);
 
-    const start = Date.now();
     await collect(
       [a, b, c],
       [
@@ -61,15 +63,21 @@ describe('Parallel Safe Tool Execution', () => {
         { id: '3', name: 'glob', arguments: { pattern: '*.ts' } },
       ],
     );
-    const wallClock = Date.now() - start;
 
     expect(a.runs()).toBe(1);
     expect(b.runs()).toBe(1);
     expect(c.runs()).toBe(1);
-    // Three 200ms tools in parallel land near 200-300ms; serial execution
-    // would need ~600ms. The generous cutoff tolerates scheduler jitter on
-    // loaded machines while still proving concurrency.
-    expect(wallClock).toBeLessThan(450);
+
+    // The proof that the calls ran *together* is when they started, not how
+    // long the whole run took: three 200ms calls that start together take
+    // about 200ms, three that run one after another take about 600ms, and
+    // which of those a wall clock shows depends on how busy the machine is.
+    // The start times do not: run serially, the second call would start
+    // ~200ms after the first.
+    const starts = [a.starts(), b.starts(), c.starts()].flat().sort((x, y) => x - y);
+    expect(starts).toHaveLength(3);
+    const spread = starts[starts.length - 1]! - starts[0]!;
+    expect(spread).toBeLessThan(100);
   });
 
   it('emits tool_result events for every call in a parallel batch', async () => {
