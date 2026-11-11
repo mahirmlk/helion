@@ -28,7 +28,7 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks();
   await store.close();
-  await fsp.rm(dir, { recursive: true, force: true });
+  await fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 async function collect(agent: Agent, text = 'go'): Promise<AgentEvent[]> {

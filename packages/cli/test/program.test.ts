@@ -12,7 +12,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   process.chdir(os.homedir());
-  await fsp.rm(tmp, { recursive: true, force: true });
+  await fsp.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   vi.restoreAllMocks();
 });
 

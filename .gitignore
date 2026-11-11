@@ -100,5 +100,8 @@ Desktop.ini
 # Tool scratch
 .tool-scratch/
 
+# The per-run temporary directory the test suites use
+.test-temp/
+
 # Temporary files
 .tmp-*

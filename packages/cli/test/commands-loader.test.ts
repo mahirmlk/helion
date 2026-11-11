@@ -22,7 +22,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   process.env = savedEnv;
-  await fsp.rm(tmp, { recursive: true, force: true });
+  await fsp.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 describe('parseCommandFile', () => {
@@ -83,7 +83,7 @@ hi $1`,
     const { commands, conflicts } = await loadCustomCommands({ cwd: process.cwd() });
     expect(commands.has('greet')).toBe(true);
     expect(conflicts).toEqual([]);
-    await fsp.rm(dir, { recursive: true, force: true });
+    await fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   it('detects conflicts with built-in command names', async () => {
@@ -101,7 +101,7 @@ help body`,
     );
     const { conflicts } = await loadCustomCommands({ cwd: process.cwd() });
     expect(conflicts).toContain('help');
-    await fsp.rm(dir, { recursive: true, force: true });
+    await fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   it('loads inline commands from the inline option', async () => {
@@ -194,7 +194,11 @@ body`;
   }, 30_000);
 
   it('refuses @file references outside the workspace', async () => {
-    const outside = path.join(os.tmpdir(), 'helion-test-outside.txt');
+    // The file has to be genuinely outside the workspace: the suite's
+    // temporary directory lives inside the repository, so a file in it
+    // would not be an escape.
+    const outsideRoot = process.env.HELION_TEST_OUTSIDE_DIR ?? os.tmpdir();
+    const outside = path.join(outsideRoot, 'helion-test-outside.txt');
     await fsp.writeFile(outside, 'SECRET OUTSIDE', 'utf8');
     try {
       const raw = `---

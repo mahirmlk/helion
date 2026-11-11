@@ -25,7 +25,7 @@ afterEach(async () => {
   for (const s of stores) {
     await s.close();
   }
-  await fsp.rm(tmp, { recursive: true, force: true });
+  await fsp.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 function trackedStore(): SessionStore {

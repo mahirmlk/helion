@@ -15,7 +15,7 @@ beforeEach(async () => {
   tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-grounding-'));
 });
 afterEach(async () => {
-  await fsp.rm(tmpDir, { recursive: true, force: true });
+  await fsp.rm(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 function tracker(): GroundingTracker {

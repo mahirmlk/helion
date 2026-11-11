@@ -70,8 +70,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await fsp.rm(dataDir, { recursive: true, force: true });
-  await fsp.rm(cwd, { recursive: true, force: true });
+  await fsp.rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  await fsp.rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 describe('helion run --persist (IMP-037)', () => {

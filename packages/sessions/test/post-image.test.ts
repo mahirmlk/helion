@@ -13,7 +13,7 @@ beforeEach(async () => {
   dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-postimage-'));
 });
 afterEach(async () => {
-  await fsp.rm(dir, { recursive: true, force: true });
+  await fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 describe('file journal post-image (IMP-053b)', () => {

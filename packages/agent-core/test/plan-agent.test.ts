@@ -175,7 +175,7 @@ describe('PlanAgent', () => {
       }
     } finally {
       await store.close();
-      await fsp.rm(dir, { recursive: true, force: true });
+      await fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -326,7 +326,7 @@ describe('PlanAgent', () => {
       }
     } finally {
       await store.close();
-      await fsp.rm(dir, { recursive: true, force: true });
+      await fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 

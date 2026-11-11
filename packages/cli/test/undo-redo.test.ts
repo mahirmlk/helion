@@ -13,7 +13,7 @@ beforeEach(async () => {
   fs = await FileStore.create(tmp);
 });
 afterEach(async () => {
-  await fsp.rm(tmp, { recursive: true, force: true });
+  await fsp.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 function entry(seq: number, file: string, content: string, nextContent?: string): FileJournalEntry {

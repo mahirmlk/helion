@@ -11,7 +11,7 @@ beforeEach(async () => {
   tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-shell-'));
 });
 afterEach(async () => {
-  await fsp.rm(tmpDir, { recursive: true, force: true });
+  await fsp.rm(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 describe('buildShellInvocation', () => {

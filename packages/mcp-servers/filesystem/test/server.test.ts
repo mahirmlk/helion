@@ -14,7 +14,7 @@ beforeEach(async () => {
   await fsp.writeFile(path.join(tmp, 'sub', 'nested.md'), '# nested', 'utf8');
 });
 afterEach(async () => {
-  await fsp.rm(tmp, { recursive: true, force: true });
+  await fsp.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 async function withClient<T>(root: string, fn: (client: McpSdkClient) => Promise<T>): Promise<T> {

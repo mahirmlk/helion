@@ -175,7 +175,7 @@ describe('buildIndexFromDir', () => {
   });
 
   afterEach(async () => {
-    await fsp.rm(tmpDir, { recursive: true, force: true });
+    await fsp.rm(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   it('indexes files and skips ignored dirs and binaries', async () => {
@@ -213,7 +213,7 @@ describe('buildIndexFromDir — what it indexes (IMP-018)', () => {
     tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-rag-'));
   });
   afterEach(async () => {
-    await fsp.rm(tmpDir, { recursive: true, force: true });
+    await fsp.rm(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   it('never indexes a file that holds a secret', async () => {

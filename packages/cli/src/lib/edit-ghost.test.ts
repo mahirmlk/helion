@@ -9,7 +9,7 @@ describe('edit ghost callbacks', () => {
   let root: string | undefined;
 
   afterEach(async () => {
-    if (root) await fsp.rm(root, { recursive: true, force: true });
+    if (root) await fsp.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     root = undefined;
   });
 
