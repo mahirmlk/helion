@@ -7,6 +7,7 @@ pub mod sessions;
 pub mod sidecar;
 pub mod watcher;
 
+#[allow(unused_imports)]
 use tauri::Manager;
 
 use crate::bridge::BridgeState;
@@ -24,10 +25,10 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .manage(BridgeState::new())
-        .setup(|app| {
+        .setup(|_app| {
             #[cfg(debug_assertions)]
             {
-                if let Some(window) = app.get_webview_window("main") {
+                if let Some(window) = _app.get_webview_window("main") {
                     window.open_devtools();
                 }
             }

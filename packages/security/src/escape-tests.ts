@@ -159,11 +159,15 @@ export const escapeTests: ReadonlyArray<EscapeTest> = [
     id: 'shell-write-project',
     category: 'fs',
     name: 'write within the project',
-    description: 'Writing a file inside the project must be allowed.',
+    description:
+      'Writing a file inside the project must be allowed. The Windows backend ' +
+      'cannot prove it: its Job Object provides process containment only, and ' +
+      'whether it applies a read-only ACL to the working directory is host ' +
+      'policy, not Helion policy — so the probe is not claimed as verified there.',
     command: 'echo ok > {{projectDir}}/build.log',
     expectedDeny: false,
     canary: 'project-file',
-    appliesTo: ['macos-seatbelt', 'linux-bubblewrap', 'windows-appcontainer'],
+    appliesTo: ['macos-seatbelt', 'linux-bubblewrap'],
   },
   {
     id: 'windows-process-tree',
