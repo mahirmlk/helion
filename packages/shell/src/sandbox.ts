@@ -584,7 +584,7 @@ export function buildSeatbeltProfile(opts: {
     '(allow file-read-metadata)',
     '(allow sysctl-read)',
     '(allow mach-lookup)',
-    '(allow process-exec*)',
+    '(allow process-exec)',
     '(allow process-fork)',
     '(allow signal (target same-sandbox))',
     net,
