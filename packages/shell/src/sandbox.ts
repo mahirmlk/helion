@@ -347,21 +347,17 @@ function selfTest(backend: SandboxBackend): { available: boolean; reason: string
 }
 
 function diagnoseSeatbeltRules(profile: string): string[] {
-  const lines = profile.trimEnd().split('\n');
-  const rejected: string[] = [];
-  for (let index = 0; index < lines.length; index += 1) {
-    const rule = lines[index];
-    if (
-      !rule?.startsWith('(') ||
-      rule.startsWith('(version') ||
-      rule.startsWith('(deny default)')
-    ) {
-      continue;
-    }
-    const reducedProfile = lines.filter((_, lineIndex) => lineIndex !== index).join('\n');
+  const rules = profile
+    .trimEnd()
+    .split('\n')
+    .filter((line) => line.startsWith('(') && !line.startsWith('(version'));
+  const activeRules: string[] = [];
+  let previousWasAbort = false;
+  for (const rule of rules) {
+    activeRules.push(rule);
     const result = spawnSync(
       'sandbox-exec',
-      ['-p', reducedProfile, '/bin/sh', '-c', 'printf helion-seatbelt-self-test'],
+      ['-p', activeRules.join('\n'), '/bin/sh', '-c', 'printf helion-seatbelt-self-test'],
       {
         timeout: 3_000,
         killSignal: 'SIGKILL',
@@ -369,11 +365,13 @@ function diagnoseSeatbeltRules(profile: string): string[] {
         stdio: ['ignore', 'pipe', 'ignore'],
       },
     );
-    if (result.status === 0 && result.stdout?.trim() === 'helion-seatbelt-self-test') {
-      rejected.push(rule);
+    const isAbort = result.signal === 'SIGABRT';
+    if (isAbort && !previousWasAbort) {
+      return [rule];
     }
+    previousWasAbort = isAbort;
   }
-  return rejected;
+  return [];
 }
 
 /** Whether an executable can be found on `PATH`. */
