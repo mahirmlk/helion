@@ -588,6 +588,7 @@ export function buildSeatbeltProfile(opts: {
     '/private/etc/ssl/cert.pem',
   ];
   const executableMapPaths = [
+    '/System/Library',
     '/System/Library/Frameworks',
     '/System/Library/PrivateFrameworks',
     '/System/Library/SubFrameworks',
