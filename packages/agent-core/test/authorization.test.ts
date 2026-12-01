@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   ActionAuthorizationLedger,
@@ -85,6 +86,11 @@ describe('ActionAuthorizationLedger', () => {
     expect(permissionActionDigest(first)).not.toBe(
       permissionActionDigest({ ...reordered, args: { list: [2, 1], nested: { a: 1, b: 2 } } }),
     );
+  });
+
+  it('uses SHA-256 over canonical arguments', () => {
+    const expected = createHash('sha256').update('{"a":1,"b":2}').digest('hex');
+    expect(permissionArgumentsDigest({ b: 2, a: 1 })).toBe(expected);
   });
 
   it('consumes the exact grant at the tool effect boundary', async () => {
