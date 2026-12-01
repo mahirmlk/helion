@@ -259,6 +259,7 @@ describe('seatbelt profile', () => {
     expect(profile).toContain('(allow file-read* (subpath "/System/Library"))');
     expect(profile).toContain('(allow file-read* (subpath "/tmp/proj"))');
     expect(profile).toContain('(allow file-read* (literal "/etc/hosts"))');
+    expect(profile).toContain('(allow file-read* (literal "/private/etc/ssl/openssl.cnf"))');
     expect(profile).not.toContain('(allow file-read*)\n');
     expect(profile).toContain('(deny file-write*)');
     expect(profile).toContain('(allow file-write* (subpath "/tmp"))');

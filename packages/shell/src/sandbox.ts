@@ -586,6 +586,7 @@ export function buildSeatbeltProfile(opts: {
     '/etc/services',
     '/etc/ssl/cert.pem',
     '/private/etc/ssl/cert.pem',
+    '/private/etc/ssl/openssl.cnf',
   ];
   const executableMapPaths = [
     '/System/Library',
