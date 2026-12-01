@@ -14,6 +14,7 @@ export type FileFingerprint = {
   ctimeMs: number;
   dev?: string;
   ino?: string;
+  contentHash?: string;
 };
 
 /** Path of a known/open document in the current session. */
@@ -157,7 +158,8 @@ function sameVersion(a: FileFingerprint, b: FileFingerprint): boolean {
     a.size === b.size &&
     a.ctimeMs === b.ctimeMs &&
     (a.dev === undefined || b.dev === undefined || a.dev === b.dev) &&
-    (a.ino === undefined || b.ino === undefined || a.ino === b.ino)
+    (a.ino === undefined || b.ino === undefined || a.ino === b.ino) &&
+    (a.contentHash === undefined || a.contentHash === b.contentHash)
   );
 }
 

@@ -139,6 +139,12 @@ jobs:
       - name: Build sandbox helper
         run: bun run build:sandbox-helper
       - name: Verify the sandbox
+        # Windows currently provides Job Object process containment only. The
+        # isolated disposable runner opts in solely so those supported probes
+        # can verify process cleanup and project writes; FS/network isolation
+        # probes remain unverified by design.
+        env:
+          HELION_UNSAFE_WINDOWS_SHELL: '1'
         run: bun run verify:sandbox
 
   verify-macos:

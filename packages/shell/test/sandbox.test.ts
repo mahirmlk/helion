@@ -320,6 +320,7 @@ describe('the sandbox on this machine', () => {
   it.skipIf(!availability.available)('runs a command inside the real sandbox', async () => {
     const plan = planSandbox({ policy, root: tmp, command: 'echo sandboxed' });
     const result = await exec('echo sandboxed', { cwd: tmp, sandbox: plan });
+    expect(result.exitCode, result.stderr).toBe(0);
     expect(result.stdout).toContain('sandboxed');
   });
 

@@ -271,7 +271,19 @@ function selfTest(backend: SandboxBackend): { available: boolean; reason: string
       backend === 'macos-seatbelt'
         ? {
             command: 'sandbox-exec',
-            args: ['-p', '(version 1)\n(allow default)\n', '/usr/bin/true'],
+            args: [
+              '-p',
+              buildSeatbeltProfile({
+                root: realPathOf(process.cwd()),
+                allowNetwork: false,
+                extraReadPaths: pathDirectories(),
+                extraWritePaths: ['/tmp', '/private/tmp'],
+                extraDenyReadPaths: sensitiveHomePaths(process.env.HOME ?? homedir()),
+              }),
+              '/bin/sh',
+              '-c',
+              'printf helion-seatbelt-self-test',
+            ],
           }
         : {
             command: 'bwrap',
@@ -288,7 +300,8 @@ function selfTest(backend: SandboxBackend): { available: boolean; reason: string
     });
     const detail = (r.stderr ?? '').trim().split('\n').slice(0, 3).join(' ').trim();
     result =
-      r.status === 0
+      r.status === 0 &&
+      (backend !== 'macos-seatbelt' || r.stdout?.trim() === 'helion-seatbelt-self-test')
         ? { available: true, reason: '' }
         : {
             available: false,

@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { constants, type BigIntStats, type Stats, promises as fsp } from 'node:fs';
 import path from 'node:path';
 import { type EditResult, type FileEdit, applyEdit } from './edit.js';
@@ -14,6 +14,7 @@ export type FileStat = {
   ctimeMs: number;
   dev?: string;
   ino?: string;
+  contentHash?: string;
   isFile: boolean;
   isDirectory: boolean;
   isSymlink: boolean;
@@ -107,8 +108,11 @@ export class FileStore {
     const handle = await openReadOnly(abs);
     try {
       const stats = await handle.stat({ bigint: true });
-      const content = await handle.readFile('utf8');
-      return { content, stat: toFileStat(abs, stats) };
+      const bytes = await handle.readFile();
+      const afterRead = await handle.stat({ bigint: true });
+      if (!sameStatIdentity(stats, afterRead)) throw new FileVersionConflictError(requested);
+      const content = bytes.toString('utf8');
+      return { content, stat: toFileStat(abs, afterRead, contentHash(bytes)) };
     } finally {
       await handle.close();
     }
@@ -137,8 +141,9 @@ export class FileStore {
 
   async stat(requested: string): Promise<FileStat> {
     const abs = await this.resolveInside(requested);
-    const stats = await fsp.lstat(abs, { bigint: true });
-    return toFileStat(abs, stats);
+    const metadata = await fsp.stat(abs, { bigint: true });
+    if (metadata.isDirectory()) return toFileStat(abs, metadata);
+    return (await this.readResolvedWithStat(abs)).stat;
   }
 
   async write(requested: string, content: string): Promise<void> {
@@ -189,8 +194,11 @@ export class FileStore {
     const handle = await openReadOnly(abs);
     try {
       const stats = await handle.stat({ bigint: true });
-      const content = await handle.readFile('utf8');
-      return { content, stat: toFileStat(abs, stats) };
+      const bytes = await handle.readFile();
+      const afterRead = await handle.stat({ bigint: true });
+      if (!sameStatIdentity(stats, afterRead)) throw new FileVersionConflictError(abs);
+      const content = bytes.toString('utf8');
+      return { content, stat: toFileStat(abs, afterRead, contentHash(bytes)) };
     } finally {
       await handle.close();
     }
@@ -279,7 +287,7 @@ function openReadOnly(abs: string) {
   return fsp.open(abs, flags);
 }
 
-function toFileStat(abs: string, s: Stats | BigIntStats): FileStat {
+function toFileStat(abs: string, s: Stats | BigIntStats, digest?: string): FileStat {
   return {
     path: abs,
     size: Number(s.size),
@@ -287,6 +295,7 @@ function toFileStat(abs: string, s: Stats | BigIntStats): FileStat {
     ctimeMs: Number(s.ctimeMs),
     ...(typeof s.dev === 'bigint' ? { dev: s.dev.toString() } : {}),
     ...(typeof s.ino === 'bigint' ? { ino: s.ino.toString() } : {}),
+    ...(digest !== undefined ? { contentHash: digest } : {}),
     isFile: s.isFile(),
     isDirectory: s.isDirectory(),
     isSymlink: s.isSymbolicLink(),
@@ -304,6 +313,7 @@ function toFingerprint(stat: FileStat): FileFingerprint {
     ctimeMs: stat.ctimeMs,
     ...(stat.dev !== undefined ? { dev: stat.dev } : {}),
     ...(stat.ino !== undefined ? { ino: stat.ino } : {}),
+    ...(stat.contentHash !== undefined ? { contentHash: stat.contentHash } : {}),
   };
 }
 
@@ -313,7 +323,8 @@ function sameFingerprint(expected: FileFingerprint, actual: FileFingerprint): bo
     expected.size === actual.size &&
     expected.ctimeMs === actual.ctimeMs &&
     (expected.dev === undefined || actual.dev === undefined || expected.dev === actual.dev) &&
-    (expected.ino === undefined || actual.ino === undefined || expected.ino === actual.ino)
+    (expected.ino === undefined || actual.ino === undefined || expected.ino === actual.ino) &&
+    (expected.contentHash === undefined || expected.contentHash === actual.contentHash)
   );
 }
 
@@ -333,7 +344,7 @@ async function atomicWrite(
     prev = null;
   }
   if (expectedFingerprint !== undefined) {
-    const actual = prev ? toFingerprint(toFileStat(abs, prev)) : null;
+    const actual = prev ? await fingerprintOnDisk(abs) : null;
     if (
       expectedFingerprint === null
         ? actual !== null
@@ -410,7 +421,7 @@ async function assertExpectedVersion(
     if (!isMissingPath(error)) throw error;
     current = null;
   }
-  const actual = current ? toFingerprint(toFileStat(abs, current)) : null;
+  const actual = current ? await fingerprintOnDisk(abs) : null;
   if (
     expectedFingerprint === null
       ? actual !== null
@@ -418,6 +429,41 @@ async function assertExpectedVersion(
   ) {
     throw new FileVersionConflictError(abs);
   }
+}
+
+async function fingerprintOnDisk(abs: string): Promise<FileFingerprint | null> {
+  let handle: Awaited<ReturnType<typeof fsp.open>> | undefined;
+  try {
+    handle = await openReadOnly(abs);
+    const before = await handle.stat({ bigint: true });
+    const bytes = await handle.readFile();
+    const after = await handle.stat({ bigint: true });
+    if (!sameStatIdentity(before, after)) throw new FileVersionConflictError(abs);
+    const pathStat = await fsp.stat(abs, { bigint: true });
+    if (pathStat.dev !== after.dev || pathStat.ino !== after.ino) {
+      throw new FileVersionConflictError(abs);
+    }
+    return toFingerprint(toFileStat(abs, after, contentHash(bytes)));
+  } catch (error) {
+    if (isMissingPath(error)) return null;
+    throw error;
+  } finally {
+    await handle?.close();
+  }
+}
+
+function contentHash(bytes: Uint8Array): string {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+function sameStatIdentity(a: BigIntStats, b: BigIntStats): boolean {
+  return (
+    a.dev === b.dev &&
+    a.ino === b.ino &&
+    a.size === b.size &&
+    a.mtimeNs === b.mtimeNs &&
+    a.ctimeNs === b.ctimeNs
+  );
 }
 
 function sleep(ms: number): Promise<void> {
