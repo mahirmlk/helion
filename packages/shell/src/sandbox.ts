@@ -356,7 +356,7 @@ function diagnoseSeatbeltRules(profile: string): string[] {
   const rules = profile
     .trimEnd()
     .split('\n')
-    .filter((line) => line.startsWith('(') && !line.startsWith('(version'));
+    .filter((line) => line.startsWith('('));
   const activeRules: string[] = [];
   let previousWasAbort = false;
   for (const rule of rules) {
