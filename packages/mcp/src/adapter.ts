@@ -34,6 +34,7 @@ export function mcpToolToHelion(opts: McpToolAdapterOptions): Tool {
       const actualAction = {
         kind: 'other' as const,
         tool: name,
+        origin: 'mcp' as const,
         source: serverId,
         args,
         argsDigest: permissionArgumentsDigest(args),

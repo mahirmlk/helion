@@ -166,6 +166,7 @@ describe('mcpToolToHelion', () => {
           {
             kind: 'other',
             tool: tool.name,
+            origin: 'mcp',
             source: 'demo',
             args: approvedArgs,
             argsDigest: permissionArgumentsDigest(approvedArgs),

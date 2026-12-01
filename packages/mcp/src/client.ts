@@ -1,4 +1,4 @@
-import { assertAllowedUrl, guardedFetch } from '@helion/security';
+import { assertAllowedUrl, guardedFetch, pinnedFetch } from '@helion/security';
 import { Client as McpSdkClient } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -164,7 +164,7 @@ export class McpClient {
     assertAllowedUrl(url, `mcp server "${this.serverId}" URL`, guard);
     const headers = this.server.headers ?? {};
     // The guarded fetch also re-validates every redirect destination.
-    const fetchImpl = guardedFetch({ guard });
+    const fetchImpl = guardedFetch({ guard, fetchImpl: pinnedFetch({ guard }) });
     if (this.server.type === 'sse') {
       return new SSEClientTransport(url, {
         requestInit: { headers },

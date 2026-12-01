@@ -30,6 +30,8 @@ export {
   type GuardedFetchOptions,
 } from './ssrf.js';
 
+export { pinnedFetch, type PinnedFetchOptions } from './pinned-fetch.js';
+
 export {
   isSensitivePath,
   SENSITIVE_FILE_PATTERNS,
