@@ -39,6 +39,10 @@ export function projectSessionsDir(cwd: string, dataDir: string = defaultDataDir
   return path.join(sessionsDir(dataDir), projectHash(cwd));
 }
 
+export function workspaceLeaseDir(dataDir: string = defaultDataDir()): string {
+  return path.join(dataDir, 'workspace-leases');
+}
+
 export function modelsConfigPath(configDir: string = defaultConfigDir()): string {
   return path.join(configDir, 'models.yaml');
 }

@@ -9,6 +9,7 @@ import type {
   ProviderId,
   Tool,
 } from '@helion/agent-core';
+import { WorkspaceLeaseHeldError } from '@helion/fs';
 import { SessionStore } from '@helion/sessions';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runOnce } from '../src/commands/run.js';
@@ -75,6 +76,52 @@ afterEach(async () => {
 });
 
 describe('helion run --persist (IMP-037)', () => {
+  it('refuses a concurrent one-shot run in the same workspace', async () => {
+    let signalStarted: (() => void) | undefined;
+    let finishProvider: (() => void) | undefined;
+    const providerStarted = new Promise<void>((resolve) => {
+      signalStarted = resolve;
+    });
+    const providerGate = new Promise<void>((resolve) => {
+      finishProvider = resolve;
+    });
+    const slowProvider: ModelProvider = {
+      id: 'custom',
+      model: 'scripted/slow',
+      capabilities: {
+        toolCalling: 'native',
+        streaming: 'sse',
+        maxContextTokens: 4096,
+        supportsImages: false,
+        supportsPromptCache: false,
+      },
+      async *complete() {
+        signalStarted?.();
+        await providerGate;
+        yield { type: 'text_delta', text: 'done' };
+        yield { type: 'message_end', finish_reason: 'stop' };
+      },
+      estimateTokens: () => 0,
+      async countTokens() {
+        return 0;
+      },
+    };
+    const options = {
+      prompt: 'work',
+      provider: slowProvider,
+      tools: [],
+      systemPrompt: 'be brief',
+      cwd,
+      env: {},
+      dataDir,
+    };
+    const first = runOnce(options);
+    await providerStarted;
+    await expect(runOnce(options)).rejects.toBeInstanceOf(WorkspaceLeaseHeldError);
+    finishProvider?.();
+    await expect(first).resolves.toMatchObject({ reason: 'completed' });
+  });
+
   it('persists the complete transcript', async () => {
     const result = await runOnce({
       prompt: 'read a.txt',

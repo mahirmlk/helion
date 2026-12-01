@@ -36,6 +36,7 @@ function echoProvider(): ModelProvider {
 }
 
 const NO_TOOLS: Tool[] = [];
+const TEST_LEASE_DIRECTORY = path.join(tmpdir(), 'helion-headless-test-leases');
 
 /** A provider that asks for one slow tool call, then finishes. */
 function slowToolProvider(): ModelProvider {
@@ -117,6 +118,7 @@ describe('runHeadless', () => {
     const out = sink(stdout);
 
     const done = runHeadless({
+      leaseDirectory: TEST_LEASE_DIRECTORY,
       provider: echoProvider(),
       tools: NO_TOOLS,
       systemPrompt: 'sys',
@@ -154,6 +156,7 @@ describe('runHeadless', () => {
     const out = sink(stdout);
 
     const done = runHeadless({
+      leaseDirectory: TEST_LEASE_DIRECTORY,
       provider: echoProvider(),
       tools: NO_TOOLS,
       systemPrompt: 'sys',
@@ -196,6 +199,7 @@ describe('runHeadless', () => {
     const out = sink(stdout);
 
     const done = runHeadless({
+      leaseDirectory: TEST_LEASE_DIRECTORY,
       provider: echoProvider(),
       tools: NO_TOOLS,
       systemPrompt: 'sys',
@@ -235,6 +239,7 @@ describe('runHeadless', () => {
     const token = 'b'.repeat(64);
 
     const done = runHeadless({
+      leaseDirectory: TEST_LEASE_DIRECTORY,
       provider: echoProvider(),
       tools: NO_TOOLS,
       systemPrompt: 'sys',
@@ -337,6 +342,7 @@ describe('runHeadless — abort cancels the run (IMP-012)', () => {
     const out = sink(stdout);
 
     const done = runHeadless({
+      leaseDirectory: TEST_LEASE_DIRECTORY,
       provider: slowToolProvider(),
       tools: [SLOW_TOOL],
       systemPrompt: 'sys',
@@ -413,6 +419,7 @@ describe('runHeadless — multi-turn history (IMP-011)', () => {
     };
 
     const done = runHeadless({
+      leaseDirectory: TEST_LEASE_DIRECTORY,
       provider,
       tools: [NOOP_TOOL],
       systemPrompt: 'sys',
@@ -473,6 +480,7 @@ describe('runHeadless — malformed permission decisions deny (IMP-010)', () => 
     const out = sink(stdout);
 
     const done = runHeadless({
+      leaseDirectory: TEST_LEASE_DIRECTORY,
       provider: echoProvider(),
       tools: NO_TOOLS,
       systemPrompt: 'sys',
@@ -533,6 +541,7 @@ describe('runHeadless — project rules and repo map reach the model (IMP-062)',
     const stdout = new PassThrough();
     const stderr = new PassThrough();
     const done = runHeadless({
+      leaseDirectory: TEST_LEASE_DIRECTORY,
       provider: capture(),
       tools: NO_TOOLS,
       systemPrompt: 'operator instructions',

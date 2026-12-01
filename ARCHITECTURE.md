@@ -442,10 +442,14 @@ and honest:
 
 ### 4.4 Concurrency
 
-Concurrent agent sessions editing the same project are **not supported in V1**.
-SQLite WAL mode supports concurrent reads, but file mutations assume a single
-writer. Running multiple agent instances against the same working tree risks
-data races on `FileStore` journals and on the filesystem itself.
+Concurrent agent sessions editing the same project remain **unsupported in V1**.
+One-shot CLI, headless, and daemon runs acquire a cross-process lease in Helion's
+user state directory, keyed by the canonical workspace path. The lease uses
+exclusive creation, a random ownership token, and dead-owner recovery; it refuses
+to displace a live PID or malformed metadata. SQLite WAL mode supports concurrent
+reads, but file mutations assume a single writer. The lease makes overlapping
+Helion runs fail closed; it does not prevent edits from external applications,
+and PID reuse can conservatively leave a stale lease requiring operator cleanup.
 
 ---
 

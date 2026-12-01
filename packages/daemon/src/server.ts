@@ -266,6 +266,7 @@ export class HelionDaemon {
       env: this.opts.env ?? {},
       sessionId,
       sessionDir: this.opts.sessionDirFor(cwd),
+      leaseDirectory: path.join(this.opts.dataDir, 'workspace-leases'),
       ...(this.opts.fileStore !== undefined ? { fileStore: this.opts.fileStore } : {}),
       onEvent: (event) => this.fanOut(sessionId, event),
     });

@@ -7,12 +7,13 @@ import {
   recordReplay,
 } from '@helion/agent-core';
 import { buildAgent } from '@helion/context';
+import { acquireWorkspaceLease } from '@helion/fs';
 import { StaticPermissionEngine } from '@helion/permissions';
 import { SessionStore } from '@helion/sessions';
 import { builtInFileStore } from '../lib/built-in-tools.js';
 import { createEditGhostCallbacks } from '../lib/edit-ghost.js';
 import { HistoryBuilder } from '../lib/history-builder.js';
-import { projectSessionsDir } from '../lib/paths.js';
+import { projectSessionsDir, workspaceLeaseDir } from '../lib/paths.js';
 import { attachSessionJournal } from '../lib/session-journal.js';
 
 export type RunOptions = {
@@ -42,6 +43,15 @@ export type RunResult = {
 };
 
 export async function runOnce(opts: RunOptions): Promise<RunResult> {
+  const lease = await acquireWorkspaceLease(opts.cwd, workspaceLeaseDir(opts.dataDir));
+  try {
+    return await runOnceWithLease(opts);
+  } finally {
+    await lease.release();
+  }
+}
+
+async function runOnceWithLease(opts: RunOptions): Promise<RunResult> {
   // Ctrl-C aborts the run: the signal reaches the agent, so a tool in
   // flight is cancelled rather than the run finishing anyway.
   const ac = new AbortController();

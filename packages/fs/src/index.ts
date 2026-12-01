@@ -30,3 +30,8 @@ export {
 export { SpeculativeVfs, type VfsChange } from './speculative-vfs.js';
 export { GroundingTracker } from './grounding.js';
 export type { TrackedFile, GroundingDiff, FileFingerprint } from './grounding.js';
+export {
+  acquireWorkspaceLease,
+  WorkspaceLeaseHeldError,
+  type WorkspaceLease,
+} from './workspace-lease.js';

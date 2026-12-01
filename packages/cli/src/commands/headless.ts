@@ -11,10 +11,12 @@ import type {
 } from '@helion/agent-core';
 import { buildAgent } from '@helion/context';
 import { IpcServer } from '@helion/daemon';
+import { acquireWorkspaceLease } from '@helion/fs';
 import { StaticPermissionEngine } from '@helion/permissions';
 import type { SessionStore } from '@helion/sessions';
 import { builtInFileStore } from '../lib/built-in-tools.js';
 import { createEditGhostCallbacks } from '../lib/edit-ghost.js';
+import { workspaceLeaseDir } from '../lib/paths.js';
 import { attachSessionJournal } from '../lib/session-journal.js';
 
 export type HeadlessOptions = {
@@ -24,6 +26,8 @@ export type HeadlessOptions = {
   tools: Tool[];
   systemPrompt: string;
   cwd: string;
+  dataDir?: string;
+  leaseDirectory?: string;
   env: Readonly<Record<string, string>>;
   /** Project rules injected after the operator's system prompt. */
   rules?: AgentRules;
@@ -225,6 +229,18 @@ export function validateStdinMessage(value: unknown): TransportValidation {
 }
 
 export async function runHeadless(opts: HeadlessOptions): Promise<number> {
+  const lease = await acquireWorkspaceLease(
+    opts.cwd,
+    opts.leaseDirectory ?? workspaceLeaseDir(opts.dataDir),
+  );
+  try {
+    return await runHeadlessWithLease(opts);
+  } finally {
+    await lease.release();
+  }
+}
+
+async function runHeadlessWithLease(opts: HeadlessOptions): Promise<number> {
   const stdin = opts.stdin ?? process.stdin;
   const stdout = opts.stdout ?? process.stdout;
   const stderr = opts.stderr ?? process.stderr;
