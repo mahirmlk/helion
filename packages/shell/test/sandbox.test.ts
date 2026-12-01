@@ -173,7 +173,7 @@ describe('sandbox capability report', () => {
     const policy = { ...defaultPolicy(), backend: 'macos-seatbelt' as const };
     const report = getSandboxCapabilityReport(policy, 'darwin');
     expect(report.backend).toBe('macos-seatbelt');
-    expect(report.shellAllowed).toBe(true);
+    expect(report.shellAllowed, report.reason).toBe(true);
     expect(report.filesystemReadOutside).toBe('enforced');
     expect(report.filesystemWriteOutside).toBe('enforced');
     expect(report.network).toBe('enforced');
