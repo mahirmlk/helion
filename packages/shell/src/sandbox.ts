@@ -307,29 +307,6 @@ function selfTest(backend: SandboxBackend): { available: boolean; reason: string
       .join(' ');
     const spawnError = r.error?.message;
     const outcome = r.signal ? `signal ${r.signal}` : `exit ${r.status}`;
-    const seatbeltBaseline =
-      backend === 'macos-seatbelt'
-        ? spawnSync('sandbox-exec', ['-n', 'no-network', '/usr/bin/true'], {
-            timeout: 10_000,
-            killSignal: 'SIGKILL',
-            encoding: 'utf8',
-            stdio: ['ignore', 'pipe', 'pipe'],
-          })
-        : null;
-    const baseline =
-      seatbeltBaseline === null
-        ? ''
-        : `; built-in profile ${seatbeltBaseline.status === 0 ? 'works' : `failed (${seatbeltBaseline.signal ? `signal ${seatbeltBaseline.signal}` : `exit ${seatbeltBaseline.status}`})`}`;
-    const rejectedRules =
-      backend === 'macos-seatbelt' && seatbeltBaseline?.status === 0 && process.env.CI === 'true'
-        ? diagnoseSeatbeltRules(probe.args[1] ?? '')
-        : [];
-    const profileDiagnostic =
-      backend === 'macos-seatbelt' && seatbeltBaseline?.status === 0 && process.env.CI === 'true'
-        ? rejectedRules.length > 0
-          ? `; last rule that introduced SIGABRT: ${rejectedRules.join(', ')}`
-          : `; generated profile: ${probe.args[1] ?? ''}`
-        : '';
     const hint =
       backend === 'linux-bubblewrap'
         ? 'On Linux this usually means unprivileged user namespaces are disabled or the runner blocks them.'
@@ -340,7 +317,7 @@ function selfTest(backend: SandboxBackend): { available: boolean; reason: string
         ? { available: true, reason: '' }
         : {
             available: false,
-            reason: `${probe.command} could not create a sandbox (${outcome})${spawnError ? `: ${spawnError}` : ''}${detail ? `: ${detail}` : ''}${baseline}${profileDiagnostic}. ${hint}`,
+            reason: `${probe.command} could not create a sandbox (${outcome})${spawnError ? `: ${spawnError}` : ''}${detail ? `: ${detail}` : ''}. ${hint}`,
           };
   } catch (err) {
     result = {
@@ -350,33 +327,6 @@ function selfTest(backend: SandboxBackend): { available: boolean; reason: string
   }
   selfTestCache.set(backend, result);
   return result;
-}
-
-function diagnoseSeatbeltRules(profile: string): string[] {
-  const rules = profile
-    .trimEnd()
-    .split('\n')
-    .filter((line) => line.startsWith('('));
-  const activeRules: string[] = [];
-  let previousWasAbort = false;
-  let lastAbortRule: string | undefined;
-  for (const rule of rules) {
-    activeRules.push(rule);
-    const result = spawnSync(
-      'sandbox-exec',
-      ['-p', activeRules.join('\n'), '/bin/sh', '-c', 'printf helion-seatbelt-self-test'],
-      {
-        timeout: 3_000,
-        killSignal: 'SIGKILL',
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'ignore'],
-      },
-    );
-    const isAbort = result.signal === 'SIGABRT';
-    if (isAbort && !previousWasAbort) lastAbortRule = rule;
-    previousWasAbort = isAbort;
-  }
-  return lastAbortRule ? [lastAbortRule] : [];
 }
 
 /** Whether an executable can be found on `PATH`. */
