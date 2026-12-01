@@ -324,6 +324,12 @@ function selfTest(backend: SandboxBackend): { available: boolean; reason: string
       backend === 'macos-seatbelt' && seatbeltBaseline?.status === 0 && process.env.CI === 'true'
         ? diagnoseSeatbeltRules(probe.args[1] ?? '')
         : [];
+    const profileDiagnostic =
+      backend === 'macos-seatbelt' && seatbeltBaseline?.status === 0 && process.env.CI === 'true'
+        ? rejectedRules.length > 0
+          ? `; first failing profile rule: ${rejectedRules.join(', ')}`
+          : `; generated profile: ${probe.args[1] ?? ''}`
+        : '';
     const hint =
       backend === 'linux-bubblewrap'
         ? 'On Linux this usually means unprivileged user namespaces are disabled or the runner blocks them.'
@@ -334,7 +340,7 @@ function selfTest(backend: SandboxBackend): { available: boolean; reason: string
         ? { available: true, reason: '' }
         : {
             available: false,
-            reason: `${probe.command} could not create a sandbox (${outcome})${spawnError ? `: ${spawnError}` : ''}${detail ? `: ${detail}` : ''}${baseline}${rejectedRules.length > 0 ? `; rejected profile rules: ${rejectedRules.join(', ')}` : ''}. ${hint}`,
+            reason: `${probe.command} could not create a sandbox (${outcome})${spawnError ? `: ${spawnError}` : ''}${detail ? `: ${detail}` : ''}${baseline}${profileDiagnostic}. ${hint}`,
           };
   } catch (err) {
     result = {
