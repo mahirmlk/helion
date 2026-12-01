@@ -347,26 +347,31 @@ function selfTest(backend: SandboxBackend): { available: boolean; reason: string
 }
 
 function diagnoseSeatbeltRules(profile: string): string[] {
-  const rules = profile
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(
-      (line) =>
-        line.startsWith('(') && !line.startsWith('(version') && !line.startsWith('(deny default)'),
-    );
+  const lines = profile.trimEnd().split('\n');
   const rejected: string[] = [];
-  for (const rule of rules) {
+  for (let index = 0; index < lines.length; index += 1) {
+    const rule = lines[index];
+    if (
+      !rule?.startsWith('(') ||
+      rule.startsWith('(version') ||
+      rule.startsWith('(deny default)')
+    ) {
+      continue;
+    }
+    const reducedProfile = lines.filter((_, lineIndex) => lineIndex !== index).join('\n');
     const result = spawnSync(
       'sandbox-exec',
-      ['-p', `(version 1)\n(deny default)\n${rule}\n`, '/usr/bin/true'],
+      ['-p', reducedProfile, '/bin/sh', '-c', 'printf helion-seatbelt-self-test'],
       {
         timeout: 3_000,
         killSignal: 'SIGKILL',
         encoding: 'utf8',
-        stdio: ['ignore', 'ignore', 'ignore'],
+        stdio: ['ignore', 'pipe', 'ignore'],
       },
     );
-    if (result.signal === 'SIGABRT') rejected.push(rule);
+    if (result.status === 0 && result.stdout?.trim() === 'helion-seatbelt-self-test') {
+      rejected.push(rule);
+    }
   }
   return rejected;
 }
