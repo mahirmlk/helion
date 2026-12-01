@@ -293,19 +293,21 @@ function selfTest(backend: SandboxBackend): { available: boolean; reason: string
             ],
           };
     const r = spawnSync(probe.command, probe.args, {
-      timeout: 3_000,
+      timeout: 10_000,
       killSignal: 'SIGKILL',
       encoding: 'utf8',
-      stdio: ['ignore', 'ignore', 'pipe'],
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
     const detail = (r.stderr ?? '').trim().split('\n').slice(0, 3).join(' ').trim();
+    const spawnError = r.error?.message;
+    const outcome = r.signal ? `signal ${r.signal}` : `exit ${r.status}`;
     result =
       r.status === 0 &&
       (backend !== 'macos-seatbelt' || r.stdout?.trim() === 'helion-seatbelt-self-test')
         ? { available: true, reason: '' }
         : {
             available: false,
-            reason: `${probe.command} could not create a sandbox (exit ${r.status})${detail ? `: ${detail}` : ''}. On Linux this usually means unprivileged user namespaces are disabled (kernel.unprivileged_userns_clone=0) or the runner blocks them.`,
+            reason: `${probe.command} could not create a sandbox (${outcome})${spawnError ? `: ${spawnError}` : ''}${detail ? `: ${detail}` : ''}. On Linux this usually means unprivileged user namespaces are disabled (kernel.unprivileged_userns_clone=0) or the runner blocks them.`,
           };
   } catch (err) {
     result = {
