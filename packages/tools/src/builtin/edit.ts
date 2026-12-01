@@ -98,6 +98,7 @@ export function createEditTool(fs: FileStore, options: EditToolOptions = {}): To
       const authorized = await authorizeEffect(
         ctx,
         (action) => action.kind === 'file_write' && action.tool === 'edit' && action.path === path,
+        args,
       );
       if (!authorized) return errorResult('authorization expired or was revoked before the edit');
       const result = await fs.applyEdit(

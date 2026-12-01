@@ -1,7 +1,7 @@
 import nodePath from 'node:path';
 import type { Compactor, ContextManager, ContextWindow, RelatedFile } from '@helion/context';
 import { isSensitivePath } from '@helion/security';
-import { ActionAuthorizationLedger } from './authorization.js';
+import { ActionAuthorizationLedger, permissionArgumentsDigest } from './authorization.js';
 import type { CacheStrategy } from './cache.js';
 import { checkContextOverflow } from './context-overflow.js';
 import type { AgentEvent, ModelCallTiming } from './events.js';
@@ -626,7 +626,13 @@ export class Agent {
     if (this.speculative && isSpeculatable(call.name)) {
       const hit = await this.speculative.peek(call);
       if (hit?.ok) {
-        if (!tool.planPermissionActions && (!actions[0] || !(await authorizeEffect(actions[0])))) {
+        if (
+          !tool.planPermissionActions &&
+          (!actions[0] ||
+            (actions[0].argsDigest !== undefined &&
+              permissionArgumentsDigest(call.arguments) !== actions[0].argsDigest) ||
+            !(await authorizeEffect(actions[0])))
+        ) {
           authorizationLedger.revokeAll();
           yield fail(
             'Authorization expired or was revoked before the read completed',
@@ -647,7 +653,12 @@ export class Agent {
 
     if (!tool.planPermissionActions && !tool.authorizeEffectAtExecution) {
       const action = actions[0];
-      if (!action || !(await authorizeEffect(action))) {
+      if (
+        !action ||
+        (action.argsDigest !== undefined &&
+          permissionArgumentsDigest(call.arguments) !== action.argsDigest) ||
+        !(await authorizeEffect(action))
+      ) {
         authorizationLedger.revokeAll();
         yield fail(
           'Authorization expired or was revoked before execution',
@@ -2102,17 +2113,23 @@ function toolCallToAction(
       tool: call.name,
       ...(origin ? { origin } : {}),
       ...(isSensitivePath(relativeTo(cwd, target)) ? { sensitive: true } : {}),
+      ...(call.arguments !== undefined
+        ? { argsDigest: permissionArgumentsDigest(call.arguments) }
+        : {}),
     };
   }
   if (WRITE_TOOLS.has(name)) {
     const path = stringArg(call.arguments, 'path');
-    const target = path ?? call.name;
+    const target = path ?? (name === 'update_project_rules' ? '.helion/rules.md' : call.name);
     return {
       kind: 'file_write',
       path: target,
       tool: call.name,
       ...(origin ? { origin } : {}),
       ...(isSensitivePath(relativeTo(cwd, target)) ? { sensitive: true } : {}),
+      ...(call.arguments !== undefined
+        ? { argsDigest: permissionArgumentsDigest(call.arguments) }
+        : {}),
     };
   }
   if (SHELL_TOOLS.has(name)) {
@@ -2123,6 +2140,9 @@ function toolCallToAction(
       cwd,
       tool: call.name,
       ...(origin ? { origin } : {}),
+      ...(call.arguments !== undefined
+        ? { argsDigest: permissionArgumentsDigest(call.arguments) }
+        : {}),
     };
   }
   if (NETWORK_TOOLS.has(name)) {
@@ -2132,11 +2152,22 @@ function toolCallToAction(
       url: url ?? call.name,
       tool: call.name,
       ...(origin ? { origin } : {}),
+      ...(call.arguments !== undefined
+        ? { argsDigest: permissionArgumentsDigest(call.arguments) }
+        : {}),
     };
   }
   if (SUBAGENT_TOOLS.has(name)) {
     const task = stringArg(call.arguments, 'task') ?? stringArg(call.arguments, 'target');
-    return { kind: 'subagent', tool: call.name, task: task ?? '', ...(origin ? { origin } : {}) };
+    return {
+      kind: 'subagent',
+      tool: call.name,
+      task: task ?? '',
+      ...(origin ? { origin } : {}),
+      ...(call.arguments !== undefined
+        ? { argsDigest: permissionArgumentsDigest(call.arguments) }
+        : {}),
+    };
   }
   return {
     kind: 'other',
@@ -2146,6 +2177,9 @@ function toolCallToAction(
     // The arguments are the only thing the user can judge an unrecognised
     // tool's call by.
     ...(call.arguments !== undefined ? { args: call.arguments } : {}),
+    ...(call.arguments !== undefined
+      ? { argsDigest: permissionArgumentsDigest(call.arguments) }
+      : {}),
   };
 }
 

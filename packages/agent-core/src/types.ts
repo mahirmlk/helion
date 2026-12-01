@@ -206,11 +206,38 @@ export type Tool = {
  * default: it has to be named explicitly.
  */
 export type PermissionAction =
-  | { kind: 'file_read'; path: string; tool?: string; sensitive?: boolean; origin?: ToolOrigin }
-  | { kind: 'file_write'; path: string; tool?: string; sensitive?: boolean; origin?: ToolOrigin }
-  | { kind: 'shell'; command: string; cwd: string; tool?: string; origin?: ToolOrigin }
-  | { kind: 'network'; url: string; tool?: string; origin?: ToolOrigin }
-  | { kind: 'subagent'; tool: string; task: string; origin?: ToolOrigin }
+  | {
+      kind: 'file_read';
+      path: string;
+      tool?: string;
+      sensitive?: boolean;
+      origin?: ToolOrigin;
+      argsDigest?: string;
+    }
+  | {
+      kind: 'file_write';
+      path: string;
+      tool?: string;
+      sensitive?: boolean;
+      origin?: ToolOrigin;
+      argsDigest?: string;
+    }
+  | {
+      kind: 'shell';
+      command: string;
+      cwd: string;
+      tool?: string;
+      origin?: ToolOrigin;
+      argsDigest?: string;
+    }
+  | { kind: 'network'; url: string; tool?: string; origin?: ToolOrigin; argsDigest?: string }
+  | {
+      kind: 'subagent';
+      tool: string;
+      task: string;
+      origin?: ToolOrigin;
+      argsDigest?: string;
+    }
   | {
       kind: 'other';
       tool: string;
@@ -224,6 +251,7 @@ export type PermissionAction =
        * part of the request.
        */
       args?: unknown;
+      argsDigest?: string;
     };
 
 export type PermissionDecision = 'allow' | 'deny' | 'ask';

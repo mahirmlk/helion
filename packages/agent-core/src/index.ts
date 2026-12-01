@@ -20,6 +20,7 @@ export type {
 } from './types.js';
 export {
   ActionAuthorizationLedger,
+  permissionArgumentsDigest,
   permissionActionDigest,
   type ActionGrant,
 } from './authorization.js';

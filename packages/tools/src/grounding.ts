@@ -1,4 +1,8 @@
-import type { PermissionAction, ToolContext } from '@helion/agent-core';
+import {
+  type PermissionAction,
+  type ToolContext,
+  permissionArgumentsDigest,
+} from '@helion/agent-core';
 import type { FileStore } from '@helion/fs';
 import { GroundingTracker } from '@helion/fs';
 import type { GroundingDiff } from '@helion/fs';
@@ -27,10 +31,17 @@ export function isAborted(ctx: ToolContext | undefined): boolean {
 export async function authorizeEffect(
   ctx: ToolContext | undefined,
   matches: (action: PermissionAction) => boolean,
+  args?: unknown,
 ): Promise<boolean> {
   if (ctx?.approvedActions === undefined) return true;
   const action = ctx.approvedActions.find(matches);
-  return action !== undefined && ctx.authorizeEffect !== undefined && ctx.authorizeEffect(action);
+  if (
+    action === undefined ||
+    (action.argsDigest !== undefined && permissionArgumentsDigest(args) !== action.argsDigest)
+  ) {
+    return false;
+  }
+  return ctx.authorizeEffect?.(action) ?? false;
 }
 
 /**

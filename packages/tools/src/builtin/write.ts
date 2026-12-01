@@ -61,6 +61,7 @@ export function createWriteTool(fs: FileStore, options: WriteToolOptions = {}): 
       const authorized = await authorizeEffect(
         ctx,
         (action) => action.kind === 'file_write' && action.tool === 'write' && action.path === path,
+        args,
       );
       if (!authorized) return errorResult('authorization expired or was revoked before the write');
       // The controlled mutation path: same jail, guards, grounding, and

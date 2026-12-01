@@ -39,6 +39,7 @@ export function createReadTool(fs: FileStore, options: ReadToolOptions = {}): To
       const authorized = await authorizeEffect(
         ctx,
         (action) => action.kind === 'file_read' && action.tool === 'read' && action.path === path,
+        args,
       );
       if (!authorized) return textResult('authorization expired or was revoked before the read');
       // One handle yields both the content and its stat, so the grounding

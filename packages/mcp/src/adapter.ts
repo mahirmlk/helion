@@ -1,5 +1,10 @@
 import type { JSONSchema, Tool, ToolResult } from '@helion/agent-core';
-import { errorResult, textResult } from '@helion/agent-core';
+import {
+  errorResult,
+  permissionActionDigest,
+  permissionArgumentsDigest,
+  textResult,
+} from '@helion/agent-core';
 import type { McpClient } from './client.js';
 import type { McpContent, McpToolDescriptor, McpToolResult } from './types.js';
 
@@ -26,8 +31,19 @@ export function mcpToolToHelion(opts: McpToolAdapterOptions): Tool {
     source: serverId,
     authorizeEffectAtExecution: true,
     execute: async (args, ctx) => {
+      const actualAction = {
+        kind: 'other' as const,
+        tool: name,
+        source: serverId,
+        args,
+        argsDigest: permissionArgumentsDigest(args),
+      };
       const approved = ctx.approvedActions?.find(
-        (action) => action.kind === 'other' && action.tool === name && action.source === serverId,
+        (action) =>
+          action.kind === 'other' &&
+          action.tool === name &&
+          action.source === serverId &&
+          permissionActionDigest(action) === permissionActionDigest(actualAction),
       );
       if (
         ctx.approvedActions !== undefined &&

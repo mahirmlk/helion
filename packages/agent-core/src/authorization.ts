@@ -73,6 +73,10 @@ export function permissionActionDigest(action: PermissionAction): string {
   return createHash('sha256').update(stableJson(normalized)).digest('hex');
 }
 
+export function permissionArgumentsDigest(args: unknown): string {
+  return createHash('sha256').update(stableJson(args)).digest('hex');
+}
+
 function normalizeAction(action: PermissionAction): unknown {
   switch (action.kind) {
     case 'file_read':
@@ -94,8 +98,17 @@ function normalizeAction(action: PermissionAction): unknown {
       return { ...action, url };
     }
     case 'subagent':
-    case 'other':
       return action;
+    case 'other':
+      return action.argsDigest === undefined
+        ? action
+        : {
+            kind: action.kind,
+            tool: action.tool,
+            ...(action.origin ? { origin: action.origin } : {}),
+            ...(action.source ? { source: action.source } : {}),
+            argsDigest: action.argsDigest,
+          };
   }
 }
 

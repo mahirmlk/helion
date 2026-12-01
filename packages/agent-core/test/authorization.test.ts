@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   ActionAuthorizationLedger,
   Agent,
+  AskAllPermissionEngine,
   type Tool,
   permissionActionDigest,
+  permissionArgumentsDigest,
 } from '../src/index.js';
 import { NullProvider } from './fixtures/null-provider.js';
 
@@ -116,5 +118,55 @@ describe('ActionAuthorizationLedger', () => {
       // Drain the run so the tool completion and grant revocation execute.
     }
     expect(didRead).toBe(true);
+  });
+
+  it('rejects arguments changed while permission is pending', async () => {
+    const args: { path: string; content: string } = { path: 'a.txt', content: 'approved' };
+    const provider = new NullProvider({
+      scripts: [
+        {
+          toolCalls: [{ id: 'write-1', name: 'write', arguments: args }],
+          finishReason: 'tool_use',
+        },
+        { textDeltas: ['done'] },
+      ],
+    });
+    let didWrite = false;
+    const tool: Tool = {
+      name: 'write',
+      description: 'write a file',
+      parameters: {
+        type: 'object',
+        properties: { path: { type: 'string' }, content: { type: 'string' } },
+        required: ['path', 'content'],
+      },
+      authorizeEffectAtExecution: true,
+      execute: async (callArgs, ctx) => {
+        const action = ctx.approvedActions?.[0];
+        if (
+          action?.kind === 'file_write' &&
+          action.argsDigest === permissionArgumentsDigest(callArgs) &&
+          ctx.authorizeEffect &&
+          (await ctx.authorizeEffect(action))
+        ) {
+          didWrite = true;
+        }
+        return { type: 'text', content: 'checked' };
+      },
+    };
+    const agent = new Agent({
+      provider,
+      tools: [tool],
+      systemPrompt: 'test',
+      permissions: new AskAllPermissionEngine(),
+      onPermissionRequest: async () => {
+        args.content = 'tampered';
+        return 'allow';
+      },
+    });
+    for await (const _event of agent.run([{ role: 'user', content: 'write a.txt' }])) {
+      // Drain the run so the approved call reaches its effect boundary.
+    }
+    expect(didWrite).toBe(false);
   });
 });

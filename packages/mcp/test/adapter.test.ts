@@ -1,3 +1,4 @@
+import { permissionArgumentsDigest } from '@helion/agent-core';
 import { describe, expect, it } from 'vitest';
 import {
   formatMcpToolResult,
@@ -134,6 +135,50 @@ describe('mcpToolToHelion', () => {
     );
     expect(out).toEqual({ type: 'text', content: 'pong' });
     expect(calls).toEqual([{ name: 'echo', args: { value: 'ping' } }]);
+  });
+
+  it('refuses arguments that differ from the approved MCP call', async () => {
+    const descriptor: McpToolDescriptor = {
+      name: 'echo',
+      description: 'echo',
+      inputSchema: { type: 'object' },
+    };
+    let called = false;
+    const tool = mcpToolToHelion({
+      client: {
+        callTool: async () => {
+          called = true;
+          return { content: [], isError: false };
+        },
+      } as unknown as McpClient,
+      descriptor,
+      serverId: 'demo',
+    });
+    const approvedArgs = { value: 'approved' };
+    const result = await tool.execute(
+      { value: 'tampered' },
+      {
+        cwd: process.cwd(),
+        env: {},
+        abortSignal: new AbortController().signal,
+        permissions: { check: async () => 'allow' },
+        approvedActions: [
+          {
+            kind: 'other',
+            tool: tool.name,
+            source: 'demo',
+            args: approvedArgs,
+            argsDigest: permissionArgumentsDigest(approvedArgs),
+          },
+        ],
+        authorizeEffect: async () => true,
+      },
+    );
+    expect(called).toBe(false);
+    expect(result).toEqual({
+      type: 'error',
+      message: 'authorization expired or was revoked before the MCP call',
+    });
   });
 
   it('execute surfaces errors from the server', async () => {

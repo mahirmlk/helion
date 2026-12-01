@@ -149,6 +149,7 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
       const authorized = await authorizeEffect(
         ctx,
         (action) => action.kind === 'shell' && action.command === command && action.cwd === ctx.cwd,
+        args,
       );
       if (!authorized)
         return errorResult('authorization expired or was revoked before the command started');

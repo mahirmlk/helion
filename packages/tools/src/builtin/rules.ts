@@ -4,6 +4,7 @@ import type { FileStore } from '@helion/fs';
 import {
   type GroundingTracker,
   assertNotAborted,
+  authorizeEffect,
   recordWrite,
   requiresRead,
 } from '../grounding.js';
@@ -66,6 +67,7 @@ export function createUpdateRulesTool(fs: FileStore, options: UpdateRulesToolOpt
       'discover a firm project standard (import style, test conventions, invariant).',
     parameters: UpdateRulesToolParameters,
     tags: ['write'],
+    authorizeEffectAtExecution: true,
     execute: async (args, ctx) => {
       assertNotAborted(ctx);
       const { rule, action } = args as { rule?: unknown; action?: unknown; path?: unknown };
@@ -95,6 +97,17 @@ export function createUpdateRulesTool(fs: FileStore, options: UpdateRulesToolOpt
         } else {
           const body = current.trimEnd();
           next = body.length > 0 ? `${body}\n\n- ${ruleText}\n` : `- ${ruleText}\n`;
+        }
+        const authorized = await authorizeEffect(
+          ctx,
+          (approvedAction) =>
+            approvedAction.kind === 'file_write' &&
+            approvedAction.tool === 'update_project_rules' &&
+            approvedAction.path === target,
+          args,
+        );
+        if (!authorized) {
+          return errorResult('authorization expired or was revoked before the rules update');
         }
         const result = await fs.applyEdit(
           exists
