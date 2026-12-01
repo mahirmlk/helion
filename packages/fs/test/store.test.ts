@@ -72,6 +72,44 @@ describe('FileStore — read/write', () => {
     ).rejects.toBeInstanceOf(FileVersionConflictError);
     await expect(store.read('created.txt')).resolves.toBe('outside');
   });
+
+  it('serializes same-file compare-and-write operations across store instances', async () => {
+    await fsp.writeFile(path.join(tmpRoot, 'contended.txt'), 'base');
+    const observed = await store.readWithStat('contended.txt');
+    const otherStore = await FileStore.create(tmpRoot);
+    const outcomes = await Promise.allSettled([
+      store.applyEdit(
+        { kind: 'overwrite', path: 'contended.txt', content: 'first' },
+        { expectedFingerprint: observed.stat },
+      ),
+      otherStore.applyEdit(
+        { kind: 'overwrite', path: 'contended.txt', content: 'second' },
+        { expectedFingerprint: observed.stat },
+      ),
+    ]);
+    expect(outcomes.filter((outcome) => outcome.status === 'fulfilled')).toHaveLength(1);
+    expect(outcomes.filter((outcome) => outcome.status === 'rejected')).toHaveLength(1);
+    expect(['first', 'second']).toContain(await store.read('contended.txt'));
+  });
+
+  it('rechecks the fingerprint after journal latency before committing', async () => {
+    await fsp.writeFile(path.join(tmpRoot, 'journal-race.txt'), 'before');
+    const observed = await store.readWithStat('journal-race.txt');
+    const journaledStore = new FileStore(store.root, store.ignore, {
+      mutationJournal: {
+        recordPreImage: async () => {
+          await fsp.writeFile(path.join(tmpRoot, 'journal-race.txt'), 'external');
+        },
+      },
+    });
+    await expect(
+      journaledStore.applyEdit(
+        { kind: 'overwrite', path: 'journal-race.txt', content: 'agent' },
+        { expectedFingerprint: observed.stat },
+      ),
+    ).rejects.toBeInstanceOf(FileVersionConflictError);
+    await expect(store.read('journal-race.txt')).resolves.toBe('external');
+  });
 });
 
 describe('FileStore — path jail', () => {

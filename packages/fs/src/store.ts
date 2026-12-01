@@ -40,13 +40,9 @@ export class FileVersionConflictError extends Error {
 
 export class FileStore {
   /**
-   * Concurrency note: this store performs no per-file locking — concurrent
-   * writes to the same path are last-writer-wins at the `rename` step (each
-   * write itself is atomic, so readers never see a torn file). Same-file
-   * parallelism is prevented one layer up by the agent scheduler
-   * (`executionBatches` keeps conflicting paths in separate sequential
-   * batches, comparing normalized paths). Direct `FileStore` users with their
-   * own concurrency must serialize same-path writes themselves.
+   * Mutations on the same normalized target are serialized process-wide. The
+   * workspace lease coordinates Helion processes; this lock also protects
+   * direct FileStore callers and independent stores in this process.
    */
   private mutationJournal: FileMutationJournal | null;
   private readonly followSymlinks: boolean;
@@ -70,10 +66,11 @@ export class FileStore {
   }
 
   static async create(root: string, extraIgnores: string[] = []): Promise<FileStore> {
-    const matcher = await IgnoreMatcher.fromProject(root);
+    const canonicalRoot = await fsp.realpath(path.resolve(root));
+    const matcher = await IgnoreMatcher.fromProject(canonicalRoot);
     matcher.add(defaultIgnoreRules());
     if (extraIgnores.length > 0) matcher.add(extraIgnores);
-    return new FileStore(path.resolve(root), matcher);
+    return new FileStore(canonicalRoot, matcher);
   }
 
   async refreshIgnores(extraIgnores: string[] = []): Promise<void> {
@@ -148,13 +145,15 @@ export class FileStore {
 
   async write(requested: string, content: string): Promise<void> {
     const abs = await this.resolveInside(requested);
-    let original: string | null = null;
-    try {
-      original = (await this.readResolvedWithStat(abs)).content;
-    } catch (error) {
-      if (!isMissingPath(error)) throw error;
-    }
-    await this.commitMutation(abs, original, content);
+    await withPathMutationLock(abs, async () => {
+      let original: string | null = null;
+      try {
+        original = (await this.readResolvedWithStat(abs)).content;
+      } catch (error) {
+        if (!isMissingPath(error)) throw error;
+      }
+      await this.commitMutation(abs, original, content);
+    });
   }
 
   async applyEdit(
@@ -162,32 +161,36 @@ export class FileStore {
     options: { expectedFingerprint?: FileFingerprint | null } = {},
   ): Promise<EditResult> {
     const abs = await this.resolveInside(edit.path);
-    let current: { content: string; stat: FileStat } | null = null;
-    try {
-      current = await this.readResolvedWithStat(abs);
-    } catch (error) {
-      if (!isMissingPath(error)) throw error;
-    }
-    if (Object.hasOwn(options, 'expectedFingerprint')) {
-      const expected = options.expectedFingerprint ?? null;
-      const actual = current ? toFingerprint(current.stat) : null;
-      if (
-        expected === null ? actual !== null : actual === null || !sameFingerprint(expected, actual)
-      ) {
-        throw new FileVersionConflictError(edit.path);
+    return withPathMutationLock(abs, async () => {
+      let current: { content: string; stat: FileStat } | null = null;
+      try {
+        current = await this.readResolvedWithStat(abs);
+      } catch (error) {
+        if (!isMissingPath(error)) throw error;
       }
-    }
-    const fileExists = current !== null;
-    const original = current?.content ?? '';
-    const result = applyEdit(original, edit, fileExists);
-    if (!result.ok) return result;
-    await this.commitMutation(
-      abs,
-      fileExists ? original : null,
-      result.newContent,
-      options.expectedFingerprint,
-    );
-    return result;
+      if (Object.hasOwn(options, 'expectedFingerprint')) {
+        const expected = options.expectedFingerprint ?? null;
+        const actual = current ? toFingerprint(current.stat) : null;
+        if (
+          expected === null
+            ? actual !== null
+            : actual === null || !sameFingerprint(expected, actual)
+        ) {
+          throw new FileVersionConflictError(edit.path);
+        }
+      }
+      const fileExists = current !== null;
+      const original = current?.content ?? '';
+      const result = applyEdit(original, edit, fileExists);
+      if (!result.ok) return result;
+      await this.commitMutation(
+        abs,
+        fileExists ? original : null,
+        result.newContent,
+        options.expectedFingerprint,
+      );
+      return result;
+    });
   }
 
   private async readResolvedWithStat(abs: string): Promise<{ content: string; stat: FileStat }> {
@@ -468,4 +471,24 @@ function sameStatIdentity(a: BigIntStats, b: BigIntStats): boolean {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+const mutationTails = new Map<string, Promise<void>>();
+
+async function withPathMutationLock<T>(abs: string, mutate: () => Promise<T>): Promise<T> {
+  const key = process.platform === 'win32' ? path.resolve(abs).toLowerCase() : path.resolve(abs);
+  const previous = mutationTails.get(key) ?? Promise.resolve();
+  let release = (): void => {};
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = previous.then(() => current);
+  mutationTails.set(key, tail);
+  await previous;
+  try {
+    return await mutate();
+  } finally {
+    release();
+    if (mutationTails.get(key) === tail) mutationTails.delete(key);
+  }
 }
