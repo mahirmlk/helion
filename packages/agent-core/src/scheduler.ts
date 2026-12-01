@@ -30,18 +30,10 @@ export const WRITE_TOOLS = new Set(['write', 'edit', 'update_project_rules']);
 export const SHELL_TOOLS = new Set(['bash']);
 export const NETWORK_TOOLS = new Set(['network']);
 
-/** Shell commands that are safe to run concurrently with other reads. */
-const DEFAULT_PARALLEL_BASH_PATTERNS: ReadonlyArray<RegExp> = [
-  /^git\s+(status|diff|log|branch)\b/,
-  /^ls(\s|$)/,
-  /^pwd(\s|$)/,
-];
-
 export type SchedulerOptions = {
   /**
-   * Shell commands matching any of these patterns may run concurrently with
-   * reads. By default a small safe set is allowed; pass an empty array to make
-   * every shell command strictly sequential.
+   * Retained for configuration compatibility. Command text is not proof of a
+   * read-only effect, so shell commands remain sequential regardless.
    */
   parallelBashPatterns?: ReadonlyArray<RegExp>;
   /**
@@ -60,15 +52,11 @@ export function toolCategory(name: string): 'read' | 'write' | 'shell' | 'other'
   return 'other';
 }
 
-export function isSafeToParallelize(call: ToolCall, opts: SchedulerOptions): boolean {
+export function isSafeToParallelize(call: ToolCall, _opts: SchedulerOptions): boolean {
   const category = toolCategory(call.name);
   if (category === 'read') return true;
   if (category === 'write') return true;
-  if (category === 'shell') {
-    const command = stringArg(call.arguments, 'command') ?? '';
-    const patterns = opts.parallelBashPatterns ?? DEFAULT_PARALLEL_BASH_PATTERNS;
-    return patterns.some((re) => re.test(command));
-  }
+  if (category === 'shell') return false;
   return false;
 }
 

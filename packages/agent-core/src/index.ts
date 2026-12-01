@@ -73,6 +73,7 @@ export {
 } from './provider.js';
 
 export { messageOf } from './errors.js';
+export { mergeSummary } from './summary.js';
 
 export {
   CacheStrategy,

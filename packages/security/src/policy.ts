@@ -6,6 +6,7 @@ export type SandboxBackend =
   | 'auto'
   | 'macos-seatbelt'
   | 'linux-bubblewrap'
+  | 'windows-job-object'
   | 'windows-appcontainer'
   | 'none';
 
@@ -37,6 +38,7 @@ export type PolicyRule = {
 
 export type Policy = {
   backend: SandboxBackend;
+  allowUnisolatedWindowsShell: boolean;
   allowNetwork: boolean;
   allowProjectWrites: boolean;
   allowOutsideReads: boolean;
@@ -56,11 +58,20 @@ const SANDBOX_BACKENDS: readonly SandboxBackend[] = [
   'auto',
   'macos-seatbelt',
   'linux-bubblewrap',
+  'windows-job-object',
   'windows-appcontainer',
   'none',
 ];
 
 const POLICY_DECISIONS: readonly PolicyDecision[] = ['allow', 'deny', 'ask'];
+
+function isSandboxBackend(value: string): value is SandboxBackend {
+  return (SANDBOX_BACKENDS as readonly string[]).includes(value);
+}
+
+function normalizeSandboxBackend(backend: SandboxBackend): SandboxBackend {
+  return backend === 'windows-appcontainer' ? 'windows-job-object' : backend;
+}
 
 function stripQuotes(v: string): string {
   const trimmed = v.trim();
@@ -103,6 +114,7 @@ export function defaultPolicy(): Policy {
     // and is *not* the same thing: the runtime never silently degrades to
     // "no containment" when a mechanism is unavailable.
     backend: 'auto',
+    allowUnisolatedWindowsShell: false,
     allowNetwork: false,
     allowProjectWrites: true,
     allowOutsideReads: false,
@@ -140,14 +152,16 @@ export function defaultPolicy(): Policy {
  */
 export function policyFromEnv(env: NodeJS.ProcessEnv = process.env): Policy {
   const policy = defaultPolicy();
+  policy.allowUnisolatedWindowsShell = env.HELION_UNSAFE_WINDOWS_SHELL === '1';
   if (
     env.HELION_SANDBOX === 'auto' ||
     env.HELION_SANDBOX === 'macos-seatbelt' ||
     env.HELION_SANDBOX === 'linux-bubblewrap' ||
+    env.HELION_SANDBOX === 'windows-job-object' ||
     env.HELION_SANDBOX === 'windows-appcontainer' ||
     env.HELION_SANDBOX === 'none'
   ) {
-    policy.backend = env.HELION_SANDBOX;
+    policy.backend = normalizeSandboxBackend(env.HELION_SANDBOX);
   }
   if (env.HELION_ALLOW_NETWORK === '1') policy.allowNetwork = true;
   if (env.HELION_ALLOW_BIN) {
@@ -201,14 +215,14 @@ export function parsePolicyToml(raw: string, base: Policy = defaultPolicy()): Po
 function applyTomlKey(policy: Policy, key: string, value: string): void {
   switch (key) {
     case 'backend': {
-      const backend = stripQuotes(value) as SandboxBackend;
-      if (!SANDBOX_BACKENDS.includes(backend)) {
+      const valueBackend = stripQuotes(value);
+      if (!isSandboxBackend(valueBackend)) {
         throw new PolicyLoadError(
           '<inline>',
-          `unknown backend "${backend}" (expected one of ${SANDBOX_BACKENDS.join(', ')})`,
+          `unknown backend "${valueBackend}" (expected one of ${SANDBOX_BACKENDS.join(', ')})`,
         );
       }
-      if (backend === 'none') {
+      if (valueBackend === 'none') {
         // A policy file may be inside the directory the agent can write to.
         // If the file could turn the sandbox off, an agent that can write it
         // could turn the sandbox off. Disabling containment is therefore an
@@ -218,7 +232,7 @@ function applyTomlKey(policy: Policy, key: string, value: string): void {
           'a policy file cannot set backend = "none" — use the HELION_SANDBOX environment variable to disable OS-level containment',
         );
       }
-      policy.backend = backend;
+      policy.backend = normalizeSandboxBackend(valueBackend);
       return;
     }
     case 'allowNetwork':

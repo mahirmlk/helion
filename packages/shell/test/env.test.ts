@@ -28,9 +28,16 @@ describe('isSecretEnvVar', () => {
 
 describe('sanitizeChildEnv', () => {
   it('strips secret vars and keeps benign ones', () => {
-    const out = sanitizeChildEnv({ A: 'x', ANTHROPIC_API_KEY: 'k' });
+    const out = sanitizeChildEnv({
+      A: 'x',
+      ANTHROPIC_API_KEY: 'k',
+      HELION_UNSAFE_WINDOWS_SHELL: '1',
+      HELION_SANDBOX: 'none',
+    });
     expect(out.A).toBe('x');
     expect(out.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(out.HELION_UNSAFE_WINDOWS_SHELL).toBeUndefined();
+    expect(out.HELION_SANDBOX).toBeUndefined();
   });
 
   it('restores a kept secret var from the original env', () => {

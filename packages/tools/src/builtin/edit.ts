@@ -91,14 +91,18 @@ export function createEditTool(fs: FileStore, options: EditToolOptions = {}): To
       };
       const diff = await requiresRead(grounding, fs, path);
       if (diff && grounding) return errorResult(grounding.reason(diff));
+      const expectedFingerprint = grounding?.tracked(path)?.fingerprint ?? null;
       const prevContent = await fs.read(path).catch(() => null);
-      const result = await fs.applyEdit({
-        kind: 'replace',
-        path,
-        old,
-        new: replacement,
-        ...(replace_all ? { replace_all: true } : {}),
-      });
+      const result = await fs.applyEdit(
+        {
+          kind: 'replace',
+          path,
+          old,
+          new: replacement,
+          ...(replace_all ? { replace_all: true } : {}),
+        },
+        grounding ? { expectedFingerprint } : {},
+      );
       const out = formatEditResult(result);
       if (!result.ok) return errorResult(out);
       if (onWrite) {

@@ -2,7 +2,7 @@
 # Deny by default; allow project writes; allow a small binary whitelist.
 
 # The OS sandbox mechanism. "auto" picks the platform's mechanism
-# (macos-seatbelt | linux-bubblewrap | windows-appcontainer).
+# (macos-seatbelt | linux-bubblewrap | windows-job-object).
 #
 # A policy file cannot set "none": a policy file may live inside the
 # directory the agent can write to, and disabling containment is the
@@ -10,6 +10,9 @@
 #
 # When the platform's mechanism is unavailable the command is refused, never
 # run unrestricted.
+# On Windows, shell commands are refused by default because Job Objects do not
+# isolate filesystem or network access. The operator-only environment opt-in
+# is HELION_UNSAFE_WINDOWS_SHELL=1; this setting cannot be enabled in TOML.
 backend = "auto"
 allowNetwork = false
 allowProjectWrites = true

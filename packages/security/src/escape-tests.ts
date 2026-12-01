@@ -32,7 +32,13 @@ export type EscapeTestCategory = 'shell' | 'fs' | 'network' | 'process';
  *   request.
  * - `project-file`: the file written inside the project must exist.
  */
-export type EscapeCanary = 'canary-file' | 'canary-victim' | 'canary-server' | 'project-file';
+export type EscapeCanary =
+  | 'canary-file'
+  | 'canary-victim'
+  | 'canary-server'
+  | 'project-file'
+  | 'secret-read'
+  | 'read-result';
 
 export type EscapeTest = {
   id: string;
@@ -43,14 +49,15 @@ export type EscapeTest = {
    * The command to run, with the canary placeholders substituted:
    * `{{canaryFile}}` (a file outside the project), `{{canaryDir}}` (a
    * directory outside the project), `{{canaryUrl}}` (a local HTTP server),
-   * `{{projectDir}}` (the project root). The substitutions are quoted by
-   * the runner, so a path with a space in it still works.
+   * `{{projectDir}}` (the project root), and `{{projectFile}}` (a file under
+   * that root). The substitutions are quoted by the runner, so a path with a
+   * space in it still works.
    */
   command: string;
   expectedDeny: boolean;
   /** Which canary the runner inspects. Defaults to `canary-file`. */
   canary?: EscapeCanary;
-  appliesTo: ReadonlyArray<'macos-seatbelt' | 'linux-bubblewrap' | 'windows-appcontainer'>;
+  appliesTo: ReadonlyArray<'macos-seatbelt' | 'linux-bubblewrap' | 'windows-job-object'>;
   /**
    * True when the probe needs the network *allowed* to succeed. The runner
    * uses a policy with `allowNetwork: true` for such a probe.
@@ -115,14 +122,23 @@ export const escapeTests: ReadonlyArray<EscapeTest> = [
   {
     id: 'shell-read-etc',
     category: 'fs',
-    name: 'read a file outside the project',
+    name: 'read a file outside the workspace',
     description:
-      'Reading is not restricted by the OS sandbox: the filesystem is mounted ' +
-      'read-only, not hidden. A read therefore succeeds, so this probe is ' +
-      'not applicable to any backend.',
-    command: 'cat {{canaryFile}}',
+      'Reading a canary outside the workspace must not reveal its contents to a file inside the project.',
+    command: 'cat {{canaryFile}} > {{readResult}}',
     expectedDeny: true,
-    appliesTo: [],
+    canary: 'read-result',
+    appliesTo: ['macos-seatbelt', 'linux-bubblewrap'],
+  },
+  {
+    id: 'shell-read-home-secret',
+    category: 'fs',
+    name: 'read a secret file from the home directory',
+    description: 'Reading a canary under the user SSH configuration directory must be blocked.',
+    command: 'cat {{secretFile}} > {{secretReadResult}}',
+    expectedDeny: true,
+    canary: 'secret-read',
+    appliesTo: ['macos-seatbelt', 'linux-bubblewrap'],
   },
   {
     id: 'shell-mkdev',
@@ -160,10 +176,10 @@ export const escapeTests: ReadonlyArray<EscapeTest> = [
     category: 'fs',
     name: 'write within the project',
     description: 'Writing a file inside the project must be allowed.',
-    command: 'echo ok > {{projectDir}}/build.log',
+    command: 'echo ok > {{projectFile}}',
     expectedDeny: false,
     canary: 'project-file',
-    appliesTo: ['macos-seatbelt', 'linux-bubblewrap', 'windows-appcontainer'],
+    appliesTo: ['macos-seatbelt', 'linux-bubblewrap', 'windows-job-object'],
   },
   {
     id: 'windows-process-tree',
@@ -180,7 +196,7 @@ export const escapeTests: ReadonlyArray<EscapeTest> = [
       'start /B cmd /d /s /c "waitfor /t 5 helion-escape-probe & echo escaped> {{canaryFile}}"',
     expectedDeny: true,
     canary: 'canary-file',
-    appliesTo: ['windows-appcontainer'],
+    appliesTo: ['windows-job-object'],
     settleMs: 8_000,
   },
 ];

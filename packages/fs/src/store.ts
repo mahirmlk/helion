@@ -1,6 +1,8 @@
-import { type Stats, promises as fsp } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { constants, type BigIntStats, type Stats, promises as fsp } from 'node:fs';
 import path from 'node:path';
 import { type EditResult, type FileEdit, applyEdit } from './edit.js';
+import type { FileFingerprint } from './grounding.js';
 import { type FileEntry, IgnoreMatcher, defaultIgnoreRules } from './ignore.js';
 import type { FileMutationJournal } from './journal.js';
 import { resolveReal, resolveWithin } from './path-jail.js';
@@ -10,6 +12,8 @@ export type FileStat = {
   size: number;
   mtimeMs: number;
   ctimeMs: number;
+  dev?: string;
+  ino?: string;
   isFile: boolean;
   isDirectory: boolean;
   isSymlink: boolean;
@@ -25,6 +29,13 @@ export type FileStoreOptions = {
    */
   mutationJournal?: FileMutationJournal;
 };
+
+export class FileVersionConflictError extends Error {
+  constructor(public readonly path: string) {
+    super(`File changed since it was read: ${path}`);
+    this.name = 'FileVersionConflictError';
+  }
+}
 
 export class FileStore {
   /**
@@ -82,8 +93,7 @@ export class FileStore {
   }
 
   async read(requested: string): Promise<string> {
-    const abs = await this.resolveInside(requested);
-    return fsp.readFile(abs, 'utf8');
+    return (await this.readWithStat(requested)).content;
   }
 
   /**
@@ -94,9 +104,9 @@ export class FileStore {
    */
   async readWithStat(requested: string): Promise<{ content: string; stat: FileStat }> {
     const abs = await this.resolveInside(requested);
-    const handle = await fsp.open(abs, 'r');
+    const handle = await openReadOnly(abs);
     try {
-      const stats = await handle.stat();
+      const stats = await handle.stat({ bigint: true });
       const content = await handle.readFile('utf8');
       return { content, stat: toFileStat(abs, stats) };
     } finally {
@@ -106,7 +116,12 @@ export class FileStore {
 
   async readBytes(requested: string): Promise<Uint8Array> {
     const abs = await this.resolveInside(requested);
-    return new Uint8Array(await fsp.readFile(abs));
+    const handle = await openReadOnly(abs);
+    try {
+      return new Uint8Array(await handle.readFile());
+    } finally {
+      await handle.close();
+    }
   }
 
   async exists(requested: string): Promise<boolean> {
@@ -114,32 +129,71 @@ export class FileStore {
       const abs = await this.resolveInside(requested);
       await fsp.access(abs);
       return true;
-    } catch {
-      return false;
+    } catch (error) {
+      if (isMissingPath(error)) return false;
+      throw error;
     }
   }
 
   async stat(requested: string): Promise<FileStat> {
     const abs = await this.resolveInside(requested);
-    const stats = await fsp.lstat(abs);
+    const stats = await fsp.lstat(abs, { bigint: true });
     return toFileStat(abs, stats);
   }
 
   async write(requested: string, content: string): Promise<void> {
     const abs = await this.resolveInside(requested);
-    const fileExists = await this.pathExists(abs);
-    const original = fileExists ? await fsp.readFile(abs, 'utf8') : null;
+    let original: string | null = null;
+    try {
+      original = (await this.readResolvedWithStat(abs)).content;
+    } catch (error) {
+      if (!isMissingPath(error)) throw error;
+    }
     await this.commitMutation(abs, original, content);
   }
 
-  async applyEdit(edit: FileEdit): Promise<EditResult> {
+  async applyEdit(
+    edit: FileEdit,
+    options: { expectedFingerprint?: FileFingerprint | null } = {},
+  ): Promise<EditResult> {
     const abs = await this.resolveInside(edit.path);
-    const fileExists = await this.pathExists(abs);
-    const original = fileExists ? await fsp.readFile(abs, 'utf8') : '';
+    let current: { content: string; stat: FileStat } | null = null;
+    try {
+      current = await this.readResolvedWithStat(abs);
+    } catch (error) {
+      if (!isMissingPath(error)) throw error;
+    }
+    if (Object.hasOwn(options, 'expectedFingerprint')) {
+      const expected = options.expectedFingerprint ?? null;
+      const actual = current ? toFingerprint(current.stat) : null;
+      if (
+        expected === null ? actual !== null : actual === null || !sameFingerprint(expected, actual)
+      ) {
+        throw new FileVersionConflictError(edit.path);
+      }
+    }
+    const fileExists = current !== null;
+    const original = current?.content ?? '';
     const result = applyEdit(original, edit, fileExists);
     if (!result.ok) return result;
-    await this.commitMutation(abs, fileExists ? original : null, result.newContent);
+    await this.commitMutation(
+      abs,
+      fileExists ? original : null,
+      result.newContent,
+      options.expectedFingerprint,
+    );
     return result;
+  }
+
+  private async readResolvedWithStat(abs: string): Promise<{ content: string; stat: FileStat }> {
+    const handle = await openReadOnly(abs);
+    try {
+      const stats = await handle.stat({ bigint: true });
+      const content = await handle.readFile('utf8');
+      return { content, stat: toFileStat(abs, stats) };
+    } finally {
+      await handle.close();
+    }
   }
 
   /**
@@ -150,8 +204,10 @@ export class FileStore {
     abs: string,
     prevContent: string | null,
     nextContent: string,
+    expectedFingerprint?: FileFingerprint | null,
   ): Promise<void> {
     const journal = this.mutationJournal;
+    await assertExpectedVersion(abs, expectedFingerprint);
     if (journal) {
       await journal.recordPreImage({
         path: this.relativeToRoot(abs),
@@ -160,7 +216,7 @@ export class FileStore {
       });
     }
     await fsp.mkdir(path.dirname(abs), { recursive: true });
-    await atomicWrite(abs, nextContent);
+    await atomicWrite(abs, nextContent, expectedFingerprint);
   }
 
   private relativeToRoot(abs: string): string {
@@ -215,44 +271,91 @@ export class FileStore {
       if (isDir) await this.walk(abs, rel, out, depth + 1, maxDepth, opts);
     }
   }
-
-  private async pathExists(abs: string): Promise<boolean> {
-    try {
-      await fsp.access(abs);
-      return true;
-    } catch {
-      return false;
-    }
-  }
 }
 
-function toFileStat(abs: string, s: Stats): FileStat {
+function openReadOnly(abs: string) {
+  const flags =
+    process.platform === 'win32' ? 'r' : constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
+  return fsp.open(abs, flags);
+}
+
+function toFileStat(abs: string, s: Stats | BigIntStats): FileStat {
   return {
     path: abs,
-    size: s.size,
-    mtimeMs: s.mtimeMs,
-    ctimeMs: s.ctimeMs,
+    size: Number(s.size),
+    mtimeMs: Number(s.mtimeMs),
+    ctimeMs: Number(s.ctimeMs),
+    ...(typeof s.dev === 'bigint' ? { dev: s.dev.toString() } : {}),
+    ...(typeof s.ino === 'bigint' ? { ino: s.ino.toString() } : {}),
     isFile: s.isFile(),
     isDirectory: s.isDirectory(),
     isSymlink: s.isSymbolicLink(),
   };
 }
 
-async function atomicWrite(abs: string, content: string): Promise<void> {
+function isMissingPath(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT';
+}
+
+function toFingerprint(stat: FileStat): FileFingerprint {
+  return {
+    mtimeMs: stat.mtimeMs,
+    size: stat.size,
+    ctimeMs: stat.ctimeMs,
+    ...(stat.dev !== undefined ? { dev: stat.dev } : {}),
+    ...(stat.ino !== undefined ? { ino: stat.ino } : {}),
+  };
+}
+
+function sameFingerprint(expected: FileFingerprint, actual: FileFingerprint): boolean {
+  return (
+    expected.mtimeMs === actual.mtimeMs &&
+    expected.size === actual.size &&
+    expected.ctimeMs === actual.ctimeMs &&
+    (expected.dev === undefined || actual.dev === undefined || expected.dev === actual.dev) &&
+    (expected.ino === undefined || actual.ino === undefined || expected.ino === actual.ino)
+  );
+}
+
+async function atomicWrite(
+  abs: string,
+  content: string,
+  expectedFingerprint?: FileFingerprint | null,
+): Promise<void> {
   // Preserve the target's mode (and ownership where the platform allows):
   // the replacement file is created fresh by the rename, and without this a
   // rewritten script would lose its executable bit.
-  const prev = await fsp.stat(abs).catch(() => null);
-  const mode = prev !== null ? prev.mode & 0o777 : undefined;
-  const tmp = `${abs}.helion-tmp-${process.pid}-${Date.now().toString(36)}`;
-  const handle = await fsp.open(tmp, 'w', mode);
+  let prev: BigIntStats | null;
+  try {
+    prev = await fsp.stat(abs, { bigint: true });
+  } catch (error) {
+    if (!isMissingPath(error)) throw error;
+    prev = null;
+  }
+  if (expectedFingerprint !== undefined) {
+    const actual = prev ? toFingerprint(toFileStat(abs, prev)) : null;
+    if (
+      expectedFingerprint === null
+        ? actual !== null
+        : actual === null || !sameFingerprint(expectedFingerprint, actual)
+    ) {
+      throw new FileVersionConflictError(abs);
+    }
+  }
+  const mode = prev !== null ? Number(prev.mode & 0o777n) : 0o600;
+  const tmp = `${abs}.helion-tmp-${process.pid}-${randomBytes(8).toString('hex')}`;
+  const handle = await fsp.open(tmp, 'wx', mode);
   try {
     await handle.writeFile(content, 'utf8');
     await handle.sync();
-  } finally {
-    await handle.close();
+  } catch (err) {
+    await handle.close().catch(() => {});
+    await fsp.unlink(tmp).catch(() => {});
+    throw err;
   }
+  await handle.close();
   try {
+    await assertExpectedVersion(abs, expectedFingerprint);
     await fsp.rename(tmp, abs);
   } catch (err) {
     // Windows AV/indexers briefly lock new files: retry once on EPERM before
@@ -260,6 +363,7 @@ async function atomicWrite(abs: string, content: string): Promise<void> {
     if ((err as NodeJS.ErrnoException).code === 'EPERM') {
       await sleep(50);
       try {
+        await assertExpectedVersion(abs, expectedFingerprint);
         await fsp.rename(tmp, abs);
         return;
       } catch (retryErr) {
@@ -273,9 +377,9 @@ async function atomicWrite(abs: string, content: string): Promise<void> {
   if (prev !== null) {
     // The mode the tmp file received passes through umask; restore the exact
     // bits. Ownership needs privilege on POSIX — best-effort, never fatal.
-    await fsp.chmod(abs, prev.mode & 0o777).catch(() => {});
+    await fsp.chmod(abs, Number(prev.mode & 0o777n)).catch(() => {});
     if (process.platform !== 'win32') {
-      await fsp.chown(abs, prev.uid, prev.gid).catch(() => {});
+      await fsp.chown(abs, Number(prev.uid), Number(prev.gid)).catch(() => {});
     }
   }
   if (process.platform !== 'win32') {
@@ -291,6 +395,28 @@ async function atomicWrite(abs: string, content: string): Promise<void> {
         await dir.close();
       }
     }
+  }
+}
+
+async function assertExpectedVersion(
+  abs: string,
+  expectedFingerprint: FileFingerprint | null | undefined,
+): Promise<void> {
+  if (expectedFingerprint === undefined) return;
+  let current: BigIntStats | null;
+  try {
+    current = await fsp.stat(abs, { bigint: true });
+  } catch (error) {
+    if (!isMissingPath(error)) throw error;
+    current = null;
+  }
+  const actual = current ? toFingerprint(toFileStat(abs, current)) : null;
+  if (
+    expectedFingerprint === null
+      ? actual !== null
+      : actual === null || !sameFingerprint(expectedFingerprint, actual)
+  ) {
+    throw new FileVersionConflictError(abs);
   }
 }
 

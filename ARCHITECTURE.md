@@ -812,13 +812,15 @@ Built on **Tauri 2** with React + Vite frontend. Three-pane layout:
   sandbox and launches the command through it. The permission engine decides
   *whether* a command may run; the sandbox decides *what it can reach* once it
   does. They are separate controls and neither replaces the other.
-- **macOS:** `sandbox-exec` with a generated seatbelt profile — the
-  filesystem is read-only outside the project, writes are limited to the
-  project root, and the network is denied unless the policy allows it.
-- **Linux:** `bwrap` (bubblewrap) with an explicit mount set and namespaces:
-  the filesystem is mounted read-only with the project root mounted
-  read-write, `/proc` and `/dev` are private, `/tmp` is a fresh tmpfs, and
-  the pid, ipc, uts and cgroup namespaces are unshared.
+- **macOS:** `sandbox-exec` with a generated seatbelt profile — reads are
+  allowed from the workspace, approved runtime/toolchain paths and selected
+  system configuration files; writes are scoped to workspace and temporary
+  storage; network follows policy.
+- **Linux:** `bwrap` (bubblewrap) with explicit mounts and namespaces:
+  approved runtime/toolchain paths are read-only, other top-level host paths
+  are masked, the workspace is writable, `/proc` and `/dev` are private,
+  `/tmp` is a fresh tmpfs, and pid, ipc, uts and cgroup namespaces are
+  unshared.
 - **Windows:** a Job Object created by `packages/sandbox-helper` — the command
   and its whole process tree are contained, killed when the run ends, and
   bounded by process-count and memory limits. The Job Object does **not**
@@ -826,10 +828,12 @@ Built on **Tauri 2** with React + Vite frontend. Three-pane layout:
   this build does not create. The Windows backend is therefore *process
   containment*, and the filesystem/network escape probes are reported as
   unverified on Windows rather than as passing.
-- Reads are not restricted by the OS sandbox on any platform: the
-  filesystem is mounted read-only rather than hidden, because a read
-  allowlist narrow enough to be meaningful does not let a shell start. Reads
-  remain the business of the permission engine and the path jail.
+- macOS and Linux expose reduced filesystem views, but their mount/profile
+  construction still requires native CI verification. Linux CPU, memory,
+  process-count and disk limits are not enforced.
+- Windows does not isolate filesystem or network access and refuses shell
+  execution by default. Its explicit opt-in is process containment, not a
+  sandbox.
 - The sandbox is planned per command from the policy, and a failure to plan or
   create it **fails closed**: the command does not run. The only way to run
   without containment is an explicit `backend = "none"` in the policy, which

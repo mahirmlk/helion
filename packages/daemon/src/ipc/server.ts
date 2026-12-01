@@ -25,6 +25,9 @@ import { createFrameStream, encodeFrame } from './frame.js';
 
 /** Max pre-connect frames to buffer; oldest are dropped beyond this. */
 export const MAX_BACKLOG_FRAMES = 1000;
+/** Max bytes retained before a client authenticates, in addition to the frame-count cap. */
+export const MAX_BACKLOG_BYTES = 16 * 1024 * 1024;
+const MAX_CLIENT_BUFFER_BYTES = 16 * 1024 * 1024;
 
 /** Default time a client has to authenticate before it is dropped. */
 export const DEFAULT_AUTH_TIMEOUT_MS = 5_000;
@@ -67,6 +70,7 @@ export class IpcServer {
   private authTimer: NodeJS.Timeout | null = null;
   /** Frames queued before a client connects (e.g. session_start). */
   private backlog: Buffer[] = [];
+  private backlogBytes = 0;
   private backlogDropped = 0;
   private connectHandler = createFrameStream((value) => this.onFrame(value));
 
@@ -148,8 +152,9 @@ export class IpcServer {
       }
       // Only now may the buffered backlog be released.
       if (this.backlog.length > 0) {
-        for (const frame of this.backlog) this.client?.write(frame);
+        for (const frame of this.backlog) this.writeToClient(frame);
         this.backlog = [];
+        this.backlogBytes = 0;
       }
       this.opts.onClient?.();
       return;
@@ -192,16 +197,38 @@ export class IpcServer {
   send(value: unknown): void {
     const frame = encodeFrame(value);
     if (this.client && this.clientAuthenticated) {
-      this.client.write(frame);
+      this.writeToClient(frame);
     } else {
-      // Cap the pre-connect backlog so a long session with no subscriber
-      // cannot grow memory without bound — drop oldest first.
-      if (this.backlog.length >= MAX_BACKLOG_FRAMES) {
-        this.backlog.shift();
+      // Cap both frame count and bytes so large snapshots cannot exhaust
+      // memory while no authenticated host is connected.
+      while (
+        this.backlog.length > 0 &&
+        (this.backlog.length >= MAX_BACKLOG_FRAMES ||
+          this.backlogBytes + frame.length > MAX_BACKLOG_BYTES)
+      ) {
+        const dropped = this.backlog.shift();
+        if (dropped) this.backlogBytes -= dropped.length;
         this.backlogDropped += 1;
       }
+      if (frame.length > MAX_BACKLOG_BYTES) {
+        this.backlogDropped += 1;
+        return;
+      }
       this.backlog.push(frame);
+      this.backlogBytes += frame.length;
     }
+  }
+
+  private writeToClient(frame: Buffer): void {
+    const client = this.client;
+    if (!client || !this.clientAuthenticated) return;
+    if (client.writableLength + frame.length > MAX_CLIENT_BUFFER_BYTES) {
+      this.opts.onError?.(new Error('IPC client exceeded the outbound buffer limit'));
+      this.clientAuthenticated = false;
+      client.destroy();
+      return;
+    }
+    client.write(frame);
   }
 
   close(): Promise<void> {
@@ -209,6 +236,8 @@ export class IpcServer {
       const client = this.client;
       this.client = null;
       this.clientAuthenticated = false;
+      this.backlog = [];
+      this.backlogBytes = 0;
       if (this.authTimer) {
         clearTimeout(this.authTimer);
         this.authTimer = null;

@@ -13,6 +13,38 @@ const HEADER_BYTES = 4;
 
 /** Max single frame payload (16 MiB) — larger length claims are protocol errors. */
 export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
+const MAX_VALUE_DEPTH = 64;
+const MAX_CONTAINER_ENTRIES = 100_000;
+const MAX_MSGPACK_STRING_BYTES = MAX_FRAME_BYTES;
+
+function decodePayload(payload: Buffer): unknown {
+  const value = decode(payload, {
+    maxArrayLength: MAX_CONTAINER_ENTRIES,
+    maxMapLength: MAX_CONTAINER_ENTRIES,
+    maxStrLength: MAX_MSGPACK_STRING_BYTES,
+    maxBinLength: MAX_FRAME_BYTES,
+    maxExtLength: MAX_FRAME_BYTES,
+  });
+  const pending: Array<{ value: unknown; depth: number }> = [{ value, depth: 0 }];
+  while (pending.length > 0) {
+    const entry = pending.pop();
+    if (!entry) continue;
+    if (entry.depth > MAX_VALUE_DEPTH)
+      throw new RangeError('messagepack frame exceeds maximum nesting depth');
+    if (Array.isArray(entry.value)) {
+      for (const child of entry.value) pending.push({ value: child, depth: entry.depth + 1 });
+    } else if (
+      entry.value !== null &&
+      typeof entry.value === 'object' &&
+      !ArrayBuffer.isView(entry.value)
+    ) {
+      for (const child of Object.values(entry.value as Record<string, unknown>)) {
+        pending.push({ value: child, depth: entry.depth + 1 });
+      }
+    }
+  }
+  return value;
+}
 
 export type FrameHandler = (value: unknown) => void;
 
@@ -31,7 +63,10 @@ export function toMsgpack(value: unknown): unknown {
 
 /** Encode one value as a length-prefixed MessagePack frame. */
 export function encodeFrame(value: unknown): Buffer {
-  const payload = Buffer.from(encode(toMsgpack(value)));
+  const payload = Buffer.from(encode(toMsgpack(value), { maxDepth: MAX_VALUE_DEPTH }));
+  if (payload.length === 0 || payload.length > MAX_FRAME_BYTES) {
+    throw new RangeError(`messagepack frame payload exceeds ${MAX_FRAME_BYTES} bytes`);
+  }
   const header = Buffer.allocUnsafe(HEADER_BYTES);
   header.writeUInt32BE(payload.length, 0);
   return Buffer.concat([header, payload]);
@@ -43,10 +78,13 @@ export function decodeFrame(buffer: Buffer): { value: unknown; used: number } {
     throw new Error('messagepack frame is missing its length header');
   }
   const len = buffer.readUInt32BE(0);
+  if (len === 0 || len > MAX_FRAME_BYTES) {
+    throw new Error('messagepack frame is empty or oversized');
+  }
   if (buffer.length < HEADER_BYTES + len) {
     throw new Error('messagepack frame is truncated');
   }
-  const value = decode(buffer.subarray(HEADER_BYTES, HEADER_BYTES + len));
+  const value = decodePayload(buffer.subarray(HEADER_BYTES, HEADER_BYTES + len));
   return { value, used: HEADER_BYTES + len };
 }
 
@@ -72,7 +110,7 @@ export function createFrameStream(onFrame: FrameHandler): {
         }
         if (pending.length < HEADER_BYTES + len) break;
         try {
-          const value = decode(pending.subarray(HEADER_BYTES, HEADER_BYTES + len));
+          const value = decodePayload(pending.subarray(HEADER_BYTES, HEADER_BYTES + len));
           onFrame(value);
         } catch {
           // Skip malformed frames; keep the stream alive.

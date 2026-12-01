@@ -137,6 +137,20 @@ describe('exec — abort', () => {
 });
 
 describe('exec — lingering grandchild', () => {
+  it('kills descendants after the shell exits normally', async () => {
+    if (isWindows()) return;
+    const marker = path.join(tmpDir, 'normal-exit-survivor.txt');
+    const script = `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(
+      marker,
+    )}, 'alive'), 800)`;
+    await exec(`node -e ${JSON.stringify(script)} & exit 0`, {
+      cwd: tmpDir,
+      allowUncontained: true,
+    });
+    await new Promise((r) => setTimeout(r, 1_200));
+    await expect(fsp.access(marker)).rejects.toThrow();
+  }, 10_000);
+
   it('resolves even when a detached grandchild keeps stdout open', async () => {
     if (isWindows()) return;
     const start = Date.now();

@@ -9,7 +9,6 @@
     "core:window:default",
     "core:webview:default",
     "core:app:default",
-    "dialog:default",
-    "fs:default"
+    "dialog:default"
   ]
 }

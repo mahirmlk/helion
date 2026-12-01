@@ -10,12 +10,13 @@ import { FileStore } from '@helion/fs';
 import { defaultPolicy } from '@helion/security/policy';
 import { sandboxAvailable } from '@helion/shell';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createBuiltinTools, createEditTool } from '../src/index.js';
+import { createBashTool, createBuiltinTools, createEditTool } from '../src/index.js';
 
 let tmpDir: string;
 let fs: FileStore;
 let ctx: ToolContext;
 let tools: ReturnType<typeof createBuiltinTools>;
+const sandboxPolicy = { ...defaultPolicy(), allowUnisolatedWindowsShell: true };
 
 const byName = (): Map<string, ReturnType<typeof createBuiltinTools>[number]> =>
   new Map(tools.map((t) => [t.name, t]));
@@ -29,7 +30,7 @@ beforeEach(async () => {
     abortSignal: new AbortController().signal,
     permissions: new AutoApprovePermissionEngine(),
   };
-  tools = createBuiltinTools({ fs });
+  tools = createBuiltinTools({ fs, sandboxPolicy });
 });
 
 afterEach(async () => {
@@ -256,7 +257,7 @@ describe('bash tool', () => {
   // platform's mechanism is not available the command is refused — that is
   // the fail-closed behaviour, not a test failure. Such a test is *skipped*
   // (visible in the report) rather than silently passing.
-  const sandbox = sandboxAvailable(defaultPolicy());
+  const sandbox = sandboxAvailable(sandboxPolicy);
 
   it.skipIf(!sandbox.available)('runs a simple command and returns exit code', async () => {
     const cmd = process.platform === 'win32' ? 'echo hi' : 'echo hi';
@@ -274,7 +275,8 @@ describe('bash tool', () => {
   it.skipIf(!sandbox.available)(
     'clamps timeout_ms 0 up to the minimum instead of disabling the timeout',
     async () => {
-      const cmd = process.platform === 'win32' ? 'ping -n 30 127.0.0.1 > NUL' : 'sleep 30';
+      await fsp.writeFile(path.join(tmpDir, 'long-running.js'), 'setTimeout(() => {}, 30000);');
+      const cmd = process.platform === 'win32' ? 'node long-running.js' : 'sleep 30';
       const out = await byName().get('bash')?.execute({ command: cmd, timeout_ms: 0 }, ctx);
       expect(stringifyToolResult(out!)).toContain('timed out');
     },
@@ -298,7 +300,7 @@ describe('bash tool', () => {
     try {
       const marker = path.join(tmpDir, 'ran.txt');
       const cmd = `echo ran > ${JSON.stringify(marker)}`;
-      const out = await byName().get('bash')?.execute({ command: cmd }, ctx);
+      const out = await createBashTool().execute({ command: cmd }, ctx);
       expect(stringifyToolResult(out!)).toContain('Denied by policy');
       // The command must not have run.
       const exists = await fsp

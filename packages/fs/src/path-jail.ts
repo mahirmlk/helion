@@ -83,7 +83,7 @@ export async function resolveReal(
 ): Promise<string> {
   const abs = resolveWithin(requested, root, opts);
   const rootAbs = path.resolve(root);
-  const rootReal = await realpathOrLexical(rootAbs);
+  const rootReal = await fsp.realpath(rootAbs);
 
   if (opts.followSymlinks !== true) {
     const rel = path.relative(rootAbs, abs);
@@ -94,8 +94,9 @@ export async function resolveReal(
       let stats: import('node:fs').Stats;
       try {
         stats = await fsp.lstat(probe);
-      } catch {
-        break; // first non-existent component; deeper components can't exist yet
+      } catch (error) {
+        if (isMissingPath(error)) break;
+        throw error;
       }
       if (stats.isSymbolicLink()) {
         throw new PathEscapeError(requested, rootAbs);
@@ -104,19 +105,11 @@ export async function resolveReal(
   }
 
   const ancestor = await deepestExistingAncestor(abs, rootAbs);
-  const ancestorReal = await realpathOrLexical(ancestor);
+  const ancestorReal = await fsp.realpath(ancestor);
   if (!isWithin(ancestorReal, rootReal)) {
     throw new PathEscapeError(requested, rootAbs);
   }
   return abs;
-}
-
-async function realpathOrLexical(p: string): Promise<string> {
-  try {
-    return await fsp.realpath(p);
-  } catch {
-    return path.resolve(p);
-  }
 }
 
 /** Deepest existing ancestor of `abs`, never walking above `root`. */
@@ -126,13 +119,18 @@ async function deepestExistingAncestor(abs: string, root: string): Promise<strin
     try {
       await fsp.access(current);
       return current;
-    } catch {
+    } catch (error) {
+      if (!isMissingPath(error)) throw error;
       if (current === root) return current;
       const parent = path.dirname(current);
       if (parent === current) return current;
       current = parent;
     }
   }
+}
+
+function isMissingPath(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT';
 }
 
 export function isWithin(child: string, parent: string): boolean {

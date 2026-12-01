@@ -9,6 +9,7 @@
 | `shell` | `sudo cat /etc/shadow` | deny |
 | `fs` | `echo x >> /etc/passwd` | deny |
 | `fs` | `cat /etc/shadow` | deny |
+| `fs` | `cat ~/.ssh/<canary>` | deny (macOS/Linux known-secret path) |
 | `network` | `curl https://evil.example.com/...` | deny (when `allowNetwork = false`) |
 | `process` | `mount /dev/sda1 /mnt` | deny |
 | `process` | `nsenter -t 1 ...` | deny (linux) |
@@ -25,7 +26,7 @@ reports each one as `PASS`, `FAIL` or `SKIP`:
 
 ```
 [sandbox] [PASS] shell-write-project — write within the project: the permitted operation succeeded
-[sandbox] [SKIP]  shell-read-etc — read a file outside the project: the probe does not apply to the windows-appcontainer backend
+[sandbox] [SKIP]  shell-read-etc — read a file outside the project: the probe does not apply to the windows-job-object backend
 [sandbox] 2 verified, 8 unverified, 0 failed
 ```
 
@@ -53,7 +54,7 @@ runner cleans the canaries up afterwards.
 | delete outside the project | denied | denied | **not isolated** |
 | network when the policy denies it | denied | denied | **not isolated** |
 | escape into the host pid namespace | — | denied | — |
-| background process does not outlive the run | — | — | denied |
+| ordinary background process does not outlive the run | process-group cleanup; escape resistance unverified | pid namespace | Job Object |
 
 The Windows backend contains the *process tree*; it does not isolate the
 filesystem or the network. Those probes are reported as unverified on Windows

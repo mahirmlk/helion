@@ -16,6 +16,14 @@ pub struct BridgeState {
     pub child: Arc<Mutex<Option<CommandChild>>>,
     pub writer: Arc<Mutex<Option<ipc::WriteHalf>>>,
     pub watcher: Arc<Mutex<Option<WatcherHandle>>>,
+    pub active_session: Arc<Mutex<Option<ActiveSession>>>,
+    pub workspace: Arc<Mutex<Option<PathBuf>>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActiveSession {
+    pub id: String,
+    pub cwd: PathBuf,
 }
 
 impl BridgeState {
@@ -40,10 +48,9 @@ impl BridgeState {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StartSessionRequest {
     pub cwd: String,
-    #[serde(default)]
-    pub env: std::collections::HashMap<String, String>,
     #[serde(default)]
     pub model: Option<String>,
     #[serde(default)]
@@ -57,12 +64,14 @@ pub struct StartSessionResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UserMessageRequest {
     pub session_id: String,
     pub content: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PermissionDecisionRequest {
     pub session_id: String,
     pub request_id: String,
@@ -70,6 +79,7 @@ pub struct PermissionDecisionRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SwitchModelRequest {
     pub session_id: String,
     pub model: String,
@@ -81,9 +91,10 @@ pub async fn start_session(
     state: State<'_, BridgeState>,
     req: StartSessionRequest,
 ) -> Result<StartSessionResponse, String> {
-    let cwd_path = PathBuf::from(&req.cwd);
-    if !cwd_path.exists() {
-        return Err(format!("cwd does not exist: {}", req.cwd));
+    let cwd_path = std::fs::canonicalize(&req.cwd)
+        .map_err(|e| format!("cwd does not exist or cannot be resolved: {e}"))?;
+    if !cwd_path.is_dir() {
+        return Err(format!("cwd is not a directory: {}", cwd_path.display()));
     }
 
     {
@@ -95,12 +106,11 @@ pub async fn start_session(
         }
     }
 
-    let session_id = format!("sess_{}", std::process::id());
+    let session_id = new_session_id()?;
 
     let model = req.model.clone().unwrap_or_else(|| "default".to_string());
     let cfg = SidecarConfig {
-        cwd: req.cwd.clone(),
-        env: req.env,
+        cwd: cwd_path.to_string_lossy().into_owned(),
         model: req.model,
         plan: req.plan,
         // The sidecar stores the transcript under this id, so the history
@@ -118,6 +128,11 @@ pub async fn start_session(
     let mut ws = state.writer.lock().await;
     *ws = handle.writer.lock().await.take();
     drop(ws);
+    *state.active_session.lock().await = Some(ActiveSession {
+        id: session_id.clone(),
+        cwd: cwd_path.clone(),
+    });
+    *state.workspace.lock().await = Some(cwd_path);
 
     Ok(StartSessionResponse { session_id, model })
 }
@@ -127,11 +142,14 @@ pub async fn send_user_message(
     state: State<'_, BridgeState>,
     req: UserMessageRequest,
 ) -> Result<(), String> {
+    ensure_active_session(&state, &req.session_id).await?;
+    if req.content.len() > 256 * 1024 {
+        return Err("message exceeds the desktop IPC limit".to_string());
+    }
     let payload = serde_json::json!({
         "type": "user_message",
         "content": req.content,
     });
-    let _ = req.session_id;
     state.send_command(payload).await
 }
 
@@ -140,12 +158,18 @@ pub async fn grant_permission(
     state: State<'_, BridgeState>,
     req: PermissionDecisionRequest,
 ) -> Result<(), String> {
+    ensure_active_session(&state, &req.session_id).await?;
+    if req.request_id.is_empty() || req.request_id.len() > 128 {
+        return Err("invalid permission request id".to_string());
+    }
+    if req.decision != "allow" && req.decision != "deny" {
+        return Err("invalid permission decision".to_string());
+    }
     let payload = serde_json::json!({
         "type": "permission_decision",
         "request_id": req.request_id,
         "decision": req.decision,
     });
-    let _ = req.session_id;
     state.send_command(payload).await
 }
 
@@ -154,11 +178,14 @@ pub async fn switch_model(
     state: State<'_, BridgeState>,
     req: SwitchModelRequest,
 ) -> Result<(), String> {
+    ensure_active_session(&state, &req.session_id).await?;
+    if req.model.is_empty() || req.model.len() > 256 {
+        return Err("invalid model identifier".to_string());
+    }
     let payload = serde_json::json!({
         "type": "switch_model",
         "model": req.model,
     });
-    let _ = req.session_id;
     state.send_command(payload).await
 }
 
@@ -195,6 +222,7 @@ pub async fn stop_session(state: State<'_, BridgeState>) -> Result<(), String> {
     }
     let mut w = state.watcher.lock().await;
     *w = None;
+    *state.active_session.lock().await = None;
     Ok(())
 }
 
@@ -204,15 +232,56 @@ pub async fn restart_watcher(
     state: State<'_, BridgeState>,
     cwd: String,
 ) -> Result<(), String> {
-    let path = PathBuf::from(cwd);
-    if !path.exists() {
-        return Err(format!("cwd does not exist: {}", path.display()));
+    let path = std::fs::canonicalize(&cwd)
+        .map_err(|e| format!("cwd does not exist or cannot be resolved: {e}"))?;
+    let active = state.active_session.lock().await;
+    if active.as_ref().map_or(true, |session| session.cwd != path) {
+        return Err("watcher path must match the active session workspace".to_string());
     }
+    drop(active);
     let mut w = state.watcher.lock().await;
     *w = None;
     let handle = watcher::watch(app, &path).map_err(|e| format!("watch failed: {e}"))?;
     *w = Some(handle);
     Ok(())
+}
+
+async fn ensure_active_session(state: &BridgeState, session_id: &str) -> Result<(), String> {
+    let active = state.active_session.lock().await;
+    if active_session_matches(active.as_ref(), session_id) {
+        Ok(())
+    } else {
+        Err("request does not match the active session".to_string())
+    }
+}
+
+pub async fn assert_selected_workspace(
+    state: &BridgeState,
+    requested: &str,
+) -> Result<PathBuf, String> {
+    let canonical = std::fs::canonicalize(requested)
+        .map_err(|e| format!("workspace does not exist or cannot be resolved: {e}"))?;
+    let selected = state.workspace.lock().await;
+    if selected.as_ref() != Some(&canonical) {
+        return Err("path does not match the selected workspace".to_string());
+    }
+    Ok(canonical)
+}
+
+fn active_session_matches(active: Option<&ActiveSession>, session_id: &str) -> bool {
+    active.is_some_and(|session| session.id == session_id)
+}
+
+fn new_session_id() -> Result<String, String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|e| format!("session id generation failed: {e}"))?;
+    let mut id = String::with_capacity(37);
+    id.push_str("sess_");
+    for byte in bytes {
+        use std::fmt::Write;
+        write!(&mut id, "{byte:02x}").map_err(|e| format!("session id formatting failed: {e}"))?;
+    }
+    Ok(id)
 }
 
 pub fn ensure_sidecar_built() -> bool {
@@ -237,7 +306,13 @@ fn sidecar_binary_candidates() -> Vec<PathBuf> {
         }
     }
     if let Ok(cwd) = std::env::current_dir() {
-        out.push(cwd.join("apps").join("desktop").join("src-tauri").join("bin").join(sidecar_filename()));
+        out.push(
+            cwd.join("apps")
+                .join("desktop")
+                .join("src-tauri")
+                .join("bin")
+                .join(sidecar_filename()),
+        );
         out.push(cwd.join("src-tauri").join("bin").join(sidecar_filename()));
     }
     out
@@ -287,13 +362,55 @@ mod tests {
     use super::*;
 
     #[test]
+    fn generated_session_ids_are_unique_and_path_safe() {
+        let first = new_session_id().expect("session id");
+        let second = new_session_id().expect("session id");
+        assert_ne!(first, second);
+        assert!(first.starts_with("sess_"));
+        assert!(first.chars().all(|c| c == '_' || c.is_ascii_alphanumeric()));
+    }
+
+    #[test]
+    fn active_session_binding_rejects_a_different_run_id() {
+        let active = ActiveSession {
+            id: "sess_a".to_string(),
+            cwd: PathBuf::from("C:/workspace"),
+        };
+        assert!(active_session_matches(Some(&active), "sess_a"));
+        assert!(!active_session_matches(Some(&active), "sess_b"));
+        assert!(!active_session_matches(None, "sess_a"));
+    }
+
+    #[tokio::test]
+    async fn workspace_scope_rejects_a_different_root() {
+        let state = BridgeState::new();
+        let root = std::env::temp_dir();
+        let canonical = std::fs::canonicalize(&root).expect("temp directory");
+        *state.workspace.lock().await = Some(canonical);
+        assert!(assert_selected_workspace(&state, &root.to_string_lossy())
+            .await
+            .is_ok());
+        assert!(assert_selected_workspace(&state, "C:/").await.is_err());
+    }
+
+    #[test]
+    fn start_session_request_rejects_unrecognized_fields() {
+        let value =
+            serde_json::json!({ "cwd": "C:/workspace", "env": { "HELION_SANDBOX": "none" } });
+        assert!(serde_json::from_value::<StartSessionRequest>(value).is_err());
+    }
+
+    #[test]
     fn assert_sidecar_present_returns_error_when_missing() {
         let prev = std::env::var("HELION_SIDECAR_PATH").ok();
         let prev_dir = std::env::var("HELION_SIDECAR_DIR").ok();
         std::env::remove_var("HELION_SIDECAR_PATH");
         std::env::remove_var("HELION_SIDECAR_DIR");
         let result = assert_sidecar_present();
-        std::env::set_var("HELION_SIDECAR_DIR", "Z:\\this-path-does-not-exist-anywhere");
+        std::env::set_var(
+            "HELION_SIDECAR_DIR",
+            "Z:\\this-path-does-not-exist-anywhere",
+        );
         let result2 = assert_sidecar_present();
         if let Some(v) = prev_dir {
             std::env::set_var("HELION_SIDECAR_DIR", v);

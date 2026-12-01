@@ -16,6 +16,7 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "typecheck:evals": "tsc --noEmit -p tsconfig.evals.json",
+    "check:boundaries": "node scripts/check-package-boundaries.mjs",
     "test": "bunx vitest run",
     "test:desktop": "vitest run --config apps/desktop/vitest.config.ts",
     "test:watch": "vitest",

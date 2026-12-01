@@ -21,6 +21,7 @@ export type AppInfo = {
 
 export type SandboxStatus = {
   backend: 'MacosSeatbelt' | 'LinuxBubblewrap' | 'WindowsJobObject' | 'None';
+  shellAllowed: boolean;
   /** The human-readable name of the mechanism. */
   backendName: string;
   /** What the mechanism actually enforces — not what it is called. */
@@ -41,7 +42,6 @@ export type PermissionDecision = 'allow' | 'deny';
 
 export type StartSessionRequest = {
   cwd: string;
-  env?: Record<string, string>;
   model?: string;
   plan?: boolean;
 };

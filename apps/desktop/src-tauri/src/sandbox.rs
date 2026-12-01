@@ -44,6 +44,7 @@ impl SandboxBackend {
             return match b.as_str() {
                 "macos-seatbelt" => SandboxBackend::MacosSeatbelt,
                 "linux-bubblewrap" => SandboxBackend::LinuxBubblewrap,
+                "windows-job-object" => SandboxBackend::WindowsJobObject,
                 "windows-appcontainer" => SandboxBackend::WindowsJobObject,
                 "none" => SandboxBackend::None,
                 _ => detect_backend(),
@@ -167,6 +168,7 @@ pub fn build_windows_job_object_command(cmd: &[String]) -> Vec<String> {
 #[serde(rename_all = "camelCase")]
 pub struct SandboxStatus {
     pub backend: SandboxBackend,
+    pub shell_allowed: bool,
     /// The human-readable name of the mechanism.
     pub backend_name: String,
     /// What the mechanism actually enforces.
@@ -214,6 +216,7 @@ pub fn collect_status() -> SandboxStatus {
             let backend = match policy_setting(&raw, "backend").as_deref() {
                 Some("macos-seatbelt") => SandboxBackend::MacosSeatbelt,
                 Some("linux-bubblewrap") => SandboxBackend::LinuxBubblewrap,
+                Some("windows-job-object") => SandboxBackend::WindowsJobObject,
                 Some("windows-appcontainer") => SandboxBackend::WindowsJobObject,
                 Some("none") => SandboxBackend::None,
                 _ => SandboxBackend::from_env(),
@@ -224,6 +227,8 @@ pub fn collect_status() -> SandboxStatus {
     };
     SandboxStatus {
         backend,
+        shell_allowed: backend != SandboxBackend::WindowsJobObject
+            || std::env::var("HELION_UNSAFE_WINDOWS_SHELL").map_or(false, |value| value == "1"),
         backend_name: backend.display_name().to_string(),
         guarantee: backend.guarantee().to_string(),
         allow_network,

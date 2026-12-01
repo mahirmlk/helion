@@ -2,7 +2,7 @@ import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { FileStore, PathEscapeError } from '../src/index.js';
+import { FileStore, FileVersionConflictError, PathEscapeError } from '../src/index.js';
 
 let tmpRoot: string;
 let store: FileStore;
@@ -46,6 +46,31 @@ describe('FileStore — read/write', () => {
     expect(s.isFile).toBe(true);
     expect(s.isDirectory).toBe(false);
     expect(s.size).toBe(5);
+  });
+
+  it('rejects a write when the file changed after the grounded version was read', async () => {
+    await fsp.writeFile(path.join(tmpRoot, 'race.txt'), 'before');
+    const observed = await store.readWithStat('race.txt');
+    expect(observed.stat.ino).toBeDefined();
+    await fsp.writeFile(path.join(tmpRoot, 'race.txt'), 'after!');
+    await expect(
+      store.applyEdit(
+        { kind: 'overwrite', path: 'race.txt', content: 'agent' },
+        { expectedFingerprint: observed.stat },
+      ),
+    ).rejects.toBeInstanceOf(FileVersionConflictError);
+    await expect(store.read('race.txt')).resolves.toBe('after!');
+  });
+
+  it('does not overwrite a file created after an absent-path observation', async () => {
+    await fsp.writeFile(path.join(tmpRoot, 'created.txt'), 'outside');
+    await expect(
+      store.applyEdit(
+        { kind: 'create', path: 'created.txt', content: 'agent' },
+        { expectedFingerprint: null },
+      ),
+    ).rejects.toBeInstanceOf(FileVersionConflictError);
+    await expect(store.read('created.txt')).resolves.toBe('outside');
   });
 });
 

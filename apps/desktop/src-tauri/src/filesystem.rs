@@ -1,8 +1,12 @@
+use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
+use tauri::State;
+use tokio::io::AsyncWriteExt;
 
+use crate::bridge::{assert_selected_workspace, BridgeState};
 use crate::sandbox::assert_within_root;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -36,9 +40,18 @@ const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 
 #[tauri::command]
 pub async fn list_dir(
+    state: State<'_, BridgeState>,
     root: String,
     relative: Option<String>,
 ) -> Result<Vec<DirEntry>, String> {
+    let root = assert_selected_workspace(&state, &root)
+        .await?
+        .to_string_lossy()
+        .into_owned();
+    list_dir_in_root(root, relative).await
+}
+
+async fn list_dir_in_root(root: String, relative: Option<String>) -> Result<Vec<DirEntry>, String> {
     let root_path = PathBuf::from(&root);
     if !root_path.exists() {
         return Err(format!("root does not exist: {}", root));
@@ -109,9 +122,18 @@ pub async fn list_dir(
 
 #[tauri::command]
 pub async fn read_file(
+    state: State<'_, BridgeState>,
     root: String,
     relative: String,
 ) -> Result<FileRead, String> {
+    let root = assert_selected_workspace(&state, &root)
+        .await?
+        .to_string_lossy()
+        .into_owned();
+    read_file_in_root(root, relative).await
+}
+
+async fn read_file_in_root(root: String, relative: String) -> Result<FileRead, String> {
     let root_path = PathBuf::from(&root);
     let target = root_path.join(&relative);
     assert_within_root(&root_path, &target)?;
@@ -161,6 +183,19 @@ pub struct FileRead {
 
 #[tauri::command]
 pub async fn write_file(
+    state: State<'_, BridgeState>,
+    root: String,
+    relative: String,
+    content: String,
+) -> Result<FileStat, String> {
+    let root = assert_selected_workspace(&state, &root)
+        .await?
+        .to_string_lossy()
+        .into_owned();
+    write_file_in_root(root, relative, content).await
+}
+
+async fn write_file_in_root(
     root: String,
     relative: String,
     content: String,
@@ -175,20 +210,41 @@ pub async fn write_file(
         .await
         .map_err(|e| format!("mkdir -p ({}): {e}", parent.display()))?;
     let bytes = content.into_bytes();
-    let tmp = target.with_extension(format!(
-        "{}.tmp-{}",
-        target
-            .extension()
-            .and_then(|s| s.to_str())
-            .unwrap_or(""),
-        std::process::id()
-    ));
-    tokio::fs::write(&tmp, &bytes)
-        .await
-        .map_err(|e| format!("tmp write: {e}"))?;
-    tokio::fs::rename(&tmp, &target)
-        .await
-        .map_err(|e| format!("rename: {e}"))?;
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Err(format!(
+            "file too large ({} bytes > {} limit)",
+            bytes.len(),
+            MAX_FILE_BYTES
+        ));
+    }
+    let (tmp, mut file) = create_temp_file(&target)?;
+    if let Err(e) = file.write_all(&bytes).await {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(format!("tmp write: {e}"));
+    }
+    if let Err(e) = file.sync_all().await {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(format!("tmp sync: {e}"));
+    }
+    drop(file);
+    match tokio::fs::symlink_metadata(&target).await {
+        Ok(metadata) if metadata.is_file() => {
+            if let Err(e) = tokio::fs::set_permissions(&tmp, metadata.permissions()).await {
+                let _ = tokio::fs::remove_file(&tmp).await;
+                return Err(format!("preserve file permissions: {e}"));
+            }
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            return Err(format!("inspect existing file: {e}"));
+        }
+    }
+    if let Err(e) = tokio::fs::rename(&tmp, &target).await {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(format!("rename: {e}"));
+    }
     let metadata = tokio::fs::metadata(&target)
         .await
         .map_err(|e| format!("stat after write: {e}"))?;
@@ -211,8 +267,52 @@ pub async fn write_file(
     })
 }
 
+fn create_temp_file(target: &Path) -> Result<(PathBuf, tokio::fs::File), String> {
+    let parent = target
+        .parent()
+        .ok_or_else(|| format!("no parent for {}", target.display()))?;
+    let name = target
+        .file_name()
+        .and_then(|value| value.to_str())
+        .ok_or_else(|| format!("invalid filename: {}", target.display()))?;
+    for _ in 0..8 {
+        let mut nonce = [0u8; 12];
+        getrandom::fill(&mut nonce).map_err(|e| format!("temporary file nonce failed: {e}"))?;
+        let suffix = nonce.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let temp = parent.join(format!(
+            ".{name}.helion-{}-{suffix}.tmp",
+            std::process::id()
+        ));
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(&temp) {
+            Ok(file) => return Ok((temp, tokio::fs::File::from_std(file))),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("temporary file create failed: {e}")),
+        }
+    }
+    Err("could not allocate a unique temporary file".to_string())
+}
+
 #[tauri::command]
-pub async fn stat_file(root: String, relative: String) -> Result<FileStat, String> {
+pub async fn stat_file(
+    state: State<'_, BridgeState>,
+    root: String,
+    relative: String,
+) -> Result<FileStat, String> {
+    let root = assert_selected_workspace(&state, &root)
+        .await?
+        .to_string_lossy()
+        .into_owned();
+    stat_file_in_root(root, relative).await
+}
+
+async fn stat_file_in_root(root: String, relative: String) -> Result<FileStat, String> {
     let root_path = PathBuf::from(&root);
     let target = root_path.join(&relative);
     assert_within_root(&root_path, &target)?;
@@ -265,7 +365,9 @@ mod tests {
         let dir = tempdir();
         std::fs::write(dir.join("a.txt"), "x").unwrap();
         std::fs::create_dir(dir.join("sub")).unwrap();
-        let entries = list_dir(dir.display().to_string(), None).await.unwrap();
+        let entries = list_dir_in_root(dir.display().to_string(), None)
+            .await
+            .unwrap();
         let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
         assert!(names.contains(&"a.txt"));
         assert!(names.contains(&"sub"));
@@ -276,7 +378,7 @@ mod tests {
     async fn read_file_round_trip() {
         let dir = tempdir();
         std::fs::write(dir.join("r.txt"), "hello").unwrap();
-        let read = read_file(dir.display().to_string(), "r.txt".to_string())
+        let read = read_file_in_root(dir.display().to_string(), "r.txt".to_string())
             .await
             .unwrap();
         assert_eq!(read.text, "hello");
@@ -286,7 +388,7 @@ mod tests {
     #[tokio::test]
     async fn write_file_creates_and_renames() {
         let dir = tempdir();
-        let stat = write_file(
+        let stat = write_file_in_root(
             dir.display().to_string(),
             "w.txt".to_string(),
             "world".to_string(),
@@ -296,6 +398,49 @@ mod tests {
         assert_eq!(stat.size, 5);
         let on_disk = std::fs::read_to_string(dir.join("w.txt")).unwrap();
         assert_eq!(on_disk, "world");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn write_file_uses_private_mode_for_new_files_and_preserves_existing_mode() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+        let dir = tempdir();
+        write_file_in_root(
+            dir.display().to_string(),
+            "new.txt".to_string(),
+            "private".to_string(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            std::fs::metadata(dir.join("new.txt")).unwrap().mode() & 0o777,
+            0o600
+        );
+
+        let existing = dir.join("existing.txt");
+        std::fs::write(&existing, "old").unwrap();
+        std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o640)).unwrap();
+        write_file_in_root(
+            dir.display().to_string(),
+            "existing.txt".to_string(),
+            "new".to_string(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::metadata(existing).unwrap().mode() & 0o777, 0o640);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn write_file_rejects_content_over_the_read_limit() {
+        let dir = tempdir();
+        let content = "x".repeat((MAX_FILE_BYTES + 1) as usize);
+        let result =
+            write_file_in_root(dir.display().to_string(), "large.txt".to_string(), content).await;
+        assert!(result.is_err());
+        assert!(!dir.join("large.txt").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -310,7 +455,7 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::write(&outside, "nope").unwrap();
-        let result = read_file(
+        let result = read_file_in_root(
             dir.display().to_string(),
             format!("../{}", outside.file_name().unwrap().to_string_lossy()),
         )

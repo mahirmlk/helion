@@ -134,6 +134,7 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
           command,
           // The command has to be able to find the programs it runs.
           toolPaths: pathDirectories(ctx.env as NodeJS.ProcessEnv),
+          ...(ctx.env.HOME !== undefined ? { homeDir: ctx.env.HOME } : {}),
           ...(options.sandboxHelperPath !== undefined
             ? { helperPath: options.sandboxHelperPath }
             : {}),
@@ -160,7 +161,7 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
       parts.push(`[duration_ms] ${result.durationMs}`);
       // Say so when the command ran without OS-level containment. The
       // transcript is the place a reader looks for what actually happened.
-      if (!sandbox.contained) {
+      if (!sandbox.contained || sandbox.backend === 'windows-job-object') {
         parts.push(`[sandbox] ${sandbox.description}`);
       }
       const base = parts.join('\n');

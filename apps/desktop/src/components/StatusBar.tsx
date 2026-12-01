@@ -100,6 +100,16 @@ export function StatusBar(): React.ReactElement {
           <span>{appInfo?.sandboxStatus?.backendName ?? 'unknown'}</span>
         </div>
         <div className="status-popover-row">
+          <span className="status-popover-label">Shell policy</span>
+          <span>
+            {appInfo?.sandboxStatus?.shellAllowed === false
+              ? 'Disabled by default'
+              : appInfo?.sandboxStatus
+                ? 'Allowed by policy'
+                : 'unknown'}
+          </span>
+        </div>
+        <div className="status-popover-row">
           <span className="status-popover-label">Containment</span>
           <span>{appInfo?.sandboxStatus?.guarantee ?? 'unknown'}</span>
         </div>

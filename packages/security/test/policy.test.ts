@@ -146,6 +146,27 @@ describe('policyFromEnv', () => {
     expect(p.backend).toBe('macos-seatbelt');
     expect(p.allowNetwork).toBe(true);
   });
+  it('requires an explicit operator environment opt-in for Windows shell execution', () => {
+    expect(policyFromEnv({}).allowUnisolatedWindowsShell).toBe(false);
+    expect(policyFromEnv({ HELION_UNSAFE_WINDOWS_SHELL: '1' }).allowUnisolatedWindowsShell).toBe(
+      true,
+    );
+    expect(policyFromEnv({ HELION_UNSAFE_WINDOWS_SHELL: 'true' }).allowUnisolatedWindowsShell).toBe(
+      false,
+    );
+    expect(() => parsePolicyToml('allowUnisolatedWindowsShell = true')).toThrow(
+      /unknown policy key/,
+    );
+  });
+  it('migrates the legacy Windows backend label', () => {
+    expect(policyFromEnv({ HELION_SANDBOX: 'windows-appcontainer' }).backend).toBe(
+      'windows-job-object',
+    );
+    expect(policyFromEnv({ HELION_SANDBOX: 'windows-job-object' }).backend).toBe(
+      'windows-job-object',
+    );
+    expect(parsePolicyToml('backend = "windows-appcontainer"').backend).toBe('windows-job-object');
+  });
   it('overrides with HELION_ALLOW_BIN', () => {
     const p = policyFromEnv({ HELION_ALLOW_BIN: 'node,bun,tsx' });
     expect(p.allowBinaries).toEqual(['node', 'bun', 'tsx']);

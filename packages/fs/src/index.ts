@@ -1,4 +1,9 @@
-export { FileStore, type FileStat, type FileStoreOptions } from './store.js';
+export {
+  FileStore,
+  FileVersionConflictError,
+  type FileStat,
+  type FileStoreOptions,
+} from './store.js';
 export type { FileMutationJournal, FileMutationRecord } from './journal.js';
 export {
   applyEdit,

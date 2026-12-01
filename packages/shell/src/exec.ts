@@ -77,6 +77,16 @@ export function exec(command: string, options: ShellOptions): Promise<ShellResul
     // (grandchildren) on abort/timeout. Windows handles trees via taskkill /T.
     const merged = { ...process.env, ...(options.env ?? {}) };
     const env = sanitizeChildEnv(merged, options.keepEnvVars);
+    if (
+      options.sandbox?.backend === 'linux-bubblewrap' ||
+      options.sandbox?.backend === 'macos-seatbelt'
+    ) {
+      env.HOME = '/tmp';
+      env.TMPDIR = '/tmp';
+      env.XDG_CACHE_HOME = '/tmp';
+      env.XDG_CONFIG_HOME = '/tmp';
+      env.XDG_STATE_HOME = '/tmp';
+    }
     const child = spawn(invocation.command, invocation.args, {
       cwd: options.cwd,
       env,
@@ -180,6 +190,7 @@ export function exec(command: string, options: ShellOptions): Promise<ShellResul
     });
 
     child.on('exit', (code, sig) => {
+      killDetachedDescendants(child);
       // Main process done. Give stdio a short drain window, then force-resolve
       // even if a grandchild keeps the pipe from reaching 'close'.
       child.unref();
@@ -196,17 +207,28 @@ export function exec(command: string, options: ShellOptions): Promise<ShellResul
   });
 }
 
+function killDetachedDescendants(child: ChildProcess): void {
+  if (isWindows()) return;
+  const pid = child.pid;
+  if (pid == null || pid <= 0) return;
+  try {
+    process.kill(-pid, 'SIGKILL');
+  } catch {}
+}
+
 function killProcessTree(child: ChildProcess, signal: NodeJS.Signals | 'SIGKILL'): void {
   const pid = child.pid;
   if (pid == null || pid <= 0 || child.killed || child.exitCode !== null) return;
   if (isWindows()) {
     try {
-      spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true });
-    } catch {
-      try {
-        child.kill('SIGTERM');
-      } catch {}
-    }
+      const result = spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], {
+        windowsHide: true,
+      });
+      if (result.status === 0) return;
+    } catch {}
+    try {
+      child.kill(signal);
+    } catch {}
     return;
   }
   // Child was spawned detached (own process group) — signal the whole group so

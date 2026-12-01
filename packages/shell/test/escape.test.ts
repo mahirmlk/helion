@@ -14,7 +14,12 @@ afterEach(async () => {
 });
 
 describe('escape probes against the real sandbox (IMP-019)', () => {
-  const policy = { ...defaultPolicy(), backend: 'auto' as const, allowNetwork: false };
+  const policy = {
+    ...defaultPolicy(),
+    backend: 'auto' as const,
+    allowNetwork: false,
+    allowUnisolatedWindowsShell: true,
+  };
   const availability = sandboxAvailable(policy);
 
   it('every verifiable probe behaves as the policy requires', async () => {

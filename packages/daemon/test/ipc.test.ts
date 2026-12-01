@@ -1,7 +1,16 @@
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { encode } from '@msgpack/msgpack';
 import { afterEach, describe, expect, it } from 'vitest';
-import { IpcClient, IpcServer, authFrame, decodeFrame, encodeFrame } from '../src/ipc/index.js';
+import {
+  IpcClient,
+  IpcServer,
+  MAX_BACKLOG_BYTES,
+  MAX_FRAME_BYTES,
+  authFrame,
+  decodeFrame,
+  encodeFrame,
+} from '../src/ipc/index.js';
 import { sleep } from '../src/process.js';
 
 function uniqueSocketPath(): string {
@@ -85,6 +94,28 @@ describe('MessagePack frames', () => {
     const { value: decoded } = decodeFrame(frame);
     expect((decoded as { delta: string }).delta).toBe('⚠️ emoji');
   });
+
+  it('rejects an oversized declared frame before decoding its payload', () => {
+    const header = Buffer.alloc(4);
+    header.writeUInt32BE(MAX_FRAME_BYTES + 1, 0);
+    expect(() => decodeFrame(header)).toThrow(/oversized/);
+  });
+
+  it('rejects deeply nested MessagePack payloads', () => {
+    let value: unknown = 'leaf';
+    for (let i = 0; i < 70; i += 1) value = [value];
+    const payload = Buffer.from(encode(value, { maxDepth: 100 }));
+    const frame = Buffer.alloc(4 + payload.length);
+    frame.writeUInt32BE(payload.length, 0);
+    payload.copy(frame, 4);
+    expect(() => decodeFrame(frame)).toThrow(/nesting depth/);
+  });
+
+  it('rejects an encoder value beyond the configured nesting depth', () => {
+    let value: unknown = 'leaf';
+    for (let i = 0; i < 70; i += 1) value = [value];
+    expect(() => encodeFrame(value)).toThrow();
+  });
 });
 
 describe('IPC server/client over a real socket', () => {
@@ -123,6 +154,25 @@ describe('IPC server/client over a real socket', () => {
     await waitForMessages(received, 1);
 
     expect(received).toEqual([{ type: 'session_start', session_id: 'early', model: 'm' }]);
+    client.close();
+  });
+
+  it('bounds the pre-connect backlog by bytes as well as frame count', async () => {
+    const { server, path: p, token } = await makeServer(() => {});
+    server.send({ type: 'text_delta', delta: 'x'.repeat(MAX_BACKLOG_BYTES - 1024 * 1024) });
+    server.send({ type: 'text_delta', delta: 'y'.repeat(2 * 1024 * 1024) });
+
+    const received: unknown[] = [];
+    const client = new IpcClient(p, {
+      onMessage: (value) => received.push(value),
+      onError: () => {},
+      authToken: token,
+    });
+    await client.connect();
+    await waitForMessages(received, 1);
+
+    expect(received).toHaveLength(1);
+    expect(received[0]).toEqual({ type: 'text_delta', delta: 'y'.repeat(2 * 1024 * 1024) });
     client.close();
   });
 

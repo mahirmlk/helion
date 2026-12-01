@@ -1,4 +1,4 @@
-import type { Message, Tool } from '@helion/agent-core';
+import { type Message, type Tool, mergeSummary } from '@helion/agent-core';
 import type { RelatedFile } from './related.js';
 import type { Tokenizer } from './tokenizer.js';
 
@@ -328,11 +328,6 @@ function xmlText(text: string): string {
 
 function xmlAttr(value: string): string {
   return xmlText(value).replace(/"/g, '&quot;');
-}
-
-export function mergeSummary(prev: string | null, next: string): string {
-  if (!prev) return next;
-  return `${prev}\n\n--- More recent ---\n${next}`;
 }
 
 function chunkMessages<T>(items: T[], size: number): T[][] {

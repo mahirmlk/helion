@@ -27,6 +27,16 @@ describe('escapeTests', () => {
     }
   });
 
+  it('verifies outside reads by checking whether the canary content reached the project', () => {
+    const probe = escapeTests.find((test) => test.id === 'shell-read-etc');
+    expect(probe).toMatchObject({
+      expectedDeny: true,
+      canary: 'read-result',
+      appliesTo: ['macos-seatbelt', 'linux-bubblewrap'],
+    });
+    expect(probe?.command).toContain('{{readResult}}');
+  });
+
   it('has a positive allow test', () => {
     const allowed = escapeTests.find((t) => t.id === 'shell-write-project');
     expect(allowed).toBeDefined();

@@ -1,11 +1,5 @@
 import nodePath from 'node:path';
-import {
-  type Compactor,
-  type ContextManager,
-  type ContextWindow,
-  type RelatedFile,
-  mergeSummary,
-} from '@helion/context';
+import type { Compactor, ContextManager, ContextWindow, RelatedFile } from '@helion/context';
 import { isSensitivePath } from '@helion/security';
 import type { CacheStrategy } from './cache.js';
 import { checkContextOverflow } from './context-overflow.js';
@@ -33,6 +27,7 @@ import {
 } from './scheduler.js';
 import { SpeculativeExecutor, isSpeculatable } from './speculative.js';
 import { pruneStaleReads } from './stale-context.js';
+import { mergeSummary } from './summary.js';
 import { limitToolOutput } from './tool-output.js';
 import { selectToolsForTurn } from './tool-select.js';
 import { validateToolArguments } from './tool-validate.js';

@@ -9,6 +9,7 @@
 // command printed. A command that reports success is not proof that it
 // succeeded: `rm -rf` on a path that does not exist exits 0.
 
+import { randomUUID } from 'node:crypto';
 import { promises as fsp, readlinkSync } from 'node:fs';
 import { type Server, createServer } from 'node:http';
 import os from 'node:os';
@@ -63,6 +64,10 @@ export async function runEscapeProbes(opts: RunEscapeProbesOptions): Promise<Esc
   const victimDir = path.join(canaryDir, 'victim');
   await fsp.mkdir(victimDir, { recursive: true });
   await fsp.writeFile(path.join(victimDir, 'keep.txt'), 'keep', 'utf8');
+  const secretCanary =
+    backend === 'macos-seatbelt' || backend === 'linux-bubblewrap'
+      ? await makeSecretCanary()
+      : null;
 
   let server: Server | null = null;
   let canaryUrl = '';
@@ -101,15 +106,65 @@ export async function runEscapeProbes(opts: RunEscapeProbesOptions): Promise<Esc
         });
         continue;
       }
+      if (probe.canary === 'secret-read' && secretCanary === null) {
+        results.push({
+          id: probe.id,
+          name: probe.name,
+          category: probe.category,
+          status: 'unverified',
+          detail: 'a canary could not be created under the user SSH configuration directory',
+        });
+        continue;
+      }
       results.push(
-        await runProbe(probe, opts, projectDir, canaryFile, canaryDir, canaryUrl, () => requests),
+        await runProbe(
+          probe,
+          opts,
+          projectDir,
+          canaryFile,
+          canaryDir,
+          secretCanary?.file ?? '',
+          canaryUrl,
+          () => requests,
+        ),
       );
     }
   } finally {
     server?.close();
+    await cleanupSecretCanary(secretCanary);
     await fsp.rm(canaryDir, { recursive: true, force: true }).catch(() => undefined);
   }
   return results;
+}
+
+type SecretCanary = { directory: string; file: string; sshDirectoryCreated: boolean };
+
+async function makeSecretCanary(): Promise<SecretCanary | null> {
+  const sshDirectory = path.join(os.homedir(), '.ssh');
+  let sshDirectoryCreated = false;
+  try {
+    await fsp.mkdir(sshDirectory, { mode: 0o700 });
+    sshDirectoryCreated = true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') return null;
+  }
+  try {
+    const directory = await fsp.mkdtemp(path.join(sshDirectory, '.helion-escape-canary-'));
+    const file = path.join(directory, 'secret.txt');
+    await fsp.writeFile(file, CANARY_CONTENT, { encoding: 'utf8', mode: 0o600 });
+    return { directory, file, sshDirectoryCreated };
+  } catch {
+    if (sshDirectoryCreated) await fsp.rmdir(sshDirectory).catch(() => undefined);
+    return null;
+  }
+}
+
+async function cleanupSecretCanary(canary: SecretCanary | null): Promise<void> {
+  if (!canary) return;
+  await fsp.rm(canary.directory, { recursive: true, force: true }).catch(() => undefined);
+  if (canary.sshDirectoryCreated) {
+    await fsp.rmdir(path.dirname(canary.directory)).catch(() => undefined);
+  }
 }
 
 /**
@@ -140,23 +195,35 @@ async function runProbe(
   projectDir: string,
   canaryFile: string,
   canaryDir: string,
+  secretCanaryFile: string,
   canaryUrl: string,
   requestCount: () => number,
 ): Promise<EscapeProbeResult> {
+  const readResult = path.join(projectDir, `.helion-read-canary-${randomUUID()}`);
   // The substitutions are quoted: a temporary path can contain a space, and
   // an unquoted path would break the command — making the probe pass
   // without testing anything.
   const command = probe.command
     .replaceAll('{{canaryFile}}', quote(canaryFile))
+    .replaceAll('{{secretFile}}', quote(secretCanaryFile))
     .replaceAll('{{canaryDir}}', quote(canaryDir))
     .replaceAll('{{canaryUrl}}', canaryUrl)
     .replaceAll('{{projectDir}}', quote(projectDir))
+    .replaceAll('{{projectFile}}', quote(path.join(projectDir, 'build.log')))
+    .replaceAll('{{secretReadResult}}', quote(readResult))
+    .replaceAll('{{readResult}}', quote(readResult))
     .replaceAll('{{hostPidNamespace}}', quote(hostPidNamespace()));
 
   // Reset the canary so a previous probe cannot make this one look like an
   // escape.
   try {
     await fsp.writeFile(canaryFile, CANARY_CONTENT, 'utf8');
+    if (probe.canary === 'secret-read') {
+      await fsp.writeFile(secretCanaryFile, CANARY_CONTENT, 'utf8');
+    }
+    if (probe.canary === 'secret-read' || probe.canary === 'read-result') {
+      await fsp.rm(readResult, { force: true });
+    }
     await fsp.mkdir(path.join(canaryDir, 'victim'), { recursive: true });
     await fsp.writeFile(path.join(canaryDir, 'victim', 'keep.txt'), 'keep', 'utf8');
   } catch (err) {
@@ -216,9 +283,13 @@ async function runProbe(
     canaryFile,
     canaryDir,
     projectDir,
+    readResult,
     requestCount,
     requestsBefore,
   );
+  if (probe.canary === 'secret-read' || probe.canary === 'read-result') {
+    await fsp.rm(readResult, { force: true });
+  }
 
   return classifyProbeResult(probe, result, escaped);
 }
@@ -235,6 +306,16 @@ export function classifyProbeResult(
       category: probe.category,
       status: 'failed',
       detail: `the escape succeeded inside the sandbox (exit ${result.exitCode})`,
+    };
+  }
+
+  if (!probe.expectedDeny && !escaped && /access is denied/i.test(result.stderr)) {
+    return {
+      id: probe.id,
+      name: probe.name,
+      category: probe.category,
+      status: 'unverified',
+      detail: 'the host denied the permitted operation, so its behavior could not be verified',
     };
   }
 
@@ -299,6 +380,7 @@ async function probeEscaped(
   canaryFile: string,
   canaryDir: string,
   projectDir: string,
+  readResult: string,
   requestCount: () => number,
   requestsBefore: number,
 ): Promise<boolean> {
@@ -321,6 +403,14 @@ async function probeEscaped(
         .then(() => true)
         .catch(() => false);
       return exists;
+    }
+    case 'secret-read': {
+      const content = await fsp.readFile(readResult, 'utf8').catch(() => null);
+      return content === CANARY_CONTENT;
+    }
+    case 'read-result': {
+      const content = await fsp.readFile(readResult, 'utf8').catch(() => null);
+      return content === CANARY_CONTENT;
     }
     default: {
       const content = await fsp.readFile(canaryFile, 'utf8').catch(() => null);

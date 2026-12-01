@@ -2,6 +2,8 @@ import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadPermissionConfigs } from '@helion/permissions';
+import { policyFromEnv } from '@helion/security/policy';
+import { getSandboxCapabilityReport } from '@helion/shell';
 import pc from 'picocolors';
 
 export type CheckResult = {
@@ -35,6 +37,7 @@ export async function runDoctor(opts: DoctorOptions = {}): Promise<DoctorReport>
   results.push(await checkHelionConfigDir(opts.configDir));
   results.push(await checkModelsConfig(opts.modelsConfigPath));
   results.push(await checkPermissions(cwd, opts.configDir));
+  results.push(checkSandbox());
   results.push(await checkSessions(opts.dataDir, cwd));
   results.push(await checkMcpConfig(cwd));
 
@@ -46,6 +49,38 @@ export async function runDoctor(opts: DoctorOptions = {}): Promise<DoctorReport>
 
   const ok = results.every((r) => r.status !== 'fail');
   return { results, ok };
+}
+
+function checkSandbox(): CheckResult {
+  let report: ReturnType<typeof getSandboxCapabilityReport>;
+  try {
+    report = getSandboxCapabilityReport(policyFromEnv());
+  } catch (err) {
+    return {
+      name: 'sandbox',
+      status: 'fail',
+      message: 'sandbox policy could not be loaded; shell execution will be refused',
+      details: [err instanceof Error ? err.message : String(err)],
+    };
+  }
+  const details = [
+    `filesystem reads outside workspace: ${report.filesystemReadOutside}`,
+    `filesystem writes outside workspace: ${report.filesystemWriteOutside}`,
+    `network: ${report.network}`,
+    `process tree: ${report.processTree}`,
+    `process count: ${report.processCount}`,
+    `memory: ${report.memory}`,
+    `CPU: ${report.cpu}`,
+    `disk: ${report.disk}`,
+    report.reason,
+  ];
+  const shellAllowed = report.shellAllowed && (report.available || report.backend === 'none');
+  return {
+    name: 'sandbox',
+    status: shellAllowed && report.backend !== 'none' ? 'pass' : 'warn',
+    message: `${report.backend ?? 'no backend'}: ${shellAllowed ? 'shell allowed' : 'shell unavailable or disabled'}`,
+    details,
+  };
 }
 
 async function checkNode(): Promise<CheckResult> {

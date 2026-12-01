@@ -23,7 +23,7 @@ Measured on the development host (not a cross-machine guarantee): CLI cold start
 
 To reproduce the real-model run, set `OPENCODE_API_KEY` and use a temporary models config with provider `opencode`, `type: openai`, `baseURL: https://opencode.ai/inference/openai/v1`, and model `deepseek-v4.1-flash`; then run `bun run evals:real --config <config-path> --repetitions 1`. OpenCode documents [the model endpoint](https://dev.opencode.ai/v2/docs/console/models/) and [the OpenAI-compatible inference API](https://dev.opencode.ai/v2/docs/console/api/inference/).
 
-The two real-model runs are not a regression baseline; more repetitions and provider price metadata are needed. Helion does not report the API account's charge. Aider/SWE-bench results are not published because no local benchmark data was used. Windows shell containment currently enforces process-tree limits only; filesystem and network isolation are not implemented, and their probes report them as unverified.
+The two real-model runs are not a regression baseline; more repetitions and provider price metadata are needed. Helion does not report the API account's charge. Aider/SWE-bench results are not published because no local benchmark data was used. Windows shell commands are disabled by default: the Job Object enforces process-tree, process-count, and memory limits, but filesystem and network isolation are not implemented. `HELION_UNSAFE_WINDOWS_SHELL=1` opts into this process-only mode; filesystem/network probes remain unverified.
 
 ---
 
@@ -118,7 +118,8 @@ Headless agent-core (ReAct loop, types, event stream)
     ▼
 Subsystems: context, tools, permissions, sessions, repo-map, rag, subagents, skills, hooks
 (wired into the CLI: repo-map, RAG snippets, subagents, session journal/undo;
-sandbox policy enforced on shell/file paths — OS-level seatbelt/bwrap still planned)
+shell uses OS containment on macOS/Linux; Windows shell is disabled by default
+because filesystem and network isolation are not available)
     │ depends on
     ▼
 Provider layer (Anthropic, OpenAI-compat, Prompted fallback)
@@ -164,7 +165,7 @@ helion/
 │   ├── plugins/            # installable bundles
 │   ├── telemetry/          # opt-in only, allowlisted fields
 │   ├── server/             # HTTP + SSE (planned)
-│   ├── security/           # sandbox policy (OS seatbelt/bwrap planned)
+│   ├── security/           # sandbox policy, secret handling, and SSRF checks
 │   └── ui/                 # shared React components (planned)
 ├── apps/
 │   └── desktop/            # Tauri app (planned)

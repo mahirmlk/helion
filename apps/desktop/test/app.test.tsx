@@ -56,6 +56,7 @@ beforeEach(() => {
         sandboxStatus: {
           backend: 'None',
           backendName: 'none — OS-level containment is disabled',
+          shellAllowed: true,
           guarantee: 'no OS-level containment — commands run unrestricted',
           allowNetwork: false,
           policyPath: '',
@@ -67,6 +68,7 @@ beforeEach(() => {
       return {
         backend: 'None',
         backendName: 'none — OS-level containment is disabled',
+        shellAllowed: true,
         guarantee: 'no OS-level containment — commands run unrestricted',
         allowNetwork: false,
         policyPath: '',

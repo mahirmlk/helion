@@ -14,8 +14,6 @@ use crate::ipc;
 pub struct SidecarConfig {
     pub cwd: String,
     #[serde(default)]
-    pub env: std::collections::HashMap<String, String>,
-    #[serde(default)]
     pub model: Option<String>,
     #[serde(default)]
     pub plan: bool,
@@ -154,9 +152,6 @@ async fn spawn_inner(app: tauri::AppHandle, cfg: SidecarConfig) -> Result<Sideca
         .sidecar("helion")
         .map_err(|e| format!("sidecar lookup failed: {e}"))?;
     command = command.args(args).current_dir(cwd);
-    for (k, v) in &cfg.env {
-        command = command.env(k, v);
-    }
     // The token travels through the environment, not argv (argv is visible to
     // every local process) and not the socket path.
     command = command.env("HELION_IPC_TOKEN", &auth_token);
@@ -186,8 +181,8 @@ async fn spawn_inner(app: tauri::AppHandle, cfg: SidecarConfig) -> Result<Sideca
                             // Authenticate before anything else: the sidecar
                             // routes no frame until the shared secret has been
                             // presented.
-                            if let Err(e) = ipc::write_frame(&mut writer, &ipc::auth_frame(&auth_token))
-                                .await
+                            if let Err(e) =
+                                ipc::write_frame(&mut writer, &ipc::auth_frame(&auth_token)).await
                             {
                                 tracing::warn!(target: "sidecar", "ipc auth failed: {e}");
                                 socket_failed = true;

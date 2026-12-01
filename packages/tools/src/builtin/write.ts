@@ -54,6 +54,7 @@ export function createWriteTool(fs: FileStore, options: WriteToolOptions = {}): 
       if (diff && grounding) {
         return errorResult(grounding.reason(diff));
       }
+      const expectedFingerprint = grounding?.tracked(path)?.fingerprint ?? null;
       const prevContent = await fs.read(path).catch(() => null);
       // The controlled mutation path: same jail, guards, grounding, and
       // journal as the edit tool — `write` is not a second way to move bytes.
@@ -61,6 +62,7 @@ export function createWriteTool(fs: FileStore, options: WriteToolOptions = {}): 
         prevContent !== null
           ? { kind: 'overwrite', path, content }
           : { kind: 'create', path, content },
+        grounding ? { expectedFingerprint } : {},
       );
       if (!result.ok) {
         return errorResult(`error: ${result.error} — ${result.details}`);

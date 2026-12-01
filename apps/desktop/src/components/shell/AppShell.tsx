@@ -205,7 +205,7 @@ function SidecarMissingBanner({ info }: { info: AppInfo | null }): React.ReactEl
     <div data-testid="sidecar-missing-banner" className="sidecar-banner">
       <strong>Helion sidecar not found.</strong> Build it with <code>bun run build:sidecar</code>{' '}
       and restart the desktop, or set the <code>HELION_SIDECAR_PATH</code> env var.{' '}
-      {info?.sandboxStatus?.backendName ? `(${info.sandboxStatus.backendName} available.)` : ''}
+      {info?.sandboxStatus?.shellAllowed === false ? '(Windows shell disabled by default.)' : ''}
     </div>
   );
 }

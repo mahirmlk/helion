@@ -4,7 +4,7 @@ Helion is built around a single rule: **the agent loop is sacred**. No provider 
 imported in `agent-core`. The provider boundary is the only place where external types
 enter the system; everything else is Helion's own types.
 
-For a V1 release, the desktop ships a cross-platform sandbox:
+The desktop includes platform-specific process containment mechanisms:
 
 - **macOS:** `sandbox-exec` with a generated Scheme profile.
 - **Linux:** `bwrap` with `--bind` / `--ro-bind` / `--unshare-net`.
@@ -20,42 +20,63 @@ level) only removes the prompt — the command still runs inside the sandbox.
 
 | | macOS (seatbelt) | Linux (bubblewrap) | Windows (Job Object) |
 |---|---|---|---|
-| writes outside the project | denied | denied (read-only mount) | **not isolated** |
-| reads outside the project | allowed | allowed | allowed |
-| network when the policy denies it | denied | denied | **not isolated** |
-| process tree containment | — | pid/ipc/uts namespaces | job object, killed on exit |
-| process / memory limits | — | — | process count and memory |
+| reads | workspace, approved toolchain and selected system configuration paths | workspace, approved toolchain and minimal system configuration paths; other top-level paths masked | **not isolated** |
+| writes outside workspace | denied except temporary storage | denied except temporary storage | **not isolated** |
+| network when policy denies it | denied | denied | **not isolated** |
+| process tree containment | unverified | pid/ipc/uts namespaces and parent cleanup | job object, killed on exit |
+| process / memory limits | unavailable | unavailable | process count and memory |
 
-Reads are **not** restricted by the OS sandbox on any platform: the
-filesystem is mounted read-only rather than hidden, because a read allowlist
-narrow enough to be meaningful does not let a shell start at all (the
-dynamic loader, the dyld shared cache and the toolchain all live outside
-any fixed set of directories). What the sandbox enforces is the part that
-matters: **nothing outside the project can be changed, and the network is
-denied unless the policy allows it.** Reads stay the business of the
-permission engine and the path jail.
+macOS and Linux build reduced filesystem views to support the dynamic loader,
+system tools and configured project toolchains without exposing the host root.
+Linux masks unrelated top-level paths and explicitly mounts runtime paths.
+macOS uses a Seatbelt read allowlist. The sensitive-path deny list is
+additional defense. Targeted WSL2 Linux escape probes pass; native Ubuntu and
+macOS CI runs are required before treating those platforms as verified.
 
-On Windows the Job Object contains the *process tree* — a backgrounded
-grandchild cannot outlive the run, and a process bomb hits the job's limit.
-Filesystem and network isolation on Windows need an AppContainer, which
-needs a privilege a standard user does not have and would mean editing the
-project's ACLs, so this build does not create one. The filesystem and
-network escape probes are therefore reported as **unverified** on Windows,
-never as passing. The process-tree probe is verified on Windows (2026-11-06:
-`windows-process-tree` PASS); the permits-to-write-within-the-project probe
-may report `Access is denied` there when the Job Object applies a read-only
-ACL to the working directory — that errs on the deny side (fail-closed), not
-an escape.
+The desktop Content Security Policy blocks remote images by default. This
+prevents repository or tool-provided Markdown from silently loading an image
+URL and disclosing that the content was viewed. Images embedded as local data
+or served by the application remain available.
+
+The webview does not receive the Tauri filesystem plugin's default permissions.
+Native file and session commands require the canonical workspace selected by
+the active sidecar. Permission decisions and other session actions must match
+the active random session ID. These checks constrain command arguments; they do
+not replace OS-level isolation or protect against a compromised operating
+system account.
+
+On Windows the Job Object contains the *process tree* and applies process-count
+and memory limits. It does not isolate filesystem or network access. Helion
+therefore refuses Windows shell commands by default. An operator can opt into
+the process-only path by setting `HELION_UNSAFE_WINDOWS_SHELL=1` in a trusted
+environment; commands can then access anything the current user can access.
+The filesystem and network probes remain **unverified**, never passing. The
+process-tree probe is verified on Windows (2026-11-06:
+`windows-process-tree` PASS). If the host denies the permitted project-write
+probe, it is reported as **unverified**, never as a pass.
 
 When the platform's mechanism is unavailable — no `sandbox-exec`, no `bwrap`,
 or no sandbox helper on Windows — the command is **refused**. It is never
 run unrestricted as a fallback. The one way to run without containment is an
 explicit `backend = "none"` in the policy, and the status reports it.
 
-Every shell command goes through the sandbox: the shell tool, the project
-hooks, and the shell snippets in slash commands. A snippet that comes from a
-project's markdown is still a command the project can influence, so it gets
-the same boundary.
+Shell commands from the shell tool, project hooks, and slash-command snippets
+share the same policy path. macOS and Linux allow shell execution only when
+their sandbox mechanism passes its runtime self-test. On Windows they remain disabled unless
+the operator explicitly enables the process-only mode described above. A
+snippet from project Markdown is still project-controlled input and receives
+no additional authority.
+
+The shell package's `getSandboxCapabilityReport()` API reports filesystem
+reads/writes, network, process-tree containment, process-count, memory, CPU,
+and disk limits individually as `enforced`, `not enforced`, `unavailable`, or
+`unverified`.
+`available` means the selected mechanism can be planned; it does not mean all
+capabilities are enforced. For example, Windows reports filesystem and network
+isolation as `not enforced` while the Job Object helper is available. The
+report describes the selected backend's controls; it is not a per-host probe
+result. `bun run verify:sandbox` and the platform escape tests provide runtime
+evidence, and any missing probe remains unverified.
 
 A policy file cannot set `backend = "none"` — a policy file may live inside
 the directory the agent can write to, and disabling containment is an
@@ -72,7 +93,7 @@ The default policy lives in
 - Deny paths (`/etc`, `/var`, `/usr`, `/System`, `/Library`, `/private`, `/boot`).
 - Default decision: `ask`.
 
-Override with `HELION_POLICY_FILE=...` or `HELION_SANDBOX=auto|macos-seatbelt|linux-bubblewrap|windows-appcontainer|none`.
+Override with `HELION_POLICY_FILE=...` or `HELION_SANDBOX=auto|macos-seatbelt|linux-bubblewrap|windows-job-object|none`. The old `windows-appcontainer` value is accepted as a deprecated alias for `windows-job-object`.
 
 A policy file that cannot be read or parsed is an **error**: the command is
 refused rather than run under the built-in defaults. A policy that silently
@@ -132,3 +153,9 @@ credential formats. It cannot detect a secret in a format it does not know,
 and it cannot detect one that has been encoded or split. It is not a
 guarantee, and it is not the only control — the permission prompt and the
 file exclusions are.
+
+Spawned shell commands also have credential-shaped environment variables and
+Helion's operator security overrides removed. This prevents a child command
+from inheriting the host's unsafe Windows shell opt-in, sandbox selection, or
+policy-file override. It does not restrict which ordinary host files a shell
+can read on macOS or Linux.

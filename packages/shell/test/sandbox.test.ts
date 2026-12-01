@@ -9,6 +9,8 @@ import {
   buildSeatbeltProfile,
   detectSandboxBackend,
   exec,
+  findWindowsSandboxHelper,
+  getSandboxCapabilityReport,
   planSandbox,
   sandboxAvailable,
 } from '../src/index.js';
@@ -30,8 +32,14 @@ describe('detectSandboxBackend', () => {
       'linux-bubblewrap',
     );
     expect(detectSandboxBackend({ ...defaultPolicy(), backend: 'auto' }, 'win32')).toBe(
-      'windows-appcontainer',
+      'windows-job-object',
     );
+  });
+
+  it('maps the legacy Windows label to the Job Object backend', () => {
+    expect(
+      detectSandboxBackend({ ...defaultPolicy(), backend: 'windows-appcontainer' }, 'win32'),
+    ).toBe('windows-job-object');
   });
 
   it('honours an explicit backend', () => {
@@ -57,25 +65,47 @@ describe('planSandbox — fail closed', () => {
     ).toThrow(SandboxUnavailableError);
   });
 
-  it('refuses when the Windows helper is missing', () => {
+  it('does not select a Windows helper from the project working directory', async () => {
     const previous = process.cwd();
     const previousEnv = process.env.HELION_SANDBOX_HELPER;
-    // Run from a directory where neither the repository path nor the
-    // executable's directory contains the helper.
+    const fakeHelper = path.join(tmp, 'packages', 'sandbox-helper', 'bin', 'helion-sandbox.exe');
+    await fsp.mkdir(path.dirname(fakeHelper), { recursive: true });
+    await fsp.mkdir(path.join(tmp, 'packages', 'sandbox-helper', 'native'), { recursive: true });
+    await fsp.writeFile(fakeHelper, 'project-controlled helper');
+    await fsp.writeFile(path.join(tmp, 'packages', 'sandbox-helper', 'native', 'Cargo.toml'), '');
     process.chdir(tmp);
     process.env.HELION_SANDBOX_HELPER = '';
     try {
-      expect(() =>
-        planSandbox({
-          policy: { ...defaultPolicy(), backend: 'windows-appcontainer' },
+      let selectedHelper: string | null = null;
+      try {
+        selectedHelper = planSandbox({
+          policy: {
+            ...defaultPolicy(),
+            backend: 'windows-appcontainer',
+            allowUnisolatedWindowsShell: true,
+          },
           root: tmp,
           command: 'echo hi',
           platform: 'win32',
-        }),
-      ).toThrow(/sandbox helper/);
+        }).command;
+      } catch (error) {
+        expect(error).toBeInstanceOf(SandboxUnavailableError);
+      }
+      expect(selectedHelper).not.toBe(fakeHelper);
     } finally {
       process.chdir(previous);
       if (previousEnv !== undefined) process.env.HELION_SANDBOX_HELPER = previousEnv;
+    }
+  });
+
+  it('does not fall back when the operator-selected Windows helper is missing', () => {
+    const previousEnv = process.env.HELION_SANDBOX_HELPER;
+    process.env.HELION_SANDBOX_HELPER = path.join(tmp, 'missing-helion-sandbox.exe');
+    try {
+      expect(findWindowsSandboxHelper(undefined, 'win32')).toBeNull();
+    } finally {
+      if (previousEnv === undefined) process.env.HELION_SANDBOX_HELPER = undefined;
+      else process.env.HELION_SANDBOX_HELPER = previousEnv;
     }
   });
 
@@ -88,6 +118,116 @@ describe('planSandbox — fail closed', () => {
     });
     expect(plan.contained).toBe(false);
     expect(plan.backend).toBe('none');
+  });
+});
+
+describe('sandbox capability report', () => {
+  it('reports Windows Job Object limits without claiming filesystem or network isolation', async () => {
+    const helper = path.join(tmp, 'helion-sandbox.exe');
+    await fsp.writeFile(helper, 'helper');
+    const report = getSandboxCapabilityReport(
+      { ...defaultPolicy(), backend: 'windows-job-object', allowUnisolatedWindowsShell: true },
+      'win32',
+      helper,
+    );
+    expect(report).toMatchObject({
+      backend: 'windows-job-object',
+      available: true,
+      shellAllowed: true,
+      filesystemReadOutside: 'not enforced',
+      filesystemWriteOutside: 'not enforced',
+      network: 'not enforced',
+      processTree: 'enforced',
+      processCount: 'enforced',
+      memory: 'enforced',
+      cpu: 'not enforced',
+      disk: 'not enforced',
+    });
+  });
+
+  it('disables Windows shell by default while reporting missing isolation accurately', async () => {
+    const helper = path.join(tmp, 'helion-sandbox.exe');
+    await fsp.writeFile(helper, 'helper');
+    const policy = { ...defaultPolicy(), backend: 'windows-job-object' as const };
+    expect(sandboxAvailable(policy, 'win32', helper)).toMatchObject({
+      available: false,
+      reason: expect.stringContaining('HELION_UNSAFE_WINDOWS_SHELL=1'),
+    });
+    expect(() =>
+      planSandbox({ policy, root: tmp, command: 'echo hi', platform: 'win32', helperPath: helper }),
+    ).toThrow(/Windows shell is disabled/);
+    expect(getSandboxCapabilityReport(policy, 'win32', helper)).toMatchObject({
+      backend: 'windows-job-object',
+      available: true,
+      shellAllowed: false,
+      filesystemReadOutside: 'not enforced',
+      filesystemWriteOutside: 'not enforced',
+      network: 'not enforced',
+      processTree: 'enforced',
+      processCount: 'enforced',
+      memory: 'enforced',
+    });
+  });
+
+  it.skipIf(process.platform !== 'darwin')('reports Seatbelt enforcement on macOS', () => {
+    const policy = { ...defaultPolicy(), backend: 'macos-seatbelt' as const };
+    const report = getSandboxCapabilityReport(policy, 'darwin');
+    expect(report.backend).toBe('macos-seatbelt');
+    expect(report.shellAllowed).toBe(true);
+    expect(report.filesystemReadOutside).toBe('enforced');
+    expect(report.filesystemWriteOutside).toBe('enforced');
+    expect(report.network).toBe('enforced');
+  });
+
+  it.skipIf(process.platform !== 'linux')(
+    'advertises the masked Bubblewrap filesystem only after the real sandbox self-test',
+    () => {
+      const policy = { ...defaultPolicy(), backend: 'linux-bubblewrap' as const };
+      const report = getSandboxCapabilityReport(policy, 'linux');
+      expect(report).toMatchObject({
+        backend: 'linux-bubblewrap',
+        available: true,
+        shellAllowed: true,
+        filesystemReadOutside: 'enforced',
+        filesystemWriteOutside: 'enforced',
+        network: 'enforced',
+      });
+      const args = buildBubblewrapArgs({ root: tmp, allowNetwork: false });
+      expect(
+        args.some(
+          (arg, index) => arg === '--ro-bind' && args[index + 1] === '/' && args[index + 2] === '/',
+        ),
+      ).toBe(false);
+      expect(args).toContain('/etc');
+      expect(args).toContain('/home');
+      expect(args).not.toContain('--ro-bind / /');
+    },
+  );
+
+  it('reports a disabled sandbox as not enforced', () => {
+    expect(
+      getSandboxCapabilityReport({ ...defaultPolicy(), backend: 'none' }, 'win32'),
+    ).toMatchObject({
+      backend: 'none',
+      available: false,
+      shellAllowed: true,
+      filesystemWriteOutside: 'not enforced',
+      network: 'not enforced',
+    });
+  });
+
+  it('reports an unsupported platform as unavailable', () => {
+    expect(
+      getSandboxCapabilityReport(
+        { ...defaultPolicy(), backend: 'auto' },
+        'freebsd' as NodeJS.Platform,
+      ),
+    ).toMatchObject({
+      backend: null,
+      available: false,
+      filesystemWriteOutside: 'unavailable',
+      network: 'unavailable',
+    });
   });
 });
 
@@ -105,33 +245,76 @@ describe('seatbelt profile', () => {
     expect(profile).toContain('(allow network*)');
   });
 
-  it('allows reads but limits writes to the project root', () => {
+  it('allows only approved reads and limits writes to the project root', () => {
     const profile = buildSeatbeltProfile({ root: '/tmp/proj', allowNetwork: false });
-    // Reads are unrestricted: a narrower read allowlist does not let a shell
-    // start. The write restriction is the boundary that matters.
-    expect(profile).toContain('(allow file-read*)');
+    expect(profile).toContain('(allow file-read* (subpath "/System/Library"))');
+    expect(profile).toContain('(allow file-read* (subpath "/tmp/proj"))');
+    expect(profile).toContain('(allow file-read* (literal "/etc/hosts"))');
+    expect(profile).not.toContain('(allow file-read*)\n');
     expect(profile).toContain('(deny file-write*)');
+    expect(profile).toContain('(allow file-write* (subpath "/tmp"))');
+  });
+
+  it('denies sensitive home paths after broad toolchain reads', () => {
+    const profile = buildSeatbeltProfile({
+      root: '/Users/alice/work',
+      allowNetwork: false,
+      extraReadPaths: ['/Users/alice/.bun/bin'],
+      extraDenyReadPaths: ['/Users/alice/.ssh'],
+    });
+    expect(profile).toContain('(allow file-read* (subpath "/Users/alice/.bun/bin"))');
+    expect(profile).toContain('(deny file-read* (subpath "/Users/alice/.ssh"))');
   });
 });
 
 describe('bubblewrap arguments', () => {
   it('unshares the network and the pid namespace', () => {
-    const args = buildBubblewrapArgs({ root: '/tmp/proj', allowNetwork: false });
+    const args = buildBubblewrapArgs({ root: tmp, allowNetwork: false });
     expect(args).toContain('--unshare-net');
     expect(args).toContain('--unshare-pid');
     expect(args).toContain('--die-with-parent');
-    expect(args).toContain('/tmp/proj');
+    expect(args).toContain(tmp);
   });
 
   it('keeps the network when the policy allows it', () => {
-    const args = buildBubblewrapArgs({ root: '/tmp/proj', allowNetwork: true });
+    const args = buildBubblewrapArgs({ root: tmp, allowNetwork: true });
     expect(args).toContain('--share-net');
     expect(args).not.toContain('--unshare-net');
+  });
+
+  it('shadows sensitive home directories and files after workspace mounts', async () => {
+    const privateDir = path.join(tmp, 'private');
+    const credentialFile = path.join(tmp, 'credentials');
+    await fsp.mkdir(privateDir);
+    await fsp.writeFile(credentialFile, 'secret');
+    const args = buildBubblewrapArgs({
+      root: tmp,
+      allowNetwork: false,
+      hideReadPaths: [privateDir, credentialFile],
+    });
+    const projectMount = args.indexOf(tmp);
+    const hiddenDirectoryMount = args.lastIndexOf(privateDir);
+    const hiddenFileMount = args.lastIndexOf(credentialFile);
+    expect(args.slice(hiddenDirectoryMount - 1, hiddenDirectoryMount + 1)).toEqual([
+      '--tmpfs',
+      privateDir,
+    ]);
+    expect(args.slice(hiddenFileMount - 2, hiddenFileMount + 1)).toEqual([
+      '--ro-bind',
+      '/dev/null',
+      credentialFile,
+    ]);
+    expect(hiddenDirectoryMount).toBeGreaterThan(projectMount);
+    expect(hiddenFileMount).toBeGreaterThan(projectMount);
   });
 });
 
 describe('the sandbox on this machine', () => {
-  const policy = { ...defaultPolicy(), backend: 'auto' as const };
+  const policy = {
+    ...defaultPolicy(),
+    backend: 'auto' as const,
+    allowUnisolatedWindowsShell: true,
+  };
   const availability = sandboxAvailable(policy);
 
   it.skipIf(!availability.available)('runs a command inside the real sandbox', async () => {

@@ -160,7 +160,8 @@ pub fn decode_frame(buffer: &[u8]) -> io::Result<JsonValue> {
 /// Convert msgpack bytes into a JSON value using `rmpv` (decode) + a manual
 /// `rmpv::Value -> serde_json::Value` walk.
 fn rmp_to_json(payload: &[u8]) -> io::Result<JsonValue> {
-    let value = rmpv::decode::read_value(&mut &payload[..]).map_err(io::Error::other)?;
+    let value =
+        rmpv::decode::read_value_with_max_depth(&mut &payload[..], 64).map_err(io::Error::other)?;
     Ok(rmp_value_to_json(value))
 }
 
@@ -206,10 +207,7 @@ fn rmp_key_to_string(key: rmpv::Value) -> String {
 
 /// Read frames continuously from a socket, invoking `on_frame` per message.
 /// Returns when EOF / error is hit.
-pub async fn pump_frames<R, F>(
-    mut reader: R,
-    mut on_frame: F,
-) -> io::Result<()>
+pub async fn pump_frames<R, F>(mut reader: R, mut on_frame: F) -> io::Result<()>
 where
     R: AsyncRead + Unpin,
     F: FnMut(JsonValue),
@@ -282,6 +280,15 @@ mod tests {
     }
 
     #[test]
+    fn rejects_messagepack_beyond_maximum_nesting_depth() {
+        let payload = [vec![0x91; 65], vec![0xa0]].concat();
+        let mut frame = Vec::with_capacity(4 + payload.len());
+        frame.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        frame.extend_from_slice(&payload);
+        assert!(decode_frame(&frame).is_err());
+    }
+
+    #[test]
     fn socket_path_is_not_predictable() {
         let a = default_socket_path().expect("path");
         let b = default_socket_path().expect("path");
@@ -296,7 +303,14 @@ mod tests {
         let dir = std::path::Path::new(&path)
             .parent()
             .expect("socket path has a parent");
-        let mode = std::fs::metadata(dir).expect("metadata").permissions().mode();
-        assert_eq!(mode & 0o777, 0o700, "socket dir must not be world-accessible");
+        let mode = std::fs::metadata(dir)
+            .expect("metadata")
+            .permissions()
+            .mode();
+        assert_eq!(
+            mode & 0o777,
+            0o700,
+            "socket dir must not be world-accessible"
+        );
     }
 }
