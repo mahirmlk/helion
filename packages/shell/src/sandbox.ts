@@ -587,6 +587,17 @@ export function buildSeatbeltProfile(opts: {
     '/etc/ssl/cert.pem',
     '/private/etc/ssl/cert.pem',
   ];
+  const executableMapPaths = [
+    '/System/Library/Frameworks',
+    '/System/Library/PrivateFrameworks',
+    '/System/Library/SubFrameworks',
+    '/System/Volumes/Preboot/Cryptexes/OS',
+    '/System/Volumes/Preboot/Cryptexes/App/System',
+    '/Library/Apple/System/Library/Frameworks',
+    '/Library/Apple/System/Library/PrivateFrameworks',
+    '/Library/Apple/usr/lib',
+    '/usr/lib',
+  ];
   const net = opts.allowNetwork ? '(allow network*)' : '(deny network*)';
   const lines = [
     '(version 1)',
@@ -597,6 +608,7 @@ export function buildSeatbeltProfile(opts: {
     '(allow process-exec)',
     '(allow process-fork)',
     '(allow signal (target same-sandbox))',
+    '(allow file-read* file-test-existence (literal "/"))',
     net,
     // Writes are limited to the project, temporary work, and explicitly
     // allowed roots. Host home/config paths are not implicitly readable.
@@ -609,6 +621,9 @@ export function buildSeatbeltProfile(opts: {
   }
   for (const p of safeConfigFiles) {
     lines.push(`(allow file-read* (literal "${escapeSeatbelt(p)}"))`);
+  }
+  for (const p of executableMapPaths) {
+    lines.push(`(allow file-map-executable (subpath "${escapeSeatbelt(p)}"))`);
   }
   for (const p of writePaths) {
     lines.push(`(allow file-write* (subpath "${escapeSeatbelt(p)}"))`);

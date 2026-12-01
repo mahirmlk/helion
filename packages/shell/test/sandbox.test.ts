@@ -236,6 +236,8 @@ describe('seatbelt profile', () => {
     const profile = buildSeatbeltProfile({ root: '/tmp/proj', allowNetwork: false });
     expect(profile).toContain('(deny default)');
     expect(profile).toContain('(allow process-exec)');
+    expect(profile).toContain('(allow file-read* file-test-existence (literal "/"))');
+    expect(profile).toContain('(allow file-map-executable (subpath "/System/Library/Frameworks"))');
     expect(profile).toContain(
       '(allow file-read* (subpath "/System/Volumes/Preboot/Cryptexes/OS"))',
     );
