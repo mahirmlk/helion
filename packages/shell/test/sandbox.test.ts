@@ -235,6 +235,13 @@ describe('seatbelt profile', () => {
   it('denies by default and limits writes to the project root', () => {
     const profile = buildSeatbeltProfile({ root: '/tmp/proj', allowNetwork: false });
     expect(profile).toContain('(deny default)');
+    expect(profile).toContain('(allow process-exec)');
+    expect(profile).toContain(
+      '(allow file-read* (subpath "/System/Volumes/Preboot/Cryptexes/OS"))',
+    );
+    expect(profile).toContain(
+      '(allow file-read* (subpath "/System/Volumes/Preboot/Cryptexes/App/System"))',
+    );
     expect(profile).toContain('(deny file-write*)');
     expect(profile).toContain('(allow file-write* (subpath "/tmp/proj"))');
     expect(profile).toContain('(deny network*)');

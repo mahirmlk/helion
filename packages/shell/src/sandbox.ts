@@ -569,6 +569,8 @@ export function buildSeatbeltProfile(opts: {
     '/bin',
     '/sbin',
     '/Library/Apple/System/Library',
+    '/System/Volumes/Preboot/Cryptexes/OS',
+    '/System/Volumes/Preboot/Cryptexes/App/System',
     '/private/var/db/dyld',
     opts.root,
     ...writePaths,
