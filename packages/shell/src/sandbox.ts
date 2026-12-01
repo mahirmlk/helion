@@ -327,7 +327,7 @@ function selfTest(backend: SandboxBackend): { available: boolean; reason: string
     const profileDiagnostic =
       backend === 'macos-seatbelt' && seatbeltBaseline?.status === 0 && process.env.CI === 'true'
         ? rejectedRules.length > 0
-          ? `; first failing profile rule: ${rejectedRules.join(', ')}`
+          ? `; last rule that introduced SIGABRT: ${rejectedRules.join(', ')}`
           : `; generated profile: ${probe.args[1] ?? ''}`
         : '';
     const hint =
@@ -359,6 +359,7 @@ function diagnoseSeatbeltRules(profile: string): string[] {
     .filter((line) => line.startsWith('('));
   const activeRules: string[] = [];
   let previousWasAbort = false;
+  let lastAbortRule: string | undefined;
   for (const rule of rules) {
     activeRules.push(rule);
     const result = spawnSync(
@@ -372,12 +373,10 @@ function diagnoseSeatbeltRules(profile: string): string[] {
       },
     );
     const isAbort = result.signal === 'SIGABRT';
-    if (isAbort && !previousWasAbort) {
-      return [rule];
-    }
+    if (isAbort && !previousWasAbort) lastAbortRule = rule;
     previousWasAbort = isAbort;
   }
-  return [];
+  return lastAbortRule ? [lastAbortRule] : [];
 }
 
 /** Whether an executable can be found on `PATH`. */
