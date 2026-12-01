@@ -320,6 +320,10 @@ function selfTest(backend: SandboxBackend): { available: boolean; reason: string
       seatbeltBaseline === null
         ? ''
         : `; built-in profile ${seatbeltBaseline.status === 0 ? 'works' : `failed (${seatbeltBaseline.signal ? `signal ${seatbeltBaseline.signal}` : `exit ${seatbeltBaseline.status}`})`}`;
+    const rejectedRules =
+      backend === 'macos-seatbelt' && seatbeltBaseline?.status === 0 && process.env.CI === 'true'
+        ? diagnoseSeatbeltRules(probe.args[1] ?? '')
+        : [];
     const hint =
       backend === 'linux-bubblewrap'
         ? 'On Linux this usually means unprivileged user namespaces are disabled or the runner blocks them.'
@@ -330,7 +334,7 @@ function selfTest(backend: SandboxBackend): { available: boolean; reason: string
         ? { available: true, reason: '' }
         : {
             available: false,
-            reason: `${probe.command} could not create a sandbox (${outcome})${spawnError ? `: ${spawnError}` : ''}${detail ? `: ${detail}` : ''}${baseline}. ${hint}`,
+            reason: `${probe.command} could not create a sandbox (${outcome})${spawnError ? `: ${spawnError}` : ''}${detail ? `: ${detail}` : ''}${baseline}${rejectedRules.length > 0 ? `; rejected profile rules: ${rejectedRules.join(', ')}` : ''}. ${hint}`,
           };
   } catch (err) {
     result = {
@@ -340,6 +344,31 @@ function selfTest(backend: SandboxBackend): { available: boolean; reason: string
   }
   selfTestCache.set(backend, result);
   return result;
+}
+
+function diagnoseSeatbeltRules(profile: string): string[] {
+  const rules = profile
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(
+      (line) =>
+        line.startsWith('(') && !line.startsWith('(version') && !line.startsWith('(deny default)'),
+    );
+  const rejected: string[] = [];
+  for (const rule of rules) {
+    const result = spawnSync(
+      'sandbox-exec',
+      ['-p', `(version 1)\n(deny default)\n${rule}\n`, '/usr/bin/true'],
+      {
+        timeout: 3_000,
+        killSignal: 'SIGKILL',
+        encoding: 'utf8',
+        stdio: ['ignore', 'ignore', 'ignore'],
+      },
+    );
+    if (result.signal === 'SIGABRT') rejected.push(rule);
+  }
+  return rejected;
 }
 
 /** Whether an executable can be found on `PATH`. */
