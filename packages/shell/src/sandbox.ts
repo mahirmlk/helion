@@ -298,16 +298,39 @@ function selfTest(backend: SandboxBackend): { available: boolean; reason: string
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    const detail = (r.stderr ?? '').trim().split('\n').slice(0, 3).join(' ').trim();
+    const detail = [r.stderr, r.stdout]
+      .filter((output): output is string => Boolean(output?.trim()))
+      .join('\n')
+      .trim()
+      .split('\n')
+      .slice(0, 3)
+      .join(' ');
     const spawnError = r.error?.message;
     const outcome = r.signal ? `signal ${r.signal}` : `exit ${r.status}`;
+    const seatbeltBaseline =
+      backend === 'macos-seatbelt'
+        ? spawnSync('sandbox-exec', ['-n', 'no-network', '/usr/bin/true'], {
+            timeout: 10_000,
+            killSignal: 'SIGKILL',
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'pipe'],
+          })
+        : null;
+    const baseline =
+      seatbeltBaseline === null
+        ? ''
+        : `; built-in profile ${seatbeltBaseline.status === 0 ? 'works' : `failed (${seatbeltBaseline.signal ? `signal ${seatbeltBaseline.signal}` : `exit ${seatbeltBaseline.status}`})`}`;
+    const hint =
+      backend === 'linux-bubblewrap'
+        ? 'On Linux this usually means unprivileged user namespaces are disabled or the runner blocks them.'
+        : 'Seatbelt may be unavailable on this host or the generated profile may be rejected.';
     result =
       r.status === 0 &&
       (backend !== 'macos-seatbelt' || r.stdout?.trim() === 'helion-seatbelt-self-test')
         ? { available: true, reason: '' }
         : {
             available: false,
-            reason: `${probe.command} could not create a sandbox (${outcome})${spawnError ? `: ${spawnError}` : ''}${detail ? `: ${detail}` : ''}. On Linux this usually means unprivileged user namespaces are disabled (kernel.unprivileged_userns_clone=0) or the runner blocks them.`,
+            reason: `${probe.command} could not create a sandbox (${outcome})${spawnError ? `: ${spawnError}` : ''}${detail ? `: ${detail}` : ''}${baseline}. ${hint}`,
           };
   } catch (err) {
     result = {
