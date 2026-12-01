@@ -24,7 +24,17 @@ export function mcpToolToHelion(opts: McpToolAdapterOptions): Tool {
     // (`mcp_github_*`) covers every tool that server exposes.
     origin: 'mcp',
     source: serverId,
+    authorizeEffectAtExecution: true,
     execute: async (args, ctx) => {
+      const approved = ctx.approvedActions?.find(
+        (action) => action.kind === 'other' && action.tool === name && action.source === serverId,
+      );
+      if (
+        ctx.approvedActions !== undefined &&
+        (!approved || !ctx.authorizeEffect || !(await ctx.authorizeEffect(approved)))
+      ) {
+        return errorResult('authorization expired or was revoked before the MCP call');
+      }
       // The timeout is routed through the SDK's request options so the
       // underlying request is actually canceled — a bare Promise.race would
       // return control while the server-side side effect kept running.

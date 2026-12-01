@@ -70,6 +70,7 @@ export class AskAllPermissionEngine implements PermissionEngine {
 
 export class CallbackPermissionEngine implements PermissionEngine {
   private remembered = new Map<string, PermissionDecision>();
+  private revision = 0;
 
   constructor(
     private readonly resolver: (action: PermissionAction) => Promise<PermissionDecision>,
@@ -96,9 +97,14 @@ export class CallbackPermissionEngine implements PermissionEngine {
     };
   }
 
+  policyVersion(): string {
+    return `callback:${this.revision}`;
+  }
+
   remember(action: PermissionAction, decision: PermissionDecision, scope: PermissionScope): void {
     if (scope === 'session' || scope === 'always') {
       this.remembered.set(this.keyOf(action), decision);
+      this.revision += 1;
     }
   }
 

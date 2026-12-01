@@ -23,9 +23,19 @@ export type StaticRuleConfig = {
 
 export class StaticPermissionEngine implements PermissionEngine {
   private readonly rules: RuleSet;
+  private readonly version: string;
 
   constructor(config: StaticRuleConfig) {
     this.rules = parseRuleSet(config);
+    this.version = JSON.stringify({
+      allow: [...(config.allow ?? [])].sort(),
+      deny: [...(config.deny ?? [])].sort(),
+      ask: [...(config.ask ?? [])].sort(),
+    });
+  }
+
+  policyVersion(): string {
+    return this.version;
   }
 
   async check(action: PermissionAction): Promise<PermissionDecision> {

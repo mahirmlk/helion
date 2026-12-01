@@ -18,6 +18,11 @@ export type {
   ToolContext,
   ToolResult,
 } from './types.js';
+export {
+  ActionAuthorizationLedger,
+  permissionActionDigest,
+  type ActionGrant,
+} from './authorization.js';
 export type {
   AgentSessionStore,
   AuditEventInput,

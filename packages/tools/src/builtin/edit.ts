@@ -4,6 +4,7 @@ import type { EditResult, FileStore } from '@helion/fs';
 import {
   type GroundingTracker,
   assertNotAborted,
+  authorizeEffect,
   recordWrite,
   requiresRead,
 } from '../grounding.js';
@@ -76,6 +77,7 @@ export function createEditTool(fs: FileStore, options: EditToolOptions = {}): To
       'The file must be read (or written) in this session before it can be edited.',
     parameters: EditToolParameters,
     tags: ['write'],
+    authorizeEffectAtExecution: true,
     execute: async (args, ctx) => {
       assertNotAborted(ctx);
       const {
@@ -93,6 +95,11 @@ export function createEditTool(fs: FileStore, options: EditToolOptions = {}): To
       if (diff && grounding) return errorResult(grounding.reason(diff));
       const expectedFingerprint = grounding?.tracked(path)?.fingerprint ?? null;
       const prevContent = await fs.read(path).catch(() => null);
+      const authorized = await authorizeEffect(
+        ctx,
+        (action) => action.kind === 'file_write' && action.tool === 'edit' && action.path === path,
+      );
+      if (!authorized) return errorResult('authorization expired or was revoked before the edit');
       const result = await fs.applyEdit(
         {
           kind: 'replace',

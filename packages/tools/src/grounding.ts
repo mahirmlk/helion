@@ -1,4 +1,4 @@
-import type { ToolContext } from '@helion/agent-core';
+import type { PermissionAction, ToolContext } from '@helion/agent-core';
 import type { FileStore } from '@helion/fs';
 import { GroundingTracker } from '@helion/fs';
 import type { GroundingDiff } from '@helion/fs';
@@ -21,6 +21,16 @@ export function assertNotAborted(ctx: ToolContext | undefined): void {
 /** True while the run is cancelled — used between loop iterations. */
 export function isAborted(ctx: ToolContext | undefined): boolean {
   return ctx?.abortSignal?.aborted === true;
+}
+
+/** Consume the exact action approved for this call at its side-effect boundary. */
+export async function authorizeEffect(
+  ctx: ToolContext | undefined,
+  matches: (action: PermissionAction) => boolean,
+): Promise<boolean> {
+  if (ctx?.approvedActions === undefined) return true;
+  const action = ctx.approvedActions.find(matches);
+  return action !== undefined && ctx.authorizeEffect !== undefined && ctx.authorizeEffect(action);
 }
 
 /**

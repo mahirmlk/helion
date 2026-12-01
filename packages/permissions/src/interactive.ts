@@ -28,6 +28,7 @@ export class InteractivePermissionEngine implements PermissionEngine {
   private readonly prompt: InteractivePrompt;
   private readonly localStore: PermissionLocalStore | undefined;
   private readonly sessionRules: StaticRuleConfig;
+  private revision = 0;
 
   constructor(options: InteractiveEngineOptions) {
     this.base = new StaticPermissionEngine(options.base);
@@ -38,6 +39,10 @@ export class InteractivePermissionEngine implements PermissionEngine {
 
   async check(action: PermissionAction): Promise<PermissionDecision> {
     return (await this.explain(action)).decision;
+  }
+
+  policyVersion(): string {
+    return `${this.base.policyVersion()}:${this.revision}`;
   }
 
   async explain(action: PermissionAction): Promise<PermissionExplanation> {
@@ -100,7 +105,10 @@ export class InteractivePermissionEngine implements PermissionEngine {
     const rule = actionToRuleString(action);
     const list = decision === 'allow' ? this.sessionRules.allow : this.sessionRules.deny;
     if (!list) return;
-    if (!list.includes(rule)) list.push(rule);
+    if (!list.includes(rule)) {
+      list.push(rule);
+      this.revision += 1;
+    }
   }
 
   private async persistDecision(
@@ -119,6 +127,7 @@ export class InteractivePermissionEngine implements PermissionEngine {
     };
     decisions.push(entry);
     await this.localStore.save(decisions);
+    this.revision += 1;
   }
 
   private async isAllowedByLocal(action: PermissionAction): Promise<boolean> {

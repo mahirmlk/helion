@@ -64,6 +64,7 @@ export function createVerifyTool(options: VerifyToolOptions = {}): Tool {
       'Use it after changing code: the result says whether the change is verified, and a failing check says why.',
     parameters: VerifyToolParameters,
     tags: ['shell', 'verification'],
+    authorizeEffectAtExecution: true,
     planPermissionActions: async (_args, ctx) => {
       const plan = await planFor(ctx);
       return plan.checks.map(
@@ -115,6 +116,12 @@ export function createVerifyTool(options: VerifyToolOptions = {}): Tool {
       const result = await runVerification({
         plan: { ...plan, checks },
         exec: async (command) => {
+          const action = ctx.approvedActions?.find(
+            (candidate) =>
+              candidate.kind === 'shell' &&
+              candidate.command === command &&
+              candidate.cwd === ctx.cwd,
+          );
           let sandbox: SandboxPlan;
           try {
             sandbox = planSandbox({
@@ -131,6 +138,15 @@ export function createVerifyTool(options: VerifyToolOptions = {}): Tool {
               exitCode: null,
               stdout: '',
               stderr: err instanceof Error ? err.message : String(err),
+              durationMs: 0,
+              blocked: true,
+            };
+          }
+          if (!action || !ctx.authorizeEffect || !(await ctx.authorizeEffect(action))) {
+            return {
+              exitCode: null,
+              stdout: '',
+              stderr: 'authorization expired or was revoked before the command started',
               durationMs: 0,
               blocked: true,
             };

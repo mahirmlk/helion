@@ -93,6 +93,8 @@ export type ToolContext = {
    * the approval and the execution.
    */
   approvedActions?: ReadonlyArray<PermissionAction>;
+  /** Consume a short-lived authorization for the exact effect before running it. */
+  authorizeEffect?: (action: PermissionAction) => Promise<boolean>;
 };
 
 /**
@@ -169,6 +171,8 @@ export type Tool = {
    * Together with the tool name this identifies the provider of a call.
    */
   source?: string;
+  /** The tool consumes its grant immediately before each external effect. */
+  authorizeEffectAtExecution?: boolean;
   /**
    * The actions this call will perform, when they cannot be derived from the
    * call's arguments.
@@ -254,6 +258,8 @@ export type PermissionExplanation = {
 
 export interface PermissionEngine {
   check(action: PermissionAction): Promise<PermissionDecision>;
+  /** Changes whenever the engine's effective policy changes. */
+  policyVersion?(): string;
   /**
    * Optional richer form of `check`. Engines that can identify the rule or
    * remembered decision should implement this so the run trace and audit log

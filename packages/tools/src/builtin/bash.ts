@@ -10,6 +10,7 @@ import {
   pathDirectories,
   planSandbox,
 } from '@helion/shell';
+import { authorizeEffect } from '../grounding.js';
 import { extractDiagnostics, formatDiagnosticsBlock } from './bash-diagnostics.js';
 
 export const BashToolParameters: JSONSchema = {
@@ -107,6 +108,7 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
       'Run a shell command. Returns stdout, stderr, and exit code. Output is truncated at 1MB.',
     parameters: BashToolParameters,
     tags: ['shell', 'destructive'],
+    authorizeEffectAtExecution: true,
     execute: async (args, ctx) => {
       const { command, timeout_ms, max_output_bytes } = args as {
         command: string;
@@ -144,6 +146,12 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
           `Denied by sandbox: ${err instanceof Error ? err.message : String(err)}`,
         );
       }
+      const authorized = await authorizeEffect(
+        ctx,
+        (action) => action.kind === 'shell' && action.command === command && action.cwd === ctx.cwd,
+      );
+      if (!authorized)
+        return errorResult('authorization expired or was revoked before the command started');
       const result: ShellResult = await exec(command, {
         cwd: ctx.cwd,
         env: ctx.env,

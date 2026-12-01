@@ -4,6 +4,7 @@ import type { FileStore } from '@helion/fs';
 import {
   type GroundingTracker,
   assertNotAborted,
+  authorizeEffect,
   recordWrite,
   requiresRead,
 } from '../grounding.js';
@@ -47,6 +48,7 @@ export function createWriteTool(fs: FileStore, options: WriteToolOptions = {}): 
       'to project root. Overwriting an existing file requires having read it first.',
     parameters: WriteToolParameters,
     tags: ['write', 'destructive'],
+    authorizeEffectAtExecution: true,
     execute: async (args, ctx: ToolContext | undefined) => {
       assertNotAborted(ctx);
       const { path, content } = args as { path: string; content: string };
@@ -56,6 +58,11 @@ export function createWriteTool(fs: FileStore, options: WriteToolOptions = {}): 
       }
       const expectedFingerprint = grounding?.tracked(path)?.fingerprint ?? null;
       const prevContent = await fs.read(path).catch(() => null);
+      const authorized = await authorizeEffect(
+        ctx,
+        (action) => action.kind === 'file_write' && action.tool === 'write' && action.path === path,
+      );
+      if (!authorized) return errorResult('authorization expired or was revoked before the write');
       // The controlled mutation path: same jail, guards, grounding, and
       // journal as the edit tool — `write` is not a second way to move bytes.
       const result = await fs.applyEdit(

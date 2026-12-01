@@ -1,6 +1,7 @@
 import nodePath from 'node:path';
 import type { Compactor, ContextManager, ContextWindow, RelatedFile } from '@helion/context';
 import { isSensitivePath } from '@helion/security';
+import { ActionAuthorizationLedger } from './authorization.js';
 import type { CacheStrategy } from './cache.js';
 import { checkContextOverflow } from './context-overflow.js';
 import type { AgentEvent, ModelCallTiming } from './events.js';
@@ -41,6 +42,7 @@ import type {
   PermissionEngine,
   PermissionExplanation,
   PermissionRequestHandler,
+  PermissionScope,
   Tool,
   ToolCall,
   ToolContext,
@@ -524,9 +526,11 @@ export class Agent {
       actions = [toolCallToAction(call, this.cwd, tool)];
     }
 
+    const approvalScopes: PermissionScope[] = [];
     for (const action of actions) {
       const description = describePermissionAction(action);
       const explanation = await this.explainAction(action);
+      let approvalScope = explanation.scope ?? 'once';
       if (explanation.decision !== 'ask') {
         yield { event: decisionEvent(action, explanation), message: null };
       }
@@ -567,6 +571,7 @@ export class Agent {
         const approvalWaitMs = Math.max(0, Date.now() - askedAt);
         const granted = isAllowAnswer(answer);
         const scope = scopeForAnswer(answer);
+        approvalScope = scope ?? 'once';
         const source = { kind: 'user' as const, label: `user:${answer}` };
         yield {
           event: {
@@ -600,8 +605,20 @@ export class Agent {
         );
         return;
       }
+      approvalScopes.push(approvalScope);
     }
     const approvalWaitMs = totalMs();
+    const authorizationLedger = new ActionAuthorizationLedger(
+      nodePath.resolve(this.cwd),
+      `${this.runId ?? this.sessionId ?? 'run'}:${call.id}`,
+      () => this.permissions.policyVersion?.() ?? 'run-bound',
+    );
+    actions.forEach((action, index) => {
+      authorizationLedger.issue(action, approvalScopes[index] ?? 'once');
+    });
+    let effectSignal: AbortSignal = this.abortSignal;
+    const authorizeEffect = async (action: PermissionAction): Promise<boolean> =>
+      !effectSignal.aborted && authorizationLedger.consumeNext(action);
 
     // Serve a pre-computed speculative result only after the call is allowed,
     // so a permission decision (e.g. a mid-run `deny_always`) always wins over
@@ -609,6 +626,16 @@ export class Agent {
     if (this.speculative && isSpeculatable(call.name)) {
       const hit = await this.speculative.peek(call);
       if (hit?.ok) {
+        if (!tool.planPermissionActions && (!actions[0] || !(await authorizeEffect(actions[0])))) {
+          authorizationLedger.revokeAll();
+          yield fail(
+            'Authorization expired or was revoked before the read completed',
+            'E_AUTHORIZATION_EXPIRED',
+            false,
+          );
+          return;
+        }
+        authorizationLedger.revokeAll();
         yield this.toolResult(call, hit.output, false, 0, undefined, {
           ...meta,
           approvalWaitMs,
@@ -618,18 +645,36 @@ export class Agent {
       }
     }
 
+    if (!tool.planPermissionActions && !tool.authorizeEffectAtExecution) {
+      const action = actions[0];
+      if (!action || !(await authorizeEffect(action))) {
+        authorizationLedger.revokeAll();
+        yield fail(
+          'Authorization expired or was revoked before execution',
+          'E_AUTHORIZATION_EXPIRED',
+          false,
+        );
+        return;
+      }
+    }
+
     const toolAbort = new AbortController();
+    effectSignal = toolAbort.signal;
     const onRunAbort = (): void => toolAbort.abort(RUN_ABORT_REASON);
     if (this.abortSignal.aborted) toolAbort.abort(RUN_ABORT_REASON);
     else this.abortSignal.addEventListener('abort', onRunAbort, { once: true });
     const timeoutId =
       this.toolTimeoutMs !== undefined
-        ? setTimeout(() => toolAbort.abort(TOOL_TIMEOUT_REASON), this.toolTimeoutMs)
+        ? setTimeout(() => {
+            toolAbort.abort(TOOL_TIMEOUT_REASON);
+            authorizationLedger.revokeAll();
+          }, this.toolTimeoutMs)
         : undefined;
 
     const ctx: ToolContext = {
       ...this.makeToolContext(toolAbort.signal),
-      ...(tool.planPermissionActions ? { approvedActions: actions } : {}),
+      approvedActions: actions,
+      authorizeEffect,
     };
 
     let output: ToolResult;
@@ -644,6 +689,7 @@ export class Agent {
       try {
         output = await this.runToolWithTimeout(tool.execute(call.arguments, ctx), toolAbort.signal);
       } finally {
+        authorizationLedger.revokeAll();
         executionMs = Math.max(0, Date.now() - executedAt);
       }
     } catch (err) {
