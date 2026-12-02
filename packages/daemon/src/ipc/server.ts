@@ -50,8 +50,8 @@ export type IpcServerOptions = {
 };
 
 /** The frame a client must send first to authenticate. */
-export function authFrame(token: string): { type: 'auth'; token: string } {
-  return { type: 'auth', token };
+export function authFrame(token: string): { type: 'auth'; protocol_version: 1; token: string } {
+  return { type: 'auth', protocol_version: 1, token };
 }
 
 /** Constant-time comparison; a length mismatch fails fast. */
@@ -72,7 +72,13 @@ export class IpcServer {
   private backlog: Buffer[] = [];
   private backlogBytes = 0;
   private backlogDropped = 0;
-  private connectHandler = createFrameStream((value) => this.onFrame(value));
+  private connectHandler = createFrameStream(
+    (value) => this.onFrame(value),
+    (error) => {
+      this.opts.onError?.(error);
+      this.client?.destroy();
+    },
+  );
 
   constructor(private readonly opts: IpcServerOptions) {
     this.server = createServer((socket) => this.onSocket(socket));
@@ -88,6 +94,7 @@ export class IpcServer {
       if (this.client === socket) this.dropClient();
     });
     socket.on('close', () => {
+      if (this.client === socket) this.connectHandler.end();
       if (this.client === socket) {
         this.dropClient();
         this.opts.onDisconnect?.();
@@ -138,9 +145,18 @@ export class IpcServer {
     if (!this.clientAuthenticated) {
       const presented =
         typeof value === 'object' && value !== null
-          ? (value as { type?: unknown; token?: unknown })
+          ? (value as { type?: unknown; protocol_version?: unknown; token?: unknown })
           : null;
-      if (presented?.type !== 'auth' || !tokenMatches(presented.token, this.opts.authToken)) {
+      const hasUnexpectedAuthFields =
+        typeof value === 'object' &&
+        value !== null &&
+        Object.keys(value).some((key) => !['type', 'protocol_version', 'token'].includes(key));
+      if (
+        presented?.type !== 'auth' ||
+        hasUnexpectedAuthFields ||
+        presented.protocol_version !== 1 ||
+        !tokenMatches(presented.token, this.opts.authToken)
+      ) {
         this.opts.onError?.(new Error('IPC client failed to authenticate'));
         this.client?.destroy();
         return;

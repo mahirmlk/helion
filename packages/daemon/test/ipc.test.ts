@@ -8,6 +8,7 @@ import {
   MAX_BACKLOG_BYTES,
   MAX_FRAME_BYTES,
   authFrame,
+  createFrameStream,
   decodeFrame,
   encodeFrame,
 } from '../src/ipc/index.js';
@@ -115,6 +116,37 @@ describe('MessagePack frames', () => {
     let value: unknown = 'leaf';
     for (let i = 0; i < 70; i += 1) value = [value];
     expect(() => encodeFrame(value)).toThrow();
+  });
+
+  it('fails closed on malformed payloads and never resumes parsing', () => {
+    const values: unknown[] = [];
+    const errors: Error[] = [];
+    const stream = createFrameStream(
+      (value) => values.push(value),
+      (error) => errors.push(error),
+    );
+    const malformed = Buffer.from([0xc1]);
+    const frame = Buffer.alloc(4 + malformed.length);
+    frame.writeUInt32BE(malformed.length, 0);
+    malformed.copy(frame, 4);
+    stream.push(Buffer.concat([frame, encodeFrame({ type: 'must_not_be_delivered' })]));
+    stream.push(encodeFrame({ type: 'also_must_not_be_delivered' }));
+
+    expect(values).toEqual([]);
+    expect(errors).toHaveLength(1);
+  });
+
+  it('rejects truncated frames when the stream closes', () => {
+    const errors: Error[] = [];
+    const stream = createFrameStream(
+      () => {},
+      (error) => errors.push(error),
+    );
+    stream.push(Buffer.from([0, 0]));
+    stream.end();
+
+    expect(errors).toHaveLength(1);
+    expect(errors[0]?.message).toContain('ended inside its length header');
   });
 });
 
@@ -274,6 +306,20 @@ describe('IPC authentication (IMP-009)', () => {
     await new Promise((r) => raw.once('connect', r));
     raw.write(encodeFrame({ type: 'permission_decision', request_id: 'r', decision: 'allow' }));
     await sleep(150);
+
+    expect(received).toEqual([]);
+    expect(raw.destroyed).toBe(true);
+  });
+
+  it('rejects a client that requests an unsupported protocol version', async () => {
+    const received: unknown[] = [];
+    const { path: p, token } = await makeServer((value) => received.push(value));
+    const { createConnection } = await import('node:net');
+    const raw = createConnection({ path: p });
+    raw.on('error', () => {});
+    await new Promise((resolve) => raw.once('connect', resolve));
+    raw.write(encodeFrame({ type: 'auth', protocol_version: 2, token }));
+    await sleep(100);
 
     expect(received).toEqual([]);
     expect(raw.destroyed).toBe(true);

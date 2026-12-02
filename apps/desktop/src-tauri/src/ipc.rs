@@ -73,7 +73,7 @@ fn random_suffix() -> io::Result<String> {
 
 /// The frame the host must send first to authenticate the connection.
 pub fn auth_frame(token: &str) -> JsonValue {
-    serde_json::json!({ "type": "auth", "token": token })
+    serde_json::json!({ "type": "auth", "protocol_version": 1, "token": token })
 }
 
 /// A socket path the sidecar will bind and we will connect to.
@@ -276,6 +276,7 @@ mod tests {
     fn auth_frame_carries_the_token() {
         let frame = auth_frame("abc123");
         assert_eq!(frame["type"], "auth");
+        assert_eq!(frame["protocol_version"], 1);
         assert_eq!(frame["token"], "abc123");
     }
 

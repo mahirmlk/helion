@@ -89,37 +89,54 @@ export function decodeFrame(buffer: Buffer): { value: unknown; used: number } {
 }
 
 /** Splits a bytestream into frames; calls `onFrame` for each complete message. */
-export function createFrameStream(onFrame: FrameHandler): {
+export function createFrameStream(
+  onFrame: FrameHandler,
+  onError: (error: Error) => void = () => {},
+): {
   push(chunk: Buffer): void;
   reset(): void;
+  end(): void;
 } {
   let pending: Buffer = Buffer.alloc(0);
+  let failed = false;
   return {
     push(chunk: Buffer): void {
-      // Guard against a corrupt/huge length prefix pinning memory forever.
-      if (pending.length > MAX_FRAME_BYTES + HEADER_BYTES) {
-        pending = Buffer.alloc(0);
-      }
+      if (failed) return;
       pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk]);
       while (pending.length >= HEADER_BYTES) {
         const len = pending.readUInt32BE(0);
         if (len > MAX_FRAME_BYTES) {
-          // Oversized claim — drop this header and resync rather than buffering forever.
-          pending = pending.subarray(HEADER_BYTES);
-          continue;
+          failed = true;
+          pending = Buffer.alloc(0);
+          onError(new RangeError(`messagepack frame exceeds ${MAX_FRAME_BYTES} bytes`));
+          return;
         }
         if (pending.length < HEADER_BYTES + len) break;
         try {
           const value = decodePayload(pending.subarray(HEADER_BYTES, HEADER_BYTES + len));
           onFrame(value);
-        } catch {
-          // Skip malformed frames; keep the stream alive.
+        } catch (error) {
+          failed = true;
+          pending = Buffer.alloc(0);
+          onError(error instanceof Error ? error : new Error(String(error)));
+          return;
         }
         pending = pending.subarray(HEADER_BYTES + len);
       }
     },
+    end(): void {
+      if (failed || pending.length === 0) return;
+      failed = true;
+      const truncated =
+        pending.length < HEADER_BYTES
+          ? 'messagepack frame ended inside its length header'
+          : 'messagepack frame ended before its declared payload was complete';
+      pending = Buffer.alloc(0);
+      onError(new Error(truncated));
+    },
     reset(): void {
       pending = Buffer.alloc(0);
+      failed = false;
     },
   };
 }
