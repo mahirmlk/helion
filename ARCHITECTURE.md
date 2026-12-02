@@ -432,7 +432,9 @@ and honest:
   surface a distinct `tool call timed out.` reason vs the run-abort
   `Process interrupted by user.`.
 - **Episodic project memory** (`Agent.rules`): rules loaded from `.helion/rules.md`
-  (or `AGENTS.md`) are composed at the top of the system prompt, and the
+  (or `AGENTS.md`) are composed after operator instructions as untrusted context
+  with source digest provenance. Neither source is trusted solely because it is
+  git-ignored; a digest-bound operator trust flow is not implemented yet. The
   `update_project_rules` tool persists new conventions to that file — so lessons from
   one session carry into the next. See [Rules & Episodic Memory](./docs/concepts/rules).
 - **Small-model delegation** (`agent-core/src/subagent.ts`): `createSubagentTool` and
@@ -443,13 +445,14 @@ and honest:
 ### 4.4 Concurrency
 
 Concurrent agent sessions editing the same project remain **unsupported in V1**.
-One-shot CLI, headless, and daemon runs acquire a cross-process lease in Helion's
-user state directory, keyed by the canonical workspace path. The lease uses
-exclusive creation, a random ownership token, and dead-owner recovery; it refuses
-to displace a live PID or malformed metadata. SQLite WAL mode supports concurrent
-reads, but file mutations assume a single writer. The lease makes overlapping
-Helion runs fail closed; it does not prevent edits from external applications,
-and PID reuse can conservatively leave a stale lease requiring operator cleanup.
+Interactive CLI, one-shot CLI, headless, and daemon runs acquire a cross-process
+lease in Helion's user state directory, keyed by the canonical workspace path.
+The lease uses exclusive creation, a random ownership token, and dead-owner
+recovery; it refuses to displace a live PID or malformed metadata. SQLite WAL
+mode supports concurrent reads, but file mutations assume a single writer. The
+lease makes overlapping Helion runs fail closed; it does not prevent edits from
+external applications, and PID reuse can conservatively leave a stale lease
+requiring operator cleanup.
 
 ---
 
@@ -809,7 +812,7 @@ Built on **Tauri 2** with React + Vite frontend. Three-pane layout:
 - Frontend calls Rust via Tauri commands (`send_user_message`, `grant_permission`, `switch_model`)
 - Rust pushes `AgentEvent`s to the frontend via Tauri events (`agent://event`)
 - The agent loop runs in a **Sidecar process** (a compiled `bun build --compile` binary of `agent-core`, built by `scripts/build-sidecar.mjs`, speaking the headless MessagePack protocol over UDS / Named Pipes). Tauri spawns and manages this process via `tauri-plugin-shell`, ensuring the UI thread is never blocked by LLM streaming or tool execution.
-- The sidecar socket path is **not** treated as a secret: it carries a random component and, on POSIX, lives in a `0700` directory. The handshake is authenticated with a 32-byte shared secret that the host generates and passes to the sidecar through `HELION_IPC_TOKEN` (never through argv, which every local process can read). A client must present that secret in its first frame; until it does, the sidecar routes nothing to it and does not release the buffered event backlog. A client that fails to authenticate is dropped, and a second connector is rejected.
+- The sidecar socket path is **not** treated as a secret: it carries a random component and, on POSIX, lives in a `0700` directory. The handshake is authenticated with protocol version 1 and a 32-byte shared secret that the host generates and passes to the sidecar through `HELION_IPC_TOKEN` (never through argv, which every local process can read). A client must present that secret in its first frame; until it does, the sidecar routes nothing to it and does not release the buffered event backlog. A client that fails to authenticate is dropped, and a second connector is rejected. Windows pipe ACL enforcement and stricter per-message native schema validation remain incomplete.
 
 **Sandbox:**
 - The shell executor (`packages/shell/src/sandbox.ts`) plans an OS-enforced

@@ -1,8 +1,9 @@
-import type { LookupAddress, LookupFunction } from 'node:dns';
+import type { LookupAddress } from 'node:dns';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import type { IncomingMessage, RequestOptions } from 'node:http';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
+import type { LookupFunction } from 'node:net';
 import { type FetchLike, type UrlGuardOptions, assertAllowedUrl, isBlockedHost } from './ssrf.js';
 
 export type PinnedFetchOptions = {
@@ -87,7 +88,10 @@ async function sendPinnedRequest(
       callback(null, selected.address, selected.family);
     }
   };
-  const headers = Object.fromEntries(request.headers.entries());
+  const headers: Record<string, string> = {};
+  request.headers.forEach((value, name) => {
+    headers[name] = value;
+  });
   const requestOptions: RequestOptions = {
     method: request.method,
     headers,
@@ -109,9 +113,11 @@ async function sendPinnedRequest(
     const value = incoming.rawHeaders[index + 1];
     if (name !== undefined && value !== undefined) responseHeaders.append(name, value);
   }
-  return new Response(bytes.byteLength > 0 ? bytes : null, {
+  const responseBody = bytes.byteLength > 0 ? new ArrayBuffer(bytes.byteLength) : null;
+  if (responseBody) new Uint8Array(responseBody).set(bytes);
+  return new Response(responseBody, {
     status: incoming.statusCode ?? 502,
-    statusText: incoming.statusMessage,
+    ...(incoming.statusMessage === undefined ? {} : { statusText: incoming.statusMessage }),
     headers: responseHeaders,
   });
 }

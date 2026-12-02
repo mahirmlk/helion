@@ -1,4 +1,5 @@
 import type { Message, ModelProvider, Tool } from '@helion/agent-core';
+import { acquireWorkspaceLease } from '@helion/fs';
 import { type McpEvent, McpRegistry, loadMcpConfig } from '@helion/mcp';
 import type { StaticRuleConfig } from '@helion/permissions';
 import { type SessionMetadata, SessionStore } from '@helion/sessions';
@@ -12,7 +13,7 @@ import {
   sessionBranchName,
 } from '../lib/git.js';
 import { shouldStartMcp, stripUntrustedLocalhostOptIn } from '../lib/mcp-guard.js';
-import { projectSessionsDir } from '../lib/paths.js';
+import { projectSessionsDir, workspaceLeaseDir } from '../lib/paths.js';
 import { loadRuntimePermissions } from '../lib/permissions.js';
 import { attachSessionJournal } from '../lib/session-journal.js';
 import { useCliStore } from '../state/store.js';
@@ -22,6 +23,7 @@ import { summarizeRegistry } from './mcp.js';
 
 export type ChatFlags = {
   cwd: string;
+  dataDir?: string;
   model?: string;
   resume?: string;
   system?: string;
@@ -39,6 +41,15 @@ export type ChatFlags = {
 };
 
 export async function runChat(flags: ChatFlags): Promise<void> {
+  const lease = await acquireWorkspaceLease(flags.cwd, workspaceLeaseDir(flags.dataDir));
+  try {
+    await runChatWithLease(flags);
+  } finally {
+    await lease.release();
+  }
+}
+
+async function runChatWithLease(flags: ChatFlags): Promise<void> {
   await loadTheme();
   useCliStore.getState().setThemeId(themeRegistry.currentId());
 
@@ -51,7 +62,7 @@ export async function runChat(flags: ChatFlags): Promise<void> {
 
   // One store for the whole interactive session: resume loads, record
   // creation, journaling, and the live ChatApp all share it.
-  const store = new SessionStore(projectSessionsDir(flags.cwd));
+  const store = new SessionStore(projectSessionsDir(flags.cwd, flags.dataDir));
   await store.init();
 
   if (flags.resume || flags.fork) {

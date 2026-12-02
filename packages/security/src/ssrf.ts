@@ -233,7 +233,7 @@ export function guardedFetch(options: GuardedFetchOptions = {}): FetchLike {
     let current: RequestInfo | URL = input;
     let currentInit = init;
     for (let hop = 0; hop <= maxRedirects; hop++) {
-      const url = requestUrl(current, currentInit);
+      const url = new URL(requestUrl(current, currentInit));
       assertAllowedUrl(url, 'request target', guard);
       const response = await base(current, {
         ...currentInit,

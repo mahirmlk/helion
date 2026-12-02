@@ -6,6 +6,7 @@ import Editor, {
   loader,
 } from '@monaco-editor/react';
 import type { editor } from 'monaco-editor';
+import * as monaco from 'monaco-editor';
 import { useCallback, useSyncExternalStore } from 'react';
 import type { DiffTotals } from '../state/slices/editor.js';
 import { subscribeToTheme } from '../state/theme.js';
@@ -21,13 +22,11 @@ export type MonacoEditorProps = {
   onDiffComputed?: ((totals: DiffTotals | null) => void) | undefined;
 };
 
-const MONACO_CDN = 'https://cdn.jsdelivr.net/npm/monaco-editor@0.52.0/min/vs';
-
 let configured = false;
 function ensureMonacoConfigured(): void {
   if (configured) return;
   configured = true;
-  loader.config({ paths: { vs: MONACO_CDN } });
+  loader.config({ monaco });
 }
 
 type Palette = {
