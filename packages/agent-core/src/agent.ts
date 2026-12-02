@@ -100,7 +100,7 @@ export function composeSystemPrompt(systemPrompt: string, rules?: AgentRules): s
   return [
     systemPrompt,
     '',
-    `<project_rules source="${rules.source}" trust="${rules.trusted ? 'trusted' : 'untrusted'}">`,
+    `<project_rules source="${rules.source}" trust="${rules.trusted ? 'trusted' : 'untrusted'}"${rules.digest ? ` digest="sha256:${rules.digest}"` : ''}>`,
     ...preamble,
     '',
     body,

@@ -64,6 +64,8 @@ export type AgentRules = {
   source: string;
   /** False for repository-authored rules. */
   trusted: boolean;
+  /** Digest of the exact source bytes used to produce this context. */
+  digest?: string;
 };
 
 export type ToolContext = {

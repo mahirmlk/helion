@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import type { AgentRules } from '@helion/agent-core';
@@ -12,18 +13,17 @@ export const MAX_RULES_CHARS = 16_000;
 /**
  * The rule files Helion reads, in precedence order.
  *
- * `.helion/rules.md` is **local state**: `.helion/` is git-ignored, so it is
- * the operator's own record of the conventions they confirmed (written by
- * the `update_project_rules` tool after the user asked for it). It is
- * trusted.
+ * `.helion/rules.md` is usually local state, but its ignored status does not
+ * prove who wrote it or whether its content changed after review. Both sources
+ * remain untrusted until a future digest-bound operator trust flow exists.
  *
  * `AGENTS.md` is **repository content**: it arrives with a clone and can be
  * written by anyone. It is untrusted — it may describe conventions, but it
  * cannot change the operator's instructions.
  */
-export const RULE_SOURCES: ReadonlyArray<{ path: string; trusted: boolean }> = [
-  { path: path.join('.helion', 'rules.md'), trusted: true },
-  { path: 'AGENTS.md', trusted: false },
+export const RULE_SOURCES: ReadonlyArray<{ path: string }> = [
+  { path: path.join('.helion', 'rules.md') },
+  { path: 'AGENTS.md' },
 ];
 
 export type LoadedProjectRules = {
@@ -33,6 +33,8 @@ export type LoadedProjectRules = {
   content: string;
   /** True for the operator's own local rules; false for repository content. */
   trusted: boolean;
+  /** SHA-256 of the exact source bytes read. */
+  digest: string;
   /** True when the text was cut short. */
   truncated: boolean;
 };
@@ -50,8 +52,9 @@ export async function loadProjectRuleSource(cwd: string): Promise<LoadedProjectR
     let raw: string;
     try {
       raw = await fsp.readFile(abs, 'utf8');
-    } catch {
-      continue;
+    } catch (error) {
+      if (isMissingFile(error)) continue;
+      throw error;
     }
     const trimmed = raw.trim();
     if (trimmed.length === 0) continue;
@@ -62,7 +65,8 @@ export async function loadProjectRuleSource(cwd: string): Promise<LoadedProjectR
     return {
       source: candidate.path.split(path.sep).join('/'),
       content,
-      trusted: candidate.trusted,
+      trusted: false,
+      digest: createHash('sha256').update(raw, 'utf8').digest('hex'),
       truncated,
     };
   }
@@ -79,5 +83,10 @@ export async function loadProjectRules(cwd: string): Promise<AgentRules | undefi
     content: loaded.content,
     source: loaded.source,
     trusted: loaded.trusted,
+    digest: loaded.digest,
   };
+}
+
+function isMissingFile(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT';
 }
