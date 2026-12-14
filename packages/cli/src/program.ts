@@ -37,6 +37,13 @@ export function buildProgram(opts: ProgramOptions): Command {
       const { runChat } = await import('./commands/chat-runtime.js');
       await runChat({
         ...flags,
+        // Commander camelCases --permissions -> `permissions` and
+        // --mcp-config -> `mcpConfig`; the runtimes name these
+        // permissionsPath/mcpConfigPath. Map explicitly: spreading the
+        // raw flags silently dropped both options (found by the
+        // extracted-CLI edit smoke).
+        ...(flags.permissions !== undefined ? { permissionsPath: flags.permissions } : {}),
+        ...(flags.mcpConfig !== undefined ? { mcpConfigPath: flags.mcpConfig } : {}),
         providerFactory: opts.providerFactory,
         tools: await opts.toolsLoader(),
         systemPrompt: flags.system ?? opts.systemPrompt,
@@ -96,6 +103,8 @@ export function buildProgram(opts: ProgramOptions): Command {
       if (resolveRunPrompt(flags) === null) return;
       await runRun({
         ...flags,
+        ...(flags.permissions !== undefined ? { permissionsPath: flags.permissions } : {}),
+        ...(flags.mcpConfig !== undefined ? { mcpConfigPath: flags.mcpConfig } : {}),
         providerFactory: opts.providerFactory,
         tools: await opts.toolsLoader(),
         systemPrompt: flags.system ?? opts.systemPrompt,
@@ -112,6 +121,7 @@ export function buildProgram(opts: ProgramOptions): Command {
       const { runResume } = await import('./commands/chat-runtime.js');
       await runResume({
         ...flags,
+        ...(flags.mcpConfig !== undefined ? { mcpConfigPath: flags.mcpConfig } : {}),
         sessionId: id,
         providerFactory: opts.providerFactory,
         tools: await opts.toolsLoader(),

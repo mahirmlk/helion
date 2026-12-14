@@ -13,7 +13,7 @@
 // `react-devtools-core` stub plugin can be applied. See scripts/lib/build.mjs.
 
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, statSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { platform } from 'node:process';
 import { buildBinary } from './lib/build.mjs';
@@ -91,32 +91,51 @@ copySandboxHelper(outPath);
 function copySandboxHelper(binaryPath) {
   const helperName = platform === 'win32' ? 'helion-sandbox.exe' : 'helion-sandbox';
   const source = join(repoRoot, 'packages', 'sandbox-helper', 'bin', helperName);
+  // The helper is a hard product dependency of the packaged binary
+  // (mutation broker + Windows containment): a CLI staged without it
+  // exceeds version checks but cannot mutate files. Fail the build
+  // instead of warning — releases must never ship the gap silently.
   if (!existsSync(source)) {
-    console.warn(
+    console.error(
       `[build-cli] the native helper is missing (${source}) — build it with \`bun run build:sandbox-helper\``,
     );
-    return;
+    process.exit(1);
   }
   const target = join(dirname(binaryPath), helperName);
   try {
     copyFileSync(source, target);
-    console.warn(`[build-cli] sandbox helper ready: ${target}`);
   } catch (err) {
-    console.warn(`[build-cli] could not copy the sandbox helper: ${err?.message ?? err}`);
+    console.error(`[build-cli] could not copy the sandbox helper: ${err?.message ?? err}`);
+    process.exit(1);
   }
+  const stat = statSync(target);
+  if (!stat.isFile() || stat.size === 0) {
+    console.error(`[build-cli] staged sandbox helper is empty: ${target}`);
+    process.exit(1);
+  }
+  if (platform !== 'win32' && (stat.mode & 0o111) === 0) {
+    chmodSync(target, 0o755);
+  }
+  console.warn(`[build-cli] sandbox helper ready: ${target}`);
 }
 
 function defaultTarget() {
-  // bun --compile targets must include the OS. CPU is auto.
+  // bun --compile targets must include the OS and match the host CPU:
+  // Tauri and the helper are built for the host triple, and an x64 CLI
+  // on an arm64 macOS runner is the wrong artifact.
+  const arch = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'x64' : null;
+  if (arch === null) {
+    throw new Error(`unsupported host architecture for CLI build: ${process.arch}`);
+  }
   switch (platform) {
     case 'darwin':
-      return 'bun-darwin-x64';
+      return `bun-darwin-${arch}`;
     case 'linux':
-      return 'bun-linux-x64';
+      return `bun-linux-${arch}`;
     case 'win32':
-      return 'bun-windows-x64';
+      return `bun-windows-${arch}`;
     default:
-      return 'bun-linux-x64';
+      throw new Error(`unsupported host platform for CLI build: ${platform}`);
   }
 }
 

@@ -203,15 +203,17 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libssl-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev
-      # Tauri's build script requires the frontend bundle and the sidecar
-      # binary to exist, even for a plain `cargo test`.
-      - name: Build the desktop frontend
-        run: bun run --cwd apps/desktop build
-      - name: Build the sidecar
-        run: bun run build:sidecar
+      # Tauri's build script requires BOTH external binaries (sidecar and
+      # sandbox helper) plus the frontend bundle to exist, even for a
+      # plain `cargo test`. build-desktop.mjs prepares all three and
+      # verifies the staged binaries; preparing them separately here is
+      # how the helper came to be missing on Linux.
+      - name: Build desktop external binaries (sidecar + sandbox helper)
+        run: node scripts/build-desktop.mjs
       - name: Desktop crate tests
         run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
       - name: Sandbox helper tests
+        if: always()
         run: cargo test --manifest-path packages/sandbox-helper/native/Cargo.toml
 
   desktop:
@@ -393,6 +395,8 @@ jobs:
           if (-not (Test-Path -LiteralPath (Join-Path $archiveCheck 'helion-sandbox.exe') -PathType Leaf)) { throw 'Windows CLI archive is missing helion-sandbox.exe.' }
           node scripts/smoke-cli.mjs (Join-Path $archiveCheck 'helion.exe')
           if ($LASTEXITCODE -ne 0) { throw "Windows CLI archive smoke failed with exit $LASTEXITCODE." }
+          node scripts/smoke-cli-edit.mjs (Join-Path $archiveCheck 'helion.exe')
+          if ($LASTEXITCODE -ne 0) { throw "Windows CLI edit smoke failed with exit $LASTEXITCODE." }
       - name: Build and notarize macOS CLI archive
         if: matrix.runs-on == 'macos-latest'
         shell: bash
@@ -402,32 +406,43 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
+          bun run build:sandbox-helper
           bun run build:cli
           node scripts/smoke-cli.mjs dist/helion
-          mkdir -p release-cli/macos
+          mkdir -p release-cli/macos/stage
+          cp dist/helion dist/helion-sandbox release-cli/macos/stage/
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" dist/helion
+            codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" release-cli/macos/stage/helion
+            codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" release-cli/macos/stage/helion-sandbox
           fi
-          ditto -c -k dist/helion release-cli/macos/helion-cli-macos.zip
+          (cd release-cli/macos/stage && ditto -c -k . ../helion-cli-macos.zip)
           mkdir -p "$RUNNER_TEMP/helion-cli-archive-check"
           ditto -x -k release-cli/macos/helion-cli-macos.zip "$RUNNER_TEMP/helion-cli-archive-check"
+          test -x "$RUNNER_TEMP/helion-cli-archive-check/helion-sandbox"
           node scripts/smoke-cli.mjs "$RUNNER_TEMP/helion-cli-archive-check/helion"
+          node scripts/smoke-cli-edit.mjs "$RUNNER_TEMP/helion-cli-archive-check/helion"
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             codesign --verify --strict --verbose=2 "$RUNNER_TEMP/helion-cli-archive-check/helion"
+            codesign --verify --strict --verbose=2 "$RUNNER_TEMP/helion-cli-archive-check/helion-sandbox"
             xcrun notarytool submit release-cli/macos/helion-cli-macos.zip --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
           fi
       - name: Build Linux CLI archive
         if: matrix.runs-on == 'ubuntu-latest'
         shell: bash
+        env:
+          HELION_SANDBOX_HELPER_STRICT: '1'
         run: |
           set -euo pipefail
+          bun run build:sandbox-helper
           bun run build:cli
           node scripts/smoke-cli.mjs dist/helion
           mkdir -p release-cli/linux
-          tar -czf release-cli/linux/helion-cli-linux-x64.tar.gz -C dist helion
+          tar -czf release-cli/linux/helion-cli-linux-x64.tar.gz -C dist helion helion-sandbox
           mkdir -p "$RUNNER_TEMP/helion-cli-archive-check"
           tar -xzf release-cli/linux/helion-cli-linux-x64.tar.gz -C "$RUNNER_TEMP/helion-cli-archive-check"
+          test -x "$RUNNER_TEMP/helion-cli-archive-check/helion-sandbox"
           node scripts/smoke-cli.mjs "$RUNNER_TEMP/helion-cli-archive-check/helion"
+          node scripts/smoke-cli-edit.mjs "$RUNNER_TEMP/helion-cli-archive-check/helion"
       - name: Build Windows desktop
         if: matrix.runs-on == 'windows-latest'
         shell: pwsh
@@ -533,12 +548,14 @@ jobs:
             $files += Get-ChildItem -Path (Join-Path $bundleRoot $pattern) -File -ErrorAction Stop | ForEach-Object FullName
           }
           $cliPattern = switch ($env:BUNDLE_PLATFORM) {
-            'windows-latest' { 'helion-cli-windows/*.zip'; break }
-            'macos-latest' { 'helion-cli-macos/*.zip'; break }
-            'ubuntu-latest' { 'helion-cli-linux/*.tar.gz'; break }
+            'windows-latest' { 'windows/*.zip'; break }
+            'macos-latest' { 'macos/*.zip'; break }
+            'ubuntu-latest' { 'linux/*.tar.gz'; break }
             default { throw "Unknown CLI artifact platform: $env:BUNDLE_PLATFORM" }
           }
-          $files += Get-ChildItem -Path (Join-Path 'release-cli' $cliPattern) -File -ErrorAction Stop | ForEach-Object FullName
+          $cliFiles = @(Get-ChildItem -Path (Join-Path 'release-cli' $cliPattern) -File -ErrorAction Stop)
+          if ($cliFiles.Count -ne 1) { throw "Expected exactly one CLI archive subject for $env:BUNDLE_PLATFORM, found $($cliFiles.Count): $($cliFiles.FullName -join ', ')" }
+          $files += $cliFiles | ForEach-Object FullName
           if ($files.Count -eq 0) { throw 'No distributable Desktop artifacts were found for attestation.' }
           $delimiter = 'HELION_RELEASE_SUBJECTS'
           "paths<<$delimiter" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8

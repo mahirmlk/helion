@@ -137,6 +137,99 @@ describe('buildProgram', () => {
     expect(out).toContain('_helion_completion');
   });
 
+  it('maps --permissions/--mcp-config commander flags onto the runtime paths', async () => {
+    // Regression: commander camelCases --permissions -> flags.permissions
+    // and --mcp-config -> flags.mcpConfig, while the runtimes read
+    // permissionsPath/mcpConfigPath. Without the mapping in program.ts
+    // both options were silently ignored (found by smoke-cli-edit).
+    const writeCalls: unknown[] = [];
+    const scriptedProvider: ModelProvider = {
+      ...dummyProvider,
+      async *complete() {
+        yield { type: 'message_start' } as never;
+        yield {
+          type: 'tool_call_start',
+          id: 'call_1',
+          name: 'write',
+        } as never;
+        yield {
+          type: 'tool_call_end',
+          id: 'call_1',
+          name: 'write',
+          arguments: { path: 'out.txt', content: 'hi' },
+        } as never;
+        yield { type: 'message_end', finish_reason: 'tool_use' } as never;
+      },
+    };
+    let call = 0;
+    const countingProvider: ModelProvider = {
+      ...scriptedProvider,
+      async *complete(req) {
+        call += 1;
+        if (call > 1) {
+          yield { type: 'message_start' } as never;
+          yield { type: 'text_delta', text: 'done' } as never;
+          yield { type: 'message_end', finish_reason: 'stop' } as never;
+          return;
+        }
+        yield* scriptedProvider.complete(req);
+      },
+    };
+    const writeTool = {
+      name: 'write',
+      description: 'write a file',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string' },
+          content: { type: 'string' },
+        },
+        required: ['path', 'content'],
+      },
+      execute: async (args: unknown) => {
+        writeCalls.push(args);
+        return { type: 'text' as const, content: 'written' };
+      },
+    };
+    const makeProgram = () =>
+      buildProgram({
+        providerFactory: async () => countingProvider,
+        toolsLoader: async () => [writeTool] as never,
+        systemPrompt: 'p',
+      });
+
+    const denyFile = path.join(tmp, 'deny.json');
+    await fsp.writeFile(denyFile, JSON.stringify({ deny: ['Write'] }), 'utf8');
+    await makeProgram().parseAsync([
+      'node',
+      'helion',
+      'run',
+      '--permissions',
+      denyFile,
+      '--cwd',
+      tmp,
+      '--prompt',
+      'write it',
+    ]);
+    expect(writeCalls).toEqual([]);
+
+    call = 0;
+    const allowFile = path.join(tmp, 'allow.json');
+    await fsp.writeFile(allowFile, JSON.stringify({ allow: ['Write'], default: 'deny' }), 'utf8');
+    await makeProgram().parseAsync([
+      'node',
+      'helion',
+      'run',
+      '--permissions',
+      allowFile,
+      '--cwd',
+      tmp,
+      '--prompt',
+      'write it',
+    ]);
+    expect(writeCalls).toHaveLength(1);
+  });
+
   it('rejects `run` without a prompt', async () => {
     const program = buildProgram({
       providerFactory: makeProviderFactory(),
