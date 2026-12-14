@@ -8,7 +8,7 @@ import {
   setThemeSetting,
   subscribeToTheme,
 } from '../../state/theme.js';
-import { SegmentedControl, Slider, Toggle } from '../../ui/index.js';
+import { SegmentedControl, Slider } from '../../ui/index.js';
 import {
   ACCENT_PRESETS,
   DEFAULT_ACCENT,
@@ -18,8 +18,8 @@ import {
   applyMotion,
   getAccentPreset,
 } from './apply-appearance.js';
-import { DisabledControl, SettingsPage, SettingsRow, SettingsSection } from './fields.js';
-import { prefBool, prefNumber, prefString } from './prefs.js';
+import { SettingsPage, SettingsRow, SettingsSection } from './fields.js';
+import { prefNumber, prefString } from './prefs.js';
 import './settings.css';
 
 const THEME_OPTIONS: { value: ThemeSetting; label: string }[] = [
@@ -76,7 +76,7 @@ export function AppearancePage(): React.ReactElement {
   return (
     <SettingsPage title="Appearance">
       <SettingsSection title="Theme">
-        <SettingsRow title="Theme" description="Default is Light. System follows your OS.">
+        <SettingsRow title="Theme" description="Default is Dark. System follows your OS.">
           <SegmentedControl
             aria-label="Theme"
             options={THEME_OPTIONS}
@@ -162,44 +162,11 @@ export function AppearancePage(): React.ReactElement {
 
       <SettingsSection title="Layout">
         <SettingsRow
-          title="Remember pane sizes"
-          description="Sidebar and utility panel widths are restored on launch."
+          title="Panel sizes"
+          description="Sidebar and utility panel widths are restored automatically on launch. There is no layout toggle in this build."
         >
-          <DisabledControl reason="Panel layout preferences are not applied yet.">
-            <Toggle
-              checked={prefBool(prefs, 'rememberPanes', true)}
-              disabled
-              onChange={() => undefined}
-            />
-          </DisabledControl>
+          <span>Automatic</span>
         </SettingsRow>
-        <SettingsRow
-          title="Remember open tabs"
-          description="Editor tab persistence is not connected yet."
-        >
-          <DisabledControl reason="Editor tab preferences are not applied yet.">
-            <Toggle
-              checked={prefBool(prefs, 'rememberTabs', true)}
-              disabled
-              onChange={() => undefined}
-            />
-          </DisabledControl>
-        </SettingsRow>
-        <SettingsRow
-          title="Remember utility panel"
-          description="Utility panel restoration is not connected yet."
-        >
-          <DisabledControl reason="Utility panel preferences are not applied yet.">
-            <Toggle
-              checked={prefBool(prefs, 'rememberUtility', true)}
-              disabled
-              onChange={() => undefined}
-            />
-          </DisabledControl>
-        </SettingsRow>
-        <p className="settings-hint">
-          These saved preferences do not change layout restoration yet.
-        </p>
       </SettingsSection>
     </SettingsPage>
   );

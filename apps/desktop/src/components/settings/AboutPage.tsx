@@ -1,9 +1,9 @@
 import type React from 'react';
-import { Badge, Button } from '../../ui/index.js';
-import { DisabledControl, SettingsPage, SettingsSection } from './fields.js';
+import { Badge } from '../../ui/index.js';
+import { SettingsPage, SettingsSection } from './fields.js';
 import { useAppInfo } from './useAppInfo.js';
 
-const REPO_URL = 'https://github.com/helion-ai/helion';
+const REPO_URL = 'https://github.com/mahirmlk/helion';
 
 export function AboutPage(): React.ReactElement {
   const appInfo = useAppInfo();
@@ -31,10 +31,13 @@ export function AboutPage(): React.ReactElement {
         </div>
         <div className="settings-row">
           <div className="settings-row-text">
-            <span className="settings-row-title">Desktop runtime</span>
-            <span className="settings-row-description">Rust shell version.</span>
+            <span className="settings-row-title">Rust edition requirement</span>
+            <span className="settings-row-description">
+              Minimum Rust version from package metadata — not proof of the compiler that built this
+              binary.
+            </span>
           </div>
-          <span>{appInfo !== null ? appInfo.rustVersion : '—'}</span>
+          <span>{appInfo !== null ? appInfo.rustVersion : '-'}</span>
         </div>
         <div className="settings-row">
           <div className="settings-row-text">
@@ -64,27 +67,15 @@ export function AboutPage(): React.ReactElement {
       <SettingsSection title="Updates">
         <div className="settings-row">
           <div className="settings-row-text">
-            <span className="settings-row-title">Check for updates</span>
+            <span className="settings-row-title">Updates</span>
             <span className="settings-row-description">
-              Automatic updates are not wired up yet.
+              This build has no automatic update checker. New versions are published as GitHub
+              releases; your projects and local session data are preserved across upgrades.
             </span>
           </div>
-          <DisabledControl reason="Not yet available">
-            <Button variant="secondary" size="sm" disabled>
-              Check
-            </Button>
-          </DisabledControl>
-        </div>
-        <div className="settings-row">
-          <div className="settings-row-text">
-            <span className="settings-row-title">Release notes</span>
-            <span className="settings-row-description">Read what changed in each version.</span>
-          </div>
-          <DisabledControl reason="Not yet available">
-            <Button variant="secondary" size="sm" disabled>
-              Open
-            </Button>
-          </DisabledControl>
+          <a className="hl-link" href={`${REPO_URL}/releases`} target="_blank" rel="noreferrer">
+            Releases
+          </a>
         </div>
       </SettingsSection>
     </SettingsPage>

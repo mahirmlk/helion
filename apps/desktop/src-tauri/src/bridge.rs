@@ -311,7 +311,11 @@ pub async fn switch_model(
 }
 
 #[tauri::command]
-pub async fn revoke_project_permissions(app: AppHandle, cwd: String) -> Result<String, String> {
+pub async fn revoke_project_permissions(
+    app: AppHandle,
+    state: State<'_, BridgeState>,
+    cwd: String,
+) -> Result<String, String> {
     if cwd.len() > 32 * 1024 {
         return Err("project path exceeds the desktop IPC limit".to_string());
     }
@@ -320,6 +324,16 @@ pub async fn revoke_project_permissions(app: AppHandle, cwd: String) -> Result<S
         .map_err(|error| format!("could not resolve project path: {error}"))?;
     if !workspace.is_dir() {
         return Err("project path is not a directory".to_string());
+    }
+    // Store-mutating commands are scoped to the selected workspace, like
+    // every other session command: a caller cannot point revocation at
+    // an arbitrary directory the user never opened here.
+    let selected = state.workspace.lock().await.clone();
+    if !revoke_target_allowed(selected.as_ref(), &workspace) {
+        return Err(match selected.as_ref() {
+            Some(_) => "project path does not match the selected workspace".to_string(),
+            None => "open a project session before revoking its approvals".to_string(),
+        });
     }
     let workspace = workspace
         .to_str()
@@ -422,6 +436,10 @@ pub async fn assert_selected_workspace(
     Ok(canonical)
 }
 
+fn revoke_target_allowed(selected: Option<&PathBuf>, requested: &PathBuf) -> bool {
+    selected.is_some_and(|selected| selected == requested)
+}
+
 fn active_session_matches(active: Option<&ActiveSession>, session_id: &str) -> bool {
     active.is_some_and(|session| session.id == session_id)
 }
@@ -429,7 +447,9 @@ fn active_session_matches(active: Option<&ActiveSession>, session_id: &str) -> b
 fn is_valid_session_id(id: &str) -> bool {
     id.len() == 37
         && id.starts_with("sess_")
-        && id[5..].chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        && id[5..]
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
 }
 
 fn new_session_id() -> Result<String, String> {
@@ -576,6 +596,20 @@ mod tests {
             }))
             .is_err()
         );
+    }
+
+    #[test]
+    fn revoke_target_must_match_the_selected_workspace() {
+        let selected = PathBuf::from("C:/workspace");
+        assert!(revoke_target_allowed(
+            Some(&selected),
+            &PathBuf::from("C:/workspace")
+        ));
+        assert!(!revoke_target_allowed(
+            Some(&selected),
+            &PathBuf::from("C:/elsewhere")
+        ));
+        assert!(!revoke_target_allowed(None, &selected));
     }
 
     #[tokio::test]

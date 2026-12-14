@@ -56,10 +56,17 @@ describe('AppearancePage', () => {
     expect(useAppStore.getState().prefs.accent).toBe('ocean');
   });
 
-  it('disables layout persistence preferences that are not applied', () => {
+  it('presents no layout-persistence toggles (panel sizes restore automatically)', () => {
     render(<AppearancePage />);
-    const toggles = screen.getAllByRole('switch') as HTMLButtonElement[];
-    expect(toggles).toHaveLength(3);
-    expect(toggles.every((toggle) => toggle.disabled)).toBe(true);
+    expect(screen.queryAllByRole('switch')).toHaveLength(0);
+    expect(screen.getByText('Automatic')).toBeTruthy();
+  });
+
+  it('defaults fresh profiles to the dark theme', () => {
+    window.localStorage.removeItem(THEME_STORAGE_KEY);
+    render(<AppearancePage />);
+    const group = screen.getByRole('radiogroup', { name: 'Theme' });
+    const dark = Array.from(group.querySelectorAll('button')).find((b) => b.textContent === 'Dark');
+    expect(dark?.getAttribute('aria-checked')).toBe('true');
   });
 });

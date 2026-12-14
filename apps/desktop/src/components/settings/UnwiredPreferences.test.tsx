@@ -14,62 +14,42 @@ beforeEach(() => {
 
 afterEach(() => cleanup());
 
-describe('unwired settings', () => {
-  it('disables tool controls that are not enforced by sessions', () => {
+/**
+ * Settings honesty contract (HELION_SHIP §8): controls the runtime does
+ * not honor are not presented at all — no disabled toggles/selects
+ * pretending to be policy. Pages show effective state and summaries.
+ */
+describe('honest settings surfaces', () => {
+  it('presents no tool toggles (availability is permissions + sandbox)', () => {
     render(<ToolsPage />);
-
-    expect(
-      screen.getAllByRole('switch').every((control) => (control as HTMLButtonElement).disabled),
-    ).toBe(true);
-    expect(
-      screen.getByText('These preferences are not applied by the session runtime yet.'),
-    ).toBeTruthy();
+    expect(screen.queryAllByRole('switch')).toHaveLength(0);
+    expect(screen.getByText('Permissions + sandbox')).toBeTruthy();
   });
 
-  it('disables notification controls until delivery is implemented', () => {
+  it('presents no notification toggles (in-app only, stated plainly)', () => {
     render(<NotificationsPage />);
-
-    expect(
-      screen.getAllByRole('switch').every((control) => (control as HTMLButtonElement).disabled),
-    ).toBe(true);
-    expect(
-      screen.getByText(
-        'Notification delivery is not implemented; these saved preferences do not affect toasts.',
-      ),
-    ).toBeTruthy();
+    expect(screen.queryAllByRole('switch')).toHaveLength(0);
+    expect(screen.getByText(/Operating-system notifications are not sent/)).toBeTruthy();
   });
 
-  it('disables reasoning effort controls until sessions apply them', () => {
+  it('presents no reasoning-effort control (not honored by sessions)', () => {
     render(<ModelsPage />);
-
-    expect(
-      screen.getAllByRole('radio').every((control) => (control as HTMLButtonElement).disabled),
-    ).toBe(true);
+    expect(screen.queryByRole('radiogroup', { name: 'Reasoning effort' })).toBeNull();
+    expect(screen.getAllByText(/Auxiliary tasks|main model/i).length).toBeGreaterThan(0);
   });
 
-  it('disables workspace preferences while keeping file-tree exclusions available', () => {
+  it('keeps file-tree exclusions available with their exact scope', () => {
     render(<WorkspacePage />);
-
-    expect(
-      screen.getAllByRole('combobox').every((control) => (control as HTMLSelectElement).disabled),
-    ).toBe(true);
-    expect(
-      screen.getAllByRole('switch').every((control) => (control as HTMLButtonElement).disabled),
-    ).toBe(true);
-    expect(
-      screen.getByText(/Agent access still follows the configured permission rules/),
-    ).toBeTruthy();
+    expect(screen.queryAllByRole('combobox')).toHaveLength(0);
+    expect(screen.queryAllByRole('switch')).toHaveLength(0);
+    expect(screen.getByText(/Hides entries in Files only/)).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Add' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it('does not accept provider credentials that sessions cannot use', () => {
+  it('never accepts provider credentials in the desktop', () => {
     render(<ProvidersPage />);
-
-    expect(
-      screen
-        .getAllByRole('button', { name: 'Connect' })
-        .every((button) => (button as HTMLButtonElement).disabled),
-    ).toBe(true);
-    expect(screen.getByText(/Provider keys entered here are not used by sessions/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Test' })).toBeNull();
+    expect(screen.getByText(/Keys are never entered or stored by this desktop form/)).toBeTruthy();
   });
 });
