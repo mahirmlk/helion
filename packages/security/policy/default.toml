@@ -32,3 +32,12 @@ allowReadPaths = []
 allowWritePaths = [".", "build", "dist", "out", "tmp", ".helion"]
 
 default = "ask"
+
+# Resource ceilings for sandboxed commands (all optional; shown at defaults).
+# Values outside the documented ranges are a policy-load error, never
+# silently ignored or clamped.
+# maxCpuSeconds        = 600    # CPU-time ceiling, aligns with the 600s wall-time hard cap
+# maxProcesses         = 64     # Windows Job Object active-process limit (POSIX: not enforced)
+# maxProcessMemoryMb   = 2048   # Windows Job Object per-process memory limit (POSIX: not enforced)
+# maxJobMemoryMb       = 4096   # Windows Job Object whole-job memory limit (POSIX: not enforced)
+# maxFileSizeMb        = 1024   # POSIX per-file RLIMIT_FSIZE cap (not a total disk quota; Windows: not enforced)

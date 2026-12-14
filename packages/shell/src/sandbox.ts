@@ -165,14 +165,14 @@ export function getSandboxCapabilityReport(
       available: true,
       shellAllowed: true,
       reason:
-        'AppContainer grants workspace access, blocks sibling user files, retains Windows system and private profile resources, and applies the requested network capability; a Job Object also limits process count and memory',
+        'AppContainer grants workspace access, blocks sibling user files, retains Windows system and private profile resources, and applies the requested network capability; a Job Object also limits process count, per-process/job memory, and per-process/per-job CPU time',
       filesystemReadOutside: 'enforced',
       filesystemWriteOutside: 'enforced',
       network: 'enforced',
       processTree: 'enforced',
       processCount: 'enforced',
       memory: 'enforced',
-      cpu: 'not enforced',
+      cpu: 'enforced',
       disk: 'not enforced',
     };
   }
@@ -182,14 +182,14 @@ export function getSandboxCapabilityReport(
       available: true,
       shellAllowed: true,
       reason:
-        'Bubblewrap exposes the workspace, approved runtime/toolchain paths, and a minimal system configuration view; other host paths are hidden',
+        'Bubblewrap exposes the workspace, approved runtime/toolchain paths, and a minimal system configuration view; other host paths are hidden; the payload runs under RLIMIT_CPU and a per-file RLIMIT_FSIZE ceiling',
       filesystemReadOutside: 'enforced',
       filesystemWriteOutside: 'enforced',
       network: 'enforced',
       processTree: 'enforced',
       processCount: 'not enforced',
       memory: 'not enforced',
-      cpu: 'not enforced',
+      cpu: 'enforced',
       disk: 'not enforced',
     };
   }
@@ -198,14 +198,14 @@ export function getSandboxCapabilityReport(
     available: true,
     shellAllowed: true,
     reason:
-      'Seatbelt exposes the workspace, approved runtime/toolchain paths and a minimal system configuration view; other host paths are denied',
+      'Seatbelt exposes the workspace, approved runtime/toolchain paths and a minimal system configuration view; other host paths are denied; the payload runs under RLIMIT_CPU and a per-file RLIMIT_FSIZE ceiling',
     filesystemReadOutside: 'enforced',
     filesystemWriteOutside: 'enforced',
     network: 'enforced',
     processTree: 'unverified',
     processCount: 'not enforced',
     memory: 'not enforced',
-    cpu: 'not enforced',
+    cpu: 'enforced',
     disk: 'not enforced',
   };
 }
@@ -597,6 +597,51 @@ function escapeSeatbelt(p: string): string {
   return p.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
 
+/**
+ * Wrap the payload in a `/bin/sh` that applies POSIX resource limits and
+ * then `exec`s the real shell invocation, so the limits are inherited by
+ * the command and its children:
+ *
+ *   - `ulimit -t` (RLIMIT_CPU): the kernel kills the process when its CPU
+ *     time ceiling is hit — a hard ceiling, unlike the wall-time timeout
+ *     the executor also applies.
+ *   - `ulimit -f` (RLIMIT_FSIZE): caps any single output file. Units are
+ *     512-byte blocks in the POSIX shell spec, so the block count uses
+ *     2048 blocks/MiB; on shells with 1024-byte units the effective cap
+ *     is up to 2x the configured value. This is deliberately reported as
+ *     a per-file cap, not a disk quota.
+ *
+ * RLIMIT_AS and RLIMIT_NPROC are intentionally not set: an address-space
+ * ceiling low enough to matter breaks mainstream runtimes (Go/Node
+ * reserve large virtual ranges), and RLIMIT_NPROC counts every process
+ * of the real uid on the host, so it would refuse forks based on
+ * unrelated host activity. Memory/process-count therefore remain
+ * "not enforced" on POSIX in the capability report.
+ *
+ * A failed `ulimit` exits 70 instead of running unbounded.
+ */
+export const RLIMIT_WRAPPER_SCRIPT =
+  'ulimit -t "$1" || exit 70; ulimit -f "$2" || exit 70; shift 2; exec "$@"';
+
+export function wrapWithResourceLimits(
+  shell: { command: string; args: string[] },
+  policy: Policy,
+): { command: string; args: string[] } {
+  const fileSizeBlocks = String(policy.maxFileSizeMb * 2048);
+  return {
+    command: '/bin/sh',
+    args: [
+      '-c',
+      RLIMIT_WRAPPER_SCRIPT,
+      'helion-rlimit',
+      String(policy.maxCpuSeconds),
+      fileSizeBlocks,
+      shell.command,
+      ...shell.args,
+    ],
+  };
+}
+
 function planSeatbelt(
   opts: SandboxOptions,
   shell: { command: string; args: string[] },
@@ -613,13 +658,13 @@ function planSeatbelt(
     extraWritePaths: [...resolveAgainst(opts.policy.allowWritePaths, root), '/tmp', '/private/tmp'],
     extraDenyReadPaths: sensitiveHomePaths(opts.homeDir ?? process.env.HOME ?? homedir()),
   });
+  const limited = wrapWithResourceLimits(shell, opts.policy);
   return {
     contained: true,
     backend: 'macos-seatbelt',
     command: 'sandbox-exec',
-    args: ['-p', profile, shell.command, ...shell.args, opts.command],
-    description:
-      'macOS Seatbelt: reads are limited to the workspace, approved toolchain paths and safe configuration files; writes are scoped to the workspace and temporary storage; network follows policy',
+    args: ['-p', profile, limited.command, ...limited.args, opts.command],
+    description: `macOS Seatbelt: reads are limited to the workspace, approved toolchain paths and safe configuration files; writes are scoped to the workspace and temporary storage; network follows policy; payload CPU time is capped at ${opts.policy.maxCpuSeconds}s (RLIMIT_CPU) with a ${opts.policy.maxFileSizeMb}MiB per-file size cap`,
   };
 }
 
@@ -903,13 +948,13 @@ function planBubblewrap(
     extraWritePaths: resolveAgainst(opts.policy.allowWritePaths, root),
     hideReadPaths: existingSensitivePaths(opts.homeDir ?? process.env.HOME ?? homedir()),
   });
+  const limited = wrapWithResourceLimits(shell, opts.policy);
   return {
     contained: true,
     backend: 'linux-bubblewrap',
     command: 'bwrap',
-    args: [...args, shell.command, ...shell.args, opts.command],
-    description:
-      'Linux Bubblewrap: only the workspace, approved toolchain paths and minimal system configuration are visible; other host paths are masked and network follows policy',
+    args: [...args, limited.command, ...limited.args, opts.command],
+    description: `Linux Bubblewrap: only the workspace, approved toolchain paths and minimal system configuration are visible; other host paths are masked and network follows policy; payload CPU time is capped at ${opts.policy.maxCpuSeconds}s (RLIMIT_CPU) with a ${opts.policy.maxFileSizeMb}MiB per-file size cap`,
   };
 }
 
@@ -984,13 +1029,20 @@ function planWindows(
       realPathOf(opts.root),
       '--appcontainer',
       opts.policy.allowNetwork ? '--allow-network' : '--no-network',
+      '--max-cpu-seconds',
+      String(opts.policy.maxCpuSeconds),
+      '--max-processes',
+      String(opts.policy.maxProcesses),
+      '--max-process-memory-mb',
+      String(opts.policy.maxProcessMemoryMb),
+      '--max-job-memory-mb',
+      String(opts.policy.maxJobMemoryMb),
       '--',
       shell.command,
       ...shell.args,
       opts.command,
     ],
-    description:
-      'Windows AppContainer: reads and writes are scoped to the project workspace, network follows policy capabilities, and a Job Object contains the process tree with process-count and memory limits.',
+    description: `Windows AppContainer: reads and writes are scoped to the project workspace, network follows policy capabilities, and a Job Object contains the process tree with a ${opts.policy.maxProcesses}-process limit, ${opts.policy.maxProcessMemoryMb}MiB per-process / ${opts.policy.maxJobMemoryMb}MiB per-job memory limits, and a ${opts.policy.maxCpuSeconds}s CPU-time limit.`,
   };
 }
 

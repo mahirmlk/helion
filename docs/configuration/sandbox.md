@@ -37,6 +37,30 @@ SSRF protections.
 staging. Windows release CI runs the AppContainer boundary verifier and the
 shared filesystem/network escape probes; both must pass before packaging.
 
+## Resource ceilings
+
+Policy fields `maxCpuSeconds` (default 600), `maxProcesses` (64),
+`maxProcessMemoryMb` (2048), `maxJobMemoryMb` (4096), and `maxFileSizeMb`
+(1024) bound what a sandboxed command can consume; the matching
+`HELION_MAX_*` environment variables override them. Out-of-range or
+non-integer values are a policy-load error, never silently ignored.
+
+- **Windows:** the Job Object enforces all of them — per-process and
+  per-job CPU time (`PerProcessUserTimeLimit`/`PerJobUserTimeLimit`),
+  active-process count, and per-process/whole-job memory. There is no
+  Job Object disk quota, so total disk use is not enforced.
+- **Linux/macOS:** the payload runs under `RLIMIT_CPU` (the configured
+  `maxCpuSeconds`) and a per-file `RLIMIT_FSIZE` cap
+  (`maxFileSizeMb`, in the shell's 512-byte block units — the effective
+  cap is within 2× of the configured value on shells with larger block
+  units). Memory and process-count ceilings are **not** enforced on
+  POSIX: an `RLIMIT_AS` low enough to matter breaks mainstream
+  runtimes, and `RLIMIT_NPROC` counts all host processes of the real
+  uid. The capability report (`helion doctor` / Desktop status) states
+  `cpu: enforced` and `memory`/`processCount`/`disk: not enforced` for
+  these backends accordingly; a per-file cap is not a disk quota there
+  either.
+
 `none` is an explicit source-development opt-out, not a fallback: when the
 platform's mechanism is unavailable, the command is **refused** rather than
 run unrestricted. Compiled product binaries reject this setting. A
