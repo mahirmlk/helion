@@ -10,9 +10,18 @@ pub struct AppInfo {
     pub sandbox_status: crate::sandbox::SandboxStatus,
 }
 
+/// Host responsiveness only. This says the Rust command handler answered;
+/// it proves nothing about the sidecar. Use `sidecar_status` for that.
 #[tauri::command]
 pub fn ping() -> String {
     "pong".to_string()
+}
+
+#[tauri::command]
+pub async fn sidecar_status(
+    state: tauri::State<'_, crate::bridge::BridgeState>,
+) -> Result<crate::bridge::SidecarStatusSnapshot, String> {
+    Ok(state.sidecar_status_snapshot().await)
 }
 
 #[tauri::command]

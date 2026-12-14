@@ -6,7 +6,7 @@ import {
   matchesEvent,
   subscribeShortcuts,
 } from '../../lib/shortcuts.js';
-import { type AppInfo, getAppInfo, ping } from '../../state/ipc.js';
+import { type AppInfo, getAppInfo, getSidecarStatus } from '../../state/ipc.js';
 import type { Route } from '../../state/slices/navigation.js';
 import { useAppStore } from '../../state/store.js';
 import { IconPanelRight } from '../../ui/icons.js';
@@ -42,7 +42,7 @@ const FilesWorkspace = lazy(async () => {
   return { default: module.FilesWorkspace };
 });
 
-type SidecarStatus = 'checking' | 'ready' | 'missing' | 'unknown';
+type SidecarStatus = 'checking' | 'ready' | 'starting' | 'missing' | 'unknown';
 
 export function AppShell(): React.ReactElement {
   const route = useAppStore((s) => s.route);
@@ -67,12 +67,17 @@ export function AppShell(): React.ReactElement {
         if (!cancelled) console.warn('get_app_info failed', err);
       }
       try {
-        await ping();
-        if (!cancelled) setSidecar('ready');
+        // Real sidecar facts, not host ping: missing binary blocks the
+        // banner state; present-but-unacknowledged is "starting" while
+        // a session startup is in flight.
+        const status = await getSidecarStatus();
+        if (!cancelled) {
+          setSidecar(!status.binaryPresent ? 'missing' : status.ready ? 'ready' : 'starting');
+        }
       } catch (err) {
         if (!cancelled) {
-          console.warn('ping failed; sidecar missing?', err);
-          setSidecar('missing');
+          console.warn('sidecar status failed', err);
+          setSidecar('unknown');
         }
       }
     })();

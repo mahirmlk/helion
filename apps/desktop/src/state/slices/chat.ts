@@ -15,7 +15,7 @@ import {
   subscribeToFileChanges,
   switchModel,
 } from '../ipc.js';
-import type { SessionFile } from '../ipc.js';
+import type { DesktopAgentEvent, SessionFile } from '../ipc.js';
 import type {
   ChatMessage,
   ChatMessageRole,
@@ -175,6 +175,14 @@ function describePermissionRequest(request: PermissionRequest): string {
 
 let unsubscribeEvents: (() => void) | null = null;
 let unsubscribeFs: (() => void) | null = null;
+/**
+ * Events observed between subscribing and the start call resolving.
+ * The sidecar acknowledges `session_start` before `start_session`
+ * returns, so subscribing first (the only ordering that cannot lose
+ * the first turn) means early events arrive before the session id is
+ * known locally; they are buffered and flushed in order once it is.
+ */
+let pendingStartupEvents: DesktopAgentEvent[] = [];
 
 function nextId(): string {
   return `m_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
@@ -253,6 +261,8 @@ export type ChatState = {
   agentActions: AgentAction[];
   runStartedAt: number | null;
   runEndedAt: number | null;
+  /** Committed session generation; stale-generation events are dropped. */
+  sessionGeneration: number | null;
   changedFiles: string[];
   sessionAllowedActions: Array<{ key: string; tool: string; detail: string }>;
   lastEventLabel: string | null;
@@ -287,6 +297,7 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
   agentActions: [],
   runStartedAt: null,
   runEndedAt: null,
+  sessionGeneration: null,
   changedFiles: [],
   sessionAllowedActions: [],
   lastEventLabel: null,
@@ -303,7 +314,10 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
     if (projectChanged) get().resetEditor();
     set({
       startingSession: true,
-      running: true,
+      // A session that has not started is not a running turn: `running`
+      // is set by the first accepted send, never by startup. The composer
+      // stays idle (but editable) until the sidecar acknowledges.
+      running: false,
       error: null,
       stopRequested: false,
       cwd,
@@ -313,28 +327,55 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
       sessionAllowedActions: [],
       agentActions: [],
       changedFiles: [],
-      runStartedAt: Date.now(),
+      runStartedAt: null,
       runEndedAt: null,
       lastEventLabel: null,
     });
     get().setActiveProject(cwd);
     try {
-      const info = await startSession({ cwd, ...(model ? { model } : {}) });
-      set({ id: info.id, model: info.model, startingSession: false });
-      get().navigate({ name: 'chat', sessionId: info.id });
+      // Subscribe BEFORE starting: the sidecar acknowledges with
+      // `session_start` before the start call resolves, so subscribing
+      // afterwards loses the first events (the original lost-first-turn
+      // race). Events arriving while starting are buffered and flushed
+      // in order once the session id is known.
       if (unsubscribeEvents) unsubscribeEvents();
+      if (unsubscribeFs) unsubscribeFs();
+      pendingStartupEvents = [];
       unsubscribeEvents = await subscribeToAgentEvents((ev) => {
-        if (get().startingSession) return;
+        if (get().startingSession) {
+          pendingStartupEvents.push(ev);
+          return;
+        }
         if (ev.session_id !== get().id) return;
+        const generation = get().sessionGeneration;
+        if (
+          typeof ev.generation === 'number' &&
+          generation !== null &&
+          ev.generation !== generation
+        ) {
+          return;
+        }
         get().applyEvent(ev);
       });
-      if (unsubscribeFs) unsubscribeFs();
       unsubscribeFs = await subscribeToFileChanges((ev) => {
         if (!get().running) return;
         const rel = relativePath(get().cwd, ev.path);
         const changed = get().changedFiles;
         if (!changed.includes(rel)) set({ changedFiles: [...changed, rel] });
       });
+      const info = await startSession({ cwd, ...(model ? { model } : {}) });
+      set({
+        id: info.id,
+        model: info.model,
+        sessionGeneration: info.generation,
+        startingSession: false,
+      });
+      get().navigate({ name: 'chat', sessionId: info.id });
+      const buffered = pendingStartupEvents;
+      pendingStartupEvents = [];
+      for (const ev of buffered) {
+        if (ev.session_id === info.id) get().applyEvent(ev);
+      }
       const projects = get().projects.slice();
       const idx = projects.findIndex((p) => p.path === cwd);
       const now = Date.now();
@@ -356,9 +397,21 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
       get().setProjects(projects);
       await get().refreshSessions();
     } catch (err) {
+      // Startup failed: tear down the subscriptions opened for this
+      // attempt so no listener (or buffered event) leaks into the next.
+      if (unsubscribeEvents) {
+        unsubscribeEvents();
+        unsubscribeEvents = null;
+      }
+      if (unsubscribeFs) {
+        unsubscribeFs();
+        unsubscribeFs = null;
+      }
+      pendingStartupEvents = [];
       set({
         startingSession: false,
         running: false,
+        sessionGeneration: null,
         error: err instanceof Error ? err.message : String(err),
       });
     }
@@ -522,9 +575,11 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
       unsubscribeFs();
       unsubscribeFs = null;
     }
+    pendingStartupEvents = [];
     set({
       startingSession: false,
       id: null,
+      sessionGeneration: null,
       model: null,
       messages: [],
       running: false,

@@ -411,18 +411,58 @@ describe('startSession force', () => {
     );
     const replacement = useAppStore.getState().startSession('C:/b', undefined, true);
     await vi.waitFor(() => expect(useAppStore.getState().startingSession).toBe(true));
+    await vi.waitFor(() => expect(resolveStart).toBeDefined());
+    // Startup is not a running turn; an old session's terminal event
+    // arriving during replacement is buffered and discarded on flush
+    // (its session id does not match the new session), never applied.
     emitters[0]!({ type: 'session_end', reason: 'error', session_id: 'old-id' });
-    expect(useAppStore.getState().running).toBe(true);
+    expect(useAppStore.getState().running).toBe(false);
     expect(useAppStore.getState().error).toBeNull();
 
-    resolveStart?.({ id: 'new-id', model: 'm2' });
+    resolveStart?.({ id: 'new-id', model: 'm2', generation: 2 });
     await replacement;
+    expect(useAppStore.getState().startingSession).toBe(false);
+    expect(useAppStore.getState().running).toBe(false);
+    expect(useAppStore.getState().error).toBeNull();
     emitters[0]!({ type: 'session_end', reason: 'error', session_id: 'old-id' });
-    expect(useAppStore.getState().running).toBe(true);
     expect(useAppStore.getState().error).toBeNull();
 
     emitters[1]!({ type: 'session_end', reason: 'completed', session_id: 'new-id' });
     expect(useAppStore.getState().running).toBe(false);
+  });
+
+  it('buffers events that arrive before startSession resolves and applies them after', async () => {
+    const emitters: Array<(event: AgentEvent & { session_id?: string }) => void> = [];
+    vi.mocked(subscribeToAgentEvents).mockImplementation(async (handler) => {
+      emitters.push(handler);
+      return () => {};
+    });
+    let resolveStart:
+      | ((value: { id: string; model: string; generation: number }) => void)
+      | undefined;
+    startSessionIpc.mockImplementation(
+      () =>
+        new Promise<{ id: string; model: string; generation: number }>((resolve) => {
+          resolveStart = resolve;
+        }),
+    );
+    const starting = useAppStore.getState().startSession('C:/a');
+    await vi.waitFor(() => expect(useAppStore.getState().startingSession).toBe(true));
+    await vi.waitFor(() => expect(resolveStart).toBeDefined());
+    // Subscribed before the start call, so the acknowledgement lands in
+    // the startup buffer instead of being lost.
+    expect(emitters).toHaveLength(1);
+    emitters[0]!({ type: 'session_start', session_id: 'new-id', generation: 1 } as never);
+    resolveStart?.({ id: 'new-id', model: 'm2', generation: 1 });
+    await starting;
+    const s = useAppStore.getState();
+    expect(s.startingSession).toBe(false);
+    expect(s.running).toBe(false);
+    expect(s.sessionGeneration).toBe(1);
+    expect(s.lastEventLabel).toContain('new-id');
+    // Stale-generation events are dropped after commit.
+    emitters[0]!({ type: 'session_end', reason: 'error', session_id: 'new-id', generation: 0 });
+    expect(useAppStore.getState().error).toBeNull();
   });
 });
 
