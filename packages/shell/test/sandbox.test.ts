@@ -173,8 +173,7 @@ describe('planSandbox — fail closed', () => {
       { command: 'cmd.exe', args: ['/d', '/c'] },
       helper,
     );
-    const argAfter = (flag: string): string | undefined =>
-      plan.args[plan.args.indexOf(flag) + 1];
+    const argAfter = (flag: string): string | undefined => plan.args[plan.args.indexOf(flag) + 1];
     expect(argAfter('--max-cpu-seconds')).toBe('42');
     expect(argAfter('--max-processes')).toBe('7');
     expect(argAfter('--max-process-memory-mb')).toBe('256');
@@ -183,11 +182,14 @@ describe('planSandbox — fail closed', () => {
   });
 
   it('wraps POSIX payloads with CPU and per-file-size rlimits', () => {
-    const wrapped = wrapWithResourceLimits({ command: '/bin/sh', args: ['-c'] }, {
-      ...defaultPolicy(),
-      maxCpuSeconds: 90,
-      maxFileSizeMb: 10,
-    });
+    const wrapped = wrapWithResourceLimits(
+      { command: '/bin/sh', args: ['-c'] },
+      {
+        ...defaultPolicy(),
+        maxCpuSeconds: 90,
+        maxFileSizeMb: 10,
+      },
+    );
     expect(wrapped.command).toBe('/bin/sh');
     expect(wrapped.args).toEqual([
       '-c',

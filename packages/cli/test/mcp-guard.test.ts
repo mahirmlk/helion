@@ -131,7 +131,11 @@ describe('splitMcpConfigByTrust', () => {
       explicitServer: { type: 'stdio', command: 'explicit-bin' },
     },
   };
-  const origins = { proj: 'project' as const, mine: 'user' as const, explicitServer: 'explicit' as const };
+  const origins = {
+    proj: 'project' as const,
+    mine: 'user' as const,
+    explicitServer: 'explicit' as const,
+  };
 
   it('starts only user/explicit servers when the project part is untrusted', () => {
     const { trusted, skippedProject } = splitMcpConfigByTrust(config, origins, {

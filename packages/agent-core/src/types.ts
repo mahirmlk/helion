@@ -117,18 +117,12 @@ export type ToolResult =
     };
 
 /** Convenience constructor for the common plain-text result. */
-export function textResult(
-  content: string,
-  meta?: Readonly<Record<string, string>>,
-): ToolResult {
+export function textResult(content: string, meta?: Readonly<Record<string, string>>): ToolResult {
   return meta ? { type: 'text', content, meta } : { type: 'text', content };
 }
 
 /** Convenience constructor for a structured JSON result. */
-export function jsonResult(
-  data: unknown,
-  meta?: Readonly<Record<string, string>>,
-): ToolResult {
+export function jsonResult(data: unknown, meta?: Readonly<Record<string, string>>): ToolResult {
   return meta ? { type: 'json', data, meta } : { type: 'json', data };
 }
 

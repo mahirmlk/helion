@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { AgentRules, Tool, ToolContext } from '@helion/agent-core';
 import { createReviewTool, createSubagentTool } from '@helion/agent-core';
 import { FileStore, GroundingTracker, IgnoreMatcher, defaultIgnoreRules } from '@helion/fs';
+import { HookRunner } from '@helion/hooks';
 import {
   DefaultServerRegistry,
   type Diagnostic,
@@ -19,7 +20,6 @@ import {
 } from '@helion/tools';
 import { loadExtensionContext } from './extensions.js';
 import { withHooks } from './hooks.js';
-import { HookRunner } from '@helion/hooks';
 import { loadProjectRules as loadProjectRuleSourceRules } from './project-rules.js';
 
 export type ToolSource =

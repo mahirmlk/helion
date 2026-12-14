@@ -24,9 +24,7 @@ afterEach(async () => {
   try {
     for (const entry of await fsp.readdir(root, { withFileTypes: true })) {
       if (entry.isSymbolicLink()) {
-        await fsp
-          .rm(path.join(root, entry.name), { recursive: true, force: true })
-          .catch(() => {});
+        await fsp.rm(path.join(root, entry.name), { recursive: true, force: true }).catch(() => {});
       }
     }
   } catch {}

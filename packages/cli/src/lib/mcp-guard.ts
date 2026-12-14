@@ -1,8 +1,4 @@
-import {
-  type McpConfig,
-  type McpConfigOrigin,
-  classifyMcpConfigSource,
-} from '@helion/mcp';
+import { type McpConfig, type McpConfigOrigin, classifyMcpConfigSource } from '@helion/mcp';
 
 export type McpStartDecision = { action: 'start' } | { action: 'skip'; reason: string };
 
@@ -80,7 +76,10 @@ export function splitMcpConfigByTrust(
     }
     servers[name] = server;
   }
-  return { trusted: { servers: stripProjectLocalhostOptIns({ servers }, serverOrigins).servers }, skippedProject };
+  return {
+    trusted: { servers: stripProjectLocalhostOptIns({ servers }, serverOrigins).servers },
+    skippedProject,
+  };
 }
 
 export function stripProjectLocalhostOptIns(

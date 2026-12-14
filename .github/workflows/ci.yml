@@ -71,6 +71,22 @@ jobs:
         run: bun run build:sidecar
       - name: Sidecar smoke test
         run: bun run smoke:sidecar
+      # Measurements, not gates: shared-runner numbers are noisy, so bench
+      # results are retained as artifacts for trend comparison and never
+      # fail the build. Budgets live in docs/performance.md.
+      - name: Workload benchmarks (informational)
+        continue-on-error: true
+        run: bun run bench:workloads -- --out bench-workloads.json
+      - name: Cold-start benchmark (informational)
+        continue-on-error: true
+        run: bun run bench:cold-start
+      - name: Retain benchmark artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: benchmark-artifacts
+          path: bench-workloads.json
+          if-no-files-found: ignore
       # The security suite asserts real filesystem, process, event, trace and
       # audit state. It runs after the CLI build because the CLI/sidecar
       # startup-parity case needs `dist/` to exist; without it that case is

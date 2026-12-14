@@ -76,9 +76,7 @@ export type LoadMcpConfigResult = {
  * effective config, so any project byte or resolved-value change
  * requires reapproval.
  */
-export async function loadMcpConfig(
-  opts: LoadConfigOptions = {},
-): Promise<LoadMcpConfigResult> {
+export async function loadMcpConfig(opts: LoadConfigOptions = {}): Promise<LoadMcpConfigResult> {
   const cwd = opts.cwd ?? process.cwd();
   const env = opts.env ?? process.env;
 

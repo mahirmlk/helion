@@ -32,10 +32,10 @@ export function createGlobTool(fs: FileStore): Tool {
         args,
       );
       if (!authorized)
-      return errorResult(
-        'authorization expired or was revoked before the search',
-        'E_PERMISSION_REVOKED',
-      );
+        return errorResult(
+          'authorization expired or was revoked before the search',
+          'E_PERMISSION_REVOKED',
+        );
       const entries = await fs.list(path ?? '.');
       const re = globToRegex(pattern);
       const matched = entries

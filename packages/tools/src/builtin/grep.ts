@@ -120,10 +120,10 @@ export function createGrepTool(fs: FileStore): Tool {
         args,
       );
       if (!authorized)
-      return errorResult(
-        'authorization expired or was revoked before the search',
-        'E_PERMISSION_REVOKED',
-      );
+        return errorResult(
+          'authorization expired or was revoked before the search',
+          'E_PERMISSION_REVOKED',
+        );
       assertSafePattern(pattern);
       const re = new RegExp(pattern, 'm');
       const ctx = context ?? 0;

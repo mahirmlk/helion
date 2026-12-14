@@ -417,8 +417,10 @@ export class Agent {
 
 ### 4.1 The self-regulation layer
 
-The loop is wrapped in small, opt-in guardrails that keep it resumable, bounded,
-and honest:
+The loop is wrapped in small guardrails that keep it resumable, bounded,
+and honest. The shared product builder (`buildAgent`, used by CLI/Desktop/
+daemon) enables loop detection and a per-tool execution timeout by default;
+direct `Agent` embeddings opt into each guardrail individually:
 
 - **Tool-output truncation** (`agent-core/src/tool-output.ts`, on by default): each
   tool result is capped at `maxToolOutputTokens` (default 2000); oversized output is
@@ -428,9 +430,16 @@ and honest:
   results that predate a later write/edit of the same file are replaced with a
   stale-content notice before the next request, so the model never reasons from an
   outdated snapshot.
-- **Loop circuit breaker** (`agent-core/src/loop-detector.ts`, opt-in via
-  `loopDetector`): learns failed tool calls; a repeat attempt is intercepted with a
+- **Loop circuit breaker** (`agent-core/src/loop-detector.ts`, on by default in
+  the shared product builder, opt-in via `loopDetector` for direct embeddings):
+  learns failed tool calls; a repeat attempt is intercepted with a
   system admonition and a third identical attempt hard-stops the run.
+- **Per-tool execution timeout** (`toolTimeoutMs`, 10-minute product default in
+  the shared builder, bounded by the shell executor's 10-minute hard cap):
+  an approved tool execution that overruns ends with `E_TOOL_TIMEOUT`. The
+  timeout covers execution after permission approval; the operator's prompt
+  wait is bounded only by the decision or a run abort, so a parked approval
+  never consumes the execution budget.
 - **Dynamic tool selection** (`agent-core/src/tool-select.ts`, opt-in via
   `dynamicToolSelection`): while the agent is still planning, execution tools
   (`write`/`edit`/`bash`/network/subagents) are hidden from the advertised schema to
