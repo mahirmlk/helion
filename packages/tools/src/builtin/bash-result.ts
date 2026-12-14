@@ -15,5 +15,11 @@ export function bashResult(result: ShellResult, sandbox: SandboxPlan): ToolResul
   const base = parts.join('\n');
   const diagnostics = formatDiagnosticsBlock(extractDiagnostics(base));
   const redacted = redactSecrets(diagnostics ? `${base}${diagnostics}` : base).text;
-  return result.timedOut ? errorResult(redacted, 'E_TOOL_TIMEOUT') : textResult(redacted);
+  const meta = {
+    backend: sandbox.backend,
+    phase: result.timedOut ? 'timeout' : 'exited',
+  };
+  return result.timedOut
+    ? errorResult(redacted, 'E_TOOL_TIMEOUT', meta)
+    : textResult(redacted, meta);
 }

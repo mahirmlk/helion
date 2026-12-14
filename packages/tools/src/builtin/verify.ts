@@ -16,7 +16,13 @@ import {
   errorResult,
 } from '@helion/agent-core';
 import { type Policy, policyFromEnv } from '@helion/security/policy';
-import { type SandboxPlan, exec, pathDirectories, planSandbox } from '@helion/shell';
+import {
+  type SandboxPlan,
+  detectSandboxBackend,
+  exec,
+  pathDirectories,
+  planSandbox,
+} from '@helion/shell';
 import { assertNotAborted } from '../grounding.js';
 import { type VerificationPlan, planVerification, runVerification } from '../verify.js';
 
@@ -103,6 +109,8 @@ export function createVerifyTool(options: VerifyToolOptions = {}): Tool {
                 (action) => action.kind === 'shell' && action.command === check.command,
               ),
             );
+      const attemptedBackend =
+        detectSandboxBackend(policy, process.platform) ?? 'auto';
       if (checks.length === 0) {
         const result: VerificationResult = {
           status: 'tests_not_run',
@@ -113,8 +121,10 @@ export function createVerifyTool(options: VerifyToolOptions = {}): Tool {
         return {
           type: 'json',
           data: result,
+          meta: { backend: attemptedBackend, phase: 'exited' },
         };
       }
+      let observedBackend: string = attemptedBackend;
 
       const result = await runVerification({
         plan: { ...plan, checks },
@@ -145,6 +155,7 @@ export function createVerifyTool(options: VerifyToolOptions = {}): Tool {
               blocked: true,
             };
           }
+          observedBackend = sandbox.backend;
           if (!action || !ctx.authorizeEffect || !(await ctx.authorizeEffect(action))) {
             return {
               exitCode: null,
@@ -180,7 +191,20 @@ export function createVerifyTool(options: VerifyToolOptions = {}): Tool {
         },
       });
 
-      return { type: 'json', data: result };
+      return {
+        type: 'json',
+        data: result,
+        meta: {
+          backend: observedBackend,
+          phase: result.checks.some((check) =>
+            check.summary.startsWith('E_SANDBOX_SETUP:'),
+          )
+            ? 'spawn_failed'
+            : result.checks.some((check) => check.summary.startsWith('E_TOOL_TIMEOUT:'))
+              ? 'timeout'
+              : 'exited',
+        },
+      };
     },
   };
 }

@@ -60,7 +60,7 @@ Recorded categories:
 | Category | Examples |
 |---|---|
 | `permission` | Every policy decision (including auto-allows) and every prompt answer, with its policy source and rule. |
-| `sandbox` | Shell/verify execution: command, cwd, outcome, duration. |
+| `sandbox` | Shell/verify lifecycle: a `planned` record at call time, then a terminal record carrying the OS backend that enforced it (`sandbox_backend`) and the lifecycle phase (`planned` → `spawn_failed` / `timeout` / `exited`), plus command, cwd, outcome, duration. |
 | `extension` | A tool supplied by an extension/MCP server, with its origin. |
 | `file` | Write/edit paths. |
 | `session` | Terminal reason, error code, duration, usage, verification status. |
@@ -76,6 +76,16 @@ helion sessions audit <id> --verify # exit 1 if the chain is broken
 ```
 
 Deleting a session deletes its trace and audit log with it. There is no separate retention sweep; the audit log is a per-session artifact, not a global feed. Back up the data directory if you need audit records after deleting a session.
+
+### Retention and deletion policy
+
+Traces and audit logs are local-only artifacts under the per-project session directory (user-data root, outside the workspace). Nothing uploads them; the only ways data leaves the machine are explicit user exports (`helion sessions share`, transcript export), which redact credential shapes and omit sensitive-file content.
+
+- **Default:** retained indefinitely. There is no automatic background deletion.
+- **Prune:** `helion sessions prune --older-than-days <n>` (default 90; `--dry-run` previews) deletes unpinned sessions idle past the window — transcript, file journal, replay, and audit log together. `helion sessions pin <id>` exempts a session from pruning (`unpin` reverses it).
+- **Delete:** `helion sessions delete <id>` removes one session and all of its artifacts immediately.
+- **Redaction:** audit records pass through credential-shape redaction (`[redacted:<kind>]`); secret detection is best-effort over known shapes, not a guarantee for arbitrary secrets. Replay traces are **not** redacted (see below) — treat the data directory as sensitive, and prune/delete it accordingly.
+- **Direct agent-core embeddings** without a session store write no trace or audit log (`traceStore`/`auditStore` unset); `traceStore: false` is the explicit opt-out when a store exists for the transcript.
 
 ### Redaction
 

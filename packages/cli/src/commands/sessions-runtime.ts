@@ -1,13 +1,16 @@
 import { SessionStore } from '@helion/sessions';
-import { projectSessionsDir } from '../lib/paths.js';
+import { ensureProjectSessionsDir } from '../lib/paths.js';
 import {
   auditSession,
   deleteSession,
+  formatPruneResult,
   formatSessionAudit,
   formatSessionsJson,
   formatSessionsList,
   listSessions,
+  pruneSessions,
   sessionRecordJson,
+  setSessionPinned,
   showSession,
 } from './sessions.js';
 
@@ -100,8 +103,78 @@ export async function runSessionsDelete(flags: SessionsDeleteFlags): Promise<voi
   process.stdout.write(`deleted ${flags.sessionId}\n`);
 }
 
+export type SessionsPruneFlags = {
+  cwd: string;
+  dataDir?: string;
+  olderThanDays: number;
+  dryRun?: boolean;
+  json?: boolean;
+};
+
+export async function runSessionsPrune(flags: SessionsPruneFlags): Promise<void> {
+  if (
+    !Number.isFinite(flags.olderThanDays) ||
+    flags.olderThanDays <= 0 ||
+    flags.olderThanDays > 3650
+  ) {
+    process.stderr.write(
+      `helion: --older-than-days must be a number between 1 and 3650, got ${flags.olderThanDays}\n`,
+    );
+    process.exitCode = 1;
+    return;
+  }
+  const result = await pruneSessions({
+    cwd: flags.cwd,
+    ...(flags.dataDir !== undefined ? { dataDir: flags.dataDir } : {}),
+    olderThanDays: flags.olderThanDays,
+    dryRun: flags.dryRun === true,
+  });
+  if (flags.json) {
+    process.stdout.write(
+      `${JSON.stringify({
+        cutoff: result.cutoff,
+        dryRun: result.dryRun,
+        deleted: result.deleted,
+        candidates: result.candidates.map((s) => s.id),
+      })}\n`,
+    );
+    return;
+  }
+  process.stdout.write(`${formatPruneResult(result)}\n`);
+}
+
+export async function runSessionsPin(flags: SessionsDeleteFlags): Promise<void> {
+  const ok = await setSessionPinned(
+    flags.sessionId,
+    flags.cwd,
+    flags.dataDir,
+    true,
+  );
+  if (!ok) {
+    process.stderr.write(`session not found: ${flags.sessionId}\n`);
+    process.exitCode = 1;
+    return;
+  }
+  process.stdout.write(`pinned ${flags.sessionId}\n`);
+}
+
+export async function runSessionsUnpin(flags: SessionsDeleteFlags): Promise<void> {
+  const ok = await setSessionPinned(
+    flags.sessionId,
+    flags.cwd,
+    flags.dataDir,
+    false,
+  );
+  if (!ok) {
+    process.stderr.write(`session not found: ${flags.sessionId}\n`);
+    process.exitCode = 1;
+    return;
+  }
+  process.stdout.write(`unpinned ${flags.sessionId}\n`);
+}
+
 export async function runSessionsMerge(flags: SessionsDeleteFlags): Promise<void> {
-  const store = new SessionStore(projectSessionsDir(flags.cwd, flags.dataDir));
+  const store = new SessionStore(ensureProjectSessionsDir(flags.cwd, flags.dataDir));
   try {
     await store.init();
     const rec = await store.load(flags.sessionId);
@@ -131,7 +204,7 @@ export async function runSessionsMerge(flags: SessionsDeleteFlags): Promise<void
 }
 
 export async function runSessionsDiff(flags: SessionsDeleteFlags): Promise<void> {
-  const store = new SessionStore(projectSessionsDir(flags.cwd, flags.dataDir));
+  const store = new SessionStore(ensureProjectSessionsDir(flags.cwd, flags.dataDir));
   try {
     await store.init();
     const rec = await store.load(flags.sessionId);

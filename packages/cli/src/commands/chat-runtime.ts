@@ -15,7 +15,7 @@ import {
 } from '../lib/git.js';
 import { wrapToolsWithHooks } from '../lib/hooks.js';
 import { splitMcpConfigByTrust } from '../lib/mcp-guard.js';
-import { defaultConfigDir, projectSessionsDir, workspaceLeaseDir } from '../lib/paths.js';
+import { defaultConfigDir, ensureProjectSessionsDir, workspaceLeaseDir } from '../lib/paths.js';
 import { loadRuntimePermissions } from '../lib/permissions.js';
 import { attachSessionJournal } from '../lib/session-journal.js';
 import { useCliStore } from '../state/store.js';
@@ -64,7 +64,7 @@ async function runChatWithLease(flags: ChatFlags): Promise<void> {
 
   // One store for the whole interactive session: resume loads, record
   // creation, journaling, and the live ChatApp all share it.
-  const store = new SessionStore(projectSessionsDir(flags.cwd, flags.dataDir));
+  const store = new SessionStore(ensureProjectSessionsDir(flags.cwd, flags.dataDir));
   await store.init();
 
   if (flags.resume || flags.fork) {

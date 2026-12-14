@@ -106,24 +106,42 @@ export type ToolContext = {
  * while the UI can render the structured form.
  */
 export type ToolResult =
-  | { type: 'text'; content: string }
-  | { type: 'json'; data: unknown }
+  | { type: 'text'; content: string; meta?: Readonly<Record<string, string>> }
+  | { type: 'json'; data: unknown; meta?: Readonly<Record<string, string>> }
   | { type: 'image'; base64: string; mime_type: string }
-  | { type: 'error'; message: string; code?: string };
+  | {
+      type: 'error';
+      message: string;
+      code?: string;
+      meta?: Readonly<Record<string, string>>;
+    };
 
 /** Convenience constructor for the common plain-text result. */
-export function textResult(content: string): ToolResult {
-  return { type: 'text', content };
+export function textResult(
+  content: string,
+  meta?: Readonly<Record<string, string>>,
+): ToolResult {
+  return meta ? { type: 'text', content, meta } : { type: 'text', content };
 }
 
 /** Convenience constructor for a structured JSON result. */
-export function jsonResult(data: unknown): ToolResult {
-  return { type: 'json', data };
+export function jsonResult(
+  data: unknown,
+  meta?: Readonly<Record<string, string>>,
+): ToolResult {
+  return meta ? { type: 'json', data, meta } : { type: 'json', data };
 }
 
 /** Convenience constructor for an error result (no throw needed). */
-export function errorResult(message: string, code?: string): ToolResult {
-  return code ? { type: 'error', message, code } : { type: 'error', message };
+export function errorResult(
+  message: string,
+  code?: string,
+  meta?: Readonly<Record<string, string>>,
+): ToolResult {
+  const base: Extract<ToolResult, { type: 'error' }> = code
+    ? { type: 'error', message, code }
+    : { type: 'error', message };
+  return meta ? { ...base, meta } : base;
 }
 
 /**

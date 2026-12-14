@@ -1,5 +1,5 @@
 import type { JSONSchema, Tool } from '@helion/agent-core';
-import { textResult } from '@helion/agent-core';
+import { errorResult, textResult } from '@helion/agent-core';
 import type { FileStore } from '@helion/fs';
 import { isSensitivePath } from '@helion/security';
 import { assertNotAborted, authorizeEffect } from '../grounding.js';
@@ -31,7 +31,11 @@ export function createGlobTool(fs: FileStore): Tool {
           action.kind === 'file_read' && action.tool === 'glob' && action.path === (path ?? 'glob'),
         args,
       );
-      if (!authorized) return textResult('authorization expired or was revoked before the search');
+      if (!authorized)
+      return errorResult(
+        'authorization expired or was revoked before the search',
+        'E_PERMISSION_REVOKED',
+      );
       const entries = await fs.list(path ?? '.');
       const re = globToRegex(pattern);
       const matched = entries

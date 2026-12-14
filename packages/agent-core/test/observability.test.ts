@@ -309,6 +309,55 @@ describe('durable trace and audit', () => {
     );
   });
 
+  it('records sandbox lifecycle phases with the backend for shell tools', async () => {
+    const bash: Tool = {
+      name: 'bash',
+      description: 'shell',
+      parameters: {
+        type: 'object',
+        properties: { command: { type: 'string' } },
+        required: ['command'],
+      },
+      execute: async () => ({
+        type: 'error' as const,
+        message: 'Denied by sandbox: bwrap unavailable',
+        code: 'E_SANDBOX_SETUP',
+        meta: { backend: 'linux-bubblewrap', phase: 'spawn_failed' },
+      }),
+    };
+    const provider = new NullProvider({
+      scripts: [
+        { toolCalls: [{ id: 'tc_bash', name: 'bash', arguments: { command: 'ls' } }] },
+        { textDeltas: ['done'] },
+      ],
+    });
+    const agent = new Agent({
+      provider,
+      tools: [bash],
+      systemPrompt: 'x',
+      permissions: new AutoApprovePermissionEngine(),
+      traceStore: store,
+      sessionId: 's1',
+      runId: 'run_bash_lifecycle',
+      traceId: 'trace_bash_lifecycle',
+    });
+
+    await collect(agent);
+
+    const audit = (await store.loadAuditEvents('s1')).filter(
+      (r) => r.category === 'sandbox' && r.action === 'bash',
+    );
+    expect(audit.map((r) => r.outcome)).toEqual(['planned', 'failure']);
+    expect(audit[0]!.subject).toMatchObject({ sandbox_phase: 'planned', tool_call_id: 'tc_bash' });
+    expect(audit[1]!.subject).toMatchObject({
+      sandbox_backend: 'linux-bubblewrap',
+      sandbox_phase: 'spawn_failed',
+      error_code: 'E_SANDBOX_SETUP',
+    });
+    // The terminal record correlates to the same run as the plan record.
+    expect(audit[1]!.run_id).toBe(audit[0]!.run_id);
+  });
+
   it('audits verification timeouts with the shared shell timeout code', async () => {
     const verification: VerificationResult = {
       status: 'tests_failed',

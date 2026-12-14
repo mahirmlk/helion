@@ -13,7 +13,7 @@ import { SessionStore } from '@helion/sessions';
 import { builtInFileStore } from '../lib/built-in-tools.js';
 import { createEditGhostCallbacks } from '../lib/edit-ghost.js';
 import { HistoryBuilder } from '../lib/history-builder.js';
-import { projectSessionsDir, workspaceLeaseDir } from '../lib/paths.js';
+import { ensureProjectSessionsDir, workspaceLeaseDir } from '../lib/paths.js';
 import { attachSessionJournal } from '../lib/session-journal.js';
 
 export type RunOptions = {
@@ -62,7 +62,7 @@ async function runOnceWithLease(opts: RunOptions): Promise<RunResult> {
   // journal remains available even when transcript persistence is disabled.
   let store: SessionStore | undefined;
   if (opts.sessionId) {
-    store = new SessionStore(projectSessionsDir(opts.cwd, opts.dataDir));
+    store = new SessionStore(ensureProjectSessionsDir(opts.cwd, opts.dataDir));
     try {
       await store.init();
       // Create the row before the agent's first audit/journal append so metadata
@@ -158,7 +158,7 @@ async function runOnceWithLease(opts: RunOptions): Promise<RunResult> {
     const messages: Message[] = [prompt, ...builder.drain()];
 
     if (opts.record && opts.sessionId && !store) {
-      store = new SessionStore(projectSessionsDir(opts.cwd, opts.dataDir));
+      store = new SessionStore(ensureProjectSessionsDir(opts.cwd, opts.dataDir));
       await store.init();
       await store.appendReplayLines(opts.sessionId, replayLines);
     }

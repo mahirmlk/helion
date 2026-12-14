@@ -891,8 +891,8 @@ export function ChatApp(opts: ChatAppOptions) {
   const withStore = async <T,>(fn: (store: SessionStore) => Promise<T>): Promise<T> => {
     if (opts.sessionStore) return fn(opts.sessionStore);
     const sessions = await import('@helion/sessions');
-    const { projectSessionsDir } = await import('../lib/paths.js');
-    const store = new sessions.SessionStore(projectSessionsDir(opts.cwd));
+    const { ensureProjectSessionsDir } = await import('../lib/paths.js');
+    const store = new sessions.SessionStore(ensureProjectSessionsDir(opts.cwd));
     try {
       await store.init();
       return await fn(store);

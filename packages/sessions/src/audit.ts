@@ -12,7 +12,14 @@ import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 
 export type AuditCategory = 'permission' | 'sandbox' | 'extension' | 'file' | 'session' | 'system';
-export type AuditOutcome = 'allow' | 'deny' | 'ask' | 'success' | 'failure' | 'observed';
+export type AuditOutcome =
+  | 'allow'
+  | 'deny'
+  | 'ask'
+  | 'success'
+  | 'failure'
+  | 'observed'
+  | 'planned';
 
 export type SecurityAuditEvent = {
   category: AuditCategory;

@@ -5,6 +5,12 @@ import { loadPermissionConfigs } from '@helion/permissions';
 import { policyFromEnv } from '@helion/security/policy';
 import { getSandboxCapabilityReport } from '@helion/shell';
 import pc from 'picocolors';
+import {
+  ensureProjectSessionsDir,
+  legacyProjectSessionsDir,
+  pathExists,
+  projectSessionsDir,
+} from '../lib/paths.js';
 
 export type CheckResult = {
   name: string;
@@ -196,10 +202,23 @@ async function checkPermissions(cwd: string, configDir?: string): Promise<CheckR
 }
 
 async function checkSessions(dataDir: string | undefined, cwd: string): Promise<CheckResult> {
-  const dir = path.join(dataDir ?? defaultDataDir(), 'sessions', projectHash(cwd));
+  const resolvedDataDir = dataDir ?? defaultDataDir();
+  const dir = ensureProjectSessionsDir(cwd, resolvedDataDir);
   try {
     await fsp.mkdir(dir, { recursive: true });
-    return { name: 'sessions', status: 'pass', message: dir };
+    const details: string[] = [];
+    const legacyDir = legacyProjectSessionsDir(cwd, resolvedDataDir);
+    if (legacyDir !== dir && (await pathExists(legacyDir))) {
+      details.push(
+        `legacy sessions directory retained at ${legacyDir} (superseded by ${projectSessionsDir(cwd, resolvedDataDir)})`,
+      );
+    }
+    return {
+      name: 'sessions',
+      status: details.length > 0 ? 'warn' : 'pass',
+      message: dir,
+      ...(details.length > 0 ? { details } : {}),
+    };
   } catch (err) {
     return {
       name: 'sessions',
@@ -318,15 +337,6 @@ function defaultConfigDir(): string {
   }
   if (process.env.XDG_CONFIG_HOME) return path.join(process.env.XDG_CONFIG_HOME, 'helion');
   return path.join(fileURLToPath(new URL('..', import.meta.url)), '..', '..', 'config');
-}
-
-function projectHash(cwd: string): string {
-  let h = 0;
-  const norm = path.resolve(cwd);
-  for (let i = 0; i < norm.length; i++) {
-    h = (h * 31 + norm.charCodeAt(i)) | 0;
-  }
-  return Math.abs(h).toString(36);
 }
 
 export function formatReport(report: DoctorReport): string {

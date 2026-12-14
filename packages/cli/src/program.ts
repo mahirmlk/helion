@@ -186,6 +186,39 @@ export function buildProgram(opts: ProgramOptions): Command {
     });
 
   sessions
+    .command('prune')
+    .description('Delete unpinned sessions not updated within the retention window')
+    .option('--cwd <path>', 'working directory', process.cwd())
+    .option('--data-dir <path>', 'data directory')
+    .option('--older-than-days <n>', 'delete sessions idle longer than this many days', '90')
+    .option('--dry-run', 'report candidates without deleting', false)
+    .option('--json', 'output as JSON', false)
+    .action(async (flags) => {
+      const { runSessionsPrune } = await import('./commands/sessions-runtime.js');
+      await runSessionsPrune({ ...flags, olderThanDays: Number(flags.olderThanDays) });
+    });
+
+  sessions
+    .command('pin <id>')
+    .description('Pin a session so pruning never deletes it')
+    .option('--cwd <path>', 'working directory', process.cwd())
+    .option('--data-dir <path>', 'data directory')
+    .action(async (id, flags) => {
+      const { runSessionsPin } = await import('./commands/sessions-runtime.js');
+      await runSessionsPin({ ...flags, sessionId: id });
+    });
+
+  sessions
+    .command('unpin <id>')
+    .description('Remove the pin from a session')
+    .option('--cwd <path>', 'working directory', process.cwd())
+    .option('--data-dir <path>', 'data directory')
+    .action(async (id, flags) => {
+      const { runSessionsUnpin } = await import('./commands/sessions-runtime.js');
+      await runSessionsUnpin({ ...flags, sessionId: id });
+    });
+
+  sessions
     .command('merge <id>')
     .description('Squash-merge a session branch back into its original branch')
     .option('--cwd <path>', 'working directory', process.cwd())

@@ -921,6 +921,11 @@ export class Agent {
         ...(meta?.approvalWaitMs !== undefined ? { approval_wait_ms: meta.approvalWaitMs } : {}),
         ...(meta?.totalDurationMs !== undefined ? { total_duration_ms: meta.totalDurationMs } : {}),
         ...(errorCode !== undefined ? { error_code: errorCode } : {}),
+        ...(structured !== undefined &&
+        structured.type !== 'image' &&
+        structured.meta !== undefined
+          ? { meta: structured.meta }
+          : {}),
         ...(meta?.origin !== undefined ? { origin: meta.origin } : {}),
         ...(meta?.source !== undefined ? { source: meta.source } : {}),
         ...(structured !== undefined && structured.type !== 'text' ? { structured } : {}),
