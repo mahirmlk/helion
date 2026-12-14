@@ -346,6 +346,20 @@ describe('FileStore — path jail', () => {
     }
   });
 
+  it('normalizes a symlink loop to PathEscapeError instead of leaking ELOOP', async ({ skip }) => {
+    const loop = path.join(tmpRoot, 'loop.txt');
+    try {
+      await fsp.symlink(loop, loop);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EPERM') {
+        skip('the current Windows account cannot create symlinks');
+      }
+      throw error;
+    }
+    await expect(store.stat('loop.txt')).rejects.toBeInstanceOf(PathEscapeError);
+    await expect(store.read('loop.txt')).rejects.toBeInstanceOf(PathEscapeError);
+  });
+
   it('rejects directory stat when its parent is replaced with an outside link before open', async ({
     skip,
   }) => {

@@ -239,6 +239,15 @@ export async function renderCommand(
   const fileMatches = [...text.matchAll(/(^|\s)@([^\s]+)/g)];
   for (const m of fileMatches) {
     const rel = m[2] ?? '';
+    // Reason precedence (L1): a sensitive-shaped name is reported as
+    // sensitive even when it also sits outside the workspace — both
+    // refuse the content, and the more specific reason must not depend
+    // on platform path resolution order. The content never reaches the
+    // prompt under either label.
+    if (isSensitivePath(rel)) {
+      text = text.replace(m[0], `${m[1] ?? ''}@${rel} [sensitive file omitted]`);
+      continue;
+    }
     // Real-path jail: resolve symlinks and reject anything outside the
     // workspace — a lexical check alone lets an in-workspace symlink pull
     // `.env` or `~/.ssh/id_rsa` straight into the prompt.
@@ -246,11 +255,24 @@ export async function renderCommand(
     try {
       fp = await resolveReal(rel, cwd, { allowAbsolute: true });
     } catch {
-      text = text.replace(m[0], `${m[1] ?? ''}@${rel} [outside workspace]`);
+      // resolveReal also refuses symlink aliases; an alias pointing at a
+      // sensitive target is a sensitive omission, not merely outside.
+      let sensitiveAlias = false;
+      try {
+        const realTarget = await fsp.realpath(path.resolve(cwd, rel));
+        const targetRel = path.relative(path.resolve(cwd), realTarget);
+        sensitiveAlias = isSensitivePath(targetRel) || isSensitivePath(path.basename(realTarget));
+      } catch {
+        sensitiveAlias = false;
+      }
+      text = text.replace(
+        m[0],
+        `${m[1] ?? ''}@${rel} [${sensitiveAlias ? 'sensitive file omitted' : 'outside workspace'}]`,
+      );
       continue;
     }
     const realRelative = path.relative(path.resolve(cwd), fp);
-    if (isSensitivePath(rel) || isSensitivePath(realRelative)) {
+    if (isSensitivePath(realRelative)) {
       text = text.replace(m[0], `${m[1] ?? ''}@${rel} [sensitive file omitted]`);
       continue;
     }

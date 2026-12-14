@@ -378,12 +378,17 @@ describe('bash tool', () => {
     async () => {
       await fsp.writeFile(path.join(tmpDir, 'long-running.js'), 'setTimeout(() => {}, 30000);');
       const cmd = process.platform === 'win32' ? 'node long-running.js' : 'sleep 30';
+      const started = Date.now();
       const out = await byName().get('bash')?.execute({ command: cmd, timeout_ms: 0 }, ctx);
+      // 1s clamp + startup + SIGKILL grace must stay well under any
+      // runner timeout; the disposition is a typed timeout error.
+      expect(Date.now() - started).toBeLessThan(20_000);
       expect(out?.type).toBe('error');
       if (out?.type !== 'error') throw new Error('a timed-out command must be an error result');
       expect(out.code).toBe('E_TOOL_TIMEOUT');
       expect(stringifyToolResult(out)).toContain('timed out');
     },
+    30_000,
   );
 
   it.skipIf(!sandbox.available)(
@@ -394,7 +399,14 @@ describe('bash tool', () => {
           ? 'for /L %i in (1,1,2000) do @echo line'
           : 'for i in $(seq 1 2000); do echo line; done';
       const out = await byName().get('bash')?.execute({ command: cmd, max_output_bytes: 0 }, ctx);
-      expect(stringifyToolResult(out!)).toContain('truncated');
+      const text = stringifyToolResult(out!);
+      expect(text).toContain('[truncated');
+      expect(text).toMatch(/\[truncated, \d+ bytes omitted\]/);
+      // The 1024-byte minimum cap bounds the captured stdout; the
+      // rendered result (framing + marker) stays within a small
+      // multiple of it no matter how much the command emits.
+      const stdoutBytes = Buffer.byteLength(text, 'utf8');
+      expect(stdoutBytes).toBeLessThan(4096);
     },
   );
 

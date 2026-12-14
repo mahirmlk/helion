@@ -12,6 +12,17 @@ export function bashResult(result: ShellResult, sandbox: SandboxPlan): ToolResul
   if (!sandbox.contained || sandbox.backend === 'windows-job-object') {
     parts.push(`[sandbox] ${sandbox.description}`);
   }
+  // A single-stream flood is capped by the exec collector at exactly the
+  // cap, so truncatePair embeds no marker in the captured text even
+  // though bytes were omitted. Surface the omission explicitly instead
+  // of silently presenting partial output as complete.
+  if (
+    result.truncated &&
+    !result.stdout.includes('[truncated') &&
+    !result.stderr.includes('[truncated')
+  ) {
+    parts.push(`... [truncated, ${result.truncatedBytes} bytes omitted] ...`);
+  }
   const base = parts.join('\n');
   const diagnostics = formatDiagnosticsBlock(extractDiagnostics(base));
   const redacted = redactSecrets(diagnostics ? `${base}${diagnostics}` : base).text;
