@@ -10,6 +10,11 @@ export type QueuedMessage = {
   id: string;
   text: string;
   createdAt: number;
+  /** Session/workspace/generation the entry was queued for. Dispatch is
+   * scoped to exactly this owner (see queue-policy.ts). */
+  sessionId: string | null;
+  cwd: string;
+  generation: number | null;
 };
 
 export type ComposerState = {
@@ -32,10 +37,16 @@ export type ComposerState = {
   setFindInChatOpen(open: boolean): void;
   addContextChip(value: string): void;
   removeContextChip(value: string): void;
+  clearContextChips(): void;
 };
 
-function clamp(text: string): string {
-  return text.length > COMPOSER_MAX_LENGTH ? text.slice(0, COMPOSER_MAX_LENGTH) : text;
+/**
+ * The 4000-char bound is a *validation* limit, not a silent clamp:
+ * drafts are preserved verbatim and the send path rejects oversize
+ * input visibly (Composer.tsx) instead of truncating user text.
+ */
+export function exceedsComposerLimit(text: string): boolean {
+  return text.length > COMPOSER_MAX_LENGTH;
 }
 
 function nextQueueId(): string {
@@ -57,7 +68,7 @@ export const createComposerSlice: StateCreator<AppStore, [], [], ComposerState> 
   contextChips: [],
 
   setDraft(text) {
-    set({ draft: clamp(text) });
+    set({ draft: text });
   },
 
   clearDraft() {
@@ -67,14 +78,25 @@ export const createComposerSlice: StateCreator<AppStore, [], [], ComposerState> 
   insertIntoDraft(text) {
     const current = get().draft;
     const separator = current.length > 0 && !current.endsWith(' ') ? ' ' : '';
-    set({ draft: clamp(`${current}${separator}${text} `) });
+    set({ draft: `${current}${separator}${text} ` });
   },
 
   enqueue(text) {
     const trimmed = text.trim();
     if (trimmed.length === 0) return;
-    set((s) => ({
-      queue: [...s.queue, { id: nextQueueId(), text: trimmed, createdAt: Date.now() }],
+    const s = get();
+    set((state) => ({
+      queue: [
+        ...state.queue,
+        {
+          id: nextQueueId(),
+          text: trimmed,
+          createdAt: Date.now(),
+          sessionId: s.id,
+          cwd: s.cwd,
+          generation: s.sessionGeneration,
+        },
+      ],
     }));
   },
 
@@ -140,5 +162,9 @@ export const createComposerSlice: StateCreator<AppStore, [], [], ComposerState> 
 
   removeContextChip(value) {
     set((s) => ({ contextChips: s.contextChips.filter((chip) => chip !== value) }));
+  },
+
+  clearContextChips() {
+    set({ contextChips: [] });
   },
 });

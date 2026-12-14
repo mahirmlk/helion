@@ -65,6 +65,8 @@ export type HeadlessOptions = {
   sessionStore?: SessionStore;
   /** The session id the conversation is stored under. */
   sessionId?: string;
+  /** Plan mode: propose tools, never execute (constructs a PlanAgent). */
+  plan?: boolean;
 };
 
 /**
@@ -442,6 +444,7 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
       abortSignal: acSignal,
       permissions: opts.permissions ?? new StaticPermissionEngine({}),
       ...(opts.sessionStore ? { sessionStore: opts.sessionStore } : {}),
+      ...(opts.plan ? { plan: true } : {}),
       sessionId,
       onToolCallDelta: ghost.onToolCallDelta,
       onToolCallEnd: ghost.onToolCallEnd,

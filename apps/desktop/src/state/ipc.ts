@@ -43,6 +43,8 @@ export type IpcSessionInfo = {
   startedAt: number;
   /** Committed session generation; events carry the same value. */
   generation: number;
+  /** Mode the bridge accepted for this session (echoed, never assumed). */
+  plan: boolean;
 };
 
 /** Distinct readiness facts about the sidecar (see bridge.rs). */
@@ -60,6 +62,8 @@ export type StartSessionRequest = {
   cwd: string;
   model?: string;
   plan?: boolean;
+  /** Reattach an existing stored session instead of generating a new id. */
+  sessionId?: string;
 };
 
 export type DirEntry = {
@@ -96,16 +100,19 @@ export type SessionFile = {
 export type WatchEvent = { path: string; kind: string };
 
 export async function startSession(req: StartSessionRequest): Promise<IpcSessionInfo> {
-  const res = await invoke<{ session_id: string; model: string; generation: number }>(
-    'start_session',
-    { req },
-  );
+  const res = await invoke<{
+    session_id: string;
+    model: string;
+    generation: number;
+    plan: boolean;
+  }>('start_session', { req });
   return {
     id: res.session_id,
     model: res.model,
     cwd: req.cwd,
     startedAt: Date.now(),
     generation: res.generation,
+    plan: res.plan,
   };
 }
 

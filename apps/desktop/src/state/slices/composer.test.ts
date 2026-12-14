@@ -1,7 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { loadJson, saveJson } from '../../lib/persist.js';
 import { useAppStore } from '../store.js';
-import { COMPOSER_MAX_LENGTH, HISTORY_LIMIT, HISTORY_STORAGE_KEY } from './composer.js';
+import {
+  COMPOSER_MAX_LENGTH,
+  HISTORY_LIMIT,
+  HISTORY_STORAGE_KEY,
+  exceedsComposerLimit,
+} from './composer.js';
 
 beforeEach(() => {
   useAppStore.setState({
@@ -17,9 +22,10 @@ beforeEach(() => {
 });
 
 describe('composer slice', () => {
-  it('clamps the draft to the max length', () => {
+  it('preserves oversize drafts verbatim (limit is validated at send, not clamped)', () => {
     useAppStore.getState().setDraft('x'.repeat(COMPOSER_MAX_LENGTH + 10));
-    expect(useAppStore.getState().draft).toHaveLength(COMPOSER_MAX_LENGTH);
+    expect(useAppStore.getState().draft).toHaveLength(COMPOSER_MAX_LENGTH + 10);
+    expect(exceedsComposerLimit(useAppStore.getState().draft)).toBe(true);
   });
 
   it('inserts into draft with a space separator', () => {

@@ -159,6 +159,70 @@ describe('runHeadless', () => {
     expect(types.filter((t) => t === 'session_end')).toHaveLength(1);
   }, 15_000);
 
+  it('plan mode proposes without executing any tool (R5 terminus)', async () => {
+    let executions = 0;
+    const countingTool: Tool = {
+      ...NOOP_TOOL,
+      execute: async () => {
+        executions += 1;
+        return 'tool output';
+      },
+    };
+    const provider = slowToolProvider();
+    // slowToolProvider asks for a `slow` tool; rename target to `read`
+    // by using a provider variant keyed on the read tool instead.
+    let called = false;
+    const planProvider: ModelProvider = {
+      ...provider,
+      async *complete() {
+        if (!called) {
+          called = true;
+          yield { type: 'tool_call_start', id: 'tc_read', name: 'read' } as never;
+          yield {
+            type: 'tool_call_end',
+            id: 'tc_read',
+            name: 'read',
+            arguments: { path: 'a.txt' },
+          } as never;
+          return;
+        }
+        yield { type: 'text_delta', text: 'done' };
+        yield { type: 'message_end', finish_reason: 'stop' };
+      },
+    };
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    const out = sink(stdout);
+    const done = runHeadless({
+      leaseDirectory: TEST_LEASE_DIRECTORY,
+      provider: planProvider,
+      tools: [countingTool],
+      systemPrompt: 'sys',
+      cwd: process.cwd(),
+      env: {},
+      initialPrompt: 'inspect the file',
+      plan: true,
+      stdin: stdin as unknown as NodeJS.ReadableStream,
+      stdout: stdout as unknown as NodeJS.WritableStream,
+      stderr: stderr as unknown as NodeJS.WritableStream,
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    stdin.end();
+    stdin.destroy();
+    const code = await done;
+    expect(code).toBe(0);
+    expect(executions).toBe(0);
+    const events = out
+      .read()
+      .split('\n')
+      .filter((l) => l.length > 0)
+      .map((l) => JSON.parse(l) as { type: string; reason?: string });
+    const ends = events.filter((e) => e.type === 'session_end');
+    expect(ends).toHaveLength(1);
+    expect(ends[0]?.reason).toBe('plan');
+  }, 15_000);
+
   it('handles subsequent user_message JSON-lines from stdin', async () => {
     const stdin = new PassThrough();
     const stdout = new PassThrough();

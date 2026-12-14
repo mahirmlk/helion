@@ -22,7 +22,7 @@ beforeEach(() => {
     agentActions: [],
     messages: [],
     stopSession: vi.fn(async () => undefined),
-    sendUserMessage: vi.fn(async () => undefined),
+    sendUserMessage: vi.fn(async () => true),
     navigate: vi.fn(),
   });
 });

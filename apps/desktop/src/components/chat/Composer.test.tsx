@@ -18,7 +18,7 @@ beforeEach(() => {
     changedFiles: [],
     sessions: [],
     sessionOverrides: {},
-    sendUserMessage: vi.fn().mockResolvedValue(undefined),
+    sendUserMessage: vi.fn().mockResolvedValue(true),
     startSession: vi.fn().mockResolvedValue(undefined),
     stopSession: vi.fn().mockResolvedValue(undefined),
   });
@@ -81,15 +81,24 @@ describe('Composer', () => {
     fireEvent.change(textarea, { target: { value: 'first message' } });
     fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true });
     await waitFor(() => {
-      expect(useAppStore.getState().startSession).toHaveBeenCalledWith('/proj');
+      expect(useAppStore.getState().startSession).toHaveBeenCalledWith('/proj', undefined, false, {
+        plan: false,
+      });
     });
   });
 
   it('inserts command text into the draft from the command menu', () => {
     render(<Composer />);
     fireEvent.click(screen.getByRole('button', { name: 'Commands' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: '/plan' }));
-    expect(useAppStore.getState().draft.startsWith('/plan ')).toBe(true);
+    fireEvent.click(screen.getByRole('menuitem', { name: '/review' }));
+    expect(useAppStore.getState().draft.startsWith('/review ')).toBe(true);
+  });
+
+  it('does not offer /plan as text (mode is the Plan/Build toggle)', () => {
+    render(<Composer />);
+    fireEvent.click(screen.getByRole('button', { name: 'Commands' }));
+    expect(screen.queryByRole('menuitem', { name: '/plan' })).toBeNull();
+    expect(screen.getByRole('radiogroup', { name: 'Mode for the next session' })).toBeDefined();
   });
 
   it('lists every available command in the command menu', () => {
