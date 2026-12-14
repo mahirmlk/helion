@@ -12,6 +12,8 @@ import {
   sanitizeChildEnv,
 } from '@helion/shell';
 import { load } from 'js-yaml';
+import { loadSkills } from '@helion/skills';
+import { loadExtensionContext } from './extensions.js';
 import { defaultConfigDir, pathExists } from './paths.js';
 
 export type CustomCommandFrontmatter = {
@@ -70,6 +72,39 @@ export async function loadCustomCommands(opts: {
   const conflicts: string[] = [];
   for (const name of out.keys()) {
     if (BUILTIN_NAMES.has(name)) conflicts.push(name);
+  }
+
+  // Skills and plugin commands register in the same slash namespace.
+  // Real commands win name collisions (recorded as conflicts); skills
+  // expand like commands (`/<skill> [args]`, `$ARGUMENTS` substitution,
+  // jailed @file expansion, sandboxed shell snippets gated as for
+  // project commands). Plugin files come from discovered plugins, whose
+  // project-origin copies are already gated inside discovery.
+  const extensions = await loadExtensionContext({ cwd, configDir });
+  for (const file of extensions.pluginCommandFiles) {
+    const name = path.basename(file).replace(/\.md$/, '');
+    if (out.has(name)) {
+      conflicts.push(name);
+      continue;
+    }
+    const raw = await fsp.readFile(file, 'utf8').catch(() => null);
+    if (!raw) continue;
+    const cmd = parseCommandFile(raw, name, file, 'user');
+    if (cmd) out.set(cmd.name, cmd);
+  }
+  const skills = await loadSkills({ cwd, configDir, extraDirs: extensions.pluginSkillDirs });
+  for (const skill of skills) {
+    if (out.has(skill.name)) {
+      conflicts.push(skill.name);
+      continue;
+    }
+    out.set(skill.name, {
+      name: skill.name,
+      filePath: skill.filePath,
+      source: skill.source === 'project' ? 'project' : 'user',
+      frontmatter: { description: skill.description, agent: 'general', subtask: false },
+      body: skill.template,
+    });
   }
 
   return { commands: out, conflicts };

@@ -217,6 +217,21 @@ subtask: false
     }
   });
 
+  it('registers project skills as slash commands with template expansion', async () => {
+    await fsp.mkdir(path.join(tmp, '.helion', 'skills'), { recursive: true });
+    await fsp.writeFile(
+      path.join(tmp, '.helion', 'skills', 'demo-skill.md'),
+      '---\ndescription: Demo skill\n---\nDo the thing with $ARGUMENTS',
+      'utf8',
+    );
+    const loaded = await loadCustomCommands({ cwd: tmp });
+    const skill = loaded.commands.get('demo-skill');
+    expect(skill).toBeDefined();
+    expect(skill?.frontmatter.description).toBe('Demo skill');
+    const rendered = await renderCommand(skill!, 'some args', tmp);
+    expect(rendered.text).toContain('Do the thing with some args');
+  });
+
   it('omits sensitive @file references', async () => {
     const secret = path.join(process.cwd(), 'helion-test-commands.secret');
     await fsp.writeFile(secret, 'COMMAND_SECRET_SENTINEL', 'utf8');

@@ -11,11 +11,15 @@ import {
   formatDiagnostic,
 } from '@helion/lsp';
 import { createReachTools } from '@helion/reach';
+import { loadSubagents } from '@helion/subagents';
 import {
   type EditDiagnosticsProvider,
   createBuiltinTools,
   createUpdateRulesTool,
 } from '@helion/tools';
+import { loadExtensionContext } from './extensions.js';
+import { withHooks } from './hooks.js';
+import { HookRunner } from '@helion/hooks';
 import { loadProjectRules as loadProjectRuleSourceRules } from './project-rules.js';
 
 export type ToolSource =
@@ -130,14 +134,27 @@ export async function listBuiltInTools(opts: ListBuiltInToolsOptions): Promise<T
   const reviewTools = ['read', 'glob', 'grep']
     .map((n) => byName.get(n))
     .filter((t): t is Tool => t !== undefined);
-  return [
+  // Named subagent definitions (.helion/agents/*.json + plugin agents) are
+  // enforced by the subagent tool: tool allow/denylists, prompt additions,
+  // and model pins apply when the model spawns by that name.
+  const extensions = await loadExtensionContext({ cwd: cwdRoot });
+  const subagentRegistry = await loadSubagents(cwdRoot, extensions.pluginSubagentDirs);
+  const definitions = new Map(
+    subagentRegistry
+      .names()
+      .map((name) => subagentRegistry.get(name))
+      .filter((def): def is NonNullable<typeof def> => def !== undefined)
+      .map((def) => [def.name, def] as const),
+  );
+  const assembled: Tool[] = [
     ...tools,
     ...createReachTools(),
     createUpdateRulesTool(fs, { grounding }),
-    createSubagentTool({ tools: subagentTools }),
+    createSubagentTool({ tools: subagentTools, definitions }),
     createReviewTool({ tools: reviewTools }),
     ...(lspEnabled ? createLspTools({ manager: lspManager }) : []),
   ];
+  return withHooks(assembled, new HookRunner(extensions.hookConfig), cwdRoot);
 }
 
 /**

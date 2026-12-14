@@ -250,6 +250,104 @@ describe('createSubagentTool', () => {
     expect(smallProvider.callCount).toBeGreaterThan(0);
     expect(parentProvider.callCount).toBe(0);
   });
+
+  it('enforces a definition tool allowlist and prompt addition', async () => {
+    const provider = new NullProvider({
+      scripts: [{ textDeltas: ['read-only report'], finishReason: 'stop' }],
+    });
+    const mkTool = (name: string) => ({
+      name,
+      description: name,
+      parameters: { type: 'object' },
+      execute: async () => `${name} ran`,
+    });
+    const tool = createSubagentTool({
+      tools: [mkTool('echo'), mkTool('dangerous')],
+      definitions: new Map([
+        [
+          'scout',
+          {
+            name: 'scout',
+            systemPrompt: 'You are Scout, a read-only investigator.',
+            toolAllow: ['echo'],
+          },
+        ],
+      ]),
+    });
+    const args = { task: 'Investigate', name: 'scout' };
+    const out = await tool.execute(args, makeCtx(provider, 'subagent', args));
+    const text = stringifyToolResult(out);
+    expect(text).toContain('definition scout');
+    expect(text).toContain('allowlist echo');
+    // The child was only ever offered the allowlisted tool.
+    expect(provider.lastRequest?.tools.map((t) => t.name)).toEqual(['echo']);
+    const system = provider.expectMessagesOfRole('system');
+    expect(system[0]?.content).toContain('You are Scout, a read-only investigator.');
+    expect(system[0]?.content).toContain('focused subagent');
+  });
+
+  it('enforces a definition tool denylist', async () => {
+    const provider = new NullProvider({
+      scripts: [{ textDeltas: ['done'], finishReason: 'stop' }],
+    });
+    const mkTool = (name: string) => ({
+      name,
+      description: name,
+      parameters: { type: 'object' },
+      execute: async () => `${name} ran`,
+    });
+    const tool = createSubagentTool({
+      tools: [mkTool('echo'), mkTool('bash')],
+      definitions: new Map([['guarded', { name: 'guarded', toolDeny: ['bash'] }]]),
+    });
+    const args = { task: 'Do it', name: 'guarded' };
+    const out = await tool.execute(args, makeCtx(provider, 'subagent', args));
+    expect(stringifyToolResult(out)).toContain('denylist bash');
+    expect(provider.lastRequest?.tools.map((t) => t.name)).toEqual(['echo']);
+  });
+
+  it('pins the child model through provider withModel when a definition requests it', async () => {
+    const provider = new NullProvider({
+      scripts: [{ textDeltas: ['pinned report'], finishReason: 'stop' }],
+    });
+    const tool = createSubagentTool({
+      tools: [],
+      definitions: new Map([['cheap', { name: 'cheap', model: 'small/fast-model' }]]),
+    });
+    const args = { task: 'Summarize', name: 'cheap' };
+    const out = await tool.execute(args, makeCtx(provider, 'subagent', args));
+    const text = stringifyToolResult(out);
+    expect(text).toContain('model small/fast-model');
+    expect(text).toContain('pinned report');
+    expect(provider.lastSwitched?.model).toBe('small/fast-model');
+    expect(provider.lastSwitched?.callCount).toBeGreaterThan(0);
+    expect(provider.callCount).toBe(0);
+  });
+
+  it('refuses a model pin the provider cannot honor', async () => {
+    const inner = new NullProvider({
+      scripts: [{ textDeltas: ['should not run'], finishReason: 'stop' }],
+    });
+    const bareProvider = {
+      id: inner.id,
+      model: inner.model,
+      capabilities: inner.capabilities,
+      complete: (req: Parameters<NullProvider['complete']>[0]) => inner.complete(req),
+      estimateTokens: () => 0,
+      countTokens: async () => 0,
+    };
+    const tool = createSubagentTool({
+      tools: [],
+      definitions: new Map([['cheap', { name: 'cheap', model: 'other/model' }]]),
+    });
+    const args = { task: 'Summarize', name: 'cheap' };
+    const out = await tool.execute(args, {
+      ...makeCtx(undefined, 'subagent', args),
+      provider: bareProvider,
+    });
+    expect(stringifyToolResult(out)).toContain('cannot switch models');
+    expect(inner.callCount).toBe(0);
+  });
 });
 
 describe('createReviewTool', () => {

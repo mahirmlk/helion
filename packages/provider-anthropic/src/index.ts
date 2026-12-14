@@ -52,8 +52,10 @@ export class AnthropicProvider implements ModelProvider {
   private readonly defaultMaxTokens: number;
   private readonly useExactCounting: boolean;
   private readonly localTokenizer: NativeTokenizer;
+  private readonly providerOptions: AnthropicProviderOptions;
 
   constructor(options: AnthropicProviderOptions) {
+    this.providerOptions = options;
     this.model = options.model ?? DEFAULT_MODEL;
     this.defaultMaxTokens = options.defaultMaxTokens ?? DEFAULT_MAX_TOKENS;
     this.useExactCounting = options.useExactCounting ?? false;
@@ -73,6 +75,10 @@ export class AnthropicProvider implements ModelProvider {
       httpAgent: options.httpAgent ?? DEFAULT_AGENT,
       ...(options.baseURL ? { baseURL: options.baseURL } : {}),
     });
+  }
+
+  withModel(model: string): ModelProvider {
+    return new AnthropicProvider({ ...this.providerOptions, model });
   }
 
   async *complete(req: CompletionRequest): AsyncIterable<CompletionChunk> {

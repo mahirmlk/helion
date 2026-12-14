@@ -39,6 +39,12 @@ export class PromptedProvider implements ModelProvider {
     this.capabilities = { ...this.inner.capabilities, toolCalling: 'prompted' };
   }
 
+  withModel(model: string): ModelProvider | undefined {
+    const switched = this.inner.withModel?.(model);
+    if (switched === undefined) return undefined;
+    return new PromptedProvider({ inner: switched, maxReprompts: this.maxReprompts });
+  }
+
   async *complete(req: CompletionRequest): AsyncIterable<CompletionChunk> {
     const prompt = buildPromptedRequest(req);
     const toolNames = new Set(req.tools.map((t) => t.name));

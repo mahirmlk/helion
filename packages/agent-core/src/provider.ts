@@ -71,6 +71,13 @@ export interface ModelProvider {
    * to `estimateTokens`). Optional — local estimators may omit it.
    */
   countRequestTokens?(request: CompletionRequest): Promise<number | null>;
+  /**
+   * A provider for a different model on the same endpoint/credentials, or
+   * `undefined` when this provider cannot switch models. Used by named
+   * subagent definitions that pin a model; the endpoint, auth, and
+   * capability posture stay those of the current provider.
+   */
+  withModel?(model: string): ModelProvider | undefined;
 }
 
 export class ProviderError extends Error {

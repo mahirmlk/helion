@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { Message, ModelProvider, PermissionDecision, Tool } from '@helion/agent-core';
 import { acquireWorkspaceLease } from '@helion/fs';
 import { type McpEvent, McpRegistry, loadMcpConfig } from '@helion/mcp';
@@ -12,7 +13,8 @@ import {
   isGitRepo,
   sessionBranchName,
 } from '../lib/git.js';
-import { shouldStartMcp, stripUntrustedLocalhostOptIn } from '../lib/mcp-guard.js';
+import { wrapToolsWithHooks } from '../lib/hooks.js';
+import { splitMcpConfigByTrust } from '../lib/mcp-guard.js';
 import { defaultConfigDir, projectSessionsDir, workspaceLeaseDir } from '../lib/paths.js';
 import { loadRuntimePermissions } from '../lib/permissions.js';
 import { attachSessionJournal } from '../lib/session-journal.js';
@@ -156,36 +158,34 @@ async function runChatWithLease(flags: ChatFlags): Promise<void> {
   try {
     const {
       config,
-      path: cfgPath,
       explicit,
       projectTrustFingerprint,
+      serverOrigins,
     } = await loadMcpConfig({
       ...(flags.mcpConfigPath ? { explicitPath: flags.mcpConfigPath } : {}),
       cwd: flags.cwd,
+      userConfigPath: path.join(defaultConfigDir(), 'mcp.json'),
     });
     if (Object.keys(config.servers).length > 0) {
-      const decision = shouldStartMcp({
-        configPath: cfgPath,
-        explicit,
-        cwd: flags.cwd,
-        ...(projectTrustFingerprint !== undefined ? { projectTrustFingerprint } : {}),
-        ...(process.env.HELION_TRUST_PROJECT_MCP_SHA256 !== undefined
-          ? { approvedProjectTrustFingerprint: process.env.HELION_TRUST_PROJECT_MCP_SHA256 }
-          : {}),
+      const approved = process.env.HELION_TRUST_PROJECT_MCP_SHA256;
+      const hasProjectServers = Object.values(serverOrigins).includes('project');
+      const projectTrusted =
+        explicit ||
+        !hasProjectServers ||
+        (projectTrustFingerprint !== undefined && approved === projectTrustFingerprint);
+      const { trusted, skippedProject } = splitMcpConfigByTrust(config, serverOrigins, {
+        projectTrusted,
       });
-      if (decision.action === 'start') {
-        // A project config may not opt into loopback MCP servers.
-        const trusted = stripUntrustedLocalhostOptIn(config, {
-          configPath: cfgPath,
-          explicit,
-          cwd: flags.cwd,
-        });
+      if (skippedProject.length > 0) {
+        process.stderr.write(
+          `helion: project MCP servers (${skippedProject.join(', ')}) are untrusted or changed; review the config and resolved server settings, then set HELION_TRUST_PROJECT_MCP_SHA256=${projectTrustFingerprint ?? '<fingerprint unavailable>'} to approve them for this workspace. Other MCP servers still start.\n`,
+        );
+      }
+      if (Object.keys(trusted.servers).length > 0) {
         await registry.startAll(trusted);
-      } else {
-        process.stderr.write(`helion: ${decision.reason}\n`);
       }
     }
-    const mcpTools = registry.tools();
+    const mcpTools = await wrapToolsWithHooks(registry.tools(), flags.cwd);
     const allTools = mergeTools(flags.tools, mcpTools);
     const env = process.env as Record<string, string>;
     const rules = await loadProjectRules(flags.cwd);
