@@ -723,6 +723,12 @@ Schema (`schema_version`, plus):
 
 **Performance:** WAL mode; one writer, many readers; sessions are typically <10 MB even after 100 turns. The hot snapshot path stays O(1) per append via an in-memory sequence cache.
 
+**Project identity and migration:** the `<project-hash>` directory is the first 16 hex chars of SHA-256 over the normalized absolute workspace path (64-bit; the previous 32-bit hash collided readily and could share a directory between unrelated workspaces). Opening a store through `ensureProjectSessionsDir` migrates a legacy-only directory by rename; when both directories exist the new store is authoritative and the legacy directory is left on disk untouched (stores are never merged). `helion doctor` reports a retained legacy directory.
+
+**Retention:** local by default and unbounded until pruned. `helion sessions prune --older-than-days <n>` (default 90, `--dry-run` to preview) deletes unpinned sessions idle past the window; deleting a session removes its transcript, file journal, replay, and audit log together. `helion sessions pin <id>` exempts a session. There is no automatic background deletion and no upload: traces/audits never leave the machine except through explicit user export commands (which redact credential shapes).
+
+**Delivery semantics:** tool execution is **at-least-once**, not exactly-once. A crash between a tool's filesystem commit and the transcript record that answers its call leaves an orphaned call on resume; `repairTranscript` answers it with an explicit interrupted result without replaying the side effect, so the run is recoverable but the uncertain effect is reported rather than silently re-executed. File mutations themselves are journaled before commit (see §6.4), which is what makes undo/redo reconciliation possible after a crash.
+
 ### 6.7 MCP Client
 
 A thin wrapper around `@modelcontextprotocol/sdk` that:

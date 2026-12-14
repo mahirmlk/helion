@@ -1,7 +1,7 @@
 import { redactSecrets } from '@helion/security';
 import { type SessionMetadata, SessionStore } from '@helion/sessions';
 import { formatRelativeTime } from '../lib/format.js';
-import { projectSessionsDir } from '../lib/paths.js';
+import { ensureProjectSessionsDir } from '../lib/paths.js';
 import { redactSessionMessages } from '../lib/session-redaction.js';
 
 export type SessionsListOptions = {
@@ -12,7 +12,7 @@ export type SessionsListOptions = {
 };
 
 export async function listSessions(opts: SessionsListOptions): Promise<SessionMetadata[]> {
-  const store = new SessionStore(projectSessionsDir(opts.cwd, opts.dataDir));
+  const store = new SessionStore(ensureProjectSessionsDir(opts.cwd, opts.dataDir));
   try {
     await store.init();
     const all = await store.list();
@@ -45,7 +45,7 @@ export function formatSessionsJson(sessions: SessionMetadata[]): string {
 }
 
 export async function showSession(id: string, cwd: string, dataDir?: string): Promise<string> {
-  const store = new SessionStore(projectSessionsDir(cwd, dataDir));
+  const store = new SessionStore(ensureProjectSessionsDir(cwd, dataDir));
   try {
     const rec = await store.load(id);
     if (!rec) {
@@ -109,7 +109,7 @@ export async function auditSession(
   cwd: string,
   dataDir?: string,
 ): Promise<SessionAudit> {
-  const store = new SessionStore(projectSessionsDir(cwd, dataDir));
+  const store = new SessionStore(ensureProjectSessionsDir(cwd, dataDir));
   try {
     await store.init();
     const verification = await store.verifyAuditLog(id);
@@ -152,12 +152,91 @@ export function formatSessionAudit(audit: SessionAudit): string {
 }
 
 export async function deleteSession(id: string, cwd: string, dataDir?: string): Promise<boolean> {
-  const store = new SessionStore(projectSessionsDir(cwd, dataDir));
+  const store = new SessionStore(ensureProjectSessionsDir(cwd, dataDir));
   try {
     return await store.delete(id);
   } finally {
     await store.close();
   }
+}
+
+export async function setSessionPinned(
+  id: string,
+  cwd: string,
+  dataDir: string | undefined,
+  pinned: boolean,
+): Promise<boolean> {
+  const store = new SessionStore(ensureProjectSessionsDir(cwd, dataDir));
+  try {
+    return await store.setPinned(id, pinned);
+  } finally {
+    await store.close();
+  }
+}
+
+export type PruneSessionsOptions = {
+  cwd: string;
+  dataDir?: string;
+  olderThanDays: number;
+  dryRun?: boolean;
+  now?: number;
+};
+
+export type PruneSessionsResult = {
+  cutoff: number;
+  dryRun: boolean;
+  candidates: SessionMetadata[];
+  deleted: number;
+};
+
+/**
+ * Retention sweep: delete unpinned sessions not updated within the
+ * window. Deleting a session removes its transcript, file journal,
+ * replay, and security audit log (the store owns all four). Pinned
+ * sessions always survive. `--dry-run` reports candidates without
+ * deleting.
+ */
+export async function pruneSessions(opts: PruneSessionsOptions): Promise<PruneSessionsResult> {
+  const days = opts.olderThanDays;
+  if (!Number.isFinite(days) || days <= 0 || days > 3650) {
+    throw new Error(`--older-than-days must be a number between 1 and 3650, got ${days}`);
+  }
+  const now = opts.now ?? Date.now();
+  const cutoff = now - Math.floor(days) * 86_400_000;
+  const store = new SessionStore(ensureProjectSessionsDir(opts.cwd, opts.dataDir));
+  try {
+    await store.init();
+    const all = await store.list();
+    const candidates = all.filter((s) => !s.pinned && s.updatedAt < cutoff);
+    let deleted = 0;
+    if (!opts.dryRun) {
+      for (const candidate of candidates) {
+        if (await store.delete(candidate.id)) deleted += 1;
+      }
+    }
+    return { cutoff, dryRun: opts.dryRun === true, candidates, deleted };
+  } finally {
+    await store.close();
+  }
+}
+
+export function formatPruneResult(result: PruneSessionsResult): string {
+  const lines = [
+    `Prune cutoff: ${new Date(result.cutoff).toISOString()} (${result.dryRun ? 'dry run' : 'deleting'})`,
+  ];
+  if (result.candidates.length === 0) {
+    lines.push('(no sessions older than the cutoff)');
+    return lines.join('\n');
+  }
+  for (const s of result.candidates) {
+    lines.push(`  ${s.id}  updated ${new Date(s.updatedAt).toISOString()}  ${s.title}`);
+  }
+  lines.push(
+    result.dryRun
+      ? `${result.candidates.length} candidate(s); nothing deleted (dry run)`
+      : `deleted ${result.deleted} session(s)`,
+  );
+  return lines.join('\n');
 }
 
 /**
@@ -181,7 +260,7 @@ export async function sessionRecordJson(
   cwd: string,
   dataDir?: string,
 ): Promise<string | null> {
-  const store = new SessionStore(projectSessionsDir(cwd, dataDir));
+  const store = new SessionStore(ensureProjectSessionsDir(cwd, dataDir));
   try {
     const rec = await store.load(id);
     if (!rec) return null;

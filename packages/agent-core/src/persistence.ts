@@ -14,7 +14,7 @@ import type { Message } from './types.js';
 export type AuditEventInput = {
   category: 'permission' | 'sandbox' | 'extension' | 'file' | 'session' | 'system';
   action: string;
-  outcome: 'allow' | 'deny' | 'ask' | 'success' | 'failure' | 'observed';
+  outcome: 'allow' | 'deny' | 'ask' | 'success' | 'failure' | 'observed' | 'planned';
   run_id?: string;
   trace_id?: string;
   event_id?: string;

@@ -1,7 +1,7 @@
 import type { ModelProvider, PermissionEngine, Tool } from '@helion/agent-core';
 import { PermissionLocalStore, PersistentPermissionEngine } from '@helion/permissions';
 import { SessionStore } from '@helion/sessions';
-import { defaultConfigDir, projectSessionsDir } from '../lib/paths.js';
+import { defaultConfigDir, ensureProjectSessionsDir } from '../lib/paths.js';
 import { loadRuntimePermissions } from '../lib/permissions.js';
 import { StreamPainter } from '../render/stream-painter.js';
 import { runHeadless } from './headless.js';
@@ -114,7 +114,7 @@ export async function runRun(flags: RunFlags): Promise<void> {
     // so the model sees the previous assistant and tool messages — and the
     // transcript survives a restart.
     const sessionId = flags.sessionId ?? `sess_${Date.now().toString(36)}`;
-    const store = new SessionStore(projectSessionsDir(flags.cwd, flags.dataDir));
+    const store = new SessionStore(ensureProjectSessionsDir(flags.cwd, flags.dataDir));
     try {
       await store.init();
       const existing = await store.load(sessionId);

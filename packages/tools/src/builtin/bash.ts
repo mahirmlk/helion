@@ -3,7 +3,13 @@ import type { JSONSchema, Tool } from '@helion/agent-core';
 import { errorResult } from '@helion/agent-core';
 import { redactSecrets } from '@helion/security';
 import { type Policy, evaluateBinary, evaluatePath, policyFromEnv } from '@helion/security/policy';
-import { type SandboxPlan, exec, pathDirectories, planSandbox } from '@helion/shell';
+import {
+  type SandboxPlan,
+  detectSandboxBackend,
+  exec,
+  pathDirectories,
+  planSandbox,
+} from '@helion/shell';
 import { authorizeEffect } from '../grounding.js';
 import { bashResult } from './bash-result.js';
 
@@ -142,7 +148,10 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
         const message = redactSecrets(
           `Denied by sandbox: ${err instanceof Error ? err.message : String(err)}`,
         ).text;
-        return errorResult(message, 'E_SANDBOX_SETUP');
+        return errorResult(message, 'E_SANDBOX_SETUP', {
+          backend: detectSandboxBackend(policy, process.platform) ?? 'auto',
+          phase: 'spawn_failed',
+        });
       }
       const authorized = await authorizeEffect(
         ctx,
@@ -166,7 +175,10 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
       });
       if (result.spawnError !== undefined) {
         const message = redactSecrets(`Could not start sandbox: ${result.spawnError}`).text;
-        return errorResult(message, 'E_SANDBOX_SETUP');
+        return errorResult(message, 'E_SANDBOX_SETUP', {
+          backend: sandbox.backend,
+          phase: 'spawn_failed',
+        });
       }
       return bashResult(result, sandbox);
     },

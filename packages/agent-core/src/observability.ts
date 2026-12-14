@@ -444,6 +444,31 @@ function auditEntries(
           message: redact(event.source?.label ?? `user:${event.decision}`, 300),
         },
       ];
+    case 'tool_call_end': {
+      // Sandbox lifecycle starts before the tool runs: record the plan
+      // attempt now so a setup failure reconstructs as
+      // planned -> spawn_failed with the backend named on the terminal
+      // record (tools report it in result meta).
+      if (event.name === 'bash' || event.name === 'verify') {
+        return [
+          {
+            category: 'sandbox',
+            action: event.name,
+            outcome: 'planned',
+            subject: {
+              tool: event.name,
+              tool_call_id: event.id,
+              command: redact(stringArg(event.arguments ?? {}, 'command') ?? '', 300) || null,
+              cwd: redact(cwd, 300),
+              sandbox_backend: null,
+              sandbox_phase: 'planned',
+            },
+            message: `${event.name} sandbox plan attempted`,
+          },
+        ];
+      }
+      return [];
+    }
     case 'tool_result': {
       const info = calls.get(event.id);
       const origin = event.origin ?? info?.origin;
@@ -503,6 +528,9 @@ function auditEntries(
                 error_code: errorCode,
                 command: redact(check.command, 300),
                 cwd: redact(cwd, 300),
+                sandbox_backend: event.meta?.backend ?? null,
+                sandbox_phase:
+                  errorCode === 'E_SANDBOX_SETUP' ? 'spawn_failed' : 'timeout',
               },
               message: redact(check.summary, 400),
             }));
@@ -517,6 +545,14 @@ function auditEntries(
               ...subject,
               command: commandArg === null ? null : redact(commandArg, 300),
               cwd: redact(cwd, 300),
+              sandbox_backend: event.meta?.backend ?? null,
+              sandbox_phase:
+                event.meta?.phase ??
+                (event.error_code === 'E_SANDBOX_SETUP'
+                  ? 'spawn_failed'
+                  : event.error_code === 'E_TOOL_TIMEOUT'
+                    ? 'timeout'
+                    : 'exited'),
             },
             message: event.is_error ? redact(event.output, 400) : `${event.name} completed`,
           },

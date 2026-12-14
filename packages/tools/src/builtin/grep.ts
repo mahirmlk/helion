@@ -1,5 +1,5 @@
 import type { JSONSchema, Tool } from '@helion/agent-core';
-import { textResult } from '@helion/agent-core';
+import { errorResult, textResult } from '@helion/agent-core';
 import type { FileStore } from '@helion/fs';
 import { isSensitivePath } from '@helion/security';
 import { assertNotAborted, authorizeEffect, isAborted } from '../grounding.js';
@@ -119,7 +119,11 @@ export function createGrepTool(fs: FileStore): Tool {
           action.path === (dirArg ?? 'grep'),
         args,
       );
-      if (!authorized) return textResult('authorization expired or was revoked before the search');
+      if (!authorized)
+      return errorResult(
+        'authorization expired or was revoked before the search',
+        'E_PERMISSION_REVOKED',
+      );
       assertSafePattern(pattern);
       const re = new RegExp(pattern, 'm');
       const ctx = context ?? 0;

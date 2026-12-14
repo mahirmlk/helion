@@ -2,7 +2,7 @@ import { inspectReplayLines, parseReplayLine, replayEvents } from '@helion/agent
 import { isSensitivePath, redactSecrets } from '@helion/security';
 import { SessionStore } from '@helion/sessions';
 import { formatEvent } from '../lib/event-format.js';
-import { projectSessionsDir } from '../lib/paths.js';
+import { ensureProjectSessionsDir } from '../lib/paths.js';
 import { redactUnknown } from '../lib/session-redaction.js';
 
 export type ReplayFlags = {
@@ -15,7 +15,7 @@ export type ReplayFlags = {
 };
 
 export async function runReplay(flags: ReplayFlags): Promise<void> {
-  const store = new SessionStore(projectSessionsDir(flags.cwd, flags.dataDir));
+  const store = new SessionStore(ensureProjectSessionsDir(flags.cwd, flags.dataDir));
   try {
     await store.init();
     const lines = await store.loadReplayLines(flags.sessionId);

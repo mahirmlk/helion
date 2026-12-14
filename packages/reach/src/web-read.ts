@@ -79,12 +79,22 @@ export function createWebReadTool(
         format?: string;
         selector?: string;
       };
-      validateUrl(url);
+      try {
+        validateUrl(url);
+      } catch (error) {
+        return errorResult(
+          `[error] Invalid URL: ${error instanceof Error ? error.message : String(error)}`,
+          'E_INVALID_ARGUMENTS',
+        );
+      }
       const headers = new Headers();
       if (format === 'text') headers.set('X-Return-Format', 'text');
       if (selector !== undefined) {
         if (selector.length > 200 || hasControlChar(selector)) {
-          return errorResult(`invalid selector: ${JSON.stringify(selector)}`);
+          return errorResult(
+            `invalid selector: ${JSON.stringify(selector)}`,
+            'E_INVALID_ARGUMENTS',
+          );
         }
         headers.set('X-Target-Selector', selector);
       }
@@ -95,7 +105,10 @@ export function createWebReadTool(
           signal,
         });
         if (!response.ok) {
-          return errorResult(`[error] Failed to read URL: HTTP ${response.status}`);
+          return errorResult(
+            `[error] Failed to read URL: HTTP ${response.status}`,
+            'E_NETWORK_FETCH',
+          );
         }
         const body = await response.text();
         return textResult(body || '[empty response]');
@@ -105,6 +118,7 @@ export function createWebReadTool(
         }
         return errorResult(
           `[error] Failed to read URL: ${error instanceof Error ? error.message : String(error)}`,
+          'E_NETWORK_FETCH',
         );
       }
     },

@@ -13,6 +13,8 @@
  * - `E_SANDBOX_SETUP`, `E_TOOL_TIMEOUT`, `E_TOOL_ABORTED`, `E_TOOL_EXEC`:
  *   shell setup and execution failures.
  * - `E_MCP_TOOL`: a server returned an MCP tool error.
+ * - `E_NETWORK_FETCH`: a network read failed (HTTP status or transport).
+ * - `E_HOOK_VETOED`: a pre-tool/pre-edit hook vetoed the call.
  * - Daemon JSON-lines protocol (`@helion/daemon` `protocol.ts`): transport
  *   codes `'bad_request'` (malformed line / params) and `'unauthorized'`
  *   (token mismatch). Method handlers may add method-specific codes.

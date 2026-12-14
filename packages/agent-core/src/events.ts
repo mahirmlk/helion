@@ -121,6 +121,12 @@ type AgentEventPayload =
       total_duration_ms?: number;
       /** Machine-readable error category, when the tool returned one. */
       error_code?: string;
+      /**
+       * Tool-reported execution metadata (e.g. sandbox backend and
+       * lifecycle phase for shell tools). Copied from the tool result;
+       * consumers that ignore unknown fields are unaffected.
+       */
+      meta?: Record<string, string>;
       origin?: ToolOrigin;
       source?: string;
       /** Structured form of the result when the tool returned one; lets a UI

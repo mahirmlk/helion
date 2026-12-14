@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createVerifyTool } from '../src/builtin/verify.js';
 
 vi.mock('@helion/shell', () => ({
+  detectSandboxBackend: vi.fn((policy: { backend: string }) => policy.backend),
   exec: vi.fn(),
   pathDirectories: vi.fn(() => []),
   planSandbox: vi.fn(),
