@@ -157,7 +157,13 @@ export class FileStore {
       const bytes = await handle.readFile();
       const after = await handle.stat({ bigint: true });
       if (!sameStatIdentity(before, after)) throw new FileVersionConflictError(requested);
-      const pathStats = await fsp.stat(abs, { bigint: true });
+      let pathStats: BigIntStats;
+      try {
+        pathStats = await fsp.stat(abs, { bigint: true });
+      } catch (error) {
+        if (isLoopError(error)) throw new PathEscapeError(abs, this.root);
+        throw error;
+      }
       if (!sameFileIdentity(after, pathStats)) throw new FileVersionConflictError(requested);
       return toFileStat(abs, after, contentHash(bytes));
     } finally {
@@ -398,12 +404,34 @@ function bundledMutationBrokerPath(): string | null {
   return path.join(path.dirname(process.execPath), brokerName);
 }
 
+/**
+ * POSIX `O_NOFOLLOW` surfaces a swapped-in symlink as raw `ELOOP` from
+ * the open itself, before any jailed revalidation runs. That is a
+ * traversal refusal, not an unrelated I/O error: normalize it to
+ * PathEscapeError at the boundary (the underlying errno stays visible
+ * in the message cause chain via the caller's catch inspection).
+ */
+function isLoopError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as { code?: unknown }).code === 'ELOOP'
+  );
+}
+
 async function openReadOnly(abs: string, root = path.dirname(abs), followSymlinks = false) {
   const flags =
     process.platform === 'win32'
       ? 'r'
       : constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
-  const handle = await fsp.open(abs, flags);
+  let handle: Awaited<ReturnType<typeof fsp.open>>;
+  try {
+    handle = await fsp.open(abs, flags);
+  } catch (error) {
+    if (isLoopError(error)) throw new PathEscapeError(abs, root);
+    throw error;
+  }
   try {
     const stats = await handle.stat({ bigint: true });
     if (stats.isFile() && stats.nlink > 1n) {
@@ -414,6 +442,7 @@ async function openReadOnly(abs: string, root = path.dirname(abs), followSymlink
       const pathStats = await fsp.stat(abs, { bigint: true });
       if (!sameFileIdentity(stats, pathStats)) throw new FileVersionConflictError(abs);
     } catch (error) {
+      if (isLoopError(error)) throw new PathEscapeError(abs, root);
       if (isMissingPath(error)) throw new FileVersionConflictError(abs);
       throw error;
     }
@@ -668,6 +697,7 @@ async function fingerprintOnDisk(abs: string): Promise<FileFingerprint | null> {
     }
     return toFingerprint(toFileStat(abs, after, contentHash(bytes)));
   } catch (error) {
+    if (isLoopError(error)) throw new PathEscapeError(abs, path.dirname(abs));
     if (isMissingPath(error)) return null;
     throw error;
   } finally {

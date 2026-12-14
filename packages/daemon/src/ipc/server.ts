@@ -104,7 +104,10 @@ export class IpcServer {
       if (this.client === socket) this.dropClient();
     });
     socket.on('close', () => {
-      if (this.client === socket) this.connectHandler.end();
+      // After a quota disconnect the partial oversized frame is already
+      // reported by the quota error; ending the frame stream would add a
+      // spurious "frame ended early" error and misclassify the failure.
+      if (this.client === socket && !this.inboundQuotaExceeded) this.connectHandler.end();
       if (this.client === socket) {
         this.dropClient();
         this.opts.onDisconnect?.();

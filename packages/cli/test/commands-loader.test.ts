@@ -157,12 +157,12 @@ body`;
       process.env.HELION_ALLOW_PROJECT_SHELL = undefined;
       const raw = '---\ndescription: t\nagent: build\nsubtask: false\n---\n!`echo pwned`';
       const project = parseCommandFile(raw, 't', '/tmp/t.md', 'project')!;
-      const disabled = await renderCommand(project, '', process.cwd());
+      const disabled = await renderCommand(project, '', tmp);
       expect(disabled.text).toContain('[shell execution disabled for project commands]');
       expect(disabled.text).not.toContain('pwned');
 
       process.env.HELION_ALLOW_PROJECT_SHELL = '1';
-      const allowed = await renderCommand(project, '', process.cwd());
+      const allowed = await renderCommand(project, '', tmp);
       if (sandboxOk) {
         expect(allowed.text).toContain('pwned');
       } else {
@@ -180,7 +180,10 @@ body`;
   it.skipIf(!sandboxOk)('still runs shell snippets for user-scope commands', async () => {
     const raw = '---\ndescription: t\nagent: build\nsubtask: false\n---\n!`echo user-shell-ok`';
     const cmd = parseCommandFile(raw, 't', '/tmp/t.md', 'user')!;
-    const rendered = await renderCommand(cmd, '', process.cwd());
+    // Purpose-built workspace (L5): the repo root can contain multiply
+    // linked build output that makes AppContainer preflight refuse the
+    // launch for reasons unrelated to this test.
+    const rendered = await renderCommand(cmd, '', tmp);
     expect(rendered.text).toContain('user-shell-ok');
   });
 
@@ -188,7 +191,7 @@ body`;
     if (sandboxOk) return;
     const raw = '---\ndescription: t\nagent: build\nsubtask: false\n---\n!`echo user-shell-ok`';
     const cmd = parseCommandFile(raw, 't', '/tmp/t.md', 'user')!;
-    const rendered = await renderCommand(cmd, '', process.cwd());
+    const rendered = await renderCommand(cmd, '', tmp);
     expect(rendered.text).toContain('[shell refused');
     expect(rendered.text).not.toContain('user-shell-ok');
   }, 30_000);
@@ -233,12 +236,12 @@ subtask: false
   });
 
   it('omits sensitive @file references', async () => {
-    const secret = path.join(process.cwd(), 'helion-test-commands.secret');
+    const secret = path.join(tmp, 'helion-test-commands.secret');
     await fsp.writeFile(secret, 'COMMAND_SECRET_SENTINEL', 'utf8');
     try {
       const raw = `---\ndescription: t\nagent: build\nsubtask: false\n---\n@${secret}`;
       const cmd = parseCommandFile(raw, 't', '/tmp/t.md', 'project')!;
-      const rendered = await renderCommand(cmd, '', process.cwd());
+      const rendered = await renderCommand(cmd, '', tmp);
       expect(rendered.text).toContain('[sensitive file omitted]');
       expect(rendered.text).not.toContain('COMMAND_SECRET_SENTINEL');
     } finally {
@@ -246,9 +249,25 @@ subtask: false
     }
   });
 
+  it('labels an outside sensitive-shaped @file as sensitive, never leaking it', async () => {
+    const workspace = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-outside-ws-'));
+    const outside = path.join(os.tmpdir(), `helion-test-outside-secret-${process.pid}.secret`);
+    await fsp.writeFile(outside, 'OUTSIDE_SECRET_SENTINEL', 'utf8');
+    try {
+      const raw = `---\ndescription: t\nagent: build\nsubtask: false\n---\n@${outside}`;
+      const cmd = parseCommandFile(raw, 't', '/tmp/t.md', 'project')!;
+      const rendered = await renderCommand(cmd, '', workspace);
+      expect(rendered.text).toContain('[sensitive file omitted]');
+      expect(rendered.text).not.toContain('OUTSIDE_SECRET_SENTINEL');
+    } finally {
+      await fsp.rm(outside, { force: true });
+      await fsp.rm(workspace, { recursive: true, force: true });
+    }
+  });
+
   it('omits sensitive files reached through a symlink', async ({ skip }) => {
-    const secret = path.join(process.cwd(), 'helion-test-commands.secret');
-    const alias = path.join(process.cwd(), 'helion-test-commands-alias.txt');
+    const secret = path.join(tmp, 'helion-test-commands.secret');
+    const alias = path.join(tmp, 'helion-test-commands-alias.txt');
     await fsp.writeFile(secret, 'COMMAND_SECRET_SENTINEL', 'utf8');
     try {
       try {
@@ -265,7 +284,7 @@ subtask: false
         '/tmp/t.md',
         'project',
       )!;
-      const symlinkRendered = await renderCommand(symlinkCommand, '', process.cwd());
+      const symlinkRendered = await renderCommand(symlinkCommand, '', tmp);
       expect(symlinkRendered.text).toContain('[sensitive file omitted]');
       expect(symlinkRendered.text).not.toContain('COMMAND_SECRET_SENTINEL');
     } finally {

@@ -42,6 +42,14 @@ export type ShellResult = {
   signal: string | null;
   /** True when the output was cut at the cap. */
   truncated: boolean;
+  /**
+   * Bytes omitted by truncation across both streams (collector drops
+   * plus the pair-truncation pass). Lets callers render the omitted
+   * count even when the captured text itself carries no marker (a
+   * single-stream flood is capped by the collector at exactly the cap,
+   * so truncatePair sees nothing to mark).
+   */
+  truncatedBytes: number;
 };
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -107,34 +115,40 @@ export function exec(command: string, options: ShellOptions): Promise<ShellResul
     });
 
     // Cap each stream incrementally so a chatty child can't exhaust memory
-    // before the final truncate pass runs.
+    // before the final truncate pass runs. Slices never split a UTF-8
+    // code point: a cut landing inside a multibyte sequence backs off to
+    // the sequence start (those bytes count as omitted, not as content
+    // that would decode to replacement characters).
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
     let stdoutBytes = 0;
     let stderrBytes = 0;
     let stdoutOverflow = false;
     let stderrOverflow = false;
-    child.stdout.on('data', (d: Buffer) => {
-      if (stdoutBytes >= maxOutput) {
-        stdoutOverflow ||= d.length > 0;
-        return;
+    let discardedBytes = 0;
+    const collect = (d: Buffer, chunks: Buffer[], captured: number): number => {
+      if (captured >= maxOutput) {
+        discardedBytes += d.length;
+        return captured;
       }
-      const remaining = maxOutput - stdoutBytes;
-      const slice = d.length <= remaining ? d : d.subarray(0, remaining);
-      stdoutOverflow ||= slice.length < d.length;
-      stdoutBytes += slice.length;
-      stdoutChunks.push(slice);
+      const remaining = maxOutput - captured;
+      const wanted = d.length <= remaining ? d : d.subarray(0, remaining);
+      const slice = d.length <= remaining ? wanted : wanted.subarray(0, utf8BoundaryLength(wanted));
+      discardedBytes += d.length - slice.length;
+      chunks.push(slice);
+      return captured + slice.length;
+    };
+    child.stdout.on('data', (d: Buffer) => {
+      stdoutOverflow ||= stdoutBytes >= maxOutput && d.length > 0;
+      const before = stdoutBytes;
+      stdoutBytes = collect(d, stdoutChunks, stdoutBytes);
+      stdoutOverflow ||= stdoutBytes < before + d.length;
     });
     child.stderr.on('data', (d: Buffer) => {
-      if (stderrBytes >= maxOutput) {
-        stderrOverflow ||= d.length > 0;
-        return;
-      }
-      const remaining = maxOutput - stderrBytes;
-      const slice = d.length <= remaining ? d : d.subarray(0, remaining);
-      stderrOverflow ||= slice.length < d.length;
-      stderrBytes += slice.length;
-      stderrChunks.push(slice);
+      stderrOverflow ||= stderrBytes >= maxOutput && d.length > 0;
+      const before = stderrBytes;
+      stderrBytes = collect(d, stderrChunks, stderrBytes);
+      stderrOverflow ||= stderrBytes < before + d.length;
     });
 
     let timedOut = false;
@@ -176,6 +190,12 @@ export function exec(command: string, options: ShellOptions): Promise<ShellResul
         durationMs: Date.now() - start,
         signal,
         truncated: stdoutOverflow || stderrOverflow || capturedBytes > maxOutput,
+        truncatedBytes:
+          discardedBytes +
+          Math.max(
+            0,
+            capturedBytes - (Buffer.byteLength(stdout, 'utf8') + Buffer.byteLength(stderr, 'utf8')),
+          ),
       });
     };
 
@@ -209,6 +229,7 @@ export function exec(command: string, options: ShellOptions): Promise<ShellResul
         durationMs: Date.now() - start,
         signal: null,
         truncated: stdoutOverflow || stderrOverflow,
+        truncatedBytes: discardedBytes,
       });
     });
 
@@ -228,6 +249,25 @@ export function exec(command: string, options: ShellOptions): Promise<ShellResul
       finalize(code, sig === null ? null : String(sig));
     });
   });
+}
+
+/**
+ * Length of the longest prefix of `buf` that does not split a UTF-8 code
+ * point. Walks back at most 3 bytes from the end looking for a lead byte;
+ * an incomplete trailing sequence is excluded (counted as omitted by the
+ * caller) instead of decoding to replacement characters.
+ */
+function utf8BoundaryLength(buf: Buffer): number {
+  const min = Math.max(0, buf.length - 4);
+  for (let i = buf.length - 1; i >= min; i--) {
+    const byte = buf[i]!;
+    if ((byte & 0xc0) !== 0x80) {
+      // Lead byte (or ASCII): expected sequence length from its prefix.
+      const expected = byte < 0x80 ? 1 : byte >= 0xf0 ? 4 : byte >= 0xe0 ? 3 : byte >= 0xc0 ? 2 : 1;
+      return expected === 1 || buf.length - i >= expected ? buf.length : i;
+    }
+  }
+  return buf.length;
 }
 
 function killDetachedDescendants(child: ChildProcess): void {

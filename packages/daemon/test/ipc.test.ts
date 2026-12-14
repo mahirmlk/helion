@@ -66,6 +66,24 @@ async function waitForMessages(received: unknown[], count: number, timeoutMs = 5
   return received;
 }
 
+/**
+ * Wait until `predicate` holds, with a bounded deadline. Replaces fixed
+ * sleeps in quota tests: the server accounts bytes as chunks arrive, and
+ * a multi-MiB burst on a loaded runner takes longer than any fixed delay
+ * to cross the cap (L2).
+ */
+async function waitForCondition(
+  predicate: () => boolean,
+  label: string,
+  timeoutMs = 10_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() >= deadline) throw new Error(`timed out waiting for ${label}`);
+    await sleep(10);
+  }
+}
+
 describe('MessagePack frames', () => {
   it('encodeFrame rounds-trips through decodeFrame', () => {
     const value = {
@@ -459,7 +477,10 @@ describe('IPC inbound quotas', () => {
     for (let i = 0; i < MAX_CLIENT_INBOUND_FRAMES + 1; i += 1) {
       client.send({ type: 'ping', sequence: i });
     }
-    await sleep(50);
+    await waitForCondition(
+      () => errors.some((error) => error.message.includes('inbound frame quota')),
+      'frame quota error',
+    );
 
     expect(received.length).toBeLessThan(MAX_CLIENT_INBOUND_FRAMES);
     expect(errors.filter((error) => error.message.includes('inbound frame quota'))).toHaveLength(1);
@@ -468,11 +489,12 @@ describe('IPC inbound quotas', () => {
 
   it('disconnects a client that exceeds its per-window byte quota', async () => {
     const errors: Error[] = [];
+    const received: unknown[] = [];
     const p = uniqueSocketPath();
     const server = new IpcServer({
       path: p,
       authToken: TEST_TOKEN,
-      onMessage: () => {},
+      onMessage: (value) => received.push(value),
       onError: (error) => errors.push(error),
     });
     await server.listen();
@@ -484,9 +506,28 @@ describe('IPC inbound quotas', () => {
     });
     await client.connect();
     client.send({ type: 'oversized-burst', content: 'x'.repeat(MAX_CLIENT_INBOUND_BYTES) });
-    await sleep(100);
+    await waitForCondition(
+      () => errors.some((error) => error.message.includes('inbound byte quota')),
+      'byte quota error',
+    );
 
     expect(errors.filter((error) => error.message.includes('inbound byte quota'))).toHaveLength(1);
+    // The crossing frame is never delivered to the consumer.
+    expect(received.some((m) => (m as { type?: string })?.type === 'oversized-burst')).toBe(false);
     client.close();
+
+    // The slot is freed: a well-behaved client still works afterwards.
+    const good = new IpcClient(p, {
+      onMessage: () => {},
+      onError: () => {},
+      authToken: TEST_TOKEN,
+    });
+    await good.connect();
+    good.send({ type: 'ping', sequence: 1 });
+    await waitForCondition(
+      () => received.some((m) => (m as { type?: string })?.type === 'ping'),
+      'post-quota ping delivery',
+    );
+    good.close();
   });
 });

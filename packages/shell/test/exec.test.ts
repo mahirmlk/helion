@@ -280,6 +280,42 @@ describe('exec — lingering grandchild', () => {
     ).toBeLessThanOrEqual(1_000_000);
   }, 15_000);
 
+  it('counts omitted bytes when a single stream floods past the cap', async () => {
+    const scriptPath = path.join(tmpDir, 'single-flood.cjs');
+    await fsp.writeFile(scriptPath, "process.stdout.write('a'.repeat(5000));\n");
+    const command = isWindows()
+      ? `node "${scriptPath}"`
+      : `'${process.execPath.replace(/'/g, "'\\''")}' '${scriptPath.replace(/'/g, "'\\''")}'`;
+    const result = await exec(command, {
+      cwd: tmpDir,
+      maxOutputBytes: 1024,
+      allowUncontained: true,
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.truncated).toBe(true);
+    expect(result.truncatedBytes).toBeGreaterThan(0);
+    expect(Buffer.byteLength(result.stdout, 'utf8')).toBeLessThanOrEqual(1024);
+  }, 15_000);
+
+  it('never splits a multibyte code point at the capture cap', async () => {
+    const scriptPath = path.join(tmpDir, 'multibyte-flood.cjs');
+    // 2-byte (é) and 4-byte (😀) sequences; a 1025-byte cap would land
+    // mid-sequence for a naive byte slice.
+    await fsp.writeFile(scriptPath, "process.stdout.write('é😀'.repeat(2000));\n");
+    const command = isWindows()
+      ? `node "${scriptPath}"`
+      : `'${process.execPath.replace(/'/g, "'\\''")}' '${scriptPath.replace(/'/g, "'\\''")}'`;
+    const result = await exec(command, {
+      cwd: tmpDir,
+      maxOutputBytes: 1025,
+      allowUncontained: true,
+    });
+
+    expect(result.truncated).toBe(true);
+    expect(result.stdout).not.toContain('\uFFFD');
+  }, 15_000);
+
   it('does not mark output exactly at the cap as truncated', async () => {
     const scriptPath = path.join(tmpDir, 'exact-output.cjs');
     await fsp.writeFile(scriptPath, "process.stdout.write('x'.repeat(64));\n");
