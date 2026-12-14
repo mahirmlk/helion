@@ -390,7 +390,7 @@ export function GlobalHeader({
           <span className="status-popover-label">Token usage</span>
           <span>
             {lastUsage
-              ? `${formatTokens(lastUsage.inputTokens + lastUsage.outputTokens)} (in ${formatTokens(lastUsage.inputTokens)} / out ${formatTokens(lastUsage.outputTokens)})`
+              ? `${lastUsage.tokenSource}: ${formatTokens(lastUsage.inputTokens + lastUsage.cacheReadTokens + lastUsage.cacheCreationTokens + lastUsage.outputTokens)} total (in ${formatTokens(lastUsage.inputTokens + lastUsage.cacheReadTokens + lastUsage.cacheCreationTokens)} / out ${formatTokens(lastUsage.outputTokens)})`
               : '\u2014'}
           </span>
         </div>

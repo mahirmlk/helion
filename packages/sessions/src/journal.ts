@@ -19,7 +19,9 @@ export type JournalEntry = {
   seq: number;
   path: string;
   content: string;
+  previousExists?: boolean;
   nextContent?: string;
+  nextExists?: boolean;
   recordedAt: number;
 };
 
@@ -44,6 +46,8 @@ export function serializeJournalEntry(e: JournalEntry): string {
     seq: e.seq,
     path: e.path,
     content: e.content,
+    ...(e.previousExists !== undefined ? { previousExists: e.previousExists } : {}),
+    ...(e.nextExists !== undefined ? { nextExists: e.nextExists } : {}),
     ...(e.nextContent !== undefined ? { nextContent: e.nextContent } : {}),
     recordedAt: e.recordedAt,
   });
@@ -58,6 +62,8 @@ export function parseJournalLine(line: string): JournalEntry | null {
       seq?: unknown;
       path?: unknown;
       content?: unknown;
+      previousExists?: unknown;
+      nextExists?: unknown;
       nextContent?: unknown;
       recordedAt?: unknown;
     };
@@ -73,6 +79,8 @@ export function parseJournalLine(line: string): JournalEntry | null {
       seq: obj.seq,
       path: obj.path,
       content: obj.content,
+      ...(typeof obj.previousExists === 'boolean' ? { previousExists: obj.previousExists } : {}),
+      ...(typeof obj.nextExists === 'boolean' ? { nextExists: obj.nextExists } : {}),
       ...(typeof obj.nextContent === 'string' ? { nextContent: obj.nextContent } : {}),
       recordedAt: typeof obj.recordedAt === 'number' ? obj.recordedAt : Date.now(),
     };

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ActionAuthorizationLedger,
   type ToolContext,
   createReviewTool,
   createSubagentTool,
+  permissionArgumentsDigest,
   runSubagent,
   stringifyToolResult,
 } from '../src/index.js';
@@ -11,12 +13,33 @@ import { NullProvider } from './fixtures/null-provider.js';
 
 const env = process.env as Record<string, string>;
 
-function makeCtx(provider?: NullProvider): ToolContext {
+function makeCtx(
+  provider?: NullProvider,
+  tool?: 'subagent' | 'review',
+  args?: unknown,
+): ToolContext {
+  const digest = args === undefined ? undefined : permissionArgumentsDigest(args);
   return {
     cwd: process.cwd(),
     env,
     abortSignal: new AbortController().signal,
     permissions: { check: () => 'allow' },
+    ...(tool && digest
+      ? {
+          approvedActions: [
+            {
+              kind: 'subagent' as const,
+              tool,
+              task:
+                tool === 'subagent'
+                  ? (args as { task: string }).task
+                  : (args as { target: string }).target,
+              argsDigest: digest,
+            },
+          ],
+          authorizeEffect: async () => true,
+        }
+      : {}),
     ...(provider ? { provider } : {}),
   };
 }
@@ -88,13 +111,69 @@ describe('runSubagent', () => {
 });
 
 describe('createSubagentTool', () => {
+  it('refuses direct delegation without an action-bound grant', async () => {
+    const provider = new NullProvider({
+      scripts: [{ textDeltas: ['should not run'], finishReason: 'stop' }],
+    });
+    const tool = createSubagentTool({ tools: [] });
+    const out = await tool.execute({ task: 'Do a task' }, makeCtx(provider));
+    expect(stringifyToolResult(out)).toContain('authorization expired');
+    expect(provider.callCount).toBe(0);
+  });
+
+  it('does not start after the delegation grant has been revoked', async () => {
+    const provider = new NullProvider({
+      scripts: [{ textDeltas: ['should not run'], finishReason: 'stop' }],
+    });
+    const args = { task: 'Do a task' };
+    const tool = createSubagentTool({ tools: [] });
+    const out = await tool.execute(args, {
+      ...makeCtx(provider, 'subagent', args),
+      authorizeEffect: async () => false,
+    });
+    expect(stringifyToolResult(out)).toContain('authorization expired');
+    expect(provider.callCount).toBe(0);
+  });
+
+  it('does not start after the delegation grant expires', async () => {
+    const provider = new NullProvider({
+      scripts: [{ textDeltas: ['should not run'], finishReason: 'stop' }],
+    });
+    const args = { task: 'Do a task' };
+    const action = {
+      kind: 'subagent' as const,
+      tool: 'subagent',
+      task: args.task,
+      argsDigest: permissionArgumentsDigest(args),
+    };
+    let now = 10;
+    const ledger = new ActionAuthorizationLedger(
+      '/workspace',
+      'run-1',
+      () => 'policy-1',
+      () => now,
+      25,
+    );
+    ledger.issue(action, 'once');
+    now = 35;
+    const tool = createSubagentTool({ tools: [] });
+    const out = await tool.execute(args, {
+      ...makeCtx(provider),
+      approvedActions: [action],
+      authorizeEffect: async (approved) => ledger.consumeNext(approved),
+    });
+    expect(stringifyToolResult(out)).toContain('authorization expired');
+    expect(provider.callCount).toBe(0);
+  });
+
   it('returns the subagent report as the tool result', async () => {
     const provider = new NullProvider({
       scripts: [{ textDeltas: ['report body'], finishReason: 'stop' }],
     });
     const tool = createSubagentTool({ tools: [] });
 
-    const out = await tool.execute({ task: 'Do a task', name: 'writer' }, makeCtx(provider));
+    const args = { task: 'Do a task', name: 'writer' };
+    const out = await tool.execute(args, makeCtx(provider, 'subagent', args));
 
     expect(stringifyToolResult(out)).toContain('writer');
     expect(stringifyToolResult(out)).toContain('report body');
@@ -132,7 +211,7 @@ describe('createSubagentTool', () => {
     const out = await tool.execute(
       { task: 'Echo ping', name: 'helper' },
       {
-        ...makeCtx(provider),
+        ...makeCtx(provider, 'subagent', { task: 'Echo ping', name: 'helper' }),
         permissions: {
           check: (action) => {
             checked.push({ kind: action.kind });
@@ -148,7 +227,8 @@ describe('createSubagentTool', () => {
 
   it('errors when no provider is available in the tool context', async () => {
     const tool = createSubagentTool({ tools: [] });
-    const out = await tool.execute({ task: 'Do a task' }, makeCtx());
+    const args = { task: 'Do a task' };
+    const out = await tool.execute(args, makeCtx(undefined, 'subagent', args));
     expect(stringifyToolResult(out)).toContain('no provider');
   });
 
@@ -161,7 +241,8 @@ describe('createSubagentTool', () => {
     });
     const tool = createSubagentTool({ tools: [], provider: smallProvider });
 
-    const out = await tool.execute({ task: 'Do a task', name: 'writer' }, makeCtx(parentProvider));
+    const args = { task: 'Do a task', name: 'writer' };
+    const out = await tool.execute(args, makeCtx(parentProvider, 'subagent', args));
 
     expect(stringifyToolResult(out)).toContain('small model report');
     expect(stringifyToolResult(out)).not.toContain('should not be used');
@@ -178,7 +259,8 @@ describe('createReviewTool', () => {
     });
     const tool = createReviewTool({ tools: [] });
 
-    const out = await tool.execute({ target: 'src/lib/a.ts' }, makeCtx(provider));
+    const args = { target: 'src/lib/a.ts' };
+    const out = await tool.execute(args, makeCtx(provider, 'review', args));
 
     expect(stringifyToolResult(out)).toContain('review');
     expect(stringifyToolResult(out)).toContain('ISSUE: wrong constant');
@@ -202,7 +284,8 @@ describe('createReviewTool', () => {
     });
     const tool = createReviewTool({ tools: [], provider: smallProvider });
 
-    const out = await tool.execute({ target: 'src/lib/a.ts' }, makeCtx(parentProvider));
+    const args = { target: 'src/lib/a.ts' };
+    const out = await tool.execute(args, makeCtx(parentProvider, 'review', args));
 
     expect(stringifyToolResult(out)).toContain('ISSUE: found by small model');
     expect(smallProvider.callCount).toBeGreaterThan(0);

@@ -1,11 +1,4 @@
 import type { Tool } from '@helion/agent-core';
-import {
-  createGithubRepoTool,
-  createGithubSearchTool,
-  createRedditSearchTool,
-  createTwitterReadTool,
-  createTwitterSearchTool,
-} from './social.js';
 import { createWebReadTool } from './web-read.js';
 
 export type ReachDeps = {
@@ -13,21 +6,7 @@ export type ReachDeps = {
 };
 
 export function createReachTools(_deps?: ReachDeps): Tool[] {
-  return [
-    createWebReadTool(),
-    createGithubRepoTool(),
-    createGithubSearchTool(),
-    createTwitterReadTool(),
-    createTwitterSearchTool(),
-    createRedditSearchTool(),
-  ];
+  return [createWebReadTool()];
 }
 
 export { createWebReadTool, buildWebReadArgs, WebReadParameters } from './web-read.js';
-export {
-  createGithubRepoTool,
-  createGithubSearchTool,
-  createTwitterReadTool,
-  createTwitterSearchTool,
-  createRedditSearchTool,
-} from './social.js';

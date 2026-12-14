@@ -11,6 +11,7 @@ import {
   type ProviderId,
   isRetryableProviderMessage,
   isRetryableProviderStatus,
+  retryAfterMsFromHeaders,
 } from '@helion/agent-core';
 import { type NativeTokenizer, type TokenizerEncoding, createTokenizer } from '@helion/native';
 import { DEFAULT_AGENT, type PooledAgent } from '@helion/provider-shared';
@@ -216,12 +217,14 @@ export class AnthropicProvider implements ModelProvider {
 
 function toErrorChunk(err: unknown): CompletionChunk {
   if (err instanceof Anthropic.APIError) {
+    const retryAfterMs = retryAfterMsFromHeaders(err.headers);
     return {
       type: 'error',
       error: {
         message: err.message,
         code: String(err.status),
         retryable: isRetryableProviderStatus(err.status),
+        ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
       },
     };
   }
@@ -348,8 +351,8 @@ export function toCompletionChunk(
     }
     case 'message_delta': {
       const base = {
-        input_tokens: usage?.input_tokens ?? 0,
         output_tokens: event.usage.output_tokens,
+        ...(usage?.input_tokens !== undefined ? { input_tokens: usage.input_tokens } : {}),
       };
       if (usage?.cache_read_input_tokens !== undefined) {
         return {

@@ -12,6 +12,7 @@
 // Requires the Bun runtime: the build goes through `Bun.build` so the
 // `react-devtools-core` stub plugin can be applied. See scripts/lib/build.mjs.
 
+import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { platform } from 'node:process';
@@ -37,6 +38,20 @@ for (let i = 0; i < args.length; i++) {
 }
 
 const repoRoot = resolve(import.meta.dirname, '..');
+const target = targetTriple || defaultTarget();
+const hostTarget = `${platform === 'win32' ? 'windows' : platform === 'darwin' ? 'darwin' : 'linux'}-${process.arch === 'arm64' ? 'arm64' : 'x64'}`;
+if (!target.includes(hostTarget)) {
+  throw new Error(
+    `the native mutation broker must match the CLI host target (${hostTarget}); got ${target}`,
+  );
+}
+const helperBuild = spawnSync(
+  process.execPath,
+  [join(repoRoot, 'packages', 'sandbox-helper', 'scripts', 'build.mjs')],
+  { cwd: repoRoot, env: { ...process.env, HELION_SANDBOX_HELPER_STRICT: '1' }, stdio: 'inherit' },
+);
+if (helperBuild.error) throw helperBuild.error;
+if (helperBuild.status !== 0) process.exit(helperBuild.status ?? 1);
 const cliEntry = join(repoRoot, 'packages', 'cli', 'src', 'bin', 'helion.ts');
 const outName = platform === 'win32' ? 'helion.exe' : 'helion';
 const outDir = join(repoRoot, 'dist');
@@ -49,7 +64,6 @@ if (!existsSync(cliEntry)) {
   process.exit(1);
 }
 
-const target = targetTriple || defaultTarget();
 console.warn(`[build-cli] bun build --compile --target ${target} ${cliEntry} --outfile ${outPath}`);
 try {
   await buildBinary({
@@ -68,19 +82,18 @@ console.warn(`[build-cli] binary ready: ${outPath} (${st.size} bytes)`);
 copySandboxHelper(outPath);
 
 /**
- * Ship the Windows sandbox helper next to the binary.
+ * Ship the native mutation broker next to the binary. Windows also uses this
+ * executable for sandbox process containment.
  *
  * The helper creates the Job Object that contains a sandboxed command's
- * process tree. Without it next to the CLI, the shell tool refuses every
- * command (fail closed) rather than running one uncontained.
+ * process tree. Packaged mutations also fail closed if the broker is absent.
  */
 function copySandboxHelper(binaryPath) {
-  if (platform !== 'win32') return;
-  const helperName = 'helion-sandbox.exe';
+  const helperName = platform === 'win32' ? 'helion-sandbox.exe' : 'helion-sandbox';
   const source = join(repoRoot, 'packages', 'sandbox-helper', 'bin', helperName);
   if (!existsSync(source)) {
     console.warn(
-      `[build-cli] the sandbox helper is missing (${source}) — build it with \`bun run build:sandbox-helper\`; shell commands will be refused until it exists`,
+      `[build-cli] the native helper is missing (${source}) — build it with \`bun run build:sandbox-helper\``,
     );
     return;
   }

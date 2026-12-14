@@ -10,6 +10,7 @@ import {
   createLspTools,
   formatDiagnostic,
 } from '@helion/lsp';
+import { createReachTools } from '@helion/reach';
 import {
   type EditDiagnosticsProvider,
   createBuiltinTools,
@@ -23,6 +24,7 @@ export type ToolSource =
   | 'shell'
   | 'search'
   | 'edit'
+  | 'network'
   | 'subagent'
   | 'lsp';
 
@@ -57,6 +59,7 @@ const TOOL_SPECS: ReadonlyArray<{
   },
   { name: 'glob', description: 'List files matching a glob', source: 'search' },
   { name: 'grep', description: 'Search file contents', source: 'search' },
+  { name: 'web_read', description: 'Read a public web page', source: 'network' },
   {
     name: 'subagent',
     description: 'Spawn an isolated subagent with a fresh context for a focused task',
@@ -129,6 +132,7 @@ export async function listBuiltInTools(opts: ListBuiltInToolsOptions): Promise<T
     .filter((t): t is Tool => t !== undefined);
   return [
     ...tools,
+    ...createReachTools(),
     createUpdateRulesTool(fs, { grounding }),
     createSubagentTool({ tools: subagentTools }),
     createReviewTool({ tools: reviewTools }),
@@ -159,7 +163,7 @@ async function buildFileStore(cwd: string): Promise<FileStore> {
   await fsp.access(root).catch(() => {
     // cwd missing is non-fatal; tools will report errors when invoked.
   });
-  const store = new FileStore(root, matcher);
+  const store = new FileStore(root, matcher, { requireMutationJournal: true });
   activeFileStore = store;
   return store;
 }
@@ -167,7 +171,7 @@ async function buildFileStore(cwd: string): Promise<FileStore> {
 /**
  * The FileStore the built-in tools were built around, if they were. Surfaces
  * attach the session's mutation journal to it (`setMutationJournal`) once the
- * session exists, so every file mutation is journaled before it commits.
+ * session exists. Mutations fail closed until that journal is attached.
  */
 let activeFileStore: FileStore | undefined;
 

@@ -3,7 +3,7 @@ import type { FileStore } from '@helion/fs';
 import type { FileJournalEntry, SessionStore } from '@helion/sessions';
 
 export type UndoResult = {
-  restored: { path: string; content: string } | null;
+  restored: { path: string; content: string | null } | null;
   reason?: string;
   popFrom?: 'undo' | 'redo';
 };
@@ -35,7 +35,7 @@ export function pushUndo(state: UndoRedoState, entry: FileJournalEntry): void {
 export async function undo(state: UndoRedoState, fs: FileStore): Promise<UndoResult> {
   const entry = state.undoStack.pop();
   if (!entry) return { restored: null, reason: 'nothing to undo' };
-  if (entry.nextContent === undefined) {
+  if (entry.nextExists !== false && entry.nextContent === undefined) {
     state.undoStack.push(entry);
     return {
       restored: null,
@@ -43,13 +43,18 @@ export async function undo(state: UndoRedoState, fs: FileStore): Promise<UndoRes
     };
   }
   const storePath = toStorePath(entry.path, fs);
-  const conflict = await conflictReason(fs, storePath, entry.nextContent);
+  const expectedPostImage = entry.nextExists === false ? null : entry.nextContent;
+  if (expectedPostImage === undefined) {
+    state.undoStack.push(entry);
+    return { restored: null, reason: `cannot verify the current state of ${entry.path}` };
+  }
+  const conflict = await conflictReason(fs, storePath, expectedPostImage);
   if (conflict !== null) {
     state.undoStack.push(entry);
     return { restored: null, reason: conflict };
   }
   try {
-    await fs.applyEdit({ kind: 'overwrite', path: storePath, content: entry.content });
+    await restorePreImage(fs, storePath, entry, expectedPostImage);
   } catch (err) {
     state.undoStack.push(entry);
     return {
@@ -58,14 +63,17 @@ export async function undo(state: UndoRedoState, fs: FileStore): Promise<UndoRes
     };
   }
   state.redoStack.push(inverseOf(entry));
-  return { restored: { path: entry.path, content: entry.content }, popFrom: 'undo' };
+  return {
+    restored: { path: entry.path, content: entry.previousExists === false ? null : entry.content },
+    popFrom: 'undo',
+  };
 }
 
 /** Redoes the last undone mutation, under the same conflict gate as undo. */
 export async function redo(state: UndoRedoState, fs: FileStore): Promise<UndoResult> {
   const entry = state.redoStack.pop();
   if (!entry) return { restored: null, reason: 'nothing to redo' };
-  if (entry.nextContent === undefined) {
+  if (entry.nextExists !== false && entry.nextContent === undefined) {
     state.redoStack.push(entry);
     return {
       restored: null,
@@ -73,13 +81,18 @@ export async function redo(state: UndoRedoState, fs: FileStore): Promise<UndoRes
     };
   }
   const storePath = toStorePath(entry.path, fs);
-  const conflict = await conflictReason(fs, storePath, entry.nextContent);
+  const expectedPostImage = entry.nextExists === false ? null : entry.nextContent;
+  if (expectedPostImage === undefined) {
+    state.redoStack.push(entry);
+    return { restored: null, reason: `cannot verify the current state of ${entry.path}` };
+  }
+  const conflict = await conflictReason(fs, storePath, expectedPostImage);
   if (conflict !== null) {
     state.redoStack.push(entry);
     return { restored: null, reason: conflict };
   }
   try {
-    await fs.applyEdit({ kind: 'overwrite', path: storePath, content: entry.content });
+    await restorePreImage(fs, storePath, entry, expectedPostImage);
   } catch (err) {
     state.redoStack.push(entry);
     return {
@@ -88,7 +101,28 @@ export async function redo(state: UndoRedoState, fs: FileStore): Promise<UndoRes
     };
   }
   state.undoStack.push(inverseOf(entry));
-  return { restored: { path: entry.path, content: entry.content }, popFrom: 'redo' };
+  return {
+    restored: { path: entry.path, content: entry.previousExists === false ? null : entry.content },
+    popFrom: 'redo',
+  };
+}
+
+async function restorePreImage(
+  fs: FileStore,
+  storePath: string,
+  entry: FileJournalEntry,
+  expectedPostImage: string | null,
+): Promise<void> {
+  if (entry.previousExists === false) {
+    if (expectedPostImage === null) return;
+    await fs.remove(storePath, expectedPostImage);
+    return;
+  }
+  await fs.applyEdit(
+    expectedPostImage === null
+      ? { kind: 'create', path: storePath, content: entry.content }
+      : { kind: 'overwrite', path: storePath, content: entry.content },
+  );
 }
 
 /**
@@ -118,7 +152,7 @@ function isEscapeRel(rel: string): boolean {
 async function conflictReason(
   fs: FileStore,
   entryPath: string,
-  expected: string,
+  expected: string | null,
 ): Promise<string | null> {
   let current: string | null = null;
   try {
@@ -126,10 +160,12 @@ async function conflictReason(
   } catch {
     current = null;
   }
-  if (current === null) {
-    return `refusing to restore ${entryPath}: the file no longer exists, so the recorded state no longer matches`;
+  if (expected === null) {
+    return current === null
+      ? null
+      : `refusing to restore ${entryPath}: the file exists, but the recorded state says it should be absent`;
   }
-  if (current !== expected) {
+  if (current === null || current !== expected) {
     return `refusing to restore ${entryPath}: the file changed after this snapshot was recorded (a later edit or an external change)`;
   }
   return null;
@@ -142,11 +178,15 @@ async function conflictReason(
  * the entry being inverted so the pair reads as one history.
  */
 function inverseOf(entry: FileJournalEntry): FileJournalEntry {
+  const postImageExists = entry.nextExists !== false;
+  const previousImageExists = entry.previousExists !== false;
   return {
     seq: entry.seq,
     path: entry.path,
     content: entry.nextContent ?? '',
-    nextContent: entry.content,
+    previousExists: postImageExists,
+    ...(previousImageExists ? { nextContent: entry.content } : {}),
+    nextExists: previousImageExists,
     recordedAt: Date.now(),
   };
 }

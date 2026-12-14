@@ -5,7 +5,11 @@ import { type EditResult, type FileEdit, applyEdit } from './edit.js';
 import type { FileFingerprint } from './grounding.js';
 import { type FileEntry, IgnoreMatcher, defaultIgnoreRules } from './ignore.js';
 import type { FileMutationJournal } from './journal.js';
-import { resolveReal, resolveWithin } from './path-jail.js';
+import { runMutationBroker } from './mutation-broker.js';
+import { PathEscapeError, resolveReal, resolveWithin } from './path-jail.js';
+import { FileVersionConflictError } from './version-conflict.js';
+
+export { FileVersionConflictError } from './version-conflict.js';
 
 export type FileStat = {
   path: string;
@@ -22,6 +26,8 @@ export type FileStat = {
 
 export type FileStoreOptions = {
   followSymlinks: boolean;
+  /** Refuse file mutations until a recovery journal is attached. */
+  requireMutationJournal?: boolean;
   /**
    * When set, every mutation records its pre-image through this journal and
    * the mutation is refused when the journal fails. The recoverability the
@@ -29,12 +35,14 @@ export type FileStoreOptions = {
    * surfaces (chat, run, headless, daemon) attach the session's journal.
    */
   mutationJournal?: FileMutationJournal;
+  /** Override the bundled native broker path. Primarily used by product launchers and tests. */
+  mutationBrokerPath?: string;
 };
 
-export class FileVersionConflictError extends Error {
-  constructor(public readonly path: string) {
-    super(`File changed since it was read: ${path}`);
-    this.name = 'FileVersionConflictError';
+export class MissingFileMutationJournalError extends Error {
+  constructor() {
+    super('file mutation requires an attached recovery journal');
+    this.name = 'MissingFileMutationJournalError';
   }
 }
 
@@ -46,6 +54,8 @@ export class FileStore {
    */
   private mutationJournal: FileMutationJournal | null;
   private readonly followSymlinks: boolean;
+  private readonly requireMutationJournal: boolean;
+  private readonly mutationBrokerPath: string | null;
 
   constructor(
     public readonly root: string,
@@ -53,7 +63,9 @@ export class FileStore {
     options: Partial<FileStoreOptions> = {},
   ) {
     this.followSymlinks = options.followSymlinks ?? false;
+    this.requireMutationJournal = options.requireMutationJournal ?? false;
     this.mutationJournal = options.mutationJournal ?? null;
+    this.mutationBrokerPath = options.mutationBrokerPath ?? bundledMutationBrokerPath();
   }
 
   /**
@@ -102,7 +114,7 @@ export class FileStore {
    */
   async readWithStat(requested: string): Promise<{ content: string; stat: FileStat }> {
     const abs = await this.resolveInside(requested);
-    const handle = await openReadOnly(abs);
+    const handle = await openReadOnly(abs, this.root, this.followSymlinks);
     try {
       const stats = await handle.stat({ bigint: true });
       const bytes = await handle.readFile();
@@ -117,7 +129,7 @@ export class FileStore {
 
   async readBytes(requested: string): Promise<Uint8Array> {
     const abs = await this.resolveInside(requested);
-    const handle = await openReadOnly(abs);
+    const handle = await openReadOnly(abs, this.root, this.followSymlinks);
     try {
       return new Uint8Array(await handle.readFile());
     } finally {
@@ -138,21 +150,79 @@ export class FileStore {
 
   async stat(requested: string): Promise<FileStat> {
     const abs = await this.resolveInside(requested);
-    const metadata = await fsp.stat(abs, { bigint: true });
-    if (metadata.isDirectory()) return toFileStat(abs, metadata);
-    return (await this.readResolvedWithStat(abs)).stat;
+    const handle = await openReadOnly(abs, this.root, this.followSymlinks);
+    try {
+      const before = await handle.stat({ bigint: true });
+      if (!before.isFile()) return toFileStat(abs, before);
+      const bytes = await handle.readFile();
+      const after = await handle.stat({ bigint: true });
+      if (!sameStatIdentity(before, after)) throw new FileVersionConflictError(requested);
+      const pathStats = await fsp.stat(abs, { bigint: true });
+      if (!sameFileIdentity(after, pathStats)) throw new FileVersionConflictError(requested);
+      return toFileStat(abs, after, contentHash(bytes));
+    } finally {
+      await handle.close();
+    }
   }
 
   async write(requested: string, content: string): Promise<void> {
     const abs = await this.resolveInside(requested);
     await withPathMutationLock(abs, async () => {
       let original: string | null = null;
+      let expectedFingerprint: FileFingerprint | null = null;
       try {
-        original = (await this.readResolvedWithStat(abs)).content;
+        const current = await this.readResolvedWithStat(abs);
+        original = current.content;
+        expectedFingerprint = toFingerprint(current.stat);
       } catch (error) {
         if (!isMissingPath(error)) throw error;
       }
-      await this.commitMutation(abs, original, content);
+      await this.commitMutation(abs, original, content, expectedFingerprint);
+    });
+  }
+
+  async remove(requested: string, expectedContent: string): Promise<void> {
+    const abs = await this.resolveInside(requested);
+    await withPathMutationLock(abs, async () => {
+      const current = await this.readResolvedWithStat(abs);
+      if (current.content !== expectedContent) throw new FileVersionConflictError(requested);
+      const journal = this.mutationJournal;
+      if (this.requireMutationJournal && journal === null) {
+        throw new MissingFileMutationJournalError();
+      }
+      const expected = toFingerprint(current.stat);
+      await assertExpectedVersion(abs, expected);
+      if (journal) {
+        await journal.recordPreImage({
+          path: this.relativeToRoot(abs),
+          prevContent: current.content,
+          nextContent: null,
+        });
+      }
+      await assertExpectedVersion(abs, expected);
+      if (this.mutationBrokerPath !== null) {
+        await runMutationBroker(this.mutationBrokerPath, {
+          root: this.root,
+          path: this.relativeToRoot(abs),
+          operation: 'remove',
+          expected,
+          content: '',
+        });
+      } else {
+        await fsp.unlink(abs);
+      }
+      if (process.platform !== 'win32') {
+        const dir = await fsp.open(path.dirname(abs), 'r').catch(() => null);
+        if (dir !== null) {
+          try {
+            await dir.sync();
+          } catch {
+            // Match atomicWrite: some filesystems do not support directory fsync.
+          } finally {
+            await dir.close();
+          }
+        }
+      }
     });
   }
 
@@ -181,20 +251,21 @@ export class FileStore {
       }
       const fileExists = current !== null;
       const original = current?.content ?? '';
+      const expectedFingerprint = current ? toFingerprint(current.stat) : null;
       const result = applyEdit(original, edit, fileExists);
       if (!result.ok) return result;
       await this.commitMutation(
         abs,
         fileExists ? original : null,
         result.newContent,
-        options.expectedFingerprint,
+        expectedFingerprint,
       );
       return result;
     });
   }
 
   private async readResolvedWithStat(abs: string): Promise<{ content: string; stat: FileStat }> {
-    const handle = await openReadOnly(abs);
+    const handle = await openReadOnly(abs, this.root, this.followSymlinks);
     try {
       const stats = await handle.stat({ bigint: true });
       const bytes = await handle.readFile();
@@ -218,6 +289,9 @@ export class FileStore {
     expectedFingerprint?: FileFingerprint | null,
   ): Promise<void> {
     const journal = this.mutationJournal;
+    if (this.requireMutationJournal && journal === null) {
+      throw new MissingFileMutationJournalError();
+    }
     await assertExpectedVersion(abs, expectedFingerprint);
     if (journal) {
       await journal.recordPreImage({
@@ -226,8 +300,18 @@ export class FileStore {
         nextContent,
       });
     }
-    await fsp.mkdir(path.dirname(abs), { recursive: true });
-    await atomicWrite(abs, nextContent, expectedFingerprint);
+    if (this.mutationBrokerPath !== null) {
+      await runMutationBroker(this.mutationBrokerPath, {
+        root: this.root,
+        path: this.relativeToRoot(abs),
+        operation: 'write',
+        expected: expectedFingerprint ?? null,
+        content: nextContent,
+      });
+    } else {
+      await fsp.mkdir(path.dirname(abs), { recursive: true });
+      await atomicWrite(abs, nextContent, expectedFingerprint);
+    }
   }
 
   private relativeToRoot(abs: string): string {
@@ -284,10 +368,41 @@ export class FileStore {
   }
 }
 
-function openReadOnly(abs: string) {
+function bundledMutationBrokerPath(): string | null {
+  const executableName = path.basename(process.execPath).toLowerCase();
+  if (!executableName.startsWith('helion')) return null;
+  const brokerName = process.platform === 'win32' ? 'helion-sandbox.exe' : 'helion-sandbox';
+  return path.join(path.dirname(process.execPath), brokerName);
+}
+
+async function openReadOnly(abs: string, root = path.dirname(abs), followSymlinks = false) {
   const flags =
-    process.platform === 'win32' ? 'r' : constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
-  return fsp.open(abs, flags);
+    process.platform === 'win32'
+      ? 'r'
+      : constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+  const handle = await fsp.open(abs, flags);
+  try {
+    const stats = await handle.stat({ bigint: true });
+    if (stats.isFile() && stats.nlink > 1n) {
+      throw new PathEscapeError(abs, root);
+    }
+    try {
+      await resolveReal(abs, root, { allowAbsolute: true, followSymlinks });
+      const pathStats = await fsp.stat(abs, { bigint: true });
+      if (!sameFileIdentity(stats, pathStats)) throw new FileVersionConflictError(abs);
+    } catch (error) {
+      if (isMissingPath(error)) throw new FileVersionConflictError(abs);
+      throw error;
+    }
+    return handle;
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
+}
+
+function sameFileIdentity(a: BigIntStats, b: BigIntStats): boolean {
+  return a.dev === b.dev && a.ino === b.ino && a.isFile() === b.isFile();
 }
 
 function toFileStat(abs: string, s: Stats | BigIntStats, digest?: string): FileStat {
@@ -368,6 +483,26 @@ async function atomicWrite(
     throw err;
   }
   await handle.close();
+  if (expectedFingerprint === null) {
+    try {
+      // link() publishes the fully-written temp file only if the target is
+      // still absent. rename() would replace a file created after the last
+      // fingerprint check, losing another process's data.
+      await fsp.link(tmp, abs);
+    } catch (error) {
+      await fsp.unlink(tmp).catch(() => {});
+      if (
+        error instanceof Error &&
+        ['EEXIST', 'ENOTEMPTY'].includes((error as NodeJS.ErrnoException).code ?? '')
+      ) {
+        throw new FileVersionConflictError(abs);
+      }
+      throw error;
+    }
+    await fsp.unlink(tmp).catch(() => {});
+    await syncParentDirectory(abs);
+    return;
+  }
   try {
     await assertExpectedVersion(abs, expectedFingerprint);
     await fsp.rename(tmp, abs);
@@ -397,18 +532,20 @@ async function atomicWrite(
     }
   }
   if (process.platform !== 'win32') {
-    // Sync the parent directory so the rename itself survives a crash.
-    const dir = await fsp.open(path.dirname(abs), 'r').catch(() => null);
-    if (dir !== null) {
-      try {
-        await dir.sync();
-      } catch {
-        // Directory fsync is unsupported on some filesystems; the rename is
-        // still ordered after the file's own sync either way.
-      } finally {
-        await dir.close();
-      }
-    }
+    await syncParentDirectory(abs);
+  }
+}
+
+async function syncParentDirectory(abs: string): Promise<void> {
+  // Sync the directory entry so the create/rename itself survives a crash.
+  const dir = await fsp.open(path.dirname(abs), 'r').catch(() => null);
+  if (dir === null) return;
+  try {
+    await dir.sync();
+  } catch {
+    // Directory fsync is unsupported on some filesystems.
+  } finally {
+    await dir.close();
   }
 }
 

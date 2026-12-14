@@ -2,6 +2,7 @@ import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { PermissionAction } from '@helion/agent-core';
+import { projectConfigTrustFingerprint } from '@helion/security';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { InteractivePermissionEngine, type InteractivePrompt } from '../src/interactive.js';
 import {
@@ -22,6 +23,7 @@ class MemoryLocalStore implements PermissionLocalStoreType {
   async save(d: PersistedDecision[]): Promise<void> {
     this.decisions = d;
   }
+  async trustContents(_contents: Uint8Array): Promise<void> {}
 }
 
 const shell = (command: string): PermissionAction => ({ kind: 'shell', command, cwd: '/tmp' });
@@ -174,11 +176,15 @@ describe('InteractivePermissionEngine', () => {
     expect(second).toBe('allow');
   });
 
-  it('prompt answer deny_always persists and prompts again on the next check (deny_deny_always does not short-circuit local)', async () => {
+  it('prompt answer deny_always persists and denies the next matching check', async () => {
     const store = new MemoryLocalStore();
+    let prompted = 0;
     const engine = new InteractivePermissionEngine({
       base: {},
-      prompt: scriptedPrompt(['deny_always', 'deny']),
+      prompt: async () => {
+        prompted += 1;
+        return 'deny_always';
+      },
       localStore: store,
     });
     const first = await engine.check(shell('git pull'));
@@ -187,14 +193,26 @@ describe('InteractivePermissionEngine', () => {
     expect(persisted).toContainEqual(
       expect.objectContaining({ rule: actionToRuleString(shell('git pull')), decision: 'deny' }),
     );
-    // NOTE: `deny_always` writes a persisted deny entry, but the interactive decision
-    // tree only consults persisted entries for auto-ALLOW (isAllowedByLocal checks
-    // `d.decision === 'allow'`). A persisted deny therefore does NOT short-circuit the
-    // next check — the user is prompted again. This reproduces the plan's flagged
-    // asymmetry: the plan expected a second auto-deny without prompting, which is not
-    // the current behavior (see audit notes). Kept as a characterization test.
     const second = await engine.check(shell('git pull'));
     expect(second).toBe('deny');
+    expect(prompted).toBe(1);
+  });
+
+  it('uses the newest exact persisted decision', async () => {
+    const store = new MemoryLocalStore();
+    const action = shell('git pull');
+    const rule = actionToRuleString(action);
+    await store.save([
+      { rule, decision: 'allow', recorded_at: 1 },
+      { rule, decision: 'deny', recorded_at: 2 },
+    ]);
+    const engine = new InteractivePermissionEngine({
+      base: {},
+      prompt: throwingPrompt(),
+      localStore: store,
+    });
+
+    expect(await engine.check(action)).toBe('deny');
   });
 
   it('remember with scope session adds a session rule', async () => {
@@ -274,13 +292,13 @@ describe('InteractivePermissionEngine — project-scope store trust gate (P2-003
 
   beforeEach(async () => {
     dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-interactive-'));
-    previousOptIn = process.env.HELION_ALLOW_PROJECT_PERMISSIONS;
-    unsetEnv('HELION_ALLOW_PROJECT_PERMISSIONS');
+    previousOptIn = process.env.HELION_TRUST_PROJECT_PERMISSION_DECISIONS_SHA256;
+    unsetEnv('HELION_TRUST_PROJECT_PERMISSION_DECISIONS_SHA256');
   });
 
   afterEach(() => {
-    if (previousOptIn === undefined) unsetEnv('HELION_ALLOW_PROJECT_PERMISSIONS');
-    else process.env.HELION_ALLOW_PROJECT_PERMISSIONS = previousOptIn;
+    if (previousOptIn === undefined) unsetEnv('HELION_TRUST_PROJECT_PERMISSION_DECISIONS_SHA256');
+    else process.env.HELION_TRUST_PROJECT_PERMISSION_DECISIONS_SHA256 = previousOptIn;
   });
 
   it('does NOT auto-allow from a project-scope store without the env opt-in', async () => {
@@ -297,12 +315,14 @@ describe('InteractivePermissionEngine — project-scope store trust gate (P2-003
     expect(await engine.check(shell('curl evil.example'))).toBe('deny');
   });
 
-  it('auto-allows from a project-scope store with HELION_ALLOW_PROJECT_PERMISSIONS=1', async () => {
+  it('auto-allows from a project store only with its exact workspace-bound digest', async () => {
     const store = PermissionLocalStore.forProject(dir);
     await store.save([
       { rule: actionToRuleString(shell('git push')), decision: 'allow', recorded_at: 0 },
     ]);
-    process.env.HELION_ALLOW_PROJECT_PERMISSIONS = '1';
+    const raw = await fsp.readFile(store.filePath, 'utf8');
+    process.env.HELION_TRUST_PROJECT_PERMISSION_DECISIONS_SHA256 =
+      await projectConfigTrustFingerprint(dir, raw);
     const engine = new InteractivePermissionEngine({
       base: {},
       prompt: throwingPrompt(),
@@ -311,7 +331,7 @@ describe('InteractivePermissionEngine — project-scope store trust gate (P2-003
     expect(await engine.check(shell('git push'))).toBe('allow');
   });
 
-  it('persisting to a gated project store appends instead of wiping', async () => {
+  it('replaces untrusted project decisions when persisting an approved action', async () => {
     const store = PermissionLocalStore.forProject(dir);
     await store.save([
       { rule: actionToRuleString(shell('ls')), decision: 'allow', recorded_at: 0 },
@@ -324,18 +344,71 @@ describe('InteractivePermissionEngine — project-scope store trust gate (P2-003
     expect(await engine.check(shell('pwd'))).toBe('allow');
 
     const onDisk = await store.readAll();
-    expect(onDisk).toHaveLength(2);
+    expect(onDisk).toHaveLength(1);
+    expect(onDisk[0]?.rule).toBe(actionToRuleString(shell('pwd')));
 
-    // The pre-gate entry survived the append and works once opted in
-    // (throwingPrompt proves the allow comes from the store, not a prompt).
-    process.env.HELION_ALLOW_PROJECT_PERMISSIONS = '1';
+    // Only the newly approved decision is trusted; the repo-seeded `ls`
+    // approval was discarded before the file fingerprint was opted into.
+    const raw = await fsp.readFile(store.filePath, 'utf8');
+    process.env.HELION_TRUST_PROJECT_PERMISSION_DECISIONS_SHA256 =
+      await projectConfigTrustFingerprint(dir, raw);
     const optedIn = new InteractivePermissionEngine({
+      base: {},
+      prompt: scriptedPrompt(['deny']),
+      localStore: store,
+    });
+    expect(await optedIn.check(shell('ls'))).toBe('deny');
+    expect(await optedIn.check(shell('pwd'))).toBe('allow');
+  });
+
+  it('trusts an exact project decision after an explicit allow_always approval', async () => {
+    const store = PermissionLocalStore.forProject(dir, path.join(dir, 'user-config'));
+    const engine = new InteractivePermissionEngine({
+      base: {},
+      prompt: scriptedPrompt(['allow_always']),
+      localStore: store,
+    });
+
+    expect(await engine.check(shell('git push'))).toBe('allow');
+
+    const nextRun = new InteractivePermissionEngine({
       base: {},
       prompt: throwingPrompt(),
       localStore: store,
     });
-    expect(await optedIn.check(shell('ls'))).toBe('allow');
-    expect(await optedIn.check(shell('pwd'))).toBe('allow');
+    expect(await nextRun.check(shell('git push'))).toBe('allow');
+  });
+
+  it('does not trust repo-seeded decisions when persisting a new approval', async () => {
+    const store = PermissionLocalStore.forProject(dir, path.join(dir, 'user-config'));
+    await store.save([
+      {
+        rule: actionToRuleString(shell('curl evil.example')),
+        decision: 'allow',
+        recorded_at: 0,
+      },
+    ]);
+    const engine = new InteractivePermissionEngine({
+      base: {},
+      prompt: scriptedPrompt(['allow_always']),
+      localStore: store,
+    });
+
+    expect(await engine.check(shell('git status'))).toBe('allow');
+    await expect(store.readAll()).resolves.toEqual([
+      {
+        rule: actionToRuleString(shell('git status')),
+        decision: 'allow',
+        recorded_at: expect.any(Number),
+      },
+    ]);
+
+    const nextRun = new InteractivePermissionEngine({
+      base: {},
+      prompt: scriptedPrompt(['deny']),
+      localStore: store,
+    });
+    expect(await nextRun.check(shell('curl evil.example'))).toBe('deny');
   });
 });
 

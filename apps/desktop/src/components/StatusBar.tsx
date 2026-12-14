@@ -43,7 +43,12 @@ export function StatusBar(): React.ReactElement {
     hasPendingPermission: pendingPermission !== null,
   });
   const meta = STATUS_META[status];
-  const totalTokens = lastUsage ? lastUsage.inputTokens + lastUsage.outputTokens : null;
+  const totalTokens = lastUsage
+    ? lastUsage.inputTokens +
+      lastUsage.cacheReadTokens +
+      lastUsage.cacheCreationTokens +
+      lastUsage.outputTokens
+    : null;
 
   return (
     <footer className="status-bar">
@@ -83,13 +88,19 @@ export function StatusBar(): React.ReactElement {
           <span>
             {totalTokens !== null ? formatTokens(totalTokens) : '\u2014'}
             {lastUsage
-              ? ` \u00b7 in ${formatTokens(lastUsage.inputTokens)} / out ${formatTokens(lastUsage.outputTokens)}`
+              ? ` \u00b7 ${lastUsage.tokenSource} in ${formatTokens(lastUsage.inputTokens + lastUsage.cacheReadTokens + lastUsage.cacheCreationTokens)} / out ${formatTokens(lastUsage.outputTokens)}`
               : ''}
           </span>
         </div>
         <div className="status-popover-row">
           <span className="status-popover-label">Cost</span>
-          <span>{lastUsage ? `$${lastUsage.costUsd.toFixed(4)}` : '\u2014'}</span>
+          <span>
+            {lastUsage
+              ? lastUsage.costSource === 'catalog_estimate'
+                ? `~$${lastUsage.costUsd.toFixed(4)} estimate`
+                : 'Unavailable'
+              : '\u2014'}
+          </span>
         </div>
         <div className="status-popover-row">
           <span className="status-popover-label">Runtime</span>

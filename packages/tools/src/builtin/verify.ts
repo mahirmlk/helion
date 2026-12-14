@@ -85,7 +85,10 @@ export function createVerifyTool(options: VerifyToolOptions = {}): Tool {
       try {
         policy = options.policy ?? policyFromEnv();
       } catch (err) {
-        return errorResult(`Denied by policy: ${err instanceof Error ? err.message : String(err)}`);
+        return errorResult(
+          `Denied by policy: ${err instanceof Error ? err.message : String(err)}`,
+          'E_POLICY_LOAD',
+        );
       }
 
       const plan = await planFor(ctx);
@@ -137,7 +140,7 @@ export function createVerifyTool(options: VerifyToolOptions = {}): Tool {
             return {
               exitCode: null,
               stdout: '',
-              stderr: err instanceof Error ? err.message : String(err),
+              stderr: `E_SANDBOX_SETUP: ${err instanceof Error ? err.message : String(err)}`,
               durationMs: 0,
               blocked: true,
             };
@@ -158,11 +161,21 @@ export function createVerifyTool(options: VerifyToolOptions = {}): Tool {
             signal: ctx.abortSignal,
             sandbox,
           });
+          if (ran.spawnError !== undefined) {
+            return {
+              exitCode: null,
+              stdout: '',
+              stderr: `E_SANDBOX_SETUP: ${ran.spawnError}`,
+              durationMs: ran.durationMs,
+              blocked: true,
+            };
+          }
           return {
             exitCode: ran.exitCode,
             stdout: ran.stdout,
             stderr: ran.stderr,
             durationMs: ran.durationMs,
+            timedOut: ran.timedOut,
           };
         },
       });

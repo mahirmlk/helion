@@ -5,7 +5,7 @@ export type ScriptedResponse = {
   textDeltas?: string[];
   toolCalls?: Array<{ id: string; name: string; arguments: unknown }>;
   finishReason?: string;
-  usage?: { input_tokens: number; output_tokens: number };
+  usage?: { input_tokens?: number; output_tokens?: number };
 };
 
 export class NullProvider implements ModelProvider {

@@ -69,10 +69,6 @@ function isSandboxBackend(value: string): value is SandboxBackend {
   return (SANDBOX_BACKENDS as readonly string[]).includes(value);
 }
 
-function normalizeSandboxBackend(backend: SandboxBackend): SandboxBackend {
-  return backend === 'windows-appcontainer' ? 'windows-job-object' : backend;
-}
-
 function stripQuotes(v: string): string {
   const trimmed = v.trim();
   if (
@@ -150,19 +146,22 @@ export function defaultPolicy(): Policy {
  * Callers must fail closed — a policy that cannot be loaded is never
  * replaced by a permissive default.
  */
-export function policyFromEnv(env: NodeJS.ProcessEnv = process.env): Policy {
+export function policyFromEnv(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Policy {
   const policy = defaultPolicy();
-  policy.allowUnisolatedWindowsShell = env.HELION_UNSAFE_WINDOWS_SHELL === '1';
-  if (
-    env.HELION_SANDBOX === 'auto' ||
-    env.HELION_SANDBOX === 'macos-seatbelt' ||
-    env.HELION_SANDBOX === 'linux-bubblewrap' ||
-    env.HELION_SANDBOX === 'windows-job-object' ||
-    env.HELION_SANDBOX === 'windows-appcontainer' ||
-    env.HELION_SANDBOX === 'none'
-  ) {
-    policy.backend = normalizeSandboxBackend(env.HELION_SANDBOX);
+  const productBuild = process.env.HELION_PRODUCT_BUILD === '1';
+  if (productBuild && env.HELION_SANDBOX === 'none') {
+    throw new PolicyLoadError(
+      '<environment>',
+      'HELION_SANDBOX=none is unavailable in product builds; refusing uncontained shell execution',
+    );
   }
+  if (env.HELION_SANDBOX !== undefined && !isSandboxBackend(env.HELION_SANDBOX)) {
+    throw new PolicyLoadError('<environment>', `unknown sandbox backend "${env.HELION_SANDBOX}"`);
+  }
+  policy.allowUnisolatedWindowsShell = !productBuild && env.HELION_UNSAFE_WINDOWS_SHELL === '1';
+  if (env.HELION_SANDBOX !== undefined) policy.backend = env.HELION_SANDBOX;
   if (env.HELION_ALLOW_NETWORK === '1') policy.allowNetwork = true;
   if (env.HELION_ALLOW_BIN) {
     policy.allowBinaries = env.HELION_ALLOW_BIN.split(',')
@@ -232,7 +231,7 @@ function applyTomlKey(policy: Policy, key: string, value: string): void {
           'a policy file cannot set backend = "none" — use the HELION_SANDBOX environment variable to disable OS-level containment',
         );
       }
-      policy.backend = normalizeSandboxBackend(valueBackend);
+      policy.backend = valueBackend;
       return;
     }
     case 'allowNetwork':

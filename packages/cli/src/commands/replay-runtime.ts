@@ -1,7 +1,9 @@
-import { inspectReplayLines, parseReplayLine, replayEvents, replayLine } from '@helion/agent-core';
+import { inspectReplayLines, parseReplayLine, replayEvents } from '@helion/agent-core';
+import { isSensitivePath, redactSecrets } from '@helion/security';
 import { SessionStore } from '@helion/sessions';
 import { formatEvent } from '../lib/event-format.js';
 import { projectSessionsDir } from '../lib/paths.js';
+import { redactUnknown } from '../lib/session-redaction.js';
 
 export type ReplayFlags = {
   cwd: string;
@@ -46,9 +48,36 @@ export async function runReplay(flags: ReplayFlags): Promise<void> {
       process.exitCode = 1;
       return;
     }
+    const sensitiveToolCalls = new Set(
+      records.flatMap((record) => {
+        const event = record.event;
+        if (
+          event.type === 'tool_call_end' &&
+          (event.name === 'read' || event.name === 'grep') &&
+          isSensitivePath(toolPath(event.arguments))
+        ) {
+          return [event.id];
+        }
+        return [];
+      }),
+    );
 
     if (flags.json) {
-      for (const r of records) process.stdout.write(`${replayLine(r)}\n`);
+      for (const record of records) {
+        const safe = redactUnknown(record);
+        if (
+          isObject(safe) &&
+          isObject(safe.event) &&
+          record.event.type === 'tool_result' &&
+          sensitiveToolCalls.has(record.event.id)
+        ) {
+          safe.event.output = '[redacted:sensitive file output]';
+          if (isObject(safe.event.structured)) {
+            safe.event.structured = { type: 'text', content: '[redacted:sensitive file output]' };
+          }
+        }
+        process.stdout.write(`${JSON.stringify(safe)}\n`);
+      }
       return;
     }
 
@@ -69,12 +98,32 @@ export async function runReplay(flags: ReplayFlags): Promise<void> {
       sleep,
     })) {
       if (flags.json) continue;
-      const line = formatEvent(ev);
+      const line =
+        ev.type === 'tool_result' && sensitiveToolCalls.has(ev.id)
+          ? `✓ ${ev.name} [redacted:sensitive file output]`
+          : redactSecrets(formatEvent(ev)).text;
       process.stdout.write(`${line}\n`);
     }
   } finally {
     await store.close();
   }
+}
+
+function toolPath(argumentsValue: unknown): string {
+  let value = argumentsValue;
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value) as unknown;
+    } catch {
+      return '';
+    }
+  }
+  if (typeof value !== 'object' || value === null || !('path' in value)) return '';
+  return typeof value.path === 'string' ? value.path : '';
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 async function renderPause(): Promise<void> {

@@ -13,6 +13,7 @@ use crate::watcher::{self, WatcherHandle};
 
 #[derive(Default)]
 pub struct BridgeState {
+    pub session_control: Arc<Mutex<()>>,
     pub child: Arc<Mutex<Option<CommandChild>>>,
     pub writer: Arc<Mutex<Option<ipc::WriteHalf>>>,
     pub watcher: Arc<Mutex<Option<WatcherHandle>>>,
@@ -85,12 +86,19 @@ pub struct SwitchModelRequest {
     pub model: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StopSessionRequest {
+    pub session_id: String,
+}
+
 #[tauri::command]
 pub async fn start_session(
     app: AppHandle,
     state: State<'_, BridgeState>,
     req: StartSessionRequest,
 ) -> Result<StartSessionResponse, String> {
+    let _session_control = state.session_control.lock().await;
     let cwd_path = std::fs::canonicalize(&req.cwd)
         .map_err(|e| format!("cwd does not exist or cannot be resolved: {e}"))?;
     if !cwd_path.is_dir() {
@@ -142,6 +150,7 @@ pub async fn send_user_message(
     state: State<'_, BridgeState>,
     req: UserMessageRequest,
 ) -> Result<(), String> {
+    let _session_control = state.session_control.lock().await;
     ensure_active_session(&state, &req.session_id).await?;
     if req.content.len() > 256 * 1024 {
         return Err("message exceeds the desktop IPC limit".to_string());
@@ -158,11 +167,12 @@ pub async fn grant_permission(
     state: State<'_, BridgeState>,
     req: PermissionDecisionRequest,
 ) -> Result<(), String> {
+    let _session_control = state.session_control.lock().await;
     ensure_active_session(&state, &req.session_id).await?;
     if req.request_id.is_empty() || req.request_id.len() > 128 {
         return Err("invalid permission request id".to_string());
     }
-    if req.decision != "allow" && req.decision != "deny" {
+    if req.decision != "allow" && req.decision != "deny" && req.decision != "allow_always" {
         return Err("invalid permission decision".to_string());
     }
     let payload = serde_json::json!({
@@ -178,6 +188,7 @@ pub async fn switch_model(
     state: State<'_, BridgeState>,
     req: SwitchModelRequest,
 ) -> Result<(), String> {
+    let _session_control = state.session_control.lock().await;
     ensure_active_session(&state, &req.session_id).await?;
     if req.model.is_empty() || req.model.len() > 256 {
         return Err("invalid model identifier".to_string());
@@ -189,6 +200,32 @@ pub async fn switch_model(
     state.send_command(payload).await
 }
 
+#[tauri::command]
+pub async fn revoke_project_permissions(app: AppHandle, cwd: String) -> Result<String, String> {
+    if cwd.len() > 32 * 1024 {
+        return Err("project path exceeds the desktop IPC limit".to_string());
+    }
+    let workspace = PathBuf::from(cwd)
+        .canonicalize()
+        .map_err(|error| format!("could not resolve project path: {error}"))?;
+    if !workspace.is_dir() {
+        return Err("project path is not a directory".to_string());
+    }
+    let workspace = workspace
+        .to_str()
+        .ok_or_else(|| "project path is not valid Unicode".to_string())?;
+    sidecar::run_helion(
+        &app,
+        &[
+            "permissions".to_string(),
+            "revoke-project".to_string(),
+            "--cwd".to_string(),
+            workspace.to_string(),
+        ],
+    )
+    .await
+}
+
 /// How long the sidecar is given to unwind after an abort before it is killed.
 ///
 /// The abort frame lets the agent cancel its tools, cancel in-flight MCP
@@ -197,7 +234,12 @@ pub async fn switch_model(
 const ABORT_GRACE_MS: u64 = 5_000;
 
 #[tauri::command]
-pub async fn stop_session(state: State<'_, BridgeState>) -> Result<(), String> {
+pub async fn stop_session(
+    state: State<'_, BridgeState>,
+    req: StopSessionRequest,
+) -> Result<(), String> {
+    let _session_control = state.session_control.lock().await;
+    ensure_active_session(&state, &req.session_id).await?;
     // Ask the sidecar to stop first. The agent unwinds: pending tool calls
     // are cancelled, shell process trees are killed, and the run ends with a
     // terminal event the UI can render.
@@ -232,6 +274,7 @@ pub async fn restart_watcher(
     state: State<'_, BridgeState>,
     cwd: String,
 ) -> Result<(), String> {
+    let _session_control = state.session_control.lock().await;
     let path = std::fs::canonicalize(&cwd)
         .map_err(|e| format!("cwd does not exist or cannot be resolved: {e}"))?;
     let active = state.active_session.lock().await;
@@ -398,6 +441,24 @@ mod tests {
         let value =
             serde_json::json!({ "cwd": "C:/workspace", "env": { "HELION_SANDBOX": "none" } });
         assert!(serde_json::from_value::<StartSessionRequest>(value).is_err());
+    }
+
+    #[test]
+    fn stop_session_request_requires_the_originating_session_id() {
+        assert!(
+            serde_json::from_value::<StopSessionRequest>(serde_json::json!({
+                "session_id": "sess_1"
+            }))
+            .is_ok()
+        );
+        assert!(serde_json::from_value::<StopSessionRequest>(serde_json::json!({})).is_err());
+        assert!(
+            serde_json::from_value::<StopSessionRequest>(serde_json::json!({
+                "session_id": "sess_1",
+                "force": true
+            }))
+            .is_err()
+        );
     }
 
     #[test]

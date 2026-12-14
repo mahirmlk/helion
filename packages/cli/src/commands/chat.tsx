@@ -6,6 +6,8 @@ import {
   type Message,
   type ModelProvider,
   type PermissionAction,
+  type PermissionAnswer,
+  type PermissionDecision,
   type PermissionEngine,
   PlanExecutor,
   type PlanStep,
@@ -13,7 +15,7 @@ import {
   messageOf,
 } from '@helion/agent-core';
 import { buildAgent } from '@helion/context';
-import type { StaticRuleConfig } from '@helion/permissions';
+import type { PermissionLocalStore, StaticRuleConfig } from '@helion/permissions';
 import type { SessionStore } from '@helion/sessions';
 import { loadSubagents } from '@helion/subagents';
 import { Box, Text, useApp, useInput, useStdout } from 'ink';
@@ -33,7 +35,10 @@ import { HelpOverlay } from '../components/help-overlay.jsx';
 import { InputBox } from '../components/input-box.jsx';
 import { ThreePanelLayout } from '../components/layout.jsx';
 import { MessageStream } from '../components/message-stream.jsx';
-import { describePermission } from '../components/permission-bridge.js';
+import {
+  describePermission,
+  describePermissionArguments,
+} from '../components/permission-bridge.js';
 import { PermissionPrompt } from '../components/permission-prompt.jsx';
 import { PlanPrompt } from '../components/plan-prompt.jsx';
 import { SessionsPanel } from '../components/sessions-panel.jsx';
@@ -50,10 +55,14 @@ import { gitCommit, gitDiff, gitLog, gitStatus } from '../lib/git.js';
 import { clampPanelWidths, loadLayout, saveLayout } from '../lib/layout.js';
 import { mentionSummary, resolveMentions } from '../lib/mentions.js';
 import { getContextWindow } from '../lib/model-context.js';
-import { engineForAutonomy } from '../lib/permissions.js';
+import { SessionPermissionEngineCache, engineForAutonomy } from '../lib/permissions.js';
 import { createRelatedFilesProvider } from '../lib/related-files.js';
 import { extractCopyText, parseCopyTarget, renderTranscript } from '../lib/transcript.js';
 import type { UndoRedoState } from '../lib/undo-redo.js';
+import {
+  escapeContextFileAttribute,
+  readWorkspaceContextFile,
+} from '../lib/workspace-context-file.js';
 import { animationLoop, renderCore } from '../render/runtime.js';
 import {
   type DisplayMessage,
@@ -252,6 +261,9 @@ export type ChatAppOptions = {
    * config sources. Combined with the autonomy level for each turn.
    */
   permissionRules?: StaticRuleConfig;
+  permissionDefaultDecision?: PermissionDecision;
+  /** Project-local exact-action approvals, trust-recorded outside the project. */
+  permissionLocalStore?: PermissionLocalStore;
   /** Builds a live provider for /model switching and model cycling. */
   providerFactory?: (modelHint?: string) => Promise<ModelProvider | null>;
   onExit?: (
@@ -332,9 +344,18 @@ export function ChatApp(opts: ChatAppOptions) {
    *  rules loaded from `permissions.json`. High autonomy and --yolo
    *  auto-approve, but an explicit deny rule still wins — `--yolo` means
    *  "do not ask me", not "ignore the policy". */
+  const permissionEnginesRef = useRef(new SessionPermissionEngineCache());
   const engineForTurn = (): PermissionEngine => {
     const level = useCliStore.getState().autonomy;
-    return engineForAutonomy(level, opts.permissionRules ?? {}, opts.yolo === true);
+    return permissionEnginesRef.current.get(sessionId, level, () =>
+      engineForAutonomy(
+        level,
+        opts.permissionRules ?? {},
+        opts.yolo === true,
+        opts.permissionDefaultDecision,
+        opts.permissionLocalStore,
+      ),
+    );
   };
 
   const hydratedRef = useRef(false);
@@ -834,14 +855,13 @@ export function ChatApp(opts: ChatAppOptions) {
   const withContextFiles = async (text: string): Promise<string> => {
     const blocks: string[] = [];
     if (contextFiles.length > 0) {
-      const { promises: fsp } = await import('node:fs');
-      const { default: path } = await import('node:path');
       for (const rel of contextFiles) {
-        try {
-          const content = await fsp.readFile(path.resolve(opts.cwd, rel), 'utf8');
-          blocks.push(`<context_file path="${rel}">\n${content}\n</context_file>`);
-        } catch {
-          blocks.push(`<context_file path="${rel}" error="unreadable"/>`);
+        const safePath = escapeContextFileAttribute(rel);
+        const result = await readWorkspaceContextFile(rel, opts.cwd);
+        if (result.kind === 'file') {
+          blocks.push(`<context_file path="${safePath}">\n${result.content}\n</context_file>`);
+        } else {
+          blocks.push(`<context_file path="${safePath}" error="${result.reason}"/>`);
         }
       }
     }
@@ -933,18 +953,19 @@ export function ChatApp(opts: ChatAppOptions) {
         cwd: opts.cwd,
       })),
       onPermissionRequest: (request: PermissionAction) =>
-        new Promise<'allow' | 'deny' | 'allow_session' | 'allow_always' | 'deny_always'>(
-          (resolve) => {
-            ringBell();
-            const id = useCliStore.getState().newId();
-            useCliStore.getState().enqueuePermission({
-              id,
-              tool: request.kind,
-              detail: describePermission(request),
-              resolve: (decision) => resolve(decision),
-            });
-          },
-        ),
+        new Promise<PermissionAnswer>((resolve) => {
+          ringBell();
+          const id = useCliStore.getState().newId();
+          const argsJson = describePermissionArguments(request);
+          useCliStore.getState().enqueuePermission({
+            id,
+            tool: request.kind,
+            detail: describePermission(request),
+            workspace: opts.cwd,
+            ...(argsJson !== undefined ? { argsJson } : {}),
+            resolve: (decision) => resolve(decision),
+          });
+        }),
     });
     // With a session store the run loop rebuilds history from persisted
     // messages AND appends initialMessages to the store — so pass only the
@@ -1009,18 +1030,16 @@ export function ChatApp(opts: ChatAppOptions) {
       ...(opts.sessionStore ? { sessionStore: opts.sessionStore } : {}),
       permissions: engineForTurn(),
       onPermissionRequest: (request: PermissionAction) =>
-        new Promise<'allow' | 'deny' | 'allow_session' | 'allow_always' | 'deny_always'>(
-          (resolve) => {
-            ringBell();
-            const id = useCliStore.getState().newId();
-            useCliStore.getState().enqueuePermission({
-              id,
-              tool: request.kind,
-              detail: describePermission(request),
-              resolve: (decision) => resolve(decision),
-            });
-          },
-        ),
+        new Promise<PermissionAnswer>((resolve) => {
+          ringBell();
+          const id = useCliStore.getState().newId();
+          useCliStore.getState().enqueuePermission({
+            id,
+            tool: request.kind,
+            detail: describePermission(request),
+            resolve: (decision) => resolve(decision),
+          });
+        }),
     });
     try {
       for await (const ev of executor.runSteps('pending', steps)) {

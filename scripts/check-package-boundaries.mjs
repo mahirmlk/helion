@@ -9,15 +9,16 @@ const packages = new Map();
 const sourceEdges = new Map();
 const errors = [];
 
-for (const root of roots) {
-  for (const entry of await readdir(root, { withFileTypes: true })) {
+async function discoverPackages(directory) {
+  for (const entry of await readdir(directory, { withFileTypes: true }).catch(() => [])) {
     if (!entry.isDirectory()) continue;
-    const directory = path.join(root, entry.name);
-    const manifestPath = path.join(directory, 'package.json');
+    const packageDirectory = path.join(directory, entry.name);
+    const manifestPath = path.join(packageDirectory, 'package.json');
     let manifest;
     try {
       manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
     } catch {
+      await discoverPackages(packageDirectory);
       continue;
     }
     if (typeof manifest.name !== 'string') continue;
@@ -25,10 +26,12 @@ for (const root of roots) {
       ...Object.keys(manifest.dependencies ?? {}),
       ...Object.keys(manifest.peerDependencies ?? {}),
     ]);
-    packages.set(manifest.name, { directory, declared });
+    packages.set(manifest.name, { directory: packageDirectory, declared });
     sourceEdges.set(manifest.name, new Set());
   }
 }
+
+for (const root of roots) await discoverPackages(root);
 
 async function sourceFiles(directory) {
   const files = [];

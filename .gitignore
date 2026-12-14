@@ -102,3 +102,4 @@ Desktop.ini
 
 # Temporary files
 .tmp-*
+.build-tmp/

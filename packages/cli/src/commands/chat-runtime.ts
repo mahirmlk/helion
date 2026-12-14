@@ -1,7 +1,7 @@
-import type { Message, ModelProvider, Tool } from '@helion/agent-core';
+import type { Message, ModelProvider, PermissionDecision, Tool } from '@helion/agent-core';
 import { acquireWorkspaceLease } from '@helion/fs';
 import { type McpEvent, McpRegistry, loadMcpConfig } from '@helion/mcp';
-import type { StaticRuleConfig } from '@helion/permissions';
+import { PermissionLocalStore, type StaticRuleConfig } from '@helion/permissions';
 import { type SessionMetadata, SessionStore } from '@helion/sessions';
 import { render } from 'ink';
 import React from 'react';
@@ -13,7 +13,7 @@ import {
   sessionBranchName,
 } from '../lib/git.js';
 import { shouldStartMcp, stripUntrustedLocalhostOptIn } from '../lib/mcp-guard.js';
-import { projectSessionsDir, workspaceLeaseDir } from '../lib/paths.js';
+import { defaultConfigDir, projectSessionsDir, workspaceLeaseDir } from '../lib/paths.js';
 import { loadRuntimePermissions } from '../lib/permissions.js';
 import { attachSessionJournal } from '../lib/session-journal.js';
 import { useCliStore } from '../state/store.js';
@@ -158,17 +158,20 @@ async function runChatWithLease(flags: ChatFlags): Promise<void> {
       config,
       path: cfgPath,
       explicit,
+      projectTrustFingerprint,
     } = await loadMcpConfig({
       ...(flags.mcpConfigPath ? { explicitPath: flags.mcpConfigPath } : {}),
       cwd: flags.cwd,
     });
     if (Object.keys(config.servers).length > 0) {
-      const ALLOW = process.env.HELION_ALLOW_PROJECT_MCP === '1';
       const decision = shouldStartMcp({
         configPath: cfgPath,
         explicit,
         cwd: flags.cwd,
-        allowProjectMcp: ALLOW,
+        ...(projectTrustFingerprint !== undefined ? { projectTrustFingerprint } : {}),
+        ...(process.env.HELION_TRUST_PROJECT_MCP_SHA256 !== undefined
+          ? { approvedProjectTrustFingerprint: process.env.HELION_TRUST_PROJECT_MCP_SHA256 }
+          : {}),
       });
       if (decision.action === 'start') {
         // A project config may not opt into loopback MCP servers.
@@ -192,12 +195,14 @@ async function runChatWithLease(flags: ChatFlags): Promise<void> {
     // a hard error: the operator would otherwise believe their rules are in
     // force when they are not.
     let permissionRules: StaticRuleConfig = {};
+    let permissionDefaultDecision: PermissionDecision | undefined;
     try {
       const loaded = await loadRuntimePermissions({
         cwd: flags.cwd,
         ...(flags.permissionsPath !== undefined ? { explicitPath: flags.permissionsPath } : {}),
       });
       permissionRules = loaded.rules;
+      if (loaded.hasConfiguredDefault) permissionDefaultDecision = loaded.defaultDecision;
     } catch (err) {
       process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
       process.exitCode = 1;
@@ -218,6 +223,8 @@ async function runChatWithLease(flags: ChatFlags): Promise<void> {
         ...(flags.plan !== undefined ? { plan: flags.plan } : {}),
         ...(flags.yolo ? { yolo: true } : {}),
         permissionRules,
+        permissionLocalStore: PermissionLocalStore.forProject(flags.cwd, defaultConfigDir()),
+        ...(permissionDefaultDecision !== undefined ? { permissionDefaultDecision } : {}),
         providerFactory: flags.providerFactory,
         sessionStore: store,
         ...(repoMap ? { repoMap } : {}),

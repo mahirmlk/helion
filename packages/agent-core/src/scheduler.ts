@@ -28,7 +28,7 @@ export const READ_ONLY_TOOLS = new Set(['read', 'glob', 'grep']);
  */
 export const WRITE_TOOLS = new Set(['write', 'edit', 'update_project_rules']);
 export const SHELL_TOOLS = new Set(['bash']);
-export const NETWORK_TOOLS = new Set(['network']);
+export const NETWORK_TOOLS = new Set(['network', 'web_read']);
 
 export type SchedulerOptions = {
   /**

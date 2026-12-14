@@ -58,26 +58,27 @@ async function runOnceWithLease(opts: RunOptions): Promise<RunResult> {
   const onSigint = (): void => {
     ac.abort();
   };
-  // A durable trace and security audit need a session directory. `--record`
-  // and `--persist` both opt into that; ordinary one-shot runs stay in memory.
+  // Every identified run gets a durable session row so its file-mutation
+  // journal remains available even when transcript persistence is disabled.
   let store: SessionStore | undefined;
-  if (opts.sessionId && (opts.record || opts.persist)) {
+  if (opts.sessionId) {
     store = new SessionStore(projectSessionsDir(opts.cwd, opts.dataDir));
-    await store.init();
-  }
-  // The runner knows the real model and cwd; create the row before the agent's
-  // first append so those values are not replaced by store defaults. The agent
-  // owns the transcript writes for `--persist`, including plan results that the
-  // event-stream HistoryBuilder cannot reconstruct.
-  if (store && opts.persist && opts.sessionId) {
-    const existing = await store.load(opts.sessionId);
-    if (!existing) {
-      await store.create({ id: opts.sessionId, cwd: opts.cwd, model: opts.provider.model });
+    try {
+      await store.init();
+      // Create the row before the agent's first audit/journal append so metadata
+      // reflects the model and workspace known to this runner. Only `--persist`
+      // opts the transcript into the session store.
+      const existing = await store.load(opts.sessionId);
+      if (!existing) {
+        await store.create({ id: opts.sessionId, cwd: opts.cwd, model: opts.provider.model });
+      }
+    } catch (error) {
+      await store.close().catch(() => {});
+      throw error;
     }
   }
-  // A durable journal needs a session to live in: with --persist/--record the
-  // mutations are journaled before they commit; a plain one-shot run has no
-  // store and its default engine denies writes anyway.
+  // The product FileStore refuses mutation without this journal. This also
+  // covers explicitly allowed writes in a non-persistent one-shot run.
   if (store && opts.sessionId) {
     attachSessionJournal(builtInFileStore(), store, opts.sessionId, opts.cwd);
   }
@@ -85,32 +86,38 @@ async function runOnceWithLease(opts: RunOptions): Promise<RunResult> {
     opts.plan === true
       ? undefined
       : createEditGhostCallbacks(builtInFileStore(), (event) => opts.onEvent?.(event));
+  let agent: ReturnType<typeof buildAgent>;
+  try {
+    agent = buildAgent({
+      provider: opts.provider,
+      tools: opts.tools,
+      systemPrompt: opts.systemPrompt,
+      cwd: opts.cwd,
+      env: opts.env,
+      permissions: opts.permissions ?? new StaticPermissionEngine({}),
+      abortSignal: ac.signal,
+      onPermissionRequest: () => Promise.resolve('deny' as const),
+      ...(ghost
+        ? {
+            onToolCallDelta: ghost.onToolCallDelta,
+            onToolCallEnd: ghost.onToolCallEnd,
+          }
+        : {}),
+      ...(opts.plan !== undefined ? { plan: opts.plan } : {}),
+      ...(store && opts.sessionId
+        ? {
+            sessionId: opts.sessionId,
+            traceStore: store,
+            auditStore: store,
+            ...(opts.persist ? { sessionStore: store } : {}),
+          }
+        : {}),
+    });
+  } catch (error) {
+    await store?.close();
+    throw error;
+  }
   process.on('SIGINT', onSigint);
-  const agent = buildAgent({
-    provider: opts.provider,
-    tools: opts.tools,
-    systemPrompt: opts.systemPrompt,
-    cwd: opts.cwd,
-    env: opts.env,
-    permissions: opts.permissions ?? new StaticPermissionEngine({}),
-    abortSignal: ac.signal,
-    onPermissionRequest: () => Promise.resolve('deny' as const),
-    ...(ghost
-      ? {
-          onToolCallDelta: ghost.onToolCallDelta,
-          onToolCallEnd: ghost.onToolCallEnd,
-        }
-      : {}),
-    ...(opts.plan !== undefined ? { plan: opts.plan } : {}),
-    ...(store && opts.sessionId
-      ? {
-          sessionId: opts.sessionId,
-          traceStore: store,
-          auditStore: store,
-          ...(opts.persist ? { sessionStore: store } : {}),
-        }
-      : {}),
-  });
   // The transcript is rebuilt from the event stream: the agent's events
   // carry the assistant's text, its tool calls and the tool results, which
   // together are what a provider expects to see next turn.

@@ -18,7 +18,7 @@ import {
   applyMotion,
   getAccentPreset,
 } from './apply-appearance.js';
-import { SettingsPage, SettingsRow, SettingsSection } from './fields.js';
+import { DisabledControl, SettingsPage, SettingsRow, SettingsSection } from './fields.js';
 import { prefBool, prefNumber, prefString } from './prefs.js';
 import './settings.css';
 
@@ -165,28 +165,40 @@ export function AppearancePage(): React.ReactElement {
           title="Remember pane sizes"
           description="Sidebar and utility panel widths are restored on launch."
         >
-          <Toggle
-            checked={prefBool(prefs, 'rememberPanes', true)}
-            onChange={(checked) => setPref('rememberPanes', checked)}
-          />
+          <DisabledControl reason="Panel layout preferences are not applied yet.">
+            <Toggle
+              checked={prefBool(prefs, 'rememberPanes', true)}
+              disabled
+              onChange={() => undefined}
+            />
+          </DisabledControl>
         </SettingsRow>
-        <SettingsRow title="Remember open tabs" description="Editor tabs are restored on launch.">
-          <Toggle
-            checked={prefBool(prefs, 'rememberTabs', true)}
-            onChange={(checked) => setPref('rememberTabs', checked)}
-          />
+        <SettingsRow
+          title="Remember open tabs"
+          description="Editor tab persistence is not connected yet."
+        >
+          <DisabledControl reason="Editor tab preferences are not applied yet.">
+            <Toggle
+              checked={prefBool(prefs, 'rememberTabs', true)}
+              disabled
+              onChange={() => undefined}
+            />
+          </DisabledControl>
         </SettingsRow>
         <SettingsRow
           title="Remember utility panel"
-          description="Reopens the utility panel if it was open last session."
+          description="Utility panel restoration is not connected yet."
         >
-          <Toggle
-            checked={prefBool(prefs, 'rememberUtility', true)}
-            onChange={(checked) => setPref('rememberUtility', checked)}
-          />
+          <DisabledControl reason="Utility panel preferences are not applied yet.">
+            <Toggle
+              checked={prefBool(prefs, 'rememberUtility', true)}
+              disabled
+              onChange={() => undefined}
+            />
+          </DisabledControl>
         </SettingsRow>
         <p className="settings-hint">
-          Layout consumers restore these values as panel persistence lands.
+          These saved preferences do not change layout restoration yet.
         </p>
       </SettingsSection>
     </SettingsPage>

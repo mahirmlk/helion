@@ -13,6 +13,7 @@ afterEach(() => cleanup());
 beforeEach(() => {
   window.localStorage.clear();
   useAppStore.setState({
+    id: 'session-1',
     running: false,
     error: null,
     runStartedAt: null,
@@ -32,7 +33,7 @@ describe('RunHeader', () => {
     render(<RunHeader />);
     expect(screen.getByText('Working')).toBeDefined();
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
-    expect(useAppStore.getState().stopSession).toHaveBeenCalled();
+    expect(useAppStore.getState().stopSession).toHaveBeenCalledWith('session-1');
   });
 
   it('retries by resending the last user message when a run fails', () => {

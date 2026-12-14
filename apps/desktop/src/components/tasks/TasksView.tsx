@@ -167,8 +167,14 @@ export function TasksView(): React.ReactElement {
                       <Button
                         variant="danger"
                         size="sm"
-                        disabled={task.sessionId === undefined || task.status === 'queued'}
-                        onClick={() => void stopSession()}
+                        disabled={
+                          task.sessionId === undefined ||
+                          task.sessionId !== id ||
+                          task.status === 'queued'
+                        }
+                        onClick={() => {
+                          if (task.sessionId !== undefined) void stopSession(task.sessionId);
+                        }}
                       >
                         Stop
                       </Button>

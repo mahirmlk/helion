@@ -91,16 +91,21 @@ export function createEditTool(fs: FileStore, options: EditToolOptions = {}): To
         new: string;
         replace_all?: boolean;
       };
-      const diff = await requiresRead(grounding, fs, path);
-      if (diff && grounding) return errorResult(grounding.reason(diff));
-      const expectedFingerprint = grounding?.tracked(path)?.fingerprint ?? null;
-      const prevContent = await fs.read(path).catch(() => null);
       const authorized = await authorizeEffect(
         ctx,
         (action) => action.kind === 'file_write' && action.tool === 'edit' && action.path === path,
         args,
       );
-      if (!authorized) return errorResult('authorization expired or was revoked before the edit');
+      if (!authorized)
+        return errorResult(
+          'authorization expired or was revoked before the edit',
+          'E_PERMISSION_REVOKED',
+        );
+      const diff = await requiresRead(grounding, fs, path);
+      if (diff && grounding) return errorResult(grounding.reason(diff), 'E_STALE_GROUNDING');
+      const expectedFingerprint = grounding?.tracked(path)?.fingerprint ?? null;
+      const prevContent = await fs.read(path).catch(() => null);
+      assertNotAborted(ctx);
       const result = await fs.applyEdit(
         {
           kind: 'replace',
@@ -112,7 +117,7 @@ export function createEditTool(fs: FileStore, options: EditToolOptions = {}): To
         grounding ? { expectedFingerprint } : {},
       );
       const out = formatEditResult(result);
-      if (!result.ok) return errorResult(out);
+      if (!result.ok) return errorResult(out, 'E_FILE_MUTATION');
       if (onWrite) {
         try {
           await onWrite({ path, prevContent, newContent: result.newContent });
@@ -129,8 +134,8 @@ export function createEditTool(fs: FileStore, options: EditToolOptions = {}): To
         const extra = await diagnostics(path, result.newContent);
         return extra ? textResult(`${out}\n[diagnostics]\n${extra}`) : textResult(out);
       } catch (err) {
-        return errorResult(
-          `${out}\n[diagnostics] error: ${err instanceof Error ? err.message : String(err)}`,
+        return textResult(
+          `${out}\n[diagnostics unavailable] ${err instanceof Error ? err.message : String(err)}`,
         );
       }
     },

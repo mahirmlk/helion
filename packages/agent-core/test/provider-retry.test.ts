@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { Agent, AutoApprovePermissionEngine } from '../src/index.js';
+import {
+  Agent,
+  AutoApprovePermissionEngine,
+  isRetryableProviderMessage,
+  parseRetryAfterMs,
+  retryAfterMsFromHeaders,
+} from '../src/index.js';
 import type { CompletionChunk, CompletionRequest, ModelProvider } from '../src/provider.js';
+import type { Tool } from '../src/types.js';
 
 /** Yields a scripted chunk sequence per call, tracking call count. */
 class ScriptedChunkProvider implements ModelProvider {
@@ -32,10 +39,15 @@ class ScriptedChunkProvider implements ModelProvider {
   }
 }
 
-function retryableError(): CompletionChunk {
+function retryableError(retryAfterMs?: number): CompletionChunk {
   return {
     type: 'error',
-    error: { message: 'Rate limit exceeded', code: '429', retryable: true },
+    error: {
+      message: 'Rate limit exceeded',
+      code: '429',
+      retryable: true,
+      ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+    },
   };
 }
 
@@ -51,11 +63,11 @@ function okTurn(): CompletionChunk[] {
   ];
 }
 
-async function runAgent(provider: ModelProvider) {
+async function runAgent(provider: ModelProvider, tools: Tool[] = []) {
   const agent = new Agent({
     permissions: new AutoApprovePermissionEngine(),
     provider,
-    tools: [],
+    tools,
     systemPrompt: 'x',
   });
   const events: unknown[] = [];
@@ -66,6 +78,17 @@ async function runAgent(provider: ModelProvider) {
 }
 
 describe('provider retry contract', () => {
+  it('uses narrow transient-message matching and parses Retry-After values', () => {
+    expect(isRetryableProviderMessage('connection reset by peer')).toBe(true);
+    expect(isRetryableProviderMessage('The rate limit configuration is invalid')).toBe(false);
+    expect(isRetryableProviderMessage('network policy rejected this request')).toBe(false);
+    expect(parseRetryAfterMs('1.25')).toBe(1250);
+    expect(parseRetryAfterMs('Thu, 01 Jan 1970 00:00:02 GMT', 1000)).toBe(1000);
+    expect(parseRetryAfterMs('invalid')).toBeUndefined();
+    expect(retryAfterMsFromHeaders({ 'Retry-After': '0.5' })).toBe(500);
+    expect(retryAfterMsFromHeaders({})).toBeUndefined();
+  });
+
   it('retries a retryable error chunk that arrives before any content', async () => {
     const provider = new ScriptedChunkProvider([[retryableError()], okTurn()]);
     const events = await runAgent(provider);
@@ -74,6 +97,14 @@ describe('provider retry contract', () => {
     expect(end.type).toBe('session_end');
     expect(end.reason).toBe('completed');
     expect(events.some((e) => (e as { type: string }).type === 'error')).toBe(false);
+  });
+
+  it('does not retry before an over-budget Retry-After deadline', async () => {
+    const provider = new ScriptedChunkProvider([[retryableError(60_001)], okTurn()]);
+    const events = await runAgent(provider);
+
+    expect(provider.callCount).toBe(1);
+    expect(events.some((event) => (event as { type: string }).type === 'error')).toBe(true);
   });
 
   it('does not retry once content chunks have already been yielded', async () => {
@@ -86,6 +117,34 @@ describe('provider retry contract', () => {
     const end = events.at(-1) as { type: string; reason?: string };
     expect(end.type).toBe('session_end');
     expect(end.reason).toBe('error');
+  });
+
+  it('never executes a tool call whose stream ends before tool_call_end', async () => {
+    let sideEffects = 0;
+    const tool: Tool = {
+      name: 'side_effect',
+      description: 'records a side effect',
+      parameters: { type: 'object' },
+      execute: async () => {
+        sideEffects += 1;
+        return { type: 'text', text: 'executed' };
+      },
+    };
+    const provider = new ScriptedChunkProvider([
+      [
+        { type: 'message_start' },
+        { type: 'tool_call_start', id: 'partial', name: 'side_effect' },
+        { type: 'tool_call_delta', id: 'partial', arguments_delta: '{"value":' },
+        { type: 'message_end', finish_reason: 'tool_use' },
+      ],
+      okTurn(),
+    ]);
+
+    const events = await runAgent(provider, [tool]);
+
+    expect(sideEffects).toBe(0);
+    expect(events.some((event) => (event as { type: string }).type === 'tool_result')).toBe(false);
+    expect(provider.callCount).toBe(1);
   });
 
   it('does not retry a non-retryable error chunk', async () => {

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 pub enum SandboxBackend {
     MacosSeatbelt,
     LinuxBubblewrap,
+    WindowsAppContainer,
     WindowsJobObject,
     None,
 }
@@ -14,6 +15,7 @@ impl SandboxBackend {
         match self {
             SandboxBackend::MacosSeatbelt => "macOS sandbox-exec",
             SandboxBackend::LinuxBubblewrap => "Linux bubblewrap (bwrap)",
+            SandboxBackend::WindowsAppContainer => "Windows AppContainer",
             SandboxBackend::WindowsJobObject => "Windows Job Object",
             SandboxBackend::None => "none — OS-level containment is disabled",
         }
@@ -21,9 +23,7 @@ impl SandboxBackend {
 
     /// What the backend actually enforces.
     ///
-    /// The status bar shows this so the UI does not imply a containment the
-    /// mechanism does not provide. The Windows Job Object contains the
-    /// process tree; it does not isolate the filesystem or the network.
+    /// The status bar shows the selected mechanism and its actual guarantees.
     pub fn guarantee(self) -> &'static str {
         match self {
             SandboxBackend::MacosSeatbelt => {
@@ -31,6 +31,9 @@ impl SandboxBackend {
             }
             SandboxBackend::LinuxBubblewrap => {
                 "writes outside the project are denied, the network is denied unless the policy allows it"
+            }
+            SandboxBackend::WindowsAppContainer => {
+                "the workspace is explicitly granted, sibling user files are denied, Windows system and private AppContainer profile resources remain accessible, and network follows policy"
             }
             SandboxBackend::WindowsJobObject => {
                 "the process tree is contained and killed with the run; the filesystem and the network are NOT isolated"
@@ -41,16 +44,20 @@ impl SandboxBackend {
 
     pub fn from_env() -> SandboxBackend {
         if let Ok(b) = std::env::var("HELION_SANDBOX") {
-            return match b.as_str() {
-                "macos-seatbelt" => SandboxBackend::MacosSeatbelt,
-                "linux-bubblewrap" => SandboxBackend::LinuxBubblewrap,
-                "windows-job-object" => SandboxBackend::WindowsJobObject,
-                "windows-appcontainer" => SandboxBackend::WindowsJobObject,
-                "none" => SandboxBackend::None,
-                _ => detect_backend(),
-            };
+            return from_env_value(&b);
         }
         detect_backend()
+    }
+}
+
+fn from_env_value(value: &str) -> SandboxBackend {
+    match value {
+        "macos-seatbelt" => SandboxBackend::MacosSeatbelt,
+        "linux-bubblewrap" => SandboxBackend::LinuxBubblewrap,
+        "windows-appcontainer" => SandboxBackend::WindowsAppContainer,
+        "windows-job-object" => SandboxBackend::WindowsJobObject,
+        "none" => SandboxBackend::None,
+        _ => SandboxBackend::None,
     }
 }
 
@@ -60,7 +67,7 @@ pub fn detect_backend() -> SandboxBackend {
     } else if cfg!(target_os = "linux") {
         SandboxBackend::LinuxBubblewrap
     } else if cfg!(target_os = "windows") {
-        SandboxBackend::WindowsJobObject
+        SandboxBackend::WindowsAppContainer
     } else {
         SandboxBackend::None
     }
@@ -77,8 +84,11 @@ pub fn policy_path() -> PathBuf {
         PathBuf::from("../../packages/security/policy/default.toml"),
     ];
     if !manifest_dir.is_empty() {
-        candidates.push(PathBuf::from(&manifest_dir).join("../../packages/security/policy/default.toml"));
-        candidates.push(PathBuf::from(&manifest_dir).join("../../../packages/security/policy/default.toml"));
+        candidates
+            .push(PathBuf::from(&manifest_dir).join("../../packages/security/policy/default.toml"));
+        candidates.push(
+            PathBuf::from(&manifest_dir).join("../../../packages/security/policy/default.toml"),
+        );
     }
     for c in candidates {
         if c.exists() {
@@ -130,7 +140,11 @@ pub fn build_seatbelt_profile(root: &Path, allow_network: bool) -> String {
     )
 }
 
-pub fn build_bwrap_command(root: &Path, cmd: &[String], allow_network: bool) -> Option<Vec<String>> {
+pub fn build_bwrap_command(
+    root: &Path,
+    cmd: &[String],
+    allow_network: bool,
+) -> Option<Vec<String>> {
     if cmd.is_empty() {
         return None;
     }
@@ -205,19 +219,24 @@ fn policy_setting(raw: &str, key: &str) -> Option<String> {
     None
 }
 
-pub fn collect_status() -> SandboxStatus {
+pub async fn collect_status(app: &tauri::AppHandle) -> SandboxStatus {
     let path = policy_path();
     let (allow_network, loaded, backend) = match std::fs::read_to_string(&path) {
         Ok(raw) => {
-            let allow = matches!(policy_setting(&raw, "allowNetwork").as_deref(), Some("true"))
-                || matches!(policy_setting(&raw, "allow_network").as_deref(), Some("true"));
+            let allow = matches!(
+                policy_setting(&raw, "allowNetwork").as_deref(),
+                Some("true")
+            ) || matches!(
+                policy_setting(&raw, "allow_network").as_deref(),
+                Some("true")
+            );
             // The policy may select the mechanism, or disable it. `auto` means
             // "the platform's mechanism", which is what the runtime does.
             let backend = match policy_setting(&raw, "backend").as_deref() {
                 Some("macos-seatbelt") => SandboxBackend::MacosSeatbelt,
                 Some("linux-bubblewrap") => SandboxBackend::LinuxBubblewrap,
+                Some("windows-appcontainer") => SandboxBackend::WindowsAppContainer,
                 Some("windows-job-object") => SandboxBackend::WindowsJobObject,
-                Some("windows-appcontainer") => SandboxBackend::WindowsJobObject,
                 Some("none") => SandboxBackend::None,
                 _ => SandboxBackend::from_env(),
             };
@@ -225,16 +244,51 @@ pub fn collect_status() -> SandboxStatus {
         }
         Err(_) => (false, false, SandboxBackend::from_env()),
     };
-    SandboxStatus {
+    let mut status = SandboxStatus {
         backend,
-        shell_allowed: backend != SandboxBackend::WindowsJobObject
-            || std::env::var("HELION_UNSAFE_WINDOWS_SHELL").map_or(false, |value| value == "1"),
+        shell_allowed: shell_allowed(backend),
         backend_name: backend.display_name().to_string(),
         guarantee: backend.guarantee().to_string(),
         allow_network,
         policy_path: path.display().to_string(),
         policy_loaded: loaded,
+    };
+    if backend == SandboxBackend::WindowsAppContainer
+        && !probe_appcontainer(app, allow_network).await
+    {
+        status.shell_allowed = false;
+        status.backend_name.push_str(" (unavailable)");
+        status.guarantee = "AppContainer profile setup failed; shell execution is refused".into();
     }
+    status
+}
+
+async fn probe_appcontainer(app: &tauri::AppHandle, allow_network: bool) -> bool {
+    use tauri_plugin_shell::{process::CommandEvent, ShellExt};
+
+    let Ok(mut command) = app.shell().sidecar("helion-sandbox") else {
+        return false;
+    };
+    if allow_network {
+        command = command.args(["--probe-appcontainer", "--allow-network"]);
+    } else {
+        command = command.args(["--probe-appcontainer"]);
+    }
+    let Ok((mut events, _child)) = command.spawn() else {
+        return false;
+    };
+    while let Some(event) = events.recv().await {
+        match event {
+            CommandEvent::Terminated(payload) => return payload.code == Some(0),
+            CommandEvent::Error(_) => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
+fn shell_allowed(backend: SandboxBackend) -> bool {
+    backend != SandboxBackend::WindowsJobObject && backend != SandboxBackend::None
 }
 
 #[cfg(test)]
@@ -257,9 +311,23 @@ mod tests {
     }
 
     #[test]
+    fn appcontainer_backend_matches_the_runtime_contract() {
+        let backend = from_env_value("windows-appcontainer");
+        assert_eq!(backend, SandboxBackend::WindowsAppContainer);
+        assert!(shell_allowed(backend));
+        let guarantee = backend.guarantee();
+        assert!(guarantee.contains("sibling user files are denied"));
+        assert!(guarantee.contains("Windows system"));
+        assert!(guarantee.contains("network follows policy"));
+    }
+
+    #[test]
     fn a_disabled_sandbox_says_so() {
-        assert!(SandboxBackend::None.guarantee().contains("no OS-level containment"));
+        assert!(SandboxBackend::None
+            .guarantee()
+            .contains("no OS-level containment"));
         assert!(SandboxBackend::None.display_name().contains("disabled"));
+        assert!(!shell_allowed(SandboxBackend::None));
     }
 
     #[test]

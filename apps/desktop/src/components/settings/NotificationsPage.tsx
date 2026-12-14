@@ -1,7 +1,7 @@
 import type React from 'react';
 import { useAppStore } from '../../state/store.js';
 import { Toggle } from '../../ui/index.js';
-import { SettingsPage, SettingsRow, SettingsSection } from './fields.js';
+import { DisabledControl, SettingsPage, SettingsRow, SettingsSection } from './fields.js';
 import { prefBool } from './prefs.js';
 
 const NOTIFICATION_PREFS = [
@@ -39,21 +39,23 @@ const NOTIFICATION_PREFS = [
 
 export function NotificationsPage(): React.ReactElement {
   const prefs = useAppStore((s) => s.prefs);
-  const setPref = useAppStore((s) => s.setPref);
 
   return (
     <SettingsPage title="Notifications">
       <SettingsSection title="Notify me when">
         {NOTIFICATION_PREFS.map((pref) => (
           <SettingsRow key={pref.id} title={pref.title} description={pref.description}>
-            <Toggle
-              checked={prefBool(prefs, pref.id, pref.default)}
-              onChange={(checked) => setPref(pref.id, checked)}
-            />
+            <DisabledControl reason="Notification preferences are not connected yet.">
+              <Toggle
+                checked={prefBool(prefs, pref.id, pref.default)}
+                disabled
+                onChange={() => undefined}
+              />
+            </DisabledControl>
           </SettingsRow>
         ))}
         <p className="settings-hint">
-          Toasts arrive in a later update. Preferences are saved now and will apply once they land.
+          Notification delivery is not implemented; these saved preferences do not affect toasts.
         </p>
       </SettingsSection>
     </SettingsPage>

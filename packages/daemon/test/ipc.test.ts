@@ -6,6 +6,8 @@ import {
   IpcClient,
   IpcServer,
   MAX_BACKLOG_BYTES,
+  MAX_CLIENT_INBOUND_BYTES,
+  MAX_CLIENT_INBOUND_FRAMES,
   MAX_FRAME_BYTES,
   authFrame,
   createFrameStream,
@@ -84,10 +86,19 @@ describe('MessagePack frames', () => {
       output_tokens: 2,
       cache_read_input_tokens: undefined,
       cost_usd: 0,
+      token_source: 'provider',
+      cost_source: 'unavailable',
     };
     const frame = encodeFrame(value);
     const { value: decoded } = decodeFrame(frame);
-    expect(decoded).toEqual({ type: 'usage', input_tokens: 1, output_tokens: 2, cost_usd: 0 });
+    expect(decoded).toEqual({
+      type: 'usage',
+      input_tokens: 1,
+      output_tokens: 2,
+      cost_usd: 0,
+      token_source: 'provider',
+      cost_source: 'unavailable',
+    });
   });
 
   it('encode + decode preserve non-ASCII', () => {
@@ -422,5 +433,60 @@ describe('IPC authentication (IMP-009)', () => {
     expect(received).toEqual([]);
     stranger.destroy();
     host.close();
+  });
+});
+
+describe('IPC inbound quotas', () => {
+  it('disconnects a client that exceeds its per-window frame quota', async () => {
+    const errors: Error[] = [];
+    const received: unknown[] = [];
+    const p = uniqueSocketPath();
+    const server = new IpcServer({
+      path: p,
+      authToken: TEST_TOKEN,
+      onMessage: (value) => received.push(value),
+      onError: (error) => errors.push(error),
+    });
+    await server.listen();
+    liveServers.push(server);
+    const client = new IpcClient(p, {
+      onMessage: () => {},
+      onError: () => {},
+      authToken: TEST_TOKEN,
+    });
+    await client.connect();
+
+    for (let i = 0; i < MAX_CLIENT_INBOUND_FRAMES + 1; i += 1) {
+      client.send({ type: 'ping', sequence: i });
+    }
+    await sleep(50);
+
+    expect(received.length).toBeLessThan(MAX_CLIENT_INBOUND_FRAMES);
+    expect(errors.filter((error) => error.message.includes('inbound frame quota'))).toHaveLength(1);
+    client.close();
+  });
+
+  it('disconnects a client that exceeds its per-window byte quota', async () => {
+    const errors: Error[] = [];
+    const p = uniqueSocketPath();
+    const server = new IpcServer({
+      path: p,
+      authToken: TEST_TOKEN,
+      onMessage: () => {},
+      onError: (error) => errors.push(error),
+    });
+    await server.listen();
+    liveServers.push(server);
+    const client = new IpcClient(p, {
+      onMessage: () => {},
+      onError: () => {},
+      authToken: TEST_TOKEN,
+    });
+    await client.connect();
+    client.send({ type: 'oversized-burst', content: 'x'.repeat(MAX_CLIENT_INBOUND_BYTES) });
+    await sleep(100);
+
+    expect(errors.filter((error) => error.message.includes('inbound byte quota'))).toHaveLength(1);
+    client.close();
   });
 });

@@ -20,13 +20,15 @@
 //   the job cannot create a child that escapes it. This is what makes the
 //   sandbox *contain* the process tree rather than merely supervise it.
 //
-// What it does *not* provide
-// --------------------------
+// Filesystem and network boundaries
+// ---------------------------------
 //
-// Filesystem and network isolation. On Windows those need an AppContainer,
-// which this helper does not create: creating a profile needs a privilege a
-// standard user does not have, and granting an app container access to the
-// project means editing the project's ACLs.
+// Every normal launch creates a workspace-scoped AppContainer profile, grants
+// it workspace access, and requests network capability only when policy
+// allows it. Workspace setup skips reparse points and rejects hard-linked
+// files before ACL changes so grants cannot expose a pre-existing outside
+// alias. The helper probes profile setup before the runtime advertises shell
+// support; launch failures remain closed.
 //
 // A reduced-privilege token was also attempted and removed: starting a
 // process with a restricted token needs `CreateProcessWithTokenW` (which
@@ -35,10 +37,9 @@
 // usable here, and a helper that faults is worse than one that does not
 // pretend.
 //
-// The Windows backend is therefore reported as *process containment*: real
-// OS-enforced containment of the process tree, without filesystem or network
-// isolation. The filesystem and network escape probes are reported as
-// unverified on Windows rather than as passing.
+// Windows capability reporting includes AppContainer filesystem/network
+// enforcement only after the profile probe succeeds. The Job Object also
+// contains the process tree and applies process/memory limits.
 //
 // Exit codes
 // ----------
@@ -54,6 +55,12 @@ use std::env;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
+
+#[cfg(windows)]
+#[path = "appcontainer.rs"]
+mod appcontainer;
+
+mod mutation;
 
 /// Quote one argument for the Windows command line.
 ///
@@ -79,6 +86,7 @@ fn quote_arg(arg: &str) -> String {
 #[cfg(windows)]
 mod imp {
     use super::*;
+    use crate::appcontainer;
     use std::ffi::c_void;
     use std::os::windows::ffi::OsStrExt;
 
@@ -176,6 +184,13 @@ mod imp {
         hStdError: HANDLE,
     }
 
+    #[repr(C)]
+    #[allow(non_snake_case, non_camel_case_types)]
+    struct StartupInfoExW {
+        StartupInfo: StartupInfoW,
+        lpAttributeList: *mut c_void,
+    }
+
     #[link(name = "kernel32")]
     extern "system" {
         fn CreateJobObjectW(lpJobAttributes: LPVOID, lpName: LPCWSTR) -> HANDLE;
@@ -208,14 +223,16 @@ mod imp {
 
     pub struct Options {
         pub root: PathBuf,
-        /// The caller asked for the network to be denied. The job object does
-        /// not restrict the network, so the helper reports the limitation
-        /// rather than pretending the command is offline.
         pub no_network: bool,
+        pub appcontainer: bool,
         pub command: Vec<OsString>,
     }
 
     pub fn run(opts: &Options) -> u32 {
+        if let Err(reason) = validate_network_policy(opts.no_network, opts.appcontainer) {
+            eprintln!("helion-sandbox: {reason}");
+            return 70;
+        }
         let job = match create_job() {
             Ok(job) => job,
             Err(e) => {
@@ -223,14 +240,6 @@ mod imp {
                 return 70;
             }
         };
-        if opts.no_network {
-            // The job object does not restrict the network. Say so once,
-            // rather than pretending the command is offline.
-            eprintln!(
-                "helion-sandbox: note: the job object does not restrict network access; \
-                 the command may still reach the network"
-            );
-        }
         match spawn_in_sandbox(opts, job) {
             Ok(code) => code,
             Err(e) => {
@@ -273,13 +282,35 @@ mod imp {
 
     fn spawn_in_sandbox(opts: &Options, job: HANDLE) -> Result<u32, String> {
         let mut command_line = build_command_line(&opts.command);
-        let mut si: StartupInfoW = unsafe { std::mem::zeroed() };
-        si.cb = std::mem::size_of::<StartupInfoW>() as DWORD;
+        let mut attributes = if opts.appcontainer {
+            Some(appcontainer::AppContainerAttributes::new(
+                &opts.root,
+                !opts.no_network,
+            )?)
+        } else {
+            None
+        };
         let mut pi: ProcessInformation = unsafe { std::mem::zeroed() };
 
         // The command runs in the project root, so a relative path in the
         // command means what the caller meant.
         let cwd = wide(&opts.root.to_string_lossy());
+        let mut si: StartupInfoW = unsafe { std::mem::zeroed() };
+        let mut si_ex: StartupInfoExW = unsafe { std::mem::zeroed() };
+        let (startup_info, creation_flags) = if let Some(attrs) = attributes.as_mut() {
+            si_ex.StartupInfo.cb = std::mem::size_of::<StartupInfoExW>() as DWORD;
+            si_ex.lpAttributeList = attrs.attribute_list();
+            (
+                (&mut si_ex as *mut StartupInfoExW).cast::<c_void>(),
+                CREATE_SUSPENDED | 0x0008_0000,
+            )
+        } else {
+            si.cb = std::mem::size_of::<StartupInfoW>() as DWORD;
+            (
+                (&mut si as *mut StartupInfoW).cast::<c_void>(),
+                CREATE_SUSPENDED,
+            )
+        };
         let ok = unsafe {
             CreateProcessW(
                 std::ptr::null(),
@@ -287,13 +318,14 @@ mod imp {
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
                 0,
-                CREATE_SUSPENDED,
+                creation_flags,
                 std::ptr::null_mut(),
                 cwd.as_ptr(),
-                &mut si as *mut _ as LPVOID,
+                startup_info,
                 &mut pi as *mut _ as LPVOID,
             )
         };
+        drop(attributes);
         if ok == 0 {
             let err = last_error();
             unsafe {
@@ -318,20 +350,43 @@ mod imp {
             return Err(format!("AssignProcessToJobObject failed: {err}"));
         }
 
-        unsafe {
-            let _ = ResumeThread(pi.dwThread);
+        let resumed = unsafe { ResumeThread(pi.dwThread) };
+        let resume_error = if resumed == u32::MAX { last_error() } else { 0 };
+        if let Err(error) = resume_thread_result(resumed, resume_error) {
+            unsafe {
+                let _ = TerminateProcess(pi.dwProcess, 70);
+                close(&pi.dwThread);
+                close(&pi.dwProcess);
+                let _ = CloseHandle(job);
+            }
+            return Err(error);
         }
         let waited = unsafe { WaitForSingleObject(pi.dwProcess, INFINITE) };
         if waited != WAIT_OBJECT_0 {
             let err = last_error();
             unsafe {
                 let _ = TerminateProcess(pi.dwProcess, 70);
+                close(&pi.dwThread);
+                close(&pi.dwProcess);
+                let _ = CloseHandle(job);
             }
             return Err(format!("WaitForSingleObject failed: {err}"));
         }
         let mut exit_code: DWORD = 0;
+        let queried = unsafe { GetExitCodeProcess(pi.dwProcess, &mut exit_code) };
+        let query_error = if queried == 0 { last_error() } else { 0 };
+        let exit_code = match process_exit_code_result(queried, exit_code, query_error) {
+            Ok(code) => code,
+            Err(error) => {
+                unsafe {
+                    close(&pi.dwThread);
+                    close(&pi.dwProcess);
+                    let _ = CloseHandle(job);
+                }
+                return Err(error);
+            }
+        };
         unsafe {
-            let _ = GetExitCodeProcess(pi.dwProcess, &mut exit_code);
             close(&pi.dwThread);
             close(&pi.dwProcess);
         }
@@ -340,6 +395,26 @@ mod imp {
             let _ = CloseHandle(job);
         }
         Ok(exit_code)
+    }
+
+    fn resume_thread_result(resumed: DWORD, error: DWORD) -> Result<(), String> {
+        if resumed == u32::MAX {
+            Err(format!("ResumeThread failed: {error}"))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn process_exit_code_result(
+        succeeded: BOOL,
+        exit_code: DWORD,
+        error: DWORD,
+    ) -> Result<DWORD, String> {
+        if succeeded == 0 {
+            Err(format!("GetExitCodeProcess failed: {error}"))
+        } else {
+            Ok(exit_code)
+        }
     }
 
     unsafe fn close(handle: &HANDLE) {
@@ -352,22 +427,30 @@ mod imp {
         unsafe { GetLastError() }
     }
 
+    fn quote_arg_wide(arg: &OsString) -> Vec<u16> {
+        let units: Vec<u16> = arg.encode_wide().collect();
+        let needs_quotes =
+            units.is_empty() || units.iter().any(|unit| matches!(*unit, 9..=13 | 32));
+        if !needs_quotes {
+            return units;
+        }
+        let mut quoted = Vec::with_capacity(units.len() + 2);
+        quoted.push(b'"' as u16);
+        quoted.extend(units);
+        quoted.push(b'"' as u16);
+        quoted
+    }
+
     fn build_command_line(command: &[OsString]) -> Vec<u16> {
-        // The escaping rules are the ones `CommandLineToArgvW` applies, so the
-        // argv is reconstructed exactly:
-        //   * a backslash run before a quote is doubled,
-        //   * the quote itself is escaped with a backslash,
-        //   * a trailing backslash run is doubled.
-        // `to_string_lossy` is not used: a non-UTF-8 argument must not be
-        // silently corrupted.
-        let mut line = String::new();
+        // Quote whitespace-delimited arguments for the `cmd.exe /s /c`
+        // command line without changing their native UTF-16 contents.
+        let mut wide = Vec::new();
         for (i, part) in command.iter().enumerate() {
             if i > 0 {
-                line.push(' ');
+                wide.push(b' ' as u16);
             }
-            line.push_str(&quote_arg(&part.to_string_lossy()));
+            wide.extend(quote_arg_wide(part));
         }
-        let mut wide: Vec<u16> = OsString::from(line).encode_wide().collect();
         wide.push(0);
         wide
     }
@@ -378,6 +461,39 @@ mod imp {
         out.push(0);
         out
     }
+
+    #[cfg(test)]
+    mod result_tests {
+        use super::{process_exit_code_result, resume_thread_result};
+
+        #[test]
+        fn failed_resume_is_reported_instead_of_waiting_on_a_suspended_child() {
+            assert_eq!(
+                resume_thread_result(u32::MAX, 5),
+                Err("ResumeThread failed: 5".into())
+            );
+            assert_eq!(resume_thread_result(1, 0), Ok(()));
+        }
+
+        #[test]
+        fn failed_exit_code_query_cannot_be_reported_as_success() {
+            assert_eq!(
+                process_exit_code_result(0, 0, 6),
+                Err("GetExitCodeProcess failed: 6".into())
+            );
+            assert_eq!(process_exit_code_result(1, 23, 0), Ok(23));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn command_line_preserves_unpaired_utf16_units() {
+        use std::os::windows::ffi::OsStringExt;
+
+        let argument = OsString::from_wide(&[0xD800]);
+        let command_line = build_command_line(&[argument]);
+        assert!(command_line.contains(&0xD800));
+    }
 }
 
 #[cfg(not(windows))]
@@ -387,6 +503,7 @@ mod imp {
     pub struct Options {
         pub root: PathBuf,
         pub no_network: bool,
+        pub appcontainer: bool,
         pub command: Vec<OsString>,
     }
 
@@ -400,16 +517,41 @@ mod imp {
 pub struct Invocation {
     pub root: PathBuf,
     pub no_network: bool,
+    pub appcontainer: bool,
     pub command: Vec<OsString>,
+}
+
+fn validate_network_policy(no_network: bool, appcontainer: bool) -> Result<(), &'static str> {
+    if no_network && !appcontainer {
+        Err("Windows Job Object cannot isolate network access; refusing to launch")
+    } else {
+        Ok(())
+    }
+}
+
+fn run_with_network_policy(
+    no_network: bool,
+    appcontainer: bool,
+    launch: impl FnOnce() -> u32,
+) -> u32 {
+    match validate_network_policy(no_network, appcontainer) {
+        Ok(()) => launch(),
+        Err(reason) => {
+            eprintln!("helion-sandbox: {reason}");
+            70
+        }
+    }
 }
 
 /// Parse the helper's arguments.
 ///
-/// `--root <dir>` sets the project root, `--no-network` asks for the network
-/// to be denied, and everything after `--` is the command to run.
+/// `--root <dir>` sets the project root; `--appcontainer` selects AppContainer
+/// isolation; `--no-network` denies network access; everything after `--` is
+/// the command to run.
 fn parse_args(args: &[OsString]) -> Result<Invocation, String> {
     let mut root = PathBuf::from(".");
-    let mut no_network = false;
+    let mut no_network = true;
+    let mut appcontainer = false;
     let mut command: Vec<OsString> = Vec::new();
     let mut i = 0usize;
     while i < args.len() {
@@ -421,6 +563,16 @@ fn parse_args(args: &[OsString]) -> Result<Invocation, String> {
         }
         if a == "--no-network" {
             no_network = true;
+            i += 1;
+            continue;
+        }
+        if a == "--allow-network" {
+            no_network = false;
+            i += 1;
+            continue;
+        }
+        if a == "--appcontainer" {
+            appcontainer = true;
             i += 1;
             continue;
         }
@@ -438,32 +590,52 @@ fn parse_args(args: &[OsString]) -> Result<Invocation, String> {
     Ok(Invocation {
         root,
         no_network,
+        appcontainer,
         command,
     })
 }
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = env::args_os().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "--mutate-stdio") {
+        return match mutation::run_stdio() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("helion-sandbox: mutation broker failed: {error}");
+                ExitCode::from(72u8)
+            }
+        };
+    }
+    #[cfg(windows)]
+    if !args.is_empty() && args[0] == "--probe-appcontainer" {
+        let allow_network = args.len() == 2 && args[1] == "--allow-network";
+        if args.len() > 2 || (args.len() == 2 && !allow_network) {
+            eprintln!("helion-sandbox: invalid AppContainer probe arguments");
+            return ExitCode::from(71u8);
+        }
+        return match appcontainer::probe_profile_support(allow_network) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(reason) => {
+                eprintln!("helion-sandbox: {reason}");
+                ExitCode::from(70u8)
+            }
+        };
+    }
     let invocation = match parse_args(&args) {
         Ok(invocation) => invocation,
         Err(reason) => {
             eprintln!("helion-sandbox: {reason}");
-            eprintln!("usage: helion-sandbox --root <dir> [--no-network] -- <command> [args...]");
+            eprintln!("usage: helion-sandbox --root <dir> [--appcontainer] [--no-network|--allow-network] -- <command> [args...]");
             return ExitCode::from(71u8);
         }
     };
-    if invocation.no_network {
-        // The job object does not restrict the network. Say so rather than
-        // pretending the command is offline. `imp::run` says it too, where
-        // the sandbox is actually created; this copy is for the case where
-        // the sandbox could not be created at all.
-    }
     let opts = imp::Options {
         root: invocation.root,
         no_network: invocation.no_network,
+        appcontainer: invocation.appcontainer,
         command: invocation.command,
     };
-    let code = imp::run(&opts);
+    let code = run_with_network_policy(opts.no_network, opts.appcontainer, || imp::run(&opts));
     // The child's exit code is a u32: truncating it to a u8 would turn an
     // exit code of 256 into 0 — a failure reported as a success.
     if code > 255 {
@@ -492,17 +664,66 @@ mod tests {
         ]))
         .expect("parsed");
         assert_eq!(invocation.root, PathBuf::from("/tmp/project"));
-        assert!(!invocation.no_network);
+        assert!(invocation.no_network);
         assert_eq!(invocation.command.len(), 3);
         assert_eq!(invocation.command[0], OsString::from("cmd.exe"));
     }
 
     #[test]
     fn parses_the_no_network_flag() {
-        let invocation =
-            parse_args(&args(&["--no-network", "--", "echo", "hi"])).expect("parsed");
+        let invocation = parse_args(&args(&["--no-network", "--", "echo", "hi"])).expect("parsed");
         assert!(invocation.no_network);
+        assert!(!invocation.appcontainer);
         assert_eq!(invocation.command.len(), 2);
+        assert_eq!(
+            validate_network_policy(invocation.no_network, invocation.appcontainer),
+            Err("Windows Job Object cannot isolate network access; refusing to launch")
+        );
+    }
+
+    #[test]
+    fn parses_explicit_network_allowance_and_appcontainer_mode() {
+        let invocation = parse_args(&args(&[
+            "--appcontainer",
+            "--allow-network",
+            "--",
+            "echo",
+            "hi",
+        ]))
+        .expect("parsed");
+        assert!(invocation.appcontainer);
+        assert!(!invocation.no_network);
+        assert_eq!(
+            validate_network_policy(invocation.no_network, invocation.appcontainer),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn a_network_permitted_request_does_not_require_network_isolation() {
+        assert_eq!(validate_network_policy(false, false), Ok(()));
+    }
+
+    #[test]
+    fn unsupported_no_network_policy_does_not_launch_the_command() {
+        let mut launched = false;
+        let code = run_with_network_policy(true, false, || {
+            launched = true;
+            0
+        });
+        assert_eq!(code, 70);
+        assert!(!launched);
+    }
+
+    #[test]
+    fn permitted_network_policy_launches_the_command() {
+        let code = run_with_network_policy(false, false, || 23);
+        assert_eq!(code, 23);
+    }
+
+    #[test]
+    fn appcontainer_accepts_a_network_deny_request() {
+        assert_eq!(validate_network_policy(true, true), Ok(()));
     }
 
     #[test]

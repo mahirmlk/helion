@@ -7,6 +7,21 @@ export type PermissionPromptProps = {
   onResolved?: () => void;
 };
 
+export function permissionIndexForShortcut(shortcut: string): 0 | 1 | 2 | 3 | null {
+  switch (shortcut.toLowerCase()) {
+    case 'y':
+      return 0;
+    case 's':
+      return 1;
+    case 'n':
+      return 2;
+    case 'a':
+      return 3;
+    default:
+      return null;
+  }
+}
+
 export function PermissionPrompt({ onResolved }: PermissionPromptProps) {
   const theme = useTheme();
   const pending = useCliStore((s) => s.pendingPermission);
@@ -16,10 +31,8 @@ export function PermissionPrompt({ onResolved }: PermissionPromptProps) {
   useInput((raw, key) => {
     if (!pending) return;
     const keyChar = raw.toLowerCase();
-    if (keyChar === 'y') return resolveDecision(0);
-    if (keyChar === 'n') return resolveDecision(1);
-    if (keyChar === 's') return resolveDecision(2);
-    if (keyChar === 'a') return resolveDecision(3);
+    const shortcutIndex = permissionIndexForShortcut(keyChar);
+    if (shortcutIndex !== null) return resolveDecision(shortcutIndex);
     if (keyChar === 'j' || key.downArrow) setSelected((s) => ((s + 1) % 4) as 0 | 1 | 2 | 3);
     if (keyChar === 'k' || key.upArrow) setSelected((s) => ((s + 3) % 4) as 0 | 1 | 2 | 3);
     if (key.return || raw === '\r' || raw === '\n') return resolveDecision(selected);
@@ -39,8 +52,12 @@ export function PermissionPrompt({ onResolved }: PermissionPromptProps) {
   const options = [
     { key: 'Y', label: 'Allow once', value: 'allow' as const },
     { key: 'S', label: 'Allow for session', value: 'allow_session' as const },
-    { key: 'A', label: 'Allow all', value: 'allow_always' as const },
     { key: 'N', label: 'Deny', value: 'deny' as const },
+    {
+      key: 'A',
+      label: 'Always for this exact action in this project',
+      value: 'allow_always' as const,
+    },
   ];
 
   return (
@@ -65,7 +82,19 @@ export function PermissionPrompt({ onResolved }: PermissionPromptProps) {
             <Text color={theme.textPrimary('')}>{pending.cwd}</Text>
           </Text>
         )}
+        {pending.workspace && (
+          <Text>
+            <Text color={theme.textMuted('')}>Project: </Text>
+            <Text color={theme.textPrimary('')}>{pending.workspace}</Text>
+          </Text>
+        )}
       </Box>
+      {pending.argsJson !== undefined && (
+        <Box marginTop={1} flexDirection="column">
+          <Text color={theme.textMuted('')}>Full tool arguments:</Text>
+          <Text color={theme.textSecondary('')}>{pending.argsJson}</Text>
+        </Box>
+      )}
       <Box marginTop={1} flexDirection="column">
         {options.map((opt, i) => (
           <Text key={opt.key}>

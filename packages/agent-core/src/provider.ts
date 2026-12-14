@@ -24,15 +24,15 @@ export type CompletionChunk =
       type: 'message_end';
       finish_reason: string;
       usage?: {
-        input_tokens: number;
-        output_tokens: number;
+        input_tokens?: number;
+        output_tokens?: number;
         cache_read_input_tokens?: number;
         cache_creation_input_tokens?: number;
       };
     }
   | {
       type: 'error';
-      error: { message: string; code?: string; retryable?: boolean };
+      error: { message: string; code?: string; retryable?: boolean; retryAfterMs?: number };
     };
 
 export type ProviderId = 'anthropic' | 'openai' | 'groq' | 'ollama' | 'vllm' | 'custom';
@@ -103,17 +103,40 @@ export function isRetryableProviderStatus(status: number | undefined): boolean {
 export function isRetryableProviderMessage(message: string): boolean {
   const msg = message.toLowerCase();
   return (
-    msg.includes('429') ||
-    msg.includes('rate') ||
-    msg.includes('limit') ||
-    msg.includes('500') ||
-    msg.includes('502') ||
-    msg.includes('503') ||
-    msg.includes('timeout') ||
-    msg.includes('etimedout') ||
-    msg.includes('econnreset') ||
-    msg.includes('network') ||
-    msg.includes('fetch') ||
-    msg.includes('overloaded')
+    /\b(?:econnreset|etimedout|eai_again|enotfound|socket hang up)\b/.test(msg) ||
+    /\b(?:request|connection|stream) timed? ?out\b/.test(msg) ||
+    /\bstream idle timeout\b/.test(msg) ||
+    /\b(?:fetch failed|network error|connection reset|temporarily unavailable|overloaded)\b/.test(
+      msg,
+    )
   );
+}
+
+/** Parse an HTTP Retry-After value as a delay in milliseconds. */
+export function parseRetryAfterMs(
+  value: string | null | undefined,
+  now = Date.now(),
+): number | undefined {
+  if (value === null || value === undefined) return undefined;
+  const seconds = Number(value.trim());
+  if (Number.isFinite(seconds) && seconds >= 0) return Math.ceil(seconds * 1_000);
+  const date = Date.parse(value);
+  if (!Number.isFinite(date)) return undefined;
+  return Math.max(0, date - now);
+}
+
+/** Read Retry-After from either Fetch Headers or an SDK header record. */
+export function retryAfterMsFromHeaders(headers: unknown): number | undefined {
+  if (typeof headers !== 'object' || headers === null) return undefined;
+  const get = (headers as { get?: unknown }).get;
+  if (typeof get === 'function') {
+    const value = get.call(headers, 'retry-after');
+    return typeof value === 'string' ? parseRetryAfterMs(value) : undefined;
+  }
+  for (const [name, value] of Object.entries(headers)) {
+    if (name.toLowerCase() === 'retry-after' && typeof value === 'string') {
+      return parseRetryAfterMs(value);
+    }
+  }
+  return undefined;
 }

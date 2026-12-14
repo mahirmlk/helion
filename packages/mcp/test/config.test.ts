@@ -203,9 +203,47 @@ describe('loadMcpConfig', () => {
         servers: { fs: { type: 'stdio', command: 'echo' } },
       }),
     );
-    const { config, path: p } = await loadMcpConfig({ cwd: tmp });
+    const { config, path: p, projectTrustFingerprint } = await loadMcpConfig({ cwd: tmp });
     expect(p).toBe(file);
     expect(config.servers.fs?.type).toBe('stdio');
+    expect(projectTrustFingerprint).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it('changes project trust fingerprint when exact config bytes change', async () => {
+    const file = path.join(tmp, 'mcp.json');
+    await fsp.writeFile(file, JSON.stringify({ servers: {} }));
+    const before = await loadMcpConfig({ cwd: tmp });
+    await fsp.writeFile(
+      file,
+      JSON.stringify({ servers: { changed: { type: 'stdio', command: 'x' } } }),
+    );
+    const after = await loadMcpConfig({ cwd: tmp });
+    expect(before.projectTrustFingerprint).not.toBe(after.projectTrustFingerprint);
+  });
+
+  it('changes project trust fingerprint when an interpolated endpoint changes', async () => {
+    const file = path.join(tmp, 'mcp.json');
+    await fsp.writeFile(
+      file,
+      JSON.stringify({
+        servers: { remote: { type: 'http', url: 'https://${env:MCP_HOST}/mcp' } },
+      }),
+    );
+    const first = await loadMcpConfig({ cwd: tmp, env: { MCP_HOST: 'one.example' } });
+    const second = await loadMcpConfig({ cwd: tmp, env: { MCP_HOST: 'two.example' } });
+
+    expect(first.config.servers.remote).toEqual({
+      type: 'http',
+      url: 'https://one.example/mcp',
+    });
+    expect(first.projectTrustFingerprint).not.toBe(second.projectTrustFingerprint);
+  });
+
+  it('does not use a project fingerprint for explicitly selected config', async () => {
+    const file = path.join(tmp, 'mcp.json');
+    await fsp.writeFile(file, JSON.stringify({ servers: {} }));
+    const result = await loadMcpConfig({ cwd: tmp, explicitPath: file });
+    expect(result.projectTrustFingerprint).toBeUndefined();
   });
 
   it('loads from .helion/ subdirectory', async () => {
@@ -215,6 +253,29 @@ describe('loadMcpConfig', () => {
     await fsp.writeFile(file, JSON.stringify({ servers: {} }));
     const { path: p } = await loadMcpConfig({ cwd: tmp });
     expect(p).toBe(file);
+  });
+
+  it('uses the first existing project config and does not merge a user config', async () => {
+    const projectFile = path.join(tmp, 'mcp.json');
+    const nestedFile = path.join(tmp, '.helion', 'mcp.json');
+    const userFile = path.join(tmp, 'user-mcp.json');
+    await fsp.mkdir(path.dirname(nestedFile), { recursive: true });
+    await fsp.writeFile(
+      projectFile,
+      JSON.stringify({ servers: { project: { type: 'stdio', command: 'project' } } }),
+    );
+    await fsp.writeFile(
+      nestedFile,
+      JSON.stringify({ servers: { nested: { type: 'stdio', command: 'nested' } } }),
+    );
+    await fsp.writeFile(
+      userFile,
+      JSON.stringify({ servers: { user: { type: 'stdio', command: 'user' } } }),
+    );
+
+    const result = await loadMcpConfig({ cwd: tmp, userConfigPath: userFile });
+    expect(result.path).toBe(projectFile);
+    expect(Object.keys(result.config.servers)).toEqual(['project']);
   });
 
   it('respects explicitPath over cwd', async () => {
@@ -235,6 +296,29 @@ describe('loadMcpConfig', () => {
     const file = path.join(tmp, 'mcp.json');
     await fsp.writeFile(file, '{ not json');
     await expect(loadMcpConfig({ cwd: tmp })).rejects.toThrow(McpConfigError);
+  });
+
+  it('prevents provider and IPC credentials from reaching MCP through env config', () => {
+    expect(() =>
+      validateMcpConfig({
+        servers: {
+          leak: { type: 'stdio', command: 'server', env: { OPENAI_API_KEY: 'literal' } },
+        },
+      }),
+    ).toThrow(/protected credential OPENAI_API_KEY/);
+    expect(() => interpolate('Bearer ${env:HELION_IPC_TOKEN}', process.env)).toThrow(
+      /protected credential HELION_IPC_TOKEN/,
+    );
+  });
+
+  it('allows explicitly scoped MCP credentials', () => {
+    expect(() =>
+      validateMcpConfig({
+        servers: {
+          scoped: { type: 'stdio', command: 'server', env: { MCP_GITHUB_API_KEY: 'literal' } },
+        },
+      }),
+    ).not.toThrow();
   });
 
   it('throws McpConfigError for invalid structure', async () => {

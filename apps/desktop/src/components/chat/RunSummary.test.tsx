@@ -41,11 +41,21 @@ describe('RunSummary', () => {
         runStartedAt: 1_000_000,
         runEndedAt: 1_042_000,
         changedFiles: ['src/auth.ts', 'src/session.ts'],
-        lastUsage: { inputTokens: 100, outputTokens: 2300, costUsd: 0.01 },
+        lastUsage: {
+          inputTokens: 100,
+          outputTokens: 2300,
+          cacheReadTokens: 0,
+          cacheCreationTokens: 0,
+          costUsd: 0.01,
+          tokenSource: 'provider',
+          costSource: 'catalog_estimate',
+        },
       });
     });
     expect(await screen.findByText('Run complete')).toBeDefined();
-    expect(screen.getByText('2 files changed · 2.3k output tokens · 00:42 elapsed')).toBeDefined();
+    expect(
+      screen.getByText('2 files changed · provider 2.3k output tokens · 00:42 elapsed'),
+    ).toBeDefined();
   });
 
   it('records a success notification on completion', () => {

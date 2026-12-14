@@ -157,6 +157,201 @@ pub fn decode_frame(buffer: &[u8]) -> io::Result<JsonValue> {
     rmp_to_json(&buffer[4..4 + len])
 }
 
+pub fn validate_agent_event(value: JsonValue) -> io::Result<JsonValue> {
+    let object = value.as_object().ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidData, "agent event must be an object")
+    })?;
+    let event_type = object
+        .get("type")
+        .and_then(JsonValue::as_str)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "agent event has no type"))?;
+    let string = |key: &str| {
+        object.get(key).and_then(JsonValue::as_str).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("agent event {event_type} has invalid {key}"),
+            )
+        })
+    };
+    let number = |key: &str| {
+        object.get(key).and_then(JsonValue::as_f64).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("agent event {event_type} has invalid {key}"),
+            )
+        })
+    };
+    let object_field = |key: &str| {
+        object
+            .get(key)
+            .and_then(JsonValue::as_object)
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("agent event {event_type} has invalid {key}"),
+                )
+            })
+    };
+    let array_field = |key: &str| {
+        object
+            .get(key)
+            .and_then(JsonValue::as_array)
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("agent event {event_type} has invalid {key}"),
+                )
+            })
+    };
+    let valid_permission_action = |value: Option<&JsonValue>, require_reason: bool| {
+        let Some(action) = value.and_then(JsonValue::as_object) else {
+            return false;
+        };
+        let required = |key: &str| action.get(key).and_then(JsonValue::as_str).is_some();
+        let valid_kind = match action.get("kind").and_then(JsonValue::as_str) {
+            Some("file_read" | "file_write") => required("path"),
+            Some("shell") => required("command") && required("cwd"),
+            Some("network") => required("url"),
+            Some("subagent") => required("tool") && required("task"),
+            Some("other") => required("tool"),
+            _ => false,
+        };
+        let valid_origin = action
+            .get("origin")
+            .map(|origin| {
+                matches!(
+                    origin.as_str(),
+                    Some("builtin" | "mcp" | "plugin" | "skill" | "subagent" | "external")
+                )
+            })
+            .unwrap_or(true);
+        let valid_optionals = action
+            .get("sensitive")
+            .map(JsonValue::is_boolean)
+            .unwrap_or(true)
+            && ["tool", "source", "argsDigest"]
+                .iter()
+                .all(|key| action.get(*key).map(JsonValue::is_string).unwrap_or(true));
+        valid_kind && valid_origin && valid_optionals && (!require_reason || required("reason"))
+    };
+    let valid_permission_source = |value: Option<&JsonValue>| {
+        let Some(source) = value.and_then(JsonValue::as_object) else {
+            return false;
+        };
+        matches!(
+            source.get("kind").and_then(JsonValue::as_str),
+            Some("rule" | "remembered" | "user" | "default" | "engine")
+        ) && source.get("label").and_then(JsonValue::as_str).is_some()
+            && source.get("rule").map(JsonValue::is_string).unwrap_or(true)
+    };
+    let valid_permission_answer = |value: Option<&JsonValue>| {
+        value
+            .map(|answer| {
+                matches!(
+                    answer.as_str(),
+                    Some("allow" | "deny" | "allow_session" | "allow_always" | "deny_always")
+                )
+            })
+            .unwrap_or(true)
+    };
+    let valid = match event_type {
+        "session_start" => string("session_id").is_ok() && string("model").is_ok(),
+        "status" => {
+            matches!(string("status"), Ok("thinking"))
+                || (matches!(string("status"), Ok("tool_executing")) && string("tool").is_ok())
+        }
+        "message_start" => matches!(string("role"), Ok("assistant" | "user")),
+        "text_delta" | "thinking_delta" => string("delta").is_ok(),
+        "thinking_end" => true,
+        "tool_call_start" => string("id").is_ok() && string("name").is_ok(),
+        "tool_call_delta" => string("id").is_ok() && string("arguments_delta").is_ok(),
+        "tool_call_end" => {
+            string("id").is_ok() && string("name").is_ok() && object.contains_key("arguments")
+        }
+        "tool_result" => {
+            string("id").is_ok()
+                && string("name").is_ok()
+                && string("output").is_ok()
+                && object
+                    .get("is_error")
+                    .and_then(JsonValue::as_bool)
+                    .is_some()
+                && number("duration_ms").is_ok()
+        }
+        "permission_required" => {
+            valid_permission_action(object.get("request"), true) && string("requestId").is_ok()
+        }
+        "permission_resolved" => {
+            valid_permission_action(object.get("request"), true)
+                && string("requestId").is_ok()
+                && matches!(string("decision"), Ok("allow" | "deny"))
+                && object
+                    .get("scope")
+                    .map(|scope| matches!(scope.as_str(), Some("once" | "session" | "always")))
+                    .unwrap_or(true)
+                && valid_permission_answer(object.get("answer"))
+        }
+        "permission_decision" => {
+            valid_permission_action(object.get("request"), false)
+                && matches!(string("decision"), Ok("allow" | "deny" | "ask"))
+                && valid_permission_source(object.get("source"))
+                && object
+                    .get("scope")
+                    .map(|scope| matches!(scope.as_str(), Some("once" | "session" | "always")))
+                    .unwrap_or(true)
+                && valid_permission_answer(object.get("answer"))
+        }
+        "usage" => {
+            number("input_tokens").is_ok()
+                && number("output_tokens").is_ok()
+                && number("cost_usd").is_ok()
+        }
+        "compaction" => {
+            number("before_tokens").is_ok()
+                && number("after_tokens").is_ok()
+                && string("summary").is_ok()
+        }
+        "edit_ghost" => {
+            string("id").is_ok()
+                && string("name").is_ok()
+                && object.get("ready").and_then(JsonValue::as_bool).is_some()
+        }
+        "plan_proposed" => array_field("steps").is_ok() && string("text").is_ok(),
+        "plan_step_status" => {
+            string("planId").is_ok()
+                && string("stepId").is_ok()
+                && number("stepIndex").is_ok()
+                && matches!(
+                    string("status"),
+                    Ok("pending" | "running" | "done" | "error")
+                )
+        }
+        "message_end" => matches!(
+            string("finish_reason"),
+            Ok("stop" | "tool_use" | "max_tokens" | "error" | "plan")
+        ),
+        "error" => object_field("error")
+            .ok()
+            .and_then(|error| error.get("message"))
+            .and_then(JsonValue::as_str)
+            .is_some(),
+        "verification" => object_field("result").is_ok(),
+        "run_metrics" => object_field("metrics").is_ok(),
+        "session_end" => matches!(
+            string("reason"),
+            Ok("completed" | "aborted" | "error" | "budget_exceeded" | "max_steps" | "plan")
+        ),
+        _ => false,
+    };
+    if !valid {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("invalid or unsupported agent event: {event_type}"),
+        ));
+    }
+    Ok(value)
+}
+
 /// Convert msgpack bytes into a JSON value using `rmpv` (decode) + a manual
 /// `rmpv::Value -> serde_json::Value` walk.
 fn rmp_to_json(payload: &[u8]) -> io::Result<JsonValue> {
@@ -223,8 +418,10 @@ where
         while buf.len() >= 4 {
             let len = u32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]) as usize;
             if len == 0 {
-                buf.drain(..4);
-                continue;
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "IPC frame must not be empty",
+                ));
             }
             // A corrupt or malicious length prefix must not pin memory: drop
             // the connection instead of buffering up to 4 GiB. Matches the
@@ -240,10 +437,7 @@ where
             }
             let frame = buf[..4 + len].to_vec();
             buf.drain(..4 + len);
-            match decode_frame(&frame) {
-                Ok(value) => on_frame(value),
-                Err(e) => tracing::warn!(target: "ipc", "bad frame: {e}"),
-            }
+            on_frame(validate_agent_event(decode_frame(&frame)?)?);
         }
     }
     Ok(())
@@ -287,6 +481,96 @@ mod tests {
         frame.extend_from_slice(&(payload.len() as u32).to_be_bytes());
         frame.extend_from_slice(&payload);
         assert!(decode_frame(&frame).is_err());
+    }
+
+    #[tokio::test]
+    async fn closes_frame_pump_on_invalid_messagepack() {
+        let (mut writer, reader) = tokio::io::duplex(32);
+        writer
+            .write_all(&[0, 0, 0, 1, 0xa1])
+            .await
+            .expect("write frame");
+        drop(writer);
+
+        let result = pump_frames(reader, |_| {}).await;
+        assert_eq!(
+            result
+                .expect_err("invalid frame must close transport")
+                .kind(),
+            io::ErrorKind::Other
+        );
+    }
+
+    #[tokio::test]
+    async fn closes_frame_pump_on_zero_length_frame() {
+        let (mut writer, reader) = tokio::io::duplex(32);
+        writer.write_all(&[0, 0, 0, 0]).await.expect("write frame");
+        drop(writer);
+
+        let result = pump_frames(reader, |_| {}).await;
+        assert_eq!(
+            result.expect_err("empty frame must close transport").kind(),
+            io::ErrorKind::InvalidData
+        );
+    }
+
+    #[tokio::test]
+    async fn closes_frame_pump_on_unknown_agent_event() {
+        let (mut writer, reader) = tokio::io::duplex(128);
+        let frame =
+            encode_frame(&serde_json::json!({ "type": "unknown_event" })).expect("encode event");
+        writer.write_all(&frame).await.expect("write frame");
+        drop(writer);
+
+        let result = pump_frames(reader, |_| {}).await;
+        assert_eq!(
+            result
+                .expect_err("unknown event must close transport")
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
+    }
+
+    #[test]
+    fn rejects_malformed_permission_events_before_the_webview_boundary() {
+        let missing_request = serde_json::json!({
+            "type": "permission_required",
+            "requestId": "perm_1"
+        });
+        let invalid_decision = serde_json::json!({
+            "type": "permission_resolved",
+            "request": {
+                "kind": "shell",
+                "command": "echo safe",
+                "cwd": "C:/workspace",
+                "reason": "tool call: shell"
+            },
+            "requestId": "perm_1",
+            "decision": "allow_all"
+        });
+        let invalid_request = serde_json::json!({
+            "type": "permission_required",
+            "request": { "kind": "unknown", "reason": "tool call: unknown" },
+            "requestId": "perm_2"
+        });
+
+        assert!(validate_agent_event(missing_request).is_err());
+        assert!(validate_agent_event(invalid_decision).is_err());
+        assert!(validate_agent_event(invalid_request).is_err());
+    }
+
+    #[test]
+    fn accepts_expected_terminal_and_text_events() {
+        assert!(validate_agent_event(serde_json::json!({
+            "type": "text_delta",
+            "delta": "hello"
+        }))
+        .is_ok());
+        assert!(validate_agent_event(serde_json::json!({
+            "type": "session_end",
+            "reason": "completed"
+        }))
+        .is_ok());
     }
 
     #[test]

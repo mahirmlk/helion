@@ -52,7 +52,7 @@ export function permissionsPath(cwd: string): string {
 }
 
 export function permissionsLocalPath(cwd: string): string {
-  return path.join(cwd, 'permissions.local.json');
+  return path.join(cwd, '.helion', 'permissions.local.json');
 }
 
 export async function pathExists(p: string): Promise<boolean> {

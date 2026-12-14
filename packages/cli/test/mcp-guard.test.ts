@@ -25,22 +25,33 @@ describe('shouldStartMcp', () => {
       configPath: path.join(cwd, 'mcp.json'),
       explicit: false,
       cwd,
-      allowProjectMcp: false,
     });
     expect(decision.action).toBe('skip');
     if (decision.action === 'skip') {
-      expect(decision.reason).toContain('HELION_ALLOW_PROJECT_MCP');
+      expect(decision.reason).toContain('HELION_TRUST_PROJECT_MCP_SHA256');
     }
   });
 
-  it('starts a project mcp.json when allowed', () => {
+  it('starts a project mcp.json only for an exact reviewed fingerprint', () => {
     const decision = shouldStartMcp({
       configPath: path.join(cwd, 'mcp.json'),
       explicit: false,
       cwd,
-      allowProjectMcp: true,
+      projectTrustFingerprint: 'approved-digest',
+      approvedProjectTrustFingerprint: 'approved-digest',
     });
     expect(decision).toEqual({ action: 'start' });
+  });
+
+  it('requires reapproval after the project MCP config changes', () => {
+    const decision = shouldStartMcp({
+      configPath: path.join(cwd, 'mcp.json'),
+      explicit: false,
+      cwd,
+      projectTrustFingerprint: 'new-digest',
+      approvedProjectTrustFingerprint: 'old-digest',
+    });
+    expect(decision.action).toBe('skip');
   });
 
   it('starts when the user explicitly picked the file', () => {
@@ -48,15 +59,12 @@ describe('shouldStartMcp', () => {
       configPath: path.join(cwd, '.helion', 'mcp.json'),
       explicit: true,
       cwd,
-      allowProjectMcp: false,
     });
     expect(decision).toEqual({ action: 'start' });
   });
 
   it('starts when there is no config file', () => {
-    expect(
-      shouldStartMcp({ configPath: null, explicit: false, cwd, allowProjectMcp: false }),
-    ).toEqual({
+    expect(shouldStartMcp({ configPath: null, explicit: false, cwd })).toEqual({
       action: 'start',
     });
   });
@@ -66,7 +74,6 @@ describe('shouldStartMcp', () => {
       configPath: '/user/helion/mcp.json',
       explicit: false,
       cwd,
-      allowProjectMcp: false,
     });
     expect(decision).toEqual({ action: 'start' });
   });

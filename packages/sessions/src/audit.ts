@@ -18,6 +18,12 @@ export type SecurityAuditEvent = {
   category: AuditCategory;
   action: string;
   outcome: AuditOutcome;
+  run_id?: string;
+  trace_id?: string;
+  event_id?: string;
+  step_id?: string;
+  step_index?: number;
+  model_call_id?: string;
   /** Small, redacted, machine-readable details. Never raw tool output. */
   subject?: Record<string, string | number | boolean | null>;
   /** Redacted, human-readable context. */

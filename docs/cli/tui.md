@@ -81,14 +81,14 @@ Autocomplete menus: `/` filters the 49 slash commands, `@` offers subagent names
 - **Undo/redo**: `Ctrl+Z` / `/undo` / `/redo` walk the edit history; `/diff` shows the last edit.
 - **Sessions**: `/resume` `/sessions` `/new` `/rename` `/pin` `/unpin` with pin/archive persisted in session metadata; `sessions audit --verify` checks the hash-chained audit log.
 - **Background tasks**: `/bg` `/attach` `/bg-list` `/send` wrap the persistent daemon; the TUI shows live event streams for attached sessions.
-- **Performance**: streaming bypasses React/Ink via `StreamPainter` (direct buffer, ~60fps diff ticks); `/perf` reports backend (Rust napi-rs or TS fallback), fps, p95 frame time, dirty rows, cache hit rate. Cold-start and repo-map benchmarks: see [Performance](../performance.md).
+- **Performance**: streaming bypasses React/Ink via `StreamPainter` (direct buffer, scheduled at up to 60fps); `/perf` reports the TypeScript render backend, fps, p95 frame time, dirty rows, and cache hit rate. Cold-start and repo-map benchmarks: see [Performance](../performance.md).
 
 ## Security in the TUI
 
-The TUI never bypasses the permission engine or the sandbox:
+The TUI routes tool calls through the permission engine and the configured shell containment path:
 
 - Path jail rejects every file action outside the project root (including symlink/junction escapes).
-- Static rules (`permissions.json`) + interactive prompts; unknown decisions deny. `--yolo` removes prompts but an explicit deny still wins, and every shell command still runs inside the OS sandbox.
+- Static rules (`permissions.json`) + interactive prompts; unknown decisions deny. `--yolo` removes prompts but an explicit deny still wins. Windows shell uses AppContainer filesystem/network isolation plus Job Object process limits and fails closed if helper setup is unavailable.
 - Secret redaction in tool output; sensitive files (`.env`, keys) are excluded from indexing and need a file-specific approval to read.
 - Custom command shell snippets from project markdown refuse to run unless `HELION_ALLOW_PROJECT_SHELL=1`; user-scope snippets still pass through the sandbox (which refuses to run when its mechanism is unavailable).
 - See [Security](../security/index.md), [Permissions](../concepts/permissions.md), [Sandbox config](../configuration/sandbox.md).

@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { isBlockedHost, validateUrl } from '@helion/security';
 import { sanitizeChildEnv } from '@helion/shell';
 
@@ -11,6 +11,7 @@ export type RunArrayOptions = {
   timeoutMs?: number;
   maxOutputBytes?: number;
   env?: Readonly<Record<string, string>>;
+  signal?: AbortSignal;
 };
 
 export type RunArrayResult = {
@@ -30,7 +31,11 @@ export function runArray(
     options.maxOutputBytes && options.maxOutputBytes > 0
       ? options.maxOutputBytes
       : DEFAULT_MAX_OUTPUT;
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
+    if (options.signal?.aborted) {
+      reject(new Error('aborted: the run was cancelled before process start'));
+      return;
+    }
     const child = spawn(command, [...args], {
       cwd: options.cwd,
       // Never leak API keys/tokens/secrets to network-fetching children.
@@ -38,19 +43,14 @@ export function runArray(
       env: { ...sanitizeChildEnv(process.env), ...(options.env ?? {}) },
       shell: false,
       windowsHide: true,
+      detached: process.platform !== 'win32',
     });
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
     let stdoutBytes = 0;
     let stderrBytes = 0;
-    let killed = false;
     const killer = setTimeout(() => {
-      killed = true;
-      try {
-        child.kill('SIGKILL');
-      } catch {
-        /* already gone */
-      }
+      killProcessTree(child);
     }, options.timeoutMs ?? 30_000);
     if (typeof killer.unref === 'function') killer.unref();
     child.stdout?.on('data', (d: Buffer) => {
@@ -67,8 +67,17 @@ export function runArray(
       stderrBytes += slice.length;
       stderrChunks.push(slice);
     });
+    let settled = false;
+    let abortRequested = false;
     const finish = (exitCode: number | null): void => {
+      if (settled) return;
+      settled = true;
       if (killer) clearTimeout(killer);
+      options.signal?.removeEventListener('abort', abort);
+      if (abortRequested) {
+        reject(new Error('aborted: the run was cancelled'));
+        return;
+      }
       resolve({
         stdout: Buffer.concat(stdoutChunks).toString('utf8'),
         stderr: Buffer.concat(stderrChunks).toString('utf8'),
@@ -76,10 +85,59 @@ export function runArray(
       });
     };
 
+    const abort = (): void => {
+      abortRequested = true;
+      killProcessTree(child);
+    };
+    options.signal?.addEventListener('abort', abort, { once: true });
     child.on('error', () => finish(null));
-    child.on('close', (code) => finish(code));
-    void killed;
+    child.on('close', (code) => {
+      killDetachedDescendants(child);
+      finish(code);
+    });
   });
+}
+
+function killDetachedDescendants(child: ChildProcess): void {
+  if (process.platform === 'win32') return;
+  const pid = child.pid;
+  if (pid === undefined) return;
+  try {
+    process.kill(-pid, 'SIGKILL');
+  } catch {
+    /* no descendants remain */
+  }
+}
+
+function killProcessTree(child: ChildProcess): void {
+  const pid = child.pid;
+  if (pid === undefined || child.exitCode !== null) return;
+  if (process.platform === 'win32') {
+    try {
+      const result = spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], {
+        windowsHide: true,
+        stdio: 'ignore',
+      });
+      if (result.status === 0) return;
+    } catch {
+      /* fall back to the direct process handle */
+    }
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      /* already gone */
+    }
+    return;
+  }
+  try {
+    process.kill(-pid, 'SIGKILL');
+  } catch {
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      /* already gone */
+    }
+  }
 }
 
 // `repo` must be owner/repo. With argv-spawn there is no injection, but a

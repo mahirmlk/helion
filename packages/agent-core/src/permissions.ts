@@ -1,3 +1,4 @@
+import { permissionActionDigest } from './authorization.js';
 import type {
   PermissionAction,
   PermissionDecision,
@@ -109,19 +110,6 @@ export class CallbackPermissionEngine implements PermissionEngine {
   }
 
   private keyOf(action: PermissionAction): string {
-    switch (action.kind) {
-      case 'file_read':
-        return `file_read:${action.path}`;
-      case 'file_write':
-        return `file_write:${action.path}`;
-      case 'shell':
-        return `shell:${action.command}:${action.cwd}`;
-      case 'network':
-        return `network:${action.url}`;
-      case 'subagent':
-        return `subagent:${action.tool}:${action.task}`;
-      case 'other':
-        return `other:${action.tool}`;
-    }
+    return permissionActionDigest(action);
   }
 }

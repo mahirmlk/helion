@@ -194,7 +194,11 @@ body`;
   }, 30_000);
 
   it('refuses @file references outside the workspace', async () => {
-    const outside = path.join(os.tmpdir(), 'helion-test-outside.txt');
+    // The workspace is a dedicated directory under the temp root, so the
+    // "outside" fixture is outside it regardless of where tmpdir lives
+    // (a redirected TEMP inside the repository must not flip the result).
+    const workspace = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-outside-ws-'));
+    const outside = path.join(os.tmpdir(), `helion-test-outside-${process.pid}.txt`);
     await fsp.writeFile(outside, 'SECRET OUTSIDE', 'utf8');
     try {
       const raw = `---
@@ -204,11 +208,54 @@ subtask: false
 ---
 @${outside}`;
       const cmd = parseCommandFile(raw, 't', '/tmp/t.md', 'project')!;
-      const rendered = await renderCommand(cmd, '', process.cwd());
+      const rendered = await renderCommand(cmd, '', workspace);
       expect(rendered.text).toContain('[outside workspace]');
       expect(rendered.text).not.toContain('SECRET OUTSIDE');
     } finally {
       await fsp.rm(outside, { force: true });
+      await fsp.rm(workspace, { recursive: true, force: true });
+    }
+  });
+
+  it('omits sensitive @file references', async () => {
+    const secret = path.join(process.cwd(), 'helion-test-commands.secret');
+    await fsp.writeFile(secret, 'COMMAND_SECRET_SENTINEL', 'utf8');
+    try {
+      const raw = `---\ndescription: t\nagent: build\nsubtask: false\n---\n@${secret}`;
+      const cmd = parseCommandFile(raw, 't', '/tmp/t.md', 'project')!;
+      const rendered = await renderCommand(cmd, '', process.cwd());
+      expect(rendered.text).toContain('[sensitive file omitted]');
+      expect(rendered.text).not.toContain('COMMAND_SECRET_SENTINEL');
+    } finally {
+      await fsp.rm(secret, { force: true });
+    }
+  });
+
+  it('omits sensitive files reached through a symlink', async ({ skip }) => {
+    const secret = path.join(process.cwd(), 'helion-test-commands.secret');
+    const alias = path.join(process.cwd(), 'helion-test-commands-alias.txt');
+    await fsp.writeFile(secret, 'COMMAND_SECRET_SENTINEL', 'utf8');
+    try {
+      try {
+        await fsp.symlink(secret, alias);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EPERM') {
+          skip('the current Windows account cannot create file symlinks');
+        }
+        throw error;
+      }
+      const symlinkCommand = parseCommandFile(
+        `---\ndescription: t\nagent: build\nsubtask: false\n---\n@${alias}`,
+        't',
+        '/tmp/t.md',
+        'project',
+      )!;
+      const symlinkRendered = await renderCommand(symlinkCommand, '', process.cwd());
+      expect(symlinkRendered.text).toContain('[sensitive file omitted]');
+      expect(symlinkRendered.text).not.toContain('COMMAND_SECRET_SENTINEL');
+    } finally {
+      await fsp.rm(alias, { force: true });
+      await fsp.rm(secret, { force: true });
     }
   });
 });

@@ -1,13 +1,16 @@
 # `mcp.json` configuration reference
 
-Helion loads MCP server definitions from `mcp.json`. The search order is:
+The CLI loads the first existing MCP config in this order:
 
 1. `--mcp-config <path>` CLI flag (explicit override)
 2. `<cwd>/mcp.json`
 3. `<cwd>/.helion/mcp.json`
-4. `~/.config/helion/mcp.json` (user-wide)
+4. A user config path supplied by an embedding caller (the CLI does not load a user-wide MCP config automatically today)
 
-If multiple files are found, project entries override user entries by server name (see "Merging" below).
+The CLI uses one file per run. It does not merge project and user configs; an explicit
+`--mcp-config` path replaces the discovered project config. If both project paths
+exist, `<cwd>/mcp.json` wins and `<cwd>/.helion/mcp.json` is ignored. Project files
+must pass the exact-config trust check before their servers are started.
 
 ## Top-level shape
 
@@ -89,11 +92,22 @@ can be allowed explicitly:
 ```
 
 `allowLocalhost` is only honoured for configuration the operator controls:
-the user-wide `~/.config/helion/mcp.json`, or a file passed explicitly with
-`--mcp-config`. A project-local `mcp.json` cannot grant itself the opt-in —
+a file passed explicitly with `--mcp-config` (or a user config loaded by an
+embedding caller). A project-local `mcp.json` cannot grant itself the opt-in —
 a checked-in repository must not be able to point the agent at a service on
 the machine. The metadata endpoint and every non-loopback private range stay
 blocked regardless.
+
+Project MCP servers are disabled until the operator reviews the config and
+its resolved server settings. When skipped, Helion prints
+`HELION_TRUST_PROJECT_MCP_SHA256=<fingerprint>`; set that value for the run to
+approve them for its canonical workspace. The fingerprint covers the
+canonical workspace, exact config bytes, and fully interpolated server
+settings. Changing an environment value used by the project config requires
+new review even when the file is unchanged. File edits, including formatting
+or key-order changes, also require a new fingerprint. The older
+`HELION_ALLOW_PROJECT_MCP=1` switch no
+longer authorizes project servers.
 
 ## Environment interpolation
 
@@ -106,10 +120,6 @@ Any string value in `mcp.json` may contain `${env:VAR_NAME}` references. They ar
   "env": { "DEBUG": "1" }
 }
 ```
-
-## Merging
-
-When both project and user configs define the same `<server-id>`, the project entry wins. Distinct entries from each file are combined. This lets teams ship a base config in `~/.config/helion/mcp.json` and override specific servers per-project.
 
 ## Permissions
 

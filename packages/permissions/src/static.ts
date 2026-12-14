@@ -5,6 +5,7 @@ import type {
   PermissionExplanation,
   PermissionScope,
 } from '@helion/agent-core';
+import { permissionActionDigest } from '@helion/agent-core';
 import {
   type Rule,
   type RuleSet,
@@ -24,18 +25,24 @@ export type StaticRuleConfig = {
 export class StaticPermissionEngine implements PermissionEngine {
   private readonly rules: RuleSet;
   private readonly version: string;
+  private readonly remembered = new Map<string, PermissionDecision>();
+  private revision = 0;
 
-  constructor(config: StaticRuleConfig) {
+  constructor(
+    config: StaticRuleConfig,
+    private readonly configuredDefault?: PermissionDecision,
+  ) {
     this.rules = parseRuleSet(config);
     this.version = JSON.stringify({
       allow: [...(config.allow ?? [])].sort(),
       deny: [...(config.deny ?? [])].sort(),
       ask: [...(config.ask ?? [])].sort(),
+      default: configuredDefault ?? null,
     });
   }
 
   policyVersion(): string {
-    return this.version;
+    return `${this.version}:${this.revision}`;
   }
 
   async check(action: PermissionAction): Promise<PermissionDecision> {
@@ -51,6 +58,8 @@ export class StaticPermissionEngine implements PermissionEngine {
       // decided about *this* file), or an explicit approval.
       const specific = this.matchSpecific(this.rules.allow, action);
       if (specific) return ruleExplanation('allow', specific);
+      const remembered = this.remembered.get(permissionActionDigest(action));
+      if (remembered !== undefined) return rememberedExplanation(remembered);
       return {
         decision: 'ask',
         source: { kind: 'default', label: 'default:sensitive-file' },
@@ -58,6 +67,8 @@ export class StaticPermissionEngine implements PermissionEngine {
     }
     const allowed = this.matchAny(this.rules.allow, action);
     if (allowed) return ruleExplanation('allow', allowed);
+    const remembered = this.remembered.get(permissionActionDigest(action));
+    if (remembered !== undefined) return rememberedExplanation(remembered);
     const asked = this.matchAny(this.rules.ask, action);
     if (asked) return ruleExplanation('ask', asked);
     return {
@@ -66,11 +77,11 @@ export class StaticPermissionEngine implements PermissionEngine {
     };
   }
 
-  remember(
-    _action: PermissionAction,
-    _decision: PermissionDecision,
-    _scope: PermissionScope,
-  ): void {}
+  remember(action: PermissionAction, decision: PermissionDecision, scope: PermissionScope): void {
+    if (scope !== 'session') return;
+    this.remembered.set(permissionActionDigest(action), decision);
+    this.revision += 1;
+  }
 
   private matchAny(rules: Rule[], action: PermissionAction): Rule | undefined {
     return rules.find((r) => matchRule(r, action));
@@ -82,6 +93,7 @@ export class StaticPermissionEngine implements PermissionEngine {
   }
 
   private defaultFor(action: PermissionAction): PermissionDecision {
+    if (this.configuredDefault !== undefined) return this.configuredDefault;
     const tool = actionToolName(action);
     if (tool === 'read' || tool === 'glob' || tool === 'grep') return 'allow';
     if (tool === 'bash' || tool === 'write' || tool === 'edit') return 'ask';
@@ -125,6 +137,13 @@ function ruleExplanation(decision: PermissionDecision, rule: Rule): PermissionEx
   return {
     decision,
     source: { kind: 'rule', label: `rule:${rule.raw}`, rule: rule.raw },
+  };
+}
+
+function rememberedExplanation(decision: PermissionDecision): PermissionExplanation {
+  return {
+    decision,
+    source: { kind: 'remembered', label: `session:${decision}` },
   };
 }
 

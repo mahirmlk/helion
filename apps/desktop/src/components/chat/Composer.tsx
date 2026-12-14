@@ -35,6 +35,8 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
   const clearDraft = useAppStore((s) => s.clearDraft);
   const insertIntoDraft = useAppStore((s) => s.insertIntoDraft);
   const running = useAppStore((s) => s.running);
+  const stopRequested = useAppStore((s) => s.stopRequested);
+  const sessionId = useAppStore((s) => s.id);
   const cwd = useAppStore((s) => s.cwd);
   const sendUserMessage = useAppStore((s) => s.sendUserMessage);
   const startSession = useAppStore((s) => s.startSession);
@@ -346,7 +348,7 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
           }
           if (e.key === 'Escape' && running) {
             e.preventDefault();
-            void stopSession();
+            if (sessionId) void stopSession(sessionId);
           }
         }}
         placeholder={
@@ -379,8 +381,15 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
               : `${draft.length}/${COMPOSER_MAX_LENGTH}`}
         </span>
         {running ? (
-          <Button variant="danger" size="sm" onClick={() => void stopSession()}>
-            <IconStop size={16} /> Stop
+          <Button
+            variant="danger"
+            size="sm"
+            disabled={!sessionId || stopRequested}
+            onClick={() => {
+              if (sessionId && !stopRequested) void stopSession(sessionId);
+            }}
+          >
+            <IconStop size={16} /> {stopRequested ? 'Stopping…' : 'Stop'}
           </Button>
         ) : (
           <Button

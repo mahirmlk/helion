@@ -9,7 +9,9 @@ export type ShellOptions = {
   cwd: string;
   env?: Readonly<Record<string, string>>;
   keepEnvVars?: string[];
+  /** Positive values are rounded and capped at 10 minutes; nonpositive values use the 30-second default. */
   timeoutMs?: number;
+  /** Positive values are rounded and capped at 10 MB; nonpositive values use the 1 MB default. */
   maxOutputBytes?: number;
   signal?: AbortSignal;
   /**
@@ -33,6 +35,8 @@ export type ShellResult = {
   stdout: string;
   stderr: string;
   exitCode: number | null;
+  /** The child process could not be created. */
+  spawnError?: string;
   timedOut: boolean;
   durationMs: number;
   signal: string | null;
@@ -41,7 +45,9 @@ export type ShellResult = {
 };
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+const MAX_TIMEOUT_MS = 600_000;
 const DEFAULT_MAX_OUTPUT = 1_000_000;
+const MAX_OUTPUT_BYTES = 10_000_000;
 // After the main process exits, wait this long for remaining stdio to flush
 // before force-resolving. Prevents a grandchild that inherited the pipe from
 // keeping `exec()` pending forever.
@@ -51,15 +57,18 @@ export function exec(command: string, options: ShellOptions): Promise<ShellResul
   if (!Number.isFinite(options.timeoutMs ?? DEFAULT_TIMEOUT_MS)) {
     throw new Error('timeoutMs must be a finite number');
   }
+  if (!Number.isFinite(options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT)) {
+    throw new Error('maxOutputBytes must be a finite number');
+  }
   // `<= 0` (e.g. an LLM-supplied `0`) must not disable the timeout — fall back
   // to the default. The same applies to the output cap below.
   const timeoutMs =
     options.timeoutMs !== undefined && options.timeoutMs > 0
-      ? options.timeoutMs
+      ? Math.min(MAX_TIMEOUT_MS, Math.max(1, Math.round(options.timeoutMs)))
       : DEFAULT_TIMEOUT_MS;
   const maxOutput =
     options.maxOutputBytes !== undefined && options.maxOutputBytes > 0
-      ? options.maxOutputBytes
+      ? Math.min(MAX_OUTPUT_BYTES, Math.max(1, Math.round(options.maxOutputBytes)))
       : DEFAULT_MAX_OUTPUT;
   if (options.sandbox === undefined && options.allowUncontained !== true) {
     throw new Error(
@@ -91,6 +100,8 @@ export function exec(command: string, options: ShellOptions): Promise<ShellResul
       cwd: options.cwd,
       env,
       shell: false,
+      windowsVerbatimArguments:
+        isWindows() && (options.sandbox === undefined || options.sandbox.backend === 'none'),
       windowsHide: true,
       detached: !isWindows(),
     });
@@ -101,17 +112,27 @@ export function exec(command: string, options: ShellOptions): Promise<ShellResul
     const stderrChunks: Buffer[] = [];
     let stdoutBytes = 0;
     let stderrBytes = 0;
+    let stdoutOverflow = false;
+    let stderrOverflow = false;
     child.stdout.on('data', (d: Buffer) => {
-      if (stdoutBytes >= maxOutput) return;
-      const slice =
-        d.length <= maxOutput - stdoutBytes ? d : d.subarray(0, maxOutput - stdoutBytes);
+      if (stdoutBytes >= maxOutput) {
+        stdoutOverflow ||= d.length > 0;
+        return;
+      }
+      const remaining = maxOutput - stdoutBytes;
+      const slice = d.length <= remaining ? d : d.subarray(0, remaining);
+      stdoutOverflow ||= slice.length < d.length;
       stdoutBytes += slice.length;
       stdoutChunks.push(slice);
     });
     child.stderr.on('data', (d: Buffer) => {
-      if (stderrBytes >= maxOutput) return;
-      const slice =
-        d.length <= maxOutput - stderrBytes ? d : d.subarray(0, maxOutput - stderrBytes);
+      if (stderrBytes >= maxOutput) {
+        stderrOverflow ||= d.length > 0;
+        return;
+      }
+      const remaining = maxOutput - stderrBytes;
+      const slice = d.length <= remaining ? d : d.subarray(0, remaining);
+      stderrOverflow ||= slice.length < d.length;
       stderrBytes += slice.length;
       stderrChunks.push(slice);
     });
@@ -141,6 +162,7 @@ export function exec(command: string, options: ShellOptions): Promise<ShellResul
       // pipe can't hold the event loop (and the app) open forever.
       child.stdout?.destroy();
       child.stderr?.destroy();
+      const capturedBytes = stdoutBytes + stderrBytes;
       const { stdout, stderr } = truncatePair(
         Buffer.concat(stdoutChunks).toString('utf8'),
         Buffer.concat(stderrChunks).toString('utf8'),
@@ -153,7 +175,7 @@ export function exec(command: string, options: ShellOptions): Promise<ShellResul
         timedOut,
         durationMs: Date.now() - start,
         signal,
-        truncated: stdoutBytes >= maxOutput || stderrBytes >= maxOutput,
+        truncated: stdoutOverflow || stderrOverflow || capturedBytes > maxOutput,
       });
     };
 
@@ -182,10 +204,11 @@ export function exec(command: string, options: ShellOptions): Promise<ShellResul
         stdout,
         stderr: stderrTrunc,
         exitCode: null,
+        spawnError: err.message,
         timedOut,
         durationMs: Date.now() - start,
         signal: null,
-        truncated: stdoutBytes >= maxOutput || stderrBytes >= maxOutput,
+        truncated: stdoutOverflow || stderrOverflow,
       });
     });
 

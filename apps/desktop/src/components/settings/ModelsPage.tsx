@@ -21,7 +21,6 @@ const AUXILIARY_MODELS = ['Vision', 'Summarization', 'Title generation', 'Compre
 export function ModelsPage(): React.ReactElement {
   const model = useAppStore((s) => s.model);
   const prefs = useAppStore((s) => s.prefs);
-  const setPref = useAppStore((s) => s.setPref);
   const reasoning = prefString(prefs, 'reasoning', 'medium');
 
   return (
@@ -40,12 +39,15 @@ export function ModelsPage(): React.ReactElement {
           title="Reasoning effort"
           description="Stored as a preference. Reasoning controls are not yet part of the session runtime."
         >
-          <SegmentedControl
-            aria-label="Reasoning effort"
-            options={REASONING_OPTIONS}
-            value={reasoning === 'low' || reasoning === 'high' ? reasoning : 'medium'}
-            onChange={(value) => setPref('reasoning', value)}
-          />
+          <DisabledControl reason="Reasoning effort preferences are not applied by sessions yet.">
+            <SegmentedControl
+              aria-label="Reasoning effort"
+              options={REASONING_OPTIONS}
+              value={reasoning === 'low' || reasoning === 'high' ? reasoning : 'medium'}
+              disabled
+              onChange={() => undefined}
+            />
+          </DisabledControl>
         </SettingsRow>
       </SettingsSection>
 

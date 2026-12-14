@@ -28,6 +28,8 @@ export type FileJournalEntry = {
   path: string;
   /** The content before the mutation (the pre-image `/undo` restores). */
   content: string;
+  /** False when the target did not exist before the mutation. Legacy entries default to true. */
+  previousExists?: boolean;
   /**
    * The content the mutation wrote (the post-image), when the recording
    * journal provided it. Undo/redo verify the file still holds this state
@@ -35,6 +37,8 @@ export type FileJournalEntry = {
    * of being clobbered.
    */
   nextContent?: string;
+  /** False when the target did not exist after the mutation; absent for legacy snapshots. */
+  nextExists?: boolean;
   recordedAt: number;
 };
 

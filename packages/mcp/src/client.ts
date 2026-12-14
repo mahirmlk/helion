@@ -121,7 +121,9 @@ export class McpClient {
       return normalizeToolResult(response);
     } catch (err) {
       if (isRequestTimeout(err)) {
-        throw new Error(`mcp tool "${name}" timed out after ${timeout}ms`);
+        throw Object.assign(new Error(`mcp tool "${name}" timed out after ${timeout}ms`), {
+          code: 'E_TOOL_TIMEOUT',
+        });
       }
       throw err;
     }
@@ -185,11 +187,13 @@ export class McpClient {
 
   private handleClose(): void {
     if (this.status === 'closing' || this.status === 'idle') return;
+    this.tools = [];
     this.setStatus('error');
   }
 
   private handleError(_err: Error): void {
     if (this.status === 'closing' || this.status === 'idle') return;
+    this.tools = [];
     this.setStatus('error');
   }
 }

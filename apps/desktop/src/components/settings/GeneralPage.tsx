@@ -31,7 +31,6 @@ const LANGUAGE_OPTIONS = [{ value: 'en', label: 'English' }];
 
 export function GeneralPage(): React.ReactElement {
   const prefs = useAppStore((s) => s.prefs);
-  const setPref = useAppStore((s) => s.setPref);
 
   return (
     <SettingsPage title="General">
@@ -51,10 +50,13 @@ export function GeneralPage(): React.ReactElement {
           title="Restore previous workspace"
           description="Reopen tabs and panels from your last session."
         >
-          <Toggle
-            checked={prefBool(prefs, 'restoreWorkspace', true)}
-            onChange={(checked) => setPref('restoreWorkspace', checked)}
-          />
+          <DisabledControl reason="Workspace restoration is not connected yet.">
+            <Toggle
+              checked={prefBool(prefs, 'restoreWorkspace', true)}
+              disabled
+              onChange={() => undefined}
+            />
+          </DisabledControl>
         </SettingsRow>
         <SettingsRow title="Session behavior" description="What happens to sessions on launch.">
           <DisabledControl reason="Not yet available">
@@ -71,10 +73,13 @@ export function GeneralPage(): React.ReactElement {
 
       <SettingsSection title="Editing">
         <SettingsRow title="Auto-save" description="Save file changes as you work.">
-          <Toggle
-            checked={prefBool(prefs, 'autoSave', true)}
-            onChange={(checked) => setPref('autoSave', checked)}
-          />
+          <DisabledControl reason="Auto-save is not connected yet.">
+            <Toggle
+              checked={prefBool(prefs, 'autoSave', true)}
+              disabled
+              onChange={() => undefined}
+            />
+          </DisabledControl>
         </SettingsRow>
         <SettingsRow title="Language" description="Interface language.">
           <DisabledControl reason="Not yet available">
@@ -91,12 +96,15 @@ export function GeneralPage(): React.ReactElement {
           title="UI scale"
           description="Overall interface scale. Use the font-size slider in Appearance for text size today."
         >
-          <Select
-            aria-label="UI scale"
-            options={UI_SCALE_OPTIONS}
-            value={prefString(prefs, 'uiScale', 'default')}
-            onChange={(event) => setPref('uiScale', event.target.value)}
-          />
+          <DisabledControl reason="UI scale is not applied yet.">
+            <Select
+              aria-label="UI scale"
+              options={UI_SCALE_OPTIONS}
+              value={prefString(prefs, 'uiScale', 'default')}
+              disabled
+              onChange={() => undefined}
+            />
+          </DisabledControl>
         </SettingsRow>
       </SettingsSection>
 
@@ -105,28 +113,37 @@ export function GeneralPage(): React.ReactElement {
           title="Ask before destructive actions"
           description="Confirm file deletions, resets, and similar operations."
         >
-          <Toggle
-            checked={prefBool(prefs, 'confirmDestructive', true)}
-            onChange={(checked) => setPref('confirmDestructive', checked)}
-          />
+          <DisabledControl reason="Confirmation preferences are not applied by the runtime yet.">
+            <Toggle
+              checked={prefBool(prefs, 'confirmDestructive', true)}
+              disabled
+              onChange={() => undefined}
+            />
+          </DisabledControl>
         </SettingsRow>
         <SettingsRow
           title="Ask before terminal commands"
           description="Confirm every shell command the agent wants to run."
         >
-          <Toggle
-            checked={prefBool(prefs, 'confirmTerminal', true)}
-            onChange={(checked) => setPref('confirmTerminal', checked)}
-          />
+          <DisabledControl reason="Confirmation preferences are not applied by the runtime yet.">
+            <Toggle
+              checked={prefBool(prefs, 'confirmTerminal', true)}
+              disabled
+              onChange={() => undefined}
+            />
+          </DisabledControl>
         </SettingsRow>
         <SettingsRow
           title="Ask before file writes"
           description="Confirm edits and writes to files."
         >
-          <Toggle
-            checked={prefBool(prefs, 'confirmFileWrite', true)}
-            onChange={(checked) => setPref('confirmFileWrite', checked)}
-          />
+          <DisabledControl reason="Confirmation preferences are not applied by the runtime yet.">
+            <Toggle
+              checked={prefBool(prefs, 'confirmFileWrite', true)}
+              disabled
+              onChange={() => undefined}
+            />
+          </DisabledControl>
         </SettingsRow>
         <p className="settings-hint">
           The agent always asks for permissions today. These preferences take effect when the

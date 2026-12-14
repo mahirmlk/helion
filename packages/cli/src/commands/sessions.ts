@@ -1,6 +1,8 @@
+import { redactSecrets } from '@helion/security';
 import { type SessionMetadata, SessionStore } from '@helion/sessions';
 import { formatRelativeTime } from '../lib/format.js';
 import { projectSessionsDir } from '../lib/paths.js';
+import { redactSessionMessages } from '../lib/session-redaction.js';
 
 export type SessionsListOptions = {
   cwd: string;
@@ -25,7 +27,8 @@ export function formatSessionsList(sessions: SessionMetadata[]): string {
   const lines: string[] = [
     'ID                              TITLE                  UPDATED     MODEL',
   ];
-  for (const s of sessions) {
+  for (const item of sessions) {
+    const s = redactMetadata(item);
     const id = s.id.padEnd(32);
     const title = (s.title || 'Untitled').slice(0, 22).padEnd(22);
     const updated = formatRelativeTime(s.updatedAt).padEnd(11);
@@ -38,7 +41,7 @@ export function formatSessionsList(sessions: SessionMetadata[]): string {
 export function formatSessionsJson(sessions: SessionMetadata[]): string {
   // Compact: the output is read by a machine, and a consumer that reads it
   // line by line pays for every line.
-  return JSON.stringify(sessions);
+  return JSON.stringify(sessions.map(redactMetadata));
 }
 
 export async function showSession(id: string, cwd: string, dataDir?: string): Promise<string> {
@@ -48,20 +51,22 @@ export async function showSession(id: string, cwd: string, dataDir?: string): Pr
     if (!rec) {
       throw new Error(`session not found: ${id}`);
     }
+    const metadata = redactMetadata(rec.metadata);
+    const messages = redactSessionMessages(rec.messages);
     const lines: string[] = [];
-    lines.push(`Session: ${rec.metadata.id}`);
-    lines.push(`Title:   ${rec.metadata.title}`);
-    lines.push(`Cwd:     ${rec.metadata.cwd}`);
-    lines.push(`Model:   ${rec.metadata.model}`);
-    lines.push(`Created: ${new Date(rec.metadata.createdAt).toISOString()}`);
-    lines.push(`Updated: ${new Date(rec.metadata.updatedAt).toISOString()}`);
-    lines.push(`Messages: ${rec.messages.length}`);
-    if (rec.metadata.summary) {
-      lines.push(`Summary: ${rec.metadata.summary.slice(0, 200)}`);
+    lines.push(`Session: ${metadata.id}`);
+    lines.push(`Title:   ${metadata.title}`);
+    lines.push(`Cwd:     ${metadata.cwd}`);
+    lines.push(`Model:   ${metadata.model}`);
+    lines.push(`Created: ${new Date(metadata.createdAt).toISOString()}`);
+    lines.push(`Updated: ${new Date(metadata.updatedAt).toISOString()}`);
+    lines.push(`Messages: ${messages.length}`);
+    if (metadata.summary) {
+      lines.push(`Summary: ${metadata.summary.slice(0, 200)}`);
     }
     lines.push('');
     lines.push('---');
-    for (const m of rec.messages) {
+    for (const m of messages) {
       if (m.role === 'system') continue;
       if (m.role === 'user') {
         lines.push(
@@ -95,6 +100,7 @@ export type SessionAudit = {
     action: string;
     outcome: string;
     message?: string;
+    subject?: Record<string, string | number | boolean | null>;
   }>;
 };
 
@@ -110,7 +116,19 @@ export async function auditSession(
     // A corrupt line is reported by `verification`; the remaining readable
     // records are still useful, so a broken log must not hide all of them.
     const records = await store.loadAuditEvents(id).catch(() => []);
-    return { id, verification, records };
+    return {
+      id,
+      verification: {
+        ...verification,
+        errors: verification.errors.map((error) => redactSecrets(error).text),
+      },
+      records: records.map((record) => ({
+        ...record,
+        action: redactSecrets(record.action).text,
+        ...(record.message !== undefined ? { message: redactSecrets(record.message).text } : {}),
+        ...(record.subject !== undefined ? { subject: redactAuditSubject(record.subject) } : {}),
+      })),
+    };
   } finally {
     await store.close();
   }
@@ -168,8 +186,39 @@ export async function sessionRecordJson(
     const rec = await store.load(id);
     if (!rec) return null;
     // Compact, for the same reason as the session list.
-    return JSON.stringify({ metadata: rec.metadata, messages: rec.messages });
+    return JSON.stringify({
+      metadata: redactMetadata(rec.metadata),
+      messages: redactSessionMessages(rec.messages, { includeSystem: true }),
+    });
   } finally {
     await store.close();
   }
+}
+
+function redactMetadata(metadata: SessionMetadata): SessionMetadata {
+  return {
+    ...metadata,
+    id: redactSecrets(metadata.id).text,
+    title: redactSecrets(metadata.title).text,
+    cwd: redactSecrets(metadata.cwd).text,
+    model: redactSecrets(metadata.model).text,
+    ...(metadata.summary !== undefined ? { summary: redactSecrets(metadata.summary).text } : {}),
+    ...(metadata.originalBranch !== undefined
+      ? { originalBranch: redactSecrets(metadata.originalBranch).text }
+      : {}),
+    ...(metadata.currentBranch !== undefined
+      ? { currentBranch: redactSecrets(metadata.currentBranch).text }
+      : {}),
+  };
+}
+
+function redactAuditSubject(
+  subject: Record<string, string | number | boolean | null>,
+): Record<string, string | number | boolean | null> {
+  return Object.fromEntries(
+    Object.entries(subject).map(([key, value]) => [
+      key,
+      typeof value === 'string' ? redactSecrets(value).text : value,
+    ]),
+  );
 }

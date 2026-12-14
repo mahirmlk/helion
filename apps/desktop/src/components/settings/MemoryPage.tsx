@@ -40,12 +40,26 @@ export function MemoryPage(): React.ReactElement {
           <>
             <SettingsRow
               title="Tokens this session"
-              description={`${formatTokens(lastUsage.inputTokens)} in · ${formatTokens(lastUsage.outputTokens)} out`}
+              description={`${lastUsage.tokenSource} tokens · ${formatTokens(lastUsage.inputTokens + lastUsage.cacheReadTokens + lastUsage.cacheCreationTokens)} in (${formatTokens(lastUsage.cacheReadTokens)} cache read, ${formatTokens(lastUsage.cacheCreationTokens)} cache write) · ${formatTokens(lastUsage.outputTokens)} out`}
             >
-              <span>{formatTokens(lastUsage.inputTokens + lastUsage.outputTokens)}</span>
+              <span>
+                {formatTokens(
+                  lastUsage.inputTokens +
+                    lastUsage.cacheReadTokens +
+                    lastUsage.cacheCreationTokens +
+                    lastUsage.outputTokens,
+                )}
+              </span>
             </SettingsRow>
-            <SettingsRow title="Cost this session" description="Reported by the provider.">
-              <span>${lastUsage.costUsd.toFixed(4)}</span>
+            <SettingsRow
+              title="Cost this session"
+              description="Provider billing is not available in this usage event."
+            >
+              <span>
+                {lastUsage.costSource === 'catalog_estimate'
+                  ? `~$${lastUsage.costUsd.toFixed(4)} estimate`
+                  : 'Unavailable'}
+              </span>
             </SettingsRow>
           </>
         ) : (

@@ -1,8 +1,7 @@
 // The NativeCore contract.
 //
-// This is exactly what the future Rust napi-rs addon will implement
-// (native/src/lib.rs). The TypeScript fallback in ./ts-core.ts satisfies the
-// same interface, so callers never depend on which backend is loaded.
+// This contract is implemented by the supported TypeScript runtime. The
+// deferred Rust addon source is not loaded by product code.
 
 import type { RankedSymbol, RepoMapOptions, SymbolInfo } from './repomap.js';
 import type { TokenizerEncoding } from './tokenizer.js';

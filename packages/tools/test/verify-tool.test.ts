@@ -6,8 +6,16 @@ import {
   type PermissionAction,
   type ToolContext,
 } from '@helion/agent-core';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { defaultPolicy } from '@helion/security/policy';
+import { exec, planSandbox } from '@helion/shell';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createVerifyTool } from '../src/builtin/verify.js';
+
+vi.mock('@helion/shell', () => ({
+  exec: vi.fn(),
+  pathDirectories: vi.fn(() => []),
+  planSandbox: vi.fn(),
+}));
 
 let tmp: string;
 
@@ -35,6 +43,7 @@ function context(
     env: {},
     abortSignal: new AbortController().signal,
     permissions: new AutoApprovePermissionEngine(),
+    authorizeEffect: async () => true,
     ...(options.changedPaths !== undefined ? { changedPaths: options.changedPaths } : {}),
     ...(options.approvedActions !== undefined ? { approvedActions: options.approvedActions } : {}),
   };
@@ -51,6 +60,51 @@ describe('verify tool — permission planning', () => {
       { kind: 'shell', command: 'bun run typecheck', cwd: tmp, tool: 'verify' },
       { kind: 'shell', command: 'bun run test', cwd: tmp, tool: 'verify' },
     ]);
+  });
+
+  it('classifies executor timeouts as failed checks with E_TOOL_TIMEOUT', async () => {
+    await writePackageJson({ test: 'vitest' });
+    vi.mocked(planSandbox).mockReturnValue({
+      backend: 'linux-bubblewrap',
+      command: 'bwrap',
+      args: [],
+      description: 'test sandbox',
+      contained: true,
+    });
+    vi.mocked(exec).mockResolvedValue({
+      stdout: 'suite started',
+      stderr: '',
+      exitCode: null,
+      timedOut: true,
+      durationMs: 1000,
+      signal: 'SIGTERM',
+      truncated: false,
+    });
+    const action: PermissionAction = { kind: 'shell', command: 'bun run test', cwd: tmp };
+
+    const output = await createVerifyTool({ policy: defaultPolicy() }).execute(
+      {},
+      context({ changedPaths: ['src/index.ts'], approvedActions: [action] }),
+    );
+
+    expect(output.type).toBe('json');
+    if (output.type !== 'json') throw new Error('expected a json result');
+    expect(output.data).toMatchObject({
+      status: 'tests_failed',
+      checks: [
+        {
+          status: 'failed',
+          summary: expect.stringContaining('E_TOOL_TIMEOUT:'),
+        },
+      ],
+    });
+    expect(output.data).toMatchObject({
+      checks: [
+        {
+          summary: expect.stringContaining('suite started'),
+        },
+      ],
+    });
   });
 
   it('plans no actions for a documentation-only change', async () => {

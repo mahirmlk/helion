@@ -6,6 +6,7 @@ import {
   type ProviderId,
   isRetryableProviderMessage,
   isRetryableProviderStatus,
+  retryAfterMsFromHeaders,
 } from '@helion/agent-core';
 import { type NativeTokenizer, type TokenizerEncoding, createTokenizer } from '@helion/native';
 import { DEFAULT_AGENT, type PooledAgent } from '@helion/provider-shared';
@@ -394,12 +395,14 @@ function parseToolArguments(text: string): unknown | undefined {
 
 function toErrorChunk(err: unknown): CompletionChunk {
   if (err instanceof OpenAI.APIError) {
+    const retryAfterMs = retryAfterMsFromHeaders(err.headers);
     return {
       type: 'error',
       error: {
         message: err.message,
         code: String(err.status),
         retryable: isRetryableProviderStatus(err.status),
+        ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
       },
     };
   }

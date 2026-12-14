@@ -2,16 +2,32 @@
 name = "helion-sandbox"
 version = "0.1.0"
 edition = "2021"
-description = "Windows sandbox helper for Helion: Job Object containment of a sandboxed command's process tree"
+description = "Native sandbox and FileStore mutation broker for Helion"
 license = "MIT"
 
 [[bin]]
 name = "helion-sandbox"
 path = "src/main.rs"
 
-# No dependencies: the Win32 entry points this helper needs are declared
-# directly, so the build does not depend on a bindings crate's API shape.
 [dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+sha2 = "0.10.9"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.189"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Security_Isolation",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Memory",
+  "Win32_System_SystemServices",
+  "Win32_System_Threading",
+] }
 
 [profile.release]
 opt-level = "z"

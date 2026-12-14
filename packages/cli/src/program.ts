@@ -45,7 +45,9 @@ export function buildProgram(opts: ProgramOptions): Command {
 
   program
     .command('run')
-    .description('Run a single prompt non-interactively and exit')
+    .description(
+      'Run a single prompt non-interactively and exit; actions needing ask approval are denied',
+    )
     .option(
       '-p, --prompt <text>',
       'prompt to send to the agent (required unless --headless, where the prompt arrives over the transport)',
@@ -59,7 +61,7 @@ export function buildProgram(opts: ProgramOptions): Command {
     )
     .option(
       '--persist',
-      'persist messages to the session store (a session id is generated if none is given)',
+      'persist conversation messages to the session store (a session id is generated if none is given)',
       false,
     )
     .option(
@@ -219,6 +221,20 @@ export function buildProgram(opts: ProgramOptions): Command {
     .action(async (flags) => {
       const { runSessionsBranches } = await import('./commands/sessions-runtime.js');
       await runSessionsBranches(flags);
+    });
+
+  const permissions = program
+    .command('permissions')
+    .description('Manage remembered project permissions');
+
+  permissions
+    .command('revoke-project')
+    .description('Forget persistent permissions for the current project')
+    .option('--cwd <path>', 'project directory', process.cwd())
+    .option('--config-dir <path>', 'Helion configuration directory')
+    .action(async (flags) => {
+      const { revokeProjectPermissions } = await import('./commands/permissions-runtime.js');
+      await revokeProjectPermissions(flags);
     });
 
   const daemon = program

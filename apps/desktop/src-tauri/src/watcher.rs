@@ -17,10 +17,7 @@ pub struct WatcherHandle {
     pub watcher: RecommendedWatcher,
 }
 
-pub fn watch(
-    app: AppHandle,
-    root: &Path,
-) -> Result<WatcherHandle, String> {
+pub fn watch(app: AppHandle, root: &Path) -> Result<WatcherHandle, String> {
     let app_for_event = app.clone();
     let root_owned = root.to_path_buf();
 

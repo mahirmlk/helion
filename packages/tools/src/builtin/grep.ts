@@ -1,7 +1,8 @@
 import type { JSONSchema, Tool } from '@helion/agent-core';
 import { textResult } from '@helion/agent-core';
 import type { FileStore } from '@helion/fs';
-import { assertNotAborted, isAborted } from '../grounding.js';
+import { isSensitivePath } from '@helion/security';
+import { assertNotAborted, authorizeEffect, isAborted } from '../grounding.js';
 import { globToRegex } from './glob-utils.js';
 
 export const GrepToolParameters: JSONSchema = {
@@ -96,6 +97,7 @@ export function createGrepTool(fs: FileStore): Tool {
       'Search file contents with a regex. Returns matches with file:line:content format.',
     parameters: GrepToolParameters,
     tags: ['read-only'],
+    authorizeEffectAtExecution: true,
     execute: async (args, toolCtx) => {
       assertNotAborted(toolCtx);
       const {
@@ -109,6 +111,15 @@ export function createGrepTool(fs: FileStore): Tool {
         include?: string;
         context?: number;
       };
+      const authorized = await authorizeEffect(
+        toolCtx,
+        (action) =>
+          action.kind === 'file_read' &&
+          action.tool === 'grep' &&
+          action.path === (dirArg ?? 'grep'),
+        args,
+      );
+      if (!authorized) return textResult('authorization expired or was revoked before the search');
       assertSafePattern(pattern);
       const re = new RegExp(pattern, 'm');
       const ctx = context ?? 0;
@@ -118,7 +129,7 @@ export function createGrepTool(fs: FileStore): Tool {
 
       for (const entry of all) {
         if (isAborted(toolCtx)) throw new Error('aborted: the run was cancelled during grep');
-        if (!entry.isFile) continue;
+        if (!entry.isFile || isSensitivePath(entry.path)) continue;
         if (includeRe && !includeRe.test(entry.path)) continue;
         // Read through the store's jailed path: a lexical resolve plus a raw
         // readFile would reach a symlinked file the jail excludes.

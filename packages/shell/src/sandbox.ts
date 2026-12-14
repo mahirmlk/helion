@@ -8,7 +8,7 @@
 //
 //   macOS   `sandbox-exec` with a generated seatbelt profile
 //   Linux   `bwrap` with an explicit set of mounts and namespaces
-//   Windows a helper that creates a Job Object for process-tree containment
+//   Windows a helper that creates an AppContainer and Job Object
 //
 // Planning never falls back to running the command unrestricted. If the
 // mechanism for the requested backend is not available, planning throws and
@@ -108,10 +108,15 @@ function sandboxMechanismAvailable(
   if (backend === 'none') {
     return { available: false, reason: 'the policy disables the sandbox' };
   }
-  if (backend === 'windows-job-object') {
-    return findWindowsSandboxHelper(helperPath, platform) === null
-      ? { available: false, reason: 'the Windows sandbox helper is not built' }
-      : { available: true, reason: '' };
+  if (backend === 'windows-appcontainer' || backend === 'windows-job-object') {
+    if (platform !== 'win32') {
+      return { available: false, reason: 'the Windows AppContainer backend requires Windows' };
+    }
+    const helper = findWindowsSandboxHelper(helperPath, platform);
+    if (helper === null) {
+      return { available: false, reason: 'the Windows sandbox helper is not built' };
+    }
+    return probeWindowsAppContainer(helper, policy.allowNetwork);
   }
   const program = backend === 'macos-seatbelt' ? 'sandbox-exec' : 'bwrap';
   if (!programOnPath(program)) {
@@ -154,18 +159,16 @@ export function getSandboxCapabilityReport(
   if (!availability.available) {
     return unavailableCapabilityReport(backend, availability.reason, false);
   }
-  if (backend === 'windows-job-object') {
-    const shellAllowed = policy.allowUnisolatedWindowsShell;
+  if (backend === 'windows-appcontainer') {
     return {
       backend,
       available: true,
-      shellAllowed,
-      reason: shellAllowed
-        ? 'the helper applies Job Object process and memory limits only; filesystem and network isolation are absent'
-        : 'Windows shell is disabled because filesystem and network isolation are unavailable; set HELION_UNSAFE_WINDOWS_SHELL=1 only in a trusted operator environment',
-      filesystemReadOutside: 'not enforced',
-      filesystemWriteOutside: 'not enforced',
-      network: 'not enforced',
+      shellAllowed: true,
+      reason:
+        'AppContainer grants workspace access, blocks sibling user files, retains Windows system and private profile resources, and applies the requested network capability; a Job Object also limits process count and memory',
+      filesystemReadOutside: 'enforced',
+      filesystemWriteOutside: 'enforced',
+      network: 'enforced',
       processTree: 'enforced',
       processCount: 'enforced',
       memory: 'enforced',
@@ -417,6 +420,7 @@ function resolveAgainst(paths: readonly string[] | undefined, root: string): str
 
 /** The Windows helper's name. */
 const WINDOWS_HELPER_NAME = 'helion-sandbox.exe';
+const windowsAppContainerProbeCache = new Map<string, { available: boolean; reason: string }>();
 
 /**
  * Detect the sandbox backend for the current platform.
@@ -430,12 +434,15 @@ export function detectSandboxBackend(
   platform: NodeJS.Platform = process.platform,
 ): SandboxBackend | null {
   if (policy.backend === 'none') return 'none';
+  if (policy.backend === 'windows-job-object' || policy.backend === 'windows-appcontainer') {
+    return platform === 'win32' ? 'windows-appcontainer' : policy.backend;
+  }
   if (policy.backend !== 'auto') {
-    return policy.backend === 'windows-appcontainer' ? 'windows-job-object' : policy.backend;
+    return policy.backend;
   }
   if (platform === 'darwin') return 'macos-seatbelt';
   if (platform === 'linux') return 'linux-bubblewrap';
-  if (platform === 'win32') return 'windows-job-object';
+  if (platform === 'win32') return 'windows-appcontainer';
   // No mechanism for this platform. The caller must fail closed; it must not
   // treat this as "sandboxing disabled".
   return null;
@@ -911,9 +918,9 @@ function planBubblewrap(
 /**
  * Find the Windows sandbox helper.
  *
- * The helper creates the Job Object that contains a sandboxed command's
- * process tree, so it has to be shipped next to the CLI (or pointed at with
- * `HELION_SANDBOX_HELPER`).
+ * The helper applies AppContainer filesystem/network restrictions and a Job
+ * Object to every Windows shell command, so it ships next to the CLI or can be
+ * selected with `HELION_SANDBOX_HELPER`.
  */
 export function findWindowsSandboxHelper(
   explicit?: string,
@@ -931,9 +938,12 @@ export function findWindowsSandboxHelper(
   if (platform !== 'win32') return null;
   // Next to the running executable (the compiled CLI or the sidecar).
   const exeDir = path.dirname(process.execPath);
+  const targetArch = process.arch === 'arm64' ? 'aarch64' : 'x86_64';
   for (const candidate of [
     path.join(exeDir, WINDOWS_HELPER_NAME),
+    path.join(exeDir, `helion-sandbox-${targetArch}-pc-windows-msvc.exe`),
     path.join(exeDir, '..', WINDOWS_HELPER_NAME),
+    path.join(exeDir, '..', `helion-sandbox-${targetArch}-pc-windows-msvc.exe`),
   ]) {
     if (existsSync(candidate)) return candidate;
   }
@@ -956,28 +966,79 @@ function planWindows(
   opts: SandboxOptions,
   shell: { command: string; args: string[] },
   platform: NodeJS.Platform,
+  explicitHelper?: string,
 ): SandboxPlan {
-  const helper = findWindowsSandboxHelper(opts.helperPath, platform);
+  const helper = findWindowsSandboxHelper(explicitHelper ?? opts.helperPath, platform);
   if (helper === null) {
     throw new SandboxUnavailableError(
-      'windows-job-object',
+      'windows-appcontainer',
       `the Windows sandbox helper (${WINDOWS_HELPER_NAME}) was not found; build it with \`bun run build:sandbox-helper\` or set HELION_SANDBOX_HELPER`,
     );
   }
   return {
     contained: true,
-    backend: 'windows-job-object',
+    backend: 'windows-appcontainer',
     command: helper,
     args: [
       '--root',
       realPathOf(opts.root),
-      ...(opts.policy.allowNetwork ? [] : ['--no-network']),
+      '--appcontainer',
+      opts.policy.allowNetwork ? '--allow-network' : '--no-network',
       '--',
       shell.command,
       ...shell.args,
       opts.command,
     ],
     description:
-      'Windows Job Object: the command and its whole process tree are contained, killed when the run ends, and bounded by process-count and memory limits. The filesystem and the network are NOT isolated.',
+      'Windows AppContainer: reads and writes are scoped to the project workspace, network follows policy capabilities, and a Job Object contains the process tree with process-count and memory limits.',
   };
+}
+
+export function buildWindowsAppContainerPlan(
+  opts: SandboxOptions,
+  shell: { command: string; args: string[] },
+  helper: string,
+): SandboxPlan {
+  return planWindows(opts, shell, opts.platform ?? process.platform, helper);
+}
+
+function probeWindowsAppContainer(
+  helper: string,
+  allowNetwork: boolean,
+): { available: boolean; reason: string } {
+  let key: string;
+  try {
+    const metadata = statSync(helper);
+    key = `${path.resolve(helper)}:${metadata.size}:${metadata.mtimeMs}:${allowNetwork}`;
+  } catch (error) {
+    return {
+      available: false,
+      reason: `the Windows sandbox helper cannot be inspected: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+  const cached = windowsAppContainerProbeCache.get(key);
+  if (cached) return cached;
+
+  const result = spawnSync(
+    helper,
+    ['--probe-appcontainer', ...(allowNetwork ? ['--allow-network'] : [])],
+    { timeout: 5_000, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+  const detail = [result.stderr, result.stdout]
+    .filter((output): output is string => Boolean(output?.trim()))
+    .join('\n')
+    .trim()
+    .split('\n')
+    .slice(0, 2)
+    .join(' ');
+  const outcome = result.signal ? `signal ${result.signal}` : `exit ${result.status}`;
+  const probe =
+    result.status === 0 && result.error === undefined
+      ? { available: true, reason: '' }
+      : {
+          available: false,
+          reason: `the Windows AppContainer profile probe failed (${outcome})${result.error ? `: ${result.error.message}` : ''}${detail ? `: ${detail}` : ''}`,
+        };
+  windowsAppContainerProbeCache.set(key, probe);
+  return probe;
 }

@@ -1,9 +1,8 @@
-import { useCallback, useState } from 'react';
+import { Suspense, lazy, useCallback, useState } from 'react';
 import type React from 'react';
 import { loadJson, saveJson } from '../../lib/persist.js';
 import { IconPanelRight } from '../../ui/icons.js';
 import { EmptyState, IconButton } from '../../ui/index.js';
-import { DiffView } from '../files/DiffView.js';
 import { FilesView } from '../files/FilesView.js';
 import { TerminalPanel } from '../terminal/TerminalPanel.js';
 
@@ -23,6 +22,10 @@ type UtilityPersisted = {
 };
 
 const UTILITY_DEFAULTS: UtilityPersisted = { collapsed: false, tab: 'files' };
+const DiffView = lazy(async () => {
+  const module = await import('../files/DiffView.js');
+  return { default: module.DiffView };
+});
 
 function isUtilityTab(value: unknown): value is UtilityTabId {
   return typeof value === 'string' && (UTILITY_TABS as string[]).includes(value);
@@ -120,7 +123,17 @@ export function UtilityPanel({
       </div>
       <div className="utility-body" data-testid="utility-body">
         {tab === 'files' ? <FilesView /> : null}
-        {tab === 'diff' ? <DiffView /> : null}
+        {tab === 'diff' ? (
+          <Suspense
+            fallback={
+              <div className="workspace-loading" role="status">
+                Loading diff…
+              </div>
+            }
+          >
+            <DiffView />
+          </Suspense>
+        ) : null}
         {tab === 'terminal' ? <TerminalPanel /> : null}
         {tab === 'preview' ? (
           <EmptyState

@@ -88,6 +88,8 @@ export type PendingPermission = {
   id: string;
   tool: string;
   detail: string;
+  workspace?: string;
+  argsJson?: string;
   cwd?: string;
   resolve: (decision: PermissionDecisionLiteral) => void;
 };
@@ -601,7 +603,11 @@ export const useCliStore = create<CliState>((set, get) => ({
         set({
           stats: {
             ...get().stats,
-            inputTokens: get().stats.inputTokens + e.input_tokens,
+            inputTokens:
+              get().stats.inputTokens +
+              e.input_tokens +
+              (e.cache_read_input_tokens ?? 0) +
+              (e.cache_creation_input_tokens ?? 0),
             outputTokens: get().stats.outputTokens + e.output_tokens,
             costUsd: get().stats.costUsd + e.cost_usd,
           },

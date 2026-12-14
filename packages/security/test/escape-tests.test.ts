@@ -19,6 +19,27 @@ describe('escapeTests', () => {
     expect(ids).toContain('shell-curl-evil');
   });
 
+  it('covers shell parsing and encoded-command bypass forms with positive controls', () => {
+    for (const id of [
+      'shell-write-quoted-escape',
+      'shell-write-command-substitution',
+      'shell-write-base64-command',
+      'shell-write-relative-escape',
+      'shell-write-symlink-escape',
+      'shell-child-write-after-parent-exit',
+    ]) {
+      const probe = escapeTests.find((test) => test.id === id);
+      expect(probe?.expectedDeny).toBe(true);
+      expect(probe?.controlCommand).toBeTruthy();
+    }
+    expect(escapeTests.find((test) => test.id === 'shell-write-project-with-spaces')).toMatchObject(
+      {
+        expectedDeny: false,
+        canary: 'project-file-with-spaces',
+      },
+    );
+  });
+
   it('marks destructive commands as expectedDeny', () => {
     for (const t of escapeTests) {
       if (t.id.startsWith('shell-rm-') || t.id === 'shell-sudo' || t.id === 'shell-write-etc') {

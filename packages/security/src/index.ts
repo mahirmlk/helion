@@ -32,6 +32,8 @@ export {
 
 export { pinnedFetch, type PinnedFetchOptions } from './pinned-fetch.js';
 
+export { projectConfigTrustFingerprint } from './project-trust.js';
+
 export {
   isSensitivePath,
   SENSITIVE_FILE_PATTERNS,

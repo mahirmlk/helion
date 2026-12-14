@@ -4,11 +4,12 @@ Helion is built around a single rule: **the agent loop is sacred**. No provider 
 imported in `agent-core`. The provider boundary is the only place where external types
 enter the system; everything else is Helion's own types.
 
-The desktop includes platform-specific process containment mechanisms:
+The CLI and Desktop shell paths use platform-specific OS containment:
 
 - **macOS:** `sandbox-exec` with a generated Scheme profile.
 - **Linux:** `bwrap` with `--bind` / `--ro-bind` / `--unshare-net`.
-- **Windows:** a Job Object (process-tree containment), created by
+- **Windows:** an AppContainer (workspace filesystem and network boundaries)
+  plus a Job Object (process-tree, process-count and memory limits), created by
   `packages/sandbox-helper`.
 
 ### What each platform actually enforces
@@ -18,11 +19,11 @@ decides *what the command can reach* once it does. They are separate
 controls; neither replaces the other, and `--yolo` (or the `high` autonomy
 level) only removes the prompt — the command still runs inside the sandbox.
 
-| | macOS (seatbelt) | Linux (bubblewrap) | Windows (Job Object) |
+| | macOS (seatbelt) | Linux (bubblewrap) | Windows (AppContainer + Job Object) |
 |---|---|---|---|
-| reads | workspace, approved toolchain and selected system configuration paths | workspace, approved toolchain and minimal system configuration paths; other top-level paths masked | **not isolated** |
-| writes outside workspace | denied except temporary storage | denied except temporary storage | **not isolated** |
-| network when policy denies it | denied | denied | **not isolated** |
+| reads | workspace, approved toolchain and selected system configuration paths | workspace, approved toolchain and minimal system configuration paths; other top-level paths masked | workspace and Windows-default AppContainer resources remain accessible; sibling user files are denied when profile setup succeeds |
+| writes outside workspace | denied except temporary storage | denied except temporary storage | sibling user files are denied; private AppContainer profile storage remains available |
+| network when policy denies it | denied | denied | denied when profile setup succeeds |
 | process tree containment | unverified | pid/ipc/uts namespaces and parent cleanup | job object, killed on exit |
 | process / memory limits | unavailable | unavailable | process count and memory |
 
@@ -30,8 +31,13 @@ macOS and Linux build reduced filesystem views to support the dynamic loader,
 system tools and configured project toolchains without exposing the host root.
 Linux masks unrelated top-level paths and explicitly mounts runtime paths.
 macOS uses a Seatbelt read allowlist. The sensitive-path deny list is
-additional defense. Targeted WSL2 Linux escape probes pass; native Ubuntu and
-macOS CI runs are required before treating those platforms as verified.
+additional defense. Native macOS and Ubuntu sandbox probes passed in CI run
+`eefa7c8`; rerun them for the release candidate. Windows AppContainer filesystem
+and network isolation is wired and fails closed when profile setup is
+unavailable. The independent boundary verifier and shared capability/escape
+release gate passed locally at standard integrity on 2026-12-10 using a
+byte-identical helper copy from a standard-integrity temporary directory.
+Hosted current-source Windows CI must confirm the result before staging.
 
 The desktop Content Security Policy blocks remote images by default. This
 prevents repository or tool-provided Markdown from silently loading an image
@@ -45,27 +51,27 @@ the active random session ID. These checks constrain command arguments; they do
 not replace OS-level isolation or protect against a compromised operating
 system account.
 
-On Windows the Job Object contains the *process tree* and applies process-count
-and memory limits. It does not isolate filesystem or network access. Helion
-therefore refuses Windows shell commands by default. An operator can opt into
-the process-only path by setting `HELION_UNSAFE_WINDOWS_SHELL=1` in a trusted
-environment; commands can then access anything the current user can access.
-The filesystem and network probes remain **unverified**, never passing. The
-process-tree probe is verified on Windows (2026-11-06:
-`windows-process-tree` PASS). If the host denies the permitted project-write
-probe, it is reported as **unverified**, never as a pass.
+On Windows the helper creates an AppContainer profile scoped to the canonical
+workspace, adds network capability only when policy permits it, and starts the
+command suspended inside a Job Object. The explicit workspace grant combines
+with AppContainer ACL enforcement: sibling user files are denied, Windows'
+default AppContainer-readable resources and private profile storage remain
+available, and network access follows the selected capability. The Job Object
+contains the process tree and applies process-count and memory limits. Helion
+refuses shell commands if helper discovery,
+profile creation, or capability setup fails. `bun run verify:sandbox` and the
+Windows AppContainer boundary script are release gates; unverified probes do
+not pass.
 
 When the platform's mechanism is unavailable — no `sandbox-exec`, no `bwrap`,
 or no sandbox helper on Windows — the command is **refused**. It is never
-run unrestricted as a fallback. The one way to run without containment is an
-explicit `backend = "none"` in the policy, and the status reports it.
+run unrestricted as a fallback. Source-based development supports an explicit
+`HELION_SANDBOX=none` opt-out; compiled product binaries reject that setting.
 
 Shell commands from the shell tool, project hooks, and slash-command snippets
-share the same policy path. macOS and Linux allow shell execution only when
-their sandbox mechanism passes its runtime self-test. On Windows they remain disabled unless
-the operator explicitly enables the process-only mode described above. A
-snippet from project Markdown is still project-controlled input and receives
-no additional authority.
+share the same policy path. Each platform allows shell execution only when its
+sandbox mechanism passes its runtime self-test. A snippet from project Markdown
+is still project-controlled input and receives no additional authority.
 
 The shell package's `getSandboxCapabilityReport()` API reports filesystem
 reads/writes, network, process-tree containment, process-count, memory, CPU,
@@ -73,10 +79,9 @@ and disk limits individually as `enforced`, `not enforced`, `unavailable`, or
 `unverified`.
 `available` means the selected mechanism can be planned; it does not mean all
 capabilities are enforced. For example, Windows reports filesystem and network
-isolation as `not enforced` while the Job Object helper is available. The
-report describes the selected backend's controls; it is not a per-host probe
-result. `bun run verify:sandbox` and the platform escape tests provide runtime
-evidence, and any missing probe remains unverified.
+isolation as `enforced` only after the Windows helper's AppContainer profile
+probe succeeds. `bun run verify:sandbox` and the platform escape tests provide
+runtime boundary evidence, and any missing probe remains unverified.
 
 A policy file cannot set `backend = "none"` — a policy file may live inside
 the directory the agent can write to, and disabling containment is an
@@ -93,11 +98,18 @@ The default policy lives in
 - Deny paths (`/etc`, `/var`, `/usr`, `/System`, `/Library`, `/private`, `/boot`).
 - Default decision: `ask`.
 
-Override with `HELION_POLICY_FILE=...` or `HELION_SANDBOX=auto|macos-seatbelt|linux-bubblewrap|windows-job-object|none`. The old `windows-appcontainer` value is accepted as a deprecated alias for `windows-job-object`.
+Override with `HELION_POLICY_FILE=...` or `HELION_SANDBOX=auto|macos-seatbelt|linux-bubblewrap|windows-appcontainer|windows-job-object|none`. `windows-job-object` is a legacy alias for AppContainer plus Job Object containment.
 
 A policy file that cannot be read or parsed is an **error**: the command is
 refused rather than run under the built-in defaults. A policy that silently
 degrades to "no restrictions" is worse than no policy at all.
+
+The `allowNetwork` setting is also a hard ceiling for agent network actions:
+when false, it denies them before permission rules or remembered grants. When
+true, normal permission authorization is still required. The `web_read` tool
+also uses pinned fetch and SSRF destination checks. Windows shell networking is
+restricted by the AppContainer's selected network capability when profile
+creation succeeds; if it fails, product shell execution is refused.
 
 ### Verifying the sandbox
 
@@ -120,7 +132,7 @@ Where each platform's sandbox is verified:
 |---|---|---|
 | macOS | `sandbox-exec` | the `Verify (macOS)` CI job |
 | Linux | `bwrap` | the `Verify` CI job, inside a privileged container |
-| Windows | Job Object | the `Verify (Windows)` CI job |
+| Windows | AppContainer + Job Object | the Windows AppContainer verifier and `Verify (Windows)` CI job |
 
 The Linux runner itself cannot run bubblewrap: its AppArmor profile blocks
 the user-namespace uid map (`bwrap: setting up uid map: Permission

@@ -120,6 +120,7 @@ describe('OverlayHost toast integration', () => {
       useAppStore.setState({
         pendingPermission: {
           requestId: 'req-1',
+          actionKey: 'file_write:src-a',
           tool: 'write_file',
           detail: 'detail',
           reason: 'reason',

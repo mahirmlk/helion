@@ -98,6 +98,7 @@
         "@helion/provider-openai": "0.1.0",
         "@helion/provider-prompted": "0.1.0",
         "@helion/rag": "0.1.0",
+        "@helion/reach": "0.1.0",
         "@helion/repo-map": "0.1.0",
         "@helion/security": "0.1.0",
         "@helion/sessions": "0.1.0",
@@ -124,6 +125,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@helion/agent-core": "0.1.0",
+        "@helion/security": "0.1.0",
         "@helion/sessions": "0.1.0",
       },
       "devDependencies": {
@@ -182,6 +184,42 @@
         "@helion/agent-core": "0.1.0",
         "@helion/security": "0.1.0",
         "@modelcontextprotocol/sdk": "^1.0.0",
+        "ajv": "^8.17.1",
+        "zod": "^3.23.8",
+      },
+      "devDependencies": {
+        "vitest": "^2.1.8",
+      },
+    },
+    "packages/mcp-servers/filesystem": {
+      "name": "@helion/mcp-server-filesystem",
+      "version": "0.1.0",
+      "dependencies": {
+        "@helion/fs": "0.1.0",
+        "@modelcontextprotocol/sdk": "^1.0.0",
+        "zod": "^3.23.8",
+      },
+      "devDependencies": {
+        "vitest": "^2.1.8",
+      },
+    },
+    "packages/mcp-servers/repo-context": {
+      "name": "@helion/mcp-server-repo-context",
+      "version": "0.1.0",
+      "dependencies": {
+        "@helion/shell": "0.1.0",
+        "@modelcontextprotocol/sdk": "^1.0.0",
+        "zod": "^3.23.8",
+      },
+      "devDependencies": {
+        "vitest": "^2.1.8",
+      },
+    },
+    "packages/mcp-servers/web-search": {
+      "name": "@helion/mcp-server-web-search",
+      "version": "0.1.0",
+      "dependencies": {
+        "@modelcontextprotocol/sdk": "^1.0.0",
         "zod": "^3.23.8",
       },
       "devDependencies": {
@@ -192,6 +230,7 @@
       "name": "@helion/native",
       "version": "0.1.0",
       "dependencies": {
+        "@helion/security": "0.1.0",
         "fdir": "^6.5.0",
         "gpt-tokenizer": "^3.4.0",
       },
@@ -204,6 +243,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@helion/agent-core": "0.1.0",
+        "@helion/security": "0.1.0",
       },
       "devDependencies": {
         "vitest": "^2.1.8",
@@ -544,6 +584,12 @@
     "@helion/lsp": ["@helion/lsp@workspace:packages/lsp"],
 
     "@helion/mcp": ["@helion/mcp@workspace:packages/mcp"],
+
+    "@helion/mcp-server-filesystem": ["@helion/mcp-server-filesystem@workspace:packages/mcp-servers/filesystem"],
+
+    "@helion/mcp-server-repo-context": ["@helion/mcp-server-repo-context@workspace:packages/mcp-servers/repo-context"],
+
+    "@helion/mcp-server-web-search": ["@helion/mcp-server-web-search@workspace:packages/mcp-servers/web-search"],
 
     "@helion/native": ["@helion/native@workspace:packages/native"],
 

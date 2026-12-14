@@ -4,14 +4,16 @@
 // and caps at 500 files. This module:
 //   - walks the tree with `fdir` (fast, ignore-aware)
 //   - extracts symbols with a bounded concurrency pool
-//   - keeps an mtime-based cache so unchanged files are skipped
+//   - keeps a metadata-and-content-digest cache so unchanged files are skipped
 //   - supports ranking + rendering for context injection
 //
-// This is the TypeScript fallback for the future Rust core (`scan_repo`).
+// This TypeScript implementation is the supported product path (`scan_repo`).
 
+import { createHash } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isSensitivePath } from '@helion/security';
 import { fdir } from 'fdir';
 
 export type SymbolKind =
@@ -63,6 +65,7 @@ const DEFAULT_EXCLUDE_DIRS = [
   '.venv',
   'vendor',
   '.terraform',
+  '.helion',
 ];
 
 const SUPPORTED_EXTENSIONS = new Set([
@@ -128,13 +131,43 @@ export async function walkFiles(
   return (await api.crawl(root).withPromise()) as string[];
 }
 
-export async function extractSymbolsFromFile(file: string): Promise<SymbolInfo[]> {
-  let content: string;
+async function readGitignore(root: string): Promise<string[]> {
   try {
-    content = await fsp.readFile(file, 'utf8');
+    return (await fsp.readFile(path.join(root, '.gitignore'), 'utf8'))
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0 && !line.startsWith('#') && !line.startsWith('!'));
   } catch {
     return [];
   }
+}
+
+function isGitIgnored(patterns: string[], relPath: string): boolean {
+  const base = relPath.split('/').pop() ?? relPath;
+  for (const raw of patterns) {
+    const anchored = raw.startsWith('/');
+    const pattern = raw.replace(/^\//, '').replace(/\/$/, '');
+    if (pattern.length === 0) continue;
+    if (anchored) {
+      if (relPath === pattern || relPath.startsWith(`${pattern}/`)) return true;
+      continue;
+    }
+    if (base === pattern || relPath.startsWith(`${pattern}/`) || relPath.includes(`/${pattern}/`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export async function extractSymbolsFromFile(file: string): Promise<SymbolInfo[]> {
+  try {
+    return extractSymbols(file, await fsp.readFile(file, 'utf8'));
+  } catch {
+    return [];
+  }
+}
+
+function extractSymbols(file: string, content: string): SymbolInfo[] {
   const symbols: SymbolInfo[] = [];
   const lines = content.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
@@ -158,6 +191,9 @@ export async function extractSymbolsFromFile(file: string): Promise<SymbolInfo[]
 
 type CacheEntry = {
   mtimeMs: number;
+  ctimeMs: number;
+  size: number;
+  contentHash: string;
   symbols: SymbolInfo[];
 };
 
@@ -167,7 +203,7 @@ type CacheFile = {
   files: Record<string, CacheEntry>;
 };
 
-const CACHE_VERSION = 1;
+const CACHE_VERSION = 3;
 
 function defaultCacheDir(root: string): string {
   const base = path.join(os.tmpdir(), 'helion-repomap');
@@ -222,41 +258,85 @@ export async function buildRepoMap(opts: RepoMapOptions): Promise<SymbolInfo[]> 
   const cachePath = path.join(cacheDir, 'cache.json');
   const cache = useCache ? await loadCache(cachePath, root) : new Map<string, CacheEntry>();
 
-  const files = await walkFiles(root, opts.excludeDirs ? { excludeDirs: opts.excludeDirs } : {});
+  const [walkedFiles, gitignore] = await Promise.all([
+    walkFiles(root, opts.excludeDirs ? { excludeDirs: opts.excludeDirs } : {}),
+    readGitignore(root),
+  ]);
+  const files = walkedFiles.filter((file) => {
+    const relative = path.relative(root, file).replaceAll('\\', '/');
+    return !isSensitivePath(relative) && !isGitIgnored(gitignore, relative);
+  });
+  const currentFiles = new Set(files);
+  for (const cachedFile of cache.keys()) {
+    if (!currentFiles.has(cachedFile)) cache.delete(cachedFile);
+  }
 
-  // Split into stale (needs parsing) and fresh (reuse cache). The stats are
-  // the warm-path cost, and a sequential loop over 10k files is seconds on
-  // Windows; run them with the same bounded concurrency as parsing.
+  // Metadata avoids reparsing ordinary changes; a content digest catches
+  // same-size edits made within the filesystem timestamp resolution.
   const classified = await mapLimit(files, concurrency, async (file) => {
     try {
       const stat = await fsp.stat(file);
       const entry = cache.get(file);
-      if (entry && entry.mtimeMs === stat.mtimeMs) {
+      if (
+        !entry ||
+        entry.mtimeMs !== stat.mtimeMs ||
+        entry.ctimeMs !== stat.ctimeMs ||
+        entry.size !== stat.size
+      ) {
+        return { stale: {} } as const;
+      }
+      const content = await fsp.readFile(file, 'utf8');
+      const contentHash = createHash('sha256').update(content).digest('hex');
+      if (entry.contentHash === contentHash) {
         return { fresh: entry.symbols } as const;
       }
-      return { stale: true } as const;
+      return {
+        stale: { content, contentHash, size: Buffer.byteLength(content, 'utf8') },
+      } as const;
     } catch {
       return {} as const;
     }
   });
-  const stale: string[] = [];
+  const stale: Array<{
+    file: string;
+    content?: string;
+    contentHash?: string;
+    size?: number;
+  }> = [];
   const freshSymbols: SymbolInfo[] = [];
   for (let i = 0; i < files.length; i++) {
     const result = classified[i];
     if (result?.fresh) freshSymbols.push(...result.fresh);
-    else if (result?.stale) stale.push(files[i]!);
+    else if (result?.stale) stale.push({ file: files[i]!, ...result.stale });
   }
 
-  const parsed = await mapLimit(stale, concurrency, async (file) => {
-    const symbols = await extractSymbolsFromFile(file);
-    try {
-      const stat = await fsp.stat(file);
-      cache.set(file, { mtimeMs: stat.mtimeMs, symbols });
-    } catch {
-      /* leave uncached */
-    }
-    return symbols;
-  });
+  const parsed = await mapLimit(
+    stale,
+    concurrency,
+    async ({ file, content: cachedContent, contentHash: cachedHash, size: cachedSize }) => {
+      let content: string;
+      try {
+        content = cachedContent ?? (await fsp.readFile(file, 'utf8'));
+      } catch {
+        return [];
+      }
+      const contentHash = cachedHash ?? createHash('sha256').update(content).digest('hex');
+      const symbols = extractSymbols(file, content);
+      try {
+        const latestStat = await fsp.stat(file);
+        cache.set(file, {
+          mtimeMs: latestStat.mtimeMs,
+          ctimeMs: latestStat.ctimeMs,
+          size: cachedSize ?? Buffer.byteLength(content, 'utf8'),
+          contentHash,
+          symbols,
+        });
+      } catch {
+        /* leave uncached */
+      }
+      return symbols;
+    },
+  );
 
   const allSymbols = [...freshSymbols, ...parsed.flat()];
   if (useCache) await saveCache(cachePath, root, cache);

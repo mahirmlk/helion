@@ -106,4 +106,4 @@ The cold-start benchmark prints nearest-rank p50/p95 and the workload metadata. 
 
 ## What is *not* telemetry
 
-This is all local. The opt-in telemetry in `packages/telemetry` is a separate, allowlisted stream; traces, audit records, prompts, paths, and file contents never leave the device through it.
+This is all local. `packages/telemetry` is not connected to a product surface, so Helion currently sends no telemetry. If a surface is wired later, the opt-in, allowlisted payload and its data-flow boundary must be reviewed and documented before release; traces, audit records, prompts, paths, and file contents are not part of that intended payload.

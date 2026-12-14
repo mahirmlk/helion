@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { type DirEntry, listDir } from '../../state/ipc.js';
 import { IconChevronDown, IconChevronRight } from '../../ui/icons.js';
 import { formatModified } from './format.js';
@@ -66,9 +66,11 @@ function TreeNode(props: TreeNodeProps): React.ReactElement {
   const [state, setState] = useState<NodeState>('collapsed');
   const [children, setChildren] = useState<DirEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const previousCollapseToken = useRef(collapseToken);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `collapseToken` is an intentional re-run trigger — it collapses the node when the parent asks it to. It is not read in the body, but dropping it would stop the collapse.
   useEffect(() => {
+    if (previousCollapseToken.current === collapseToken) return;
+    previousCollapseToken.current = collapseToken;
     setState('collapsed');
   }, [collapseToken]);
 

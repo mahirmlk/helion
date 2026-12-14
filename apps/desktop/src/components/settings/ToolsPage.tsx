@@ -2,7 +2,7 @@ import type { Tool } from '@helion/agent-core';
 import type React from 'react';
 import { useAppStore } from '../../state/store.js';
 import { Badge, Toggle } from '../../ui/index.js';
-import { SettingsPage, SettingsRow, SettingsSection } from './fields.js';
+import { DisabledControl, SettingsPage, SettingsRow, SettingsSection } from './fields.js';
 import { prefBool } from './prefs.js';
 
 type KnownTool = {
@@ -48,7 +48,6 @@ const KNOWN_TOOLS: KnownTool[] = [
 export function ToolsPage(): React.ReactElement {
   const tools = useAppStore((s) => s.tools);
   const prefs = useAppStore((s) => s.prefs);
-  const setPref = useAppStore((s) => s.setPref);
 
   return (
     <SettingsPage title="Tools">
@@ -78,14 +77,17 @@ export function ToolsPage(): React.ReactElement {
       ) : null}
       <SettingsSection title="Tool preferences">
         <p className="settings-hint">
-          Preferences are stored now. Enforcement applies when the permission engine reads them.
+          These preferences are not applied by the session runtime yet.
         </p>
         {KNOWN_TOOLS.map((tool) => (
           <SettingsRow key={tool.id} title={tool.name} description={tool.description}>
-            <Toggle
-              checked={prefBool(prefs, `tool:${tool.id}`, tool.defaultEnabled)}
-              onChange={(checked) => setPref(`tool:${tool.id}`, checked)}
-            />
+            <DisabledControl reason="Tool preferences are not applied by sessions yet.">
+              <Toggle
+                checked={prefBool(prefs, `tool:${tool.id}`, tool.defaultEnabled)}
+                disabled
+                onChange={() => undefined}
+              />
+            </DisabledControl>
           </SettingsRow>
         ))}
       </SettingsSection>

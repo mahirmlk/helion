@@ -229,7 +229,10 @@ export function guardedFetch(options: GuardedFetchOptions = {}): FetchLike {
   const base = options.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
   const maxRedirects = options.maxRedirects ?? 5;
   const guard = options.guard ?? {};
-  return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  return async (
+    input: RequestInfo | URL,
+    init?: RequestInit & { url?: string },
+  ): Promise<Response> => {
     let current: RequestInfo | URL = input;
     let currentInit = init;
     for (let hop = 0; hop <= maxRedirects; hop++) {
@@ -243,6 +246,7 @@ export function guardedFetch(options: GuardedFetchOptions = {}): FetchLike {
       if (!isRedirect(response.status) || location === null) {
         return response;
       }
+      await response.body?.cancel().catch(() => {});
       if (hop === maxRedirects) {
         throw new Error(`too many redirects (limit ${maxRedirects})`);
       }
@@ -280,6 +284,9 @@ export function guardedFetch(options: GuardedFetchOptions = {}): FetchLike {
         headers.delete('content-location');
         headers.delete('content-type');
         currentInit = { ...currentInit, method: 'GET', body: null, headers };
+      }
+      if (currentInit?.url !== undefined) {
+        currentInit = { ...currentInit, url: next.toString() };
       }
       current = next.toString();
     }

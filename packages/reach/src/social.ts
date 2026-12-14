@@ -74,7 +74,7 @@ export function createGithubRepoTool(): Tool {
       'Get information about a GitHub repository: overview, issues, PRs, releases, or README. Uses the gh CLI.',
     parameters: GithubRepoParameters,
     tags: ['network', 'read-only'],
-    execute: async (args) => {
+    execute: async (args, toolCtx) => {
       const {
         repo,
         section = 'info',
@@ -116,7 +116,7 @@ export function createGithubRepoTool(): Tool {
           argv = ['release', 'list', '--repo', repo, '--limit', String(count)];
           break;
         case 'readme':
-          return textResult(await readReadme(repo));
+          return textResult(await readReadme(repo, toolCtx.abortSignal));
         default:
           argv = [
             'repo',
@@ -130,6 +130,7 @@ export function createGithubRepoTool(): Tool {
         cwd: process.cwd(),
         timeoutMs: 15_000,
         maxOutputBytes: 100_000,
+        signal: toolCtx.abortSignal,
       });
       if (result.exitCode !== 0) {
         return errorResult(`[error] GitHub API failed: ${result.stderr}`);
@@ -140,11 +141,12 @@ export function createGithubRepoTool(): Tool {
 }
 
 // README body via `gh api` (base64), falling back to `gh repo view`.
-async function readReadme(repo: string): Promise<string> {
+async function readReadme(repo: string, signal: AbortSignal): Promise<string> {
   const api = await runArray('gh', ['api', `repos/${repo}/readme`, '--jq', '.content'], {
     cwd: process.cwd(),
     timeoutMs: 15_000,
     maxOutputBytes: 500_000,
+    signal,
   });
   if (api.exitCode === 0 && api.stdout.trim()) {
     try {
@@ -157,6 +159,7 @@ async function readReadme(repo: string): Promise<string> {
     cwd: process.cwd(),
     timeoutMs: 15_000,
     maxOutputBytes: 50_000,
+    signal,
   });
   if (view.exitCode !== 0) return `[error] GitHub API failed: ${view.stderr}`;
   return view.stdout || '[empty response]';
@@ -168,7 +171,7 @@ export function createGithubSearchTool(): Tool {
     description: 'Search GitHub for repositories, issues, or code. Uses the gh CLI.',
     parameters: GithubSearchParameters,
     tags: ['network', 'read-only'],
-    execute: async (args) => {
+    execute: async (args, toolCtx) => {
       const {
         query,
         type = 'repositories',
@@ -182,7 +185,12 @@ export function createGithubSearchTool(): Tool {
       const result = await runArray(
         'gh',
         ['search', String(type), query, '--limit', String(count)],
-        { cwd: process.cwd(), timeoutMs: 15_000, maxOutputBytes: 50_000 },
+        {
+          cwd: process.cwd(),
+          timeoutMs: 15_000,
+          maxOutputBytes: 50_000,
+          signal: toolCtx.abortSignal,
+        },
       );
       if (result.exitCode !== 0) {
         return errorResult(`[error] GitHub search failed: ${result.stderr}`);
@@ -199,13 +207,14 @@ export function createTwitterReadTool(): Tool {
       'Read a Twitter/X post by URL. Requires twitter-cli to be installed (pip install twitter-cli) and browser login.',
     parameters: TwitterReadParameters,
     tags: ['network', 'read-only'],
-    execute: async (args) => {
+    execute: async (args, toolCtx) => {
       const { url } = args as { url: string };
       validateUrl(url, ['twitter.com', 'x.com', 'www.twitter.com', 'www.x.com']);
       const result = await runArray('twitter', ['tweet', url], {
         cwd: process.cwd(),
         timeoutMs: 15_000,
         maxOutputBytes: 50_000,
+        signal: toolCtx.abortSignal,
       });
       if (result.exitCode !== 0) {
         return errorResult(
@@ -224,13 +233,14 @@ export function createTwitterSearchTool(): Tool {
       'Search Twitter/X for posts. Requires twitter-cli (pip install twitter-cli) and browser login.',
     parameters: TwitterSearchParameters,
     tags: ['network', 'read-only'],
-    execute: async (args) => {
+    execute: async (args, toolCtx) => {
       const { query, limit = 5 } = args as { query: string; limit?: number };
       const count = clampLimit(limit, 5, 100);
       const result = await runArray('twitter', ['search', query, '--limit', String(count)], {
         cwd: process.cwd(),
         timeoutMs: 20_000,
         maxOutputBytes: 50_000,
+        signal: toolCtx.abortSignal,
       });
       if (result.exitCode !== 0) {
         return errorResult(
@@ -249,7 +259,7 @@ export function createRedditSearchTool(): Tool {
       'Search Reddit for posts and discussions. Requires OpenCLI or rdt-cli with browser login.',
     parameters: RedditSearchParameters,
     tags: ['network', 'read-only'],
-    execute: async (args) => {
+    execute: async (args, toolCtx) => {
       const {
         query,
         subreddit,
@@ -267,12 +277,14 @@ export function createRedditSearchTool(): Tool {
         cwd: process.cwd(),
         timeoutMs: 20_000,
         maxOutputBytes: 50_000,
+        signal: toolCtx.abortSignal,
       });
       if (result.exitCode !== 0) {
         result = await runArray('opencli', ['reddit', 'search', query, '--limit', String(count)], {
           cwd: process.cwd(),
           timeoutMs: 20_000,
           maxOutputBytes: 50_000,
+          signal: toolCtx.abortSignal,
         });
       }
       if (result.exitCode !== 0) {

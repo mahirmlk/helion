@@ -9,6 +9,7 @@ export {
 } from './platform.js';
 export {
   buildBubblewrapArgs,
+  buildWindowsAppContainerPlan,
   buildSeatbeltProfile,
   detectSandboxBackend,
   findWindowsSandboxHelper,

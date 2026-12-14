@@ -1,13 +1,8 @@
 import type React from 'react';
-import { useAppStore } from '../../state/store.js';
 import { Toggle } from '../../ui/index.js';
-import { SettingsPage, SettingsRow, SettingsSection } from './fields.js';
-import { prefBool } from './prefs.js';
+import { DisabledControl, SettingsPage, SettingsRow, SettingsSection } from './fields.js';
 
 export function PrivacyPage(): React.ReactElement {
-  const prefs = useAppStore((s) => s.prefs);
-  const setPref = useAppStore((s) => s.setPref);
-
   return (
     <SettingsPage title="Privacy">
       <SettingsSection title="How Helion handles your data">
@@ -33,12 +28,11 @@ export function PrivacyPage(): React.ReactElement {
       <SettingsSection title="Telemetry">
         <SettingsRow
           title="Share anonymous usage data"
-          description="Telemetry is not implemented — nothing is sent today. This preference is saved for later."
+          description="Telemetry is not implemented. Nothing is sent today."
         >
-          <Toggle
-            checked={prefBool(prefs, 'telemetry', false)}
-            onChange={(checked) => setPref('telemetry', checked)}
-          />
+          <DisabledControl reason="Telemetry is not available yet.">
+            <Toggle checked={false} disabled onChange={() => undefined} />
+          </DisabledControl>
         </SettingsRow>
       </SettingsSection>
     </SettingsPage>

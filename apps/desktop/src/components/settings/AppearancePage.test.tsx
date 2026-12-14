@@ -55,4 +55,11 @@ describe('AppearancePage', () => {
     if (ocean) fireEvent.click(ocean);
     expect(useAppStore.getState().prefs.accent).toBe('ocean');
   });
+
+  it('disables layout persistence preferences that are not applied', () => {
+    render(<AppearancePage />);
+    const toggles = screen.getAllByRole('switch') as HTMLButtonElement[];
+    expect(toggles).toHaveLength(3);
+    expect(toggles.every((toggle) => toggle.disabled)).toBe(true);
+  });
 });

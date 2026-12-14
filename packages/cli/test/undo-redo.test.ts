@@ -66,6 +66,43 @@ describe('undo/redo', () => {
     expect(finalContent).toBe('second');
   });
 
+  it('undo removes a created file and redo recreates it', async () => {
+    const file = path.join(tmp, 'created.txt');
+    await fsp.writeFile(file, 'created content', 'utf8');
+    const state = newUndoRedoState();
+    pushUndo(state, {
+      ...entry(1, file, '', 'created content'),
+      previousExists: false,
+      nextExists: true,
+    });
+
+    const undone = await undo(state, fs);
+    expect(undone.restored).toEqual({ path: file, content: null });
+    await expect(fsp.access(file)).rejects.toMatchObject({ code: 'ENOENT' });
+
+    const redone = await redo(state, fs);
+    expect(redone.restored).toEqual({ path: file, content: 'created content' });
+    await expect(fsp.readFile(file, 'utf8')).resolves.toBe('created content');
+  });
+
+  it('undo recreates a deleted file and redo removes it again', async () => {
+    const file = path.join(tmp, 'deleted.txt');
+    const state = newUndoRedoState();
+    pushUndo(state, {
+      ...entry(1, file, 'original content'),
+      previousExists: true,
+      nextExists: false,
+    });
+
+    const undone = await undo(state, fs);
+    expect(undone.restored).toEqual({ path: file, content: 'original content' });
+    await expect(fsp.readFile(file, 'utf8')).resolves.toBe('original content');
+
+    const redone = await redo(state, fs);
+    expect(redone.restored).toEqual({ path: file, content: null });
+    await expect(fsp.access(file)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   it('returns a reason when there is nothing to undo', async () => {
     const state = newUndoRedoState();
     const result = await undo(state, fs);
@@ -106,7 +143,11 @@ describe('undo/redo', () => {
     const state = newUndoRedoState();
     pushUndo(state, entry(1, file, 'v1', 'v2'));
     await fsp.writeFile(file, 'v2', 'utf8');
-    const seen: Array<{ path: string; prevContent: string | null; nextContent: string }> = [];
+    const seen: Array<{
+      path: string;
+      prevContent: string | null;
+      nextContent: string | null;
+    }> = [];
     fs.setMutationJournal({
       recordPreImage: async (record) => {
         seen.push(record);

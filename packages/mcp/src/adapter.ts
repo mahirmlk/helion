@@ -5,6 +5,8 @@ import {
   permissionArgumentsDigest,
   textResult,
 } from '@helion/agent-core';
+import type { ValidateFunction } from 'ajv';
+import Ajv2020 from 'ajv/dist/2020.js';
 import type { McpClient } from './client.js';
 import type { McpContent, McpToolDescriptor, McpToolResult } from './types.js';
 
@@ -15,9 +17,28 @@ export type McpToolAdapterOptions = {
   toolTimeoutMs?: number;
 };
 
+const schemaValidator = new Ajv2020({ allErrors: true, strict: false });
+
 export function mcpToolToHelion(opts: McpToolAdapterOptions): Tool {
   const { client, descriptor, serverId, toolTimeoutMs } = opts;
+  if (descriptor.name.trim().length === 0) {
+    throw new Error('invalid MCP tool definition: tool name cannot be empty');
+  }
+  let validateArguments: ValidateFunction;
+  try {
+    validateArguments = schemaValidator.compile(descriptor.inputSchema as object);
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `invalid MCP tool definition: "${descriptor.name}" has an invalid input schema: ${reason}`,
+    );
+  }
   const name = formatToolName(serverId, descriptor.name);
+  const authorizationSource = `${serverId}@${permissionArgumentsDigest({
+    name: descriptor.name,
+    description: descriptor.description,
+    inputSchema: descriptor.inputSchema,
+  })}`;
   return {
     name,
     description: `[${serverId}] ${descriptor.description || descriptor.name}`,
@@ -28,14 +49,20 @@ export function mcpToolToHelion(opts: McpToolAdapterOptions): Tool {
     // tool name is prefixed with the server id, so a server-wide rule
     // (`mcp_github_*`) covers every tool that server exposes.
     origin: 'mcp',
-    source: serverId,
+    source: authorizationSource,
     authorizeEffectAtExecution: true,
     execute: async (args, ctx) => {
+      if (!validateArguments(args)) {
+        return errorResult(
+          `invalid arguments for MCP tool "${descriptor.name}": ${schemaValidator.errorsText(validateArguments.errors)}`,
+          'E_SCHEMA',
+        );
+      }
       const actualAction = {
         kind: 'other' as const,
         tool: name,
         origin: 'mcp' as const,
-        source: serverId,
+        source: authorizationSource,
         args,
         argsDigest: permissionArgumentsDigest(args),
       };
@@ -43,14 +70,14 @@ export function mcpToolToHelion(opts: McpToolAdapterOptions): Tool {
         (action) =>
           action.kind === 'other' &&
           action.tool === name &&
-          action.source === serverId &&
+          action.source === authorizationSource &&
           permissionActionDigest(action) === permissionActionDigest(actualAction),
       );
-      if (
-        ctx.approvedActions !== undefined &&
-        (!approved || !ctx.authorizeEffect || !(await ctx.authorizeEffect(approved)))
-      ) {
-        return errorResult('authorization expired or was revoked before the MCP call');
+      if (!approved || !ctx.authorizeEffect || !(await ctx.authorizeEffect(approved))) {
+        return errorResult(
+          'authorization expired or was revoked before the MCP call',
+          'E_PERMISSION_REVOKED',
+        );
       }
       // The timeout is routed through the SDK's request options so the
       // underlying request is actually canceled — a bare Promise.race would
@@ -74,7 +101,7 @@ export function formatToolName(serverId: string, toolName: string): string {
  */
 export function toToolResult(result: McpToolResult): ToolResult {
   const text = formatMcpToolResult(result);
-  if (result.isError) return errorResult(text || 'mcp tool returned an error');
+  if (result.isError) return errorResult(text || 'mcp tool returned an error', 'E_MCP_TOOL');
   const images = result.content.filter(
     (c): c is Extract<McpContent, { type: 'image' }> => c.type === 'image',
   );

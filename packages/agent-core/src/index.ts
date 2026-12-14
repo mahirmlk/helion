@@ -76,9 +76,11 @@ export {
   ProviderError,
   isRetryableProviderMessage,
   isRetryableProviderStatus,
+  parseRetryAfterMs,
+  retryAfterMsFromHeaders,
 } from './provider.js';
 
-export { messageOf } from './errors.js';
+export { errorCodeOf, messageOf } from './errors.js';
 export { mergeSummary } from './summary.js';
 
 export {

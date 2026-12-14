@@ -3,7 +3,7 @@
 | Command | Description |
 |---|---|
 | `helion` / `helion chat` | Start an interactive session (the default). Flags: `-m/--model <model>` `provider:model` syntax, `--cwd <path>`, `--resume <id>`, `--fork <id>`, `--system <prompt>`, `--yolo` (auto-approve prompts — dangerous), `--plan` (plan mode), `--no-git-branches`, `--mcp-config <path>`, `--permissions <path>`. |
-| `helion run -p "..."` | One-shot, non-interactive. `--prompt` is required in every mode except `--headless`. Flags: `-m/--model`, `--cwd`, `--system`, `--session-id`, `--persist`, `--record`, `--plan`, `--mcp-config`, `--permissions`, `--headless`, `--ipc <path>`, `--stream` (direct terminal buffer at 60fps, bypasses Ink). |
+| `helion run -p "..."` | One-shot, non-interactive. Actions requiring an `ask` approval are denied; use explicit permission rules for actions the run may perform. `--prompt` is required in every mode except `--headless`. Flags: `-m/--model`, `--cwd`, `--system`, `--session-id`, `--persist`, `--record`, `--plan`, `--mcp-config`, `--permissions`, `--headless`, `--ipc <path>`, `--stream` (direct terminal buffer at 60fps, bypasses Ink). |
 | `helion run --headless` | Run as a sidecar: JSON-lines `AgentEvent` on stdout, JSON-lines user messages on stdin. The first prompt may also be supplied with `--prompt`. |
 | `helion run --headless --ipc <path>` | Sidecar over IPC instead of stdio: bind a Unix domain socket / Named Pipe at `<path>` and speak MessagePack frames (`packages/daemon/src/ipc/`). This is how the Desktop app starts the sidecar. |
 | `helion run --stream -p "..."` | Stream output directly to the terminal buffer (bypasses React/Ink) at up to 60fps. |

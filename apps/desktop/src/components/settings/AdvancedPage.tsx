@@ -4,7 +4,6 @@ import { remove } from '../../lib/persist.js';
 import { useAppStore } from '../../state/store.js';
 import { Button, Dialog, Select, Toggle } from '../../ui/index.js';
 import { DisabledControl, SettingsPage, SettingsRow, SettingsSection } from './fields.js';
-import { prefBool, prefString } from './prefs.js';
 import { useAppInfo } from './useAppInfo.js';
 
 const LOG_LEVEL_OPTIONS = [
@@ -37,8 +36,6 @@ function helionStorageKeys(): string[] {
 }
 
 export function AdvancedPage(): React.ReactElement {
-  const prefs = useAppStore((s) => s.prefs);
-  const setPref = useAppStore((s) => s.setPref);
   const resetPreferences = useAppStore((s) => s.resetPreferences);
   const appInfo = useAppInfo();
 
@@ -65,25 +62,33 @@ export function AdvancedPage(): React.ReactElement {
         <SettingsRow title="Sidecar path" description="Location of the agent backend binary.">
           <span>{appInfo !== null ? 'Installed with the app' : 'Not reported'}</span>
         </SettingsRow>
-        <SettingsRow title="Log level" description="Verbosity for the desktop UI logs.">
-          <Select
-            aria-label="Log level"
-            options={LOG_LEVEL_OPTIONS}
-            value={prefString(prefs, 'logLevel', 'info')}
-            onChange={(event) => setPref('logLevel', event.target.value)}
-          />
+        <SettingsRow title="Log level" description="Desktop log-level controls are not connected.">
+          <DisabledControl reason="Logging controls are not connected yet.">
+            <Select
+              aria-label="Log level"
+              options={LOG_LEVEL_OPTIONS}
+              value="info"
+              disabled
+              onChange={() => undefined}
+            />
+          </DisabledControl>
         </SettingsRow>
       </SettingsSection>
 
       <SettingsSection title="Developer">
-        <SettingsRow title="Developer mode" description="Show extra diagnostics in the interface.">
-          <Toggle
-            checked={prefBool(prefs, 'devMode', false)}
-            onChange={(checked) => setPref('devMode', checked)}
-          />
+        <SettingsRow
+          title="Developer mode"
+          description="Developer diagnostics are not connected yet."
+        >
+          <DisabledControl reason="Developer diagnostics are not available yet.">
+            <Toggle checked={false} disabled onChange={() => undefined} />
+          </DisabledControl>
         </SettingsRow>
-        <SettingsRow title="Export diagnostics" description="Download logs and system info.">
-          <DisabledControl reason="Not yet available">
+        <SettingsRow
+          title="Export diagnostics"
+          description="Diagnostic export is not connected yet."
+        >
+          <DisabledControl reason="Diagnostic export is not available yet.">
             <Button variant="secondary" size="sm" disabled>
               Export
             </Button>

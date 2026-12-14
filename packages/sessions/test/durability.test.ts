@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { Message } from '@helion/agent-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionStore } from '../src/index.js';
+import * as journal from '../src/journal.js';
 import { readJournalEntries } from '../src/journal.js';
 
 /**
@@ -14,7 +15,14 @@ import { readJournalEntries } from '../src/journal.js';
  * The count is what shows a leaked connection: on POSIX an open file can
  * still be unlinked, so the lock a leak leaves behind is invisible there.
  */
-const { openedDatabases } = vi.hoisted(() => ({ openedDatabases: [] as string[] }));
+const { openedDatabases, closedDatabases, databaseOpenGate, databaseInitFailure } = vi.hoisted(
+  () => ({
+    openedDatabases: [] as string[],
+    closedDatabases: [] as string[],
+    databaseOpenGate: { promise: null as Promise<void> | null },
+    databaseInitFailure: { enabled: false },
+  }),
+);
 
 vi.mock('../src/db.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/db.js')>();
@@ -22,7 +30,22 @@ vi.mock('../src/db.js', async (importOriginal) => {
     ...actual,
     openDatabase: async (dbPath: string) => {
       openedDatabases.push(dbPath);
-      return actual.openDatabase(dbPath);
+      if (databaseOpenGate.promise) await databaseOpenGate.promise;
+      const db = await actual.openDatabase(dbPath);
+      const exec = db.exec.bind(db);
+      const close = db.close.bind(db);
+      db.exec = (sql: string) => {
+        if (databaseInitFailure.enabled) {
+          databaseInitFailure.enabled = false;
+          throw new Error('forced database initialization failure');
+        }
+        exec(sql);
+      };
+      db.close = () => {
+        closedDatabases.push(dbPath);
+        close();
+      };
+      return db;
     },
   };
 });
@@ -48,6 +71,9 @@ const childRuntime = process.platform === 'win32' ? 'bun.exe' : 'bun';
 beforeEach(async () => {
   tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-sessions-durability-'));
   openedDatabases.length = 0;
+  closedDatabases.length = 0;
+  databaseOpenGate.promise = null;
+  databaseInitFailure.enabled = false;
   store = new SessionStore(tmpDir);
 });
 
@@ -70,6 +96,20 @@ async function countRows(table: string, sessionId: string): Promise<number> {
       .prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE session_id = ?`)
       .get(sessionId);
     return typeof row?.n === 'number' ? row.n : 0;
+  } finally {
+    db.close();
+  }
+}
+
+async function setJournalInsertFailure(enabled: boolean): Promise<void> {
+  const db = await openDatabase(path.join(tmpDir, 'helion.db'));
+  try {
+    db.exec(
+      enabled
+        ? `CREATE TRIGGER fail_journal_insert BEFORE INSERT ON file_journal
+           BEGIN SELECT RAISE(ABORT, 'forced journal flush failure'); END;`
+        : 'DROP TRIGGER IF EXISTS fail_journal_insert',
+    );
   } finally {
     db.close();
   }
@@ -120,12 +160,78 @@ describe('SessionStore — close() must flush pending work (IMP-039)', () => {
     expect(await countRows('file_journal', rec.metadata.id)).toBe(1);
   });
 
+  it('close waits for an in-flight initialization before releasing the store', async () => {
+    let releaseOpen: (() => void) | undefined;
+    databaseOpenGate.promise = new Promise<void>((resolve) => {
+      releaseOpen = resolve;
+    });
+    const initializing = store.init();
+    while (openedDatabases.length === 0) await sleep(1);
+
+    const closing = store.close();
+    releaseOpen?.();
+    await Promise.all([initializing, closing]);
+    databaseOpenGate.promise = null;
+
+    await store.create({ title: 'reopened' });
+    expect(openedDatabases).toHaveLength(2);
+  });
+
+  it('closes the database when initialization fails after opening it', async () => {
+    databaseInitFailure.enabled = true;
+
+    await expect(store.init()).rejects.toThrow('forced database initialization failure');
+
+    expect(closedDatabases).toEqual([path.join(tmpDir, 'helion.db')]);
+    await expect(store.init()).resolves.toBeUndefined();
+    expect(openedDatabases).toHaveLength(2);
+  });
+
   it('keeps the message rows it wrote', async () => {
     const rec = await store.create({ title: 'T' });
     await store.appendMessage(rec.metadata.id, msg('hello'));
     await store.close();
 
     expect(await countRows('messages', rec.metadata.id)).toBe(1);
+  });
+
+  it('reports a failed journal flush and keeps the durable append log', async () => {
+    const rec = await store.create({ title: 'T' });
+    await store.appendFileSnapshot(rec.metadata.id, { path: 'a.ts', content: 'v1' });
+    await setJournalInsertFailure(true);
+
+    await expect(store.close()).rejects.toThrow('forced journal flush failure');
+
+    expect(await readJournalEntries(tmpDir, rec.metadata.id)).toHaveLength(1);
+    expect(await countRows('file_journal', rec.metadata.id)).toBe(0);
+    await setJournalInsertFailure(false);
+
+    store = new SessionStore(tmpDir);
+    const recovered = await store.load(rec.metadata.id);
+    expect(recovered?.fileJournal.map((entry) => entry.path)).toEqual(['a.ts']);
+  });
+
+  it('load surfaces a journal flush error instead of returning stale data', async () => {
+    const rec = await store.create({ title: 'T' });
+    await store.appendFileSnapshot(rec.metadata.id, { path: 'a.ts', content: 'v1' });
+    await setJournalInsertFailure(true);
+
+    await expect(store.load(rec.metadata.id)).rejects.toThrow('forced journal flush failure');
+    await expect(store.list()).rejects.toThrow('forced journal flush failure');
+    expect(await readJournalEntries(tmpDir, rec.metadata.id)).toHaveLength(1);
+    await setJournalInsertFailure(false);
+  });
+
+  it('commits journal rows before attempting to truncate the append log', async () => {
+    const rec = await store.create({ title: 'T' });
+    await store.appendFileSnapshot(rec.metadata.id, { path: 'a.ts', content: 'v1' });
+    vi.spyOn(journal, 'truncateJournal').mockRejectedValue(new Error('forced truncate failure'));
+
+    await expect(store.flushJournal(rec.metadata.id)).rejects.toThrow('forced truncate failure');
+
+    expect(await countRows('file_journal', rec.metadata.id)).toBe(1);
+    expect(await readJournalEntries(tmpDir, rec.metadata.id)).toHaveLength(1);
+    vi.restoreAllMocks();
   });
 });
 

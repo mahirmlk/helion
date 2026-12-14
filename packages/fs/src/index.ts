@@ -1,6 +1,7 @@
 export {
   FileStore,
   FileVersionConflictError,
+  MissingFileMutationJournalError,
   type FileStat,
   type FileStoreOptions,
 } from './store.js';

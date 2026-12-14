@@ -16,28 +16,44 @@ pub fn ping() -> String {
 }
 
 #[tauri::command]
-pub fn get_app_info() -> AppInfo {
+pub async fn get_app_info(app: tauri::AppHandle) -> AppInfo {
     AppInfo {
         name: "Helion",
         version: env!("CARGO_PKG_VERSION"),
         identifier: "ai.helion.desktop",
         rust_version: env!("CARGO_PKG_RUST_VERSION"),
-        sandbox_status: crate::sandbox::collect_status(),
+        sandbox_status: crate::sandbox::collect_status(&app).await,
     }
 }
 
 #[tauri::command]
-pub fn get_sandbox_status() -> crate::sandbox::SandboxStatus {
-    crate::sandbox::collect_status()
+pub async fn get_sandbox_status(app: tauri::AppHandle) -> crate::sandbox::SandboxStatus {
+    crate::sandbox::collect_status(&app).await
 }
 
 #[cfg(test)]
 mod tests {
-    use super::get_app_info;
+    use super::AppInfo;
+    use crate::sandbox::{SandboxBackend, SandboxStatus};
 
     #[test]
     fn app_info_serializes_for_frontend_bridge() {
-        let value = serde_json::to_value(get_app_info()).expect("app info should serialize");
+        let value = serde_json::to_value(AppInfo {
+            name: "Helion",
+            version: "0.1.0",
+            identifier: "ai.helion.desktop",
+            rust_version: "1.80.0",
+            sandbox_status: SandboxStatus {
+                backend: SandboxBackend::WindowsAppContainer,
+                shell_allowed: true,
+                backend_name: "Windows AppContainer".to_string(),
+                guarantee: "workspace and network isolated".to_string(),
+                allow_network: false,
+                policy_path: "policy.toml".to_string(),
+                policy_loaded: true,
+            },
+        })
+        .expect("app info should serialize");
         assert!(value.get("rustVersion").is_some());
         let sandbox = value
             .get("sandboxStatus")

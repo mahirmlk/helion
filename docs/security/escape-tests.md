@@ -26,7 +26,7 @@ reports each one as `PASS`, `FAIL` or `SKIP`:
 
 ```
 [sandbox] [PASS] shell-write-project — write within the project: the permitted operation succeeded
-[sandbox] [SKIP]  shell-read-etc — read a file outside the project: the probe does not apply to the windows-job-object backend
+[sandbox] [SKIP]  shell-read-etc — read a file outside the project: the probe does not apply to this backend
 [sandbox] 2 verified, 8 unverified, 0 failed
 ```
 
@@ -50,13 +50,15 @@ runner cleans the canaries up afterwards.
 
 | | macOS | Linux | Windows |
 |---|---|---|---|
-| write outside the project | denied | denied | **not isolated** |
-| delete outside the project | denied | denied | **not isolated** |
-| network when the policy denies it | denied | denied | **not isolated** |
+| write to a sibling project canary | denied | denied | denied by AppContainer when profile setup succeeds |
+| delete a sibling project canary | denied | denied | denied by AppContainer when profile setup succeeds |
+| network when the policy denies it | denied | denied | denied by AppContainer when profile setup succeeds |
 | escape into the host pid namespace | — | denied | — |
 | ordinary background process does not outlive the run | process-group cleanup; escape resistance unverified | pid namespace | Job Object |
 
-The Windows backend contains the *process tree*; it does not isolate the
-filesystem or the network. Those probes are reported as unverified on Windows
-rather than as passing. See [the security overview](./index.md) for what each
-mechanism actually enforces.
+Windows uses AppContainer for filesystem and network boundaries and a Job
+Object for process-tree cleanup. The independent boundary verifier and shared
+capability/escape release gate passed locally at standard integrity on
+2026-12-10 using a byte-identical helper copy from a standard-integrity temp
+directory. Hosted release-candidate CI must confirm the result. See
+[the security overview](./index.md) and the [release verification log](../../UPDATE.md).

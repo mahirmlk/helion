@@ -6,16 +6,20 @@ export function shouldStartMcp(opts: {
   configPath: string | null;
   explicit: boolean;
   cwd: string;
-  allowProjectMcp: boolean;
+  projectTrustFingerprint?: string;
+  approvedProjectTrustFingerprint?: string;
 }): McpStartDecision {
   if (opts.configPath === null) return { action: 'start' };
   if (opts.explicit) return { action: 'start' };
   const source = classifyMcpConfigSource(opts.configPath, opts.cwd);
-  if (source === 'project' && !opts.allowProjectMcp) {
+  if (
+    source === 'project' &&
+    (!opts.projectTrustFingerprint ||
+      opts.approvedProjectTrustFingerprint !== opts.projectTrustFingerprint)
+  ) {
     return {
       action: 'skip',
-      reason:
-        'project MCP config is disabled by default; set HELION_ALLOW_PROJECT_MCP=1 to enable project-sourced MCP servers',
+      reason: `project MCP config or resolved environment values are untrusted or changed; review the config and resolved server settings, then set HELION_TRUST_PROJECT_MCP_SHA256=${opts.projectTrustFingerprint ?? '<fingerprint unavailable>'} to approve them for this workspace`,
     };
   }
   return { action: 'start' };

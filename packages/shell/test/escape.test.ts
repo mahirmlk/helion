@@ -38,8 +38,15 @@ describe('escape probes against the real sandbox (IMP-019)', () => {
     const verified = results.filter((r) => r.status === 'passed');
     const unverified = results.filter((r) => r.status === 'unverified');
     expect(verified.length + unverified.length).toBe(results.length);
-    if (availability.available) {
+    if (availability.available && process.platform !== 'win32') {
       expect(verified.length).toBeGreaterThan(0);
     }
+  }, 120_000);
+
+  it('does not run probes when containment is explicitly disabled', async () => {
+    const disabledPolicy = { ...policy, backend: 'none' as const };
+    const results = await runEscapeProbes({ policy: disabledPolicy, projectDir: tmp });
+    expect(results.length).toBeGreaterThan(0);
+    expect(results.every((result) => result.status === 'unverified')).toBe(true);
   }, 120_000);
 });

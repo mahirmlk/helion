@@ -1,7 +1,6 @@
-import { useState } from 'react';
 import type React from 'react';
 import { useAppStore } from '../../state/store.js';
-import { Badge, Button, Dialog, Input, StatusDot } from '../../ui/index.js';
+import { Badge, Button, StatusDot } from '../../ui/index.js';
 import { DisabledControl, SettingsPage, SettingsRow, SettingsSection } from './fields.js';
 import { prefString } from './prefs.js';
 
@@ -17,32 +16,9 @@ const PROVIDERS: Provider[] = [
   { id: 'openrouter', name: 'OpenRouter' },
 ];
 
-export function maskCredential(key: string): string {
-  if (key.length <= 8) return '\u2022\u2022\u2022\u2022';
-  return `${key.slice(0, 3)}\u2022\u2022\u2022\u2022${key.slice(-4)}`;
-}
-
 export function ProvidersPage(): React.ReactElement {
   const prefs = useAppStore((s) => s.prefs);
-  const setPref = useAppStore((s) => s.setPref);
   const clearPref = useAppStore((s) => s.clearPref);
-
-  const [connectProvider, setConnectProvider] = useState<Provider | null>(null);
-  const [keyDraft, setKeyDraft] = useState('');
-
-  const openConnect = (provider: Provider): void => {
-    setConnectProvider(provider);
-    setKeyDraft('');
-  };
-
-  const saveCredential = (): void => {
-    if (connectProvider === null) return;
-    const trimmed = keyDraft.trim();
-    if (trimmed.length === 0) return;
-    setPref(`providerKey:${connectProvider.id}`, trimmed);
-    setConnectProvider(null);
-    setKeyDraft('');
-  };
 
   const removeCredential = (provider: Provider): void => {
     clearPref(`providerKey:${provider.id}`);
@@ -51,7 +27,8 @@ export function ProvidersPage(): React.ReactElement {
   return (
     <SettingsPage title="Providers">
       <p className="settings-hint">
-        API keys are stored locally on this device. They are never shown in full and never synced.
+        Provider keys entered here are not used by sessions. Configure credentials through the
+        supported provider configuration until this connection flow is wired to the sidecar.
       </p>
       <SettingsSection title="Connected providers">
         {PROVIDERS.map((provider) => {
@@ -63,8 +40,8 @@ export function ProvidersPage(): React.ReactElement {
                 <span className="settings-row-title">{provider.name}</span>
                 {connected ? (
                   <span className="settings-row-description">
-                    <StatusDot tone="success" label="Key saved locally" /> Key saved locally ·{' '}
-                    {maskCredential(stored)}
+                    <StatusDot tone="warning" label="Saved but unused" /> Saved locally, not used by
+                    sessions
                   </span>
                 ) : (
                   <span className="settings-row-description">
@@ -75,7 +52,7 @@ export function ProvidersPage(): React.ReactElement {
               <div className="settings-row-control">
                 {connected ? (
                   <>
-                    <Badge variant="info">Key saved locally</Badge>
+                    <Badge variant="warning">Saved but unused</Badge>
                     <DisabledControl reason="Not yet available">
                       <Button variant="secondary" size="sm" disabled>
                         Test
@@ -86,9 +63,11 @@ export function ProvidersPage(): React.ReactElement {
                     </Button>
                   </>
                 ) : (
-                  <Button variant="secondary" size="sm" onClick={() => openConnect(provider)}>
-                    Connect
-                  </Button>
+                  <DisabledControl reason="Provider credential entry is not connected to sessions yet.">
+                    <Button variant="secondary" size="sm" disabled>
+                      Connect
+                    </Button>
+                  </DisabledControl>
                 )}
               </div>
             </div>
@@ -105,33 +84,6 @@ export function ProvidersPage(): React.ReactElement {
           </DisabledControl>
         </SettingsRow>
       </SettingsSection>
-
-      <Dialog
-        open={connectProvider !== null}
-        onClose={() => setConnectProvider(null)}
-        title={`Connect ${connectProvider?.name ?? ''}`}
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setConnectProvider(null)}>
-              Cancel
-            </Button>
-            <Button onClick={saveCredential} disabled={keyDraft.trim().length === 0}>
-              Save key
-            </Button>
-          </>
-        }
-      >
-        <Input
-          aria-label={`${connectProvider?.name ?? 'Provider'} API key`}
-          type="password"
-          placeholder="Paste API key"
-          value={keyDraft}
-          onChange={(event) => setKeyDraft(event.target.value)}
-        />
-        <p className="settings-hint">
-          The key is saved to local app storage. Connection testing is not available yet.
-        </p>
-      </Dialog>
     </SettingsPage>
   );
 }

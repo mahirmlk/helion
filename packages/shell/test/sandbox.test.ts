@@ -7,6 +7,7 @@ import {
   SandboxUnavailableError,
   buildBubblewrapArgs,
   buildSeatbeltProfile,
+  buildWindowsAppContainerPlan,
   detectSandboxBackend,
   exec,
   findWindowsSandboxHelper,
@@ -32,14 +33,8 @@ describe('detectSandboxBackend', () => {
       'linux-bubblewrap',
     );
     expect(detectSandboxBackend({ ...defaultPolicy(), backend: 'auto' }, 'win32')).toBe(
-      'windows-job-object',
+      'windows-appcontainer',
     );
-  });
-
-  it('maps the legacy Windows label to the Job Object backend', () => {
-    expect(
-      detectSandboxBackend({ ...defaultPolicy(), backend: 'windows-appcontainer' }, 'win32'),
-    ).toBe('windows-job-object');
   });
 
   it('honours an explicit backend', () => {
@@ -81,7 +76,7 @@ describe('planSandbox — fail closed', () => {
         selectedHelper = planSandbox({
           policy: {
             ...defaultPolicy(),
-            backend: 'windows-appcontainer',
+            backend: 'windows-job-object',
             allowUnisolatedWindowsShell: true,
           },
           root: tmp,
@@ -109,6 +104,52 @@ describe('planSandbox — fail closed', () => {
     }
   });
 
+  it('passes an explicit network allowance to the Windows helper', async () => {
+    const helper = path.join(tmp, 'helion-sandbox.exe');
+    await fsp.writeFile(helper, 'helper');
+    const plan = buildWindowsAppContainerPlan(
+      {
+        policy: {
+          ...defaultPolicy(),
+          backend: 'windows-job-object',
+          allowUnisolatedWindowsShell: true,
+          allowNetwork: true,
+        },
+        root: tmp,
+        command: 'echo hi',
+        platform: 'win32',
+      },
+      { command: 'cmd.exe', args: ['/d', '/c'] },
+      helper,
+    );
+    expect(plan.args).toContain('--allow-network');
+    expect(plan.args).toContain('--appcontainer');
+    expect(plan.args).not.toContain('--no-network');
+  });
+
+  it('keeps Windows helper network policy deny-by-default and explicit', async () => {
+    const helper = path.join(tmp, 'helion-sandbox.exe');
+    await fsp.writeFile(helper, 'helper');
+    const plan = buildWindowsAppContainerPlan(
+      {
+        policy: {
+          ...defaultPolicy(),
+          backend: 'windows-job-object',
+          allowUnisolatedWindowsShell: true,
+          allowNetwork: false,
+        },
+        root: tmp,
+        command: 'echo hi',
+        platform: 'win32',
+      },
+      { command: 'cmd.exe', args: ['/d', '/c'] },
+      helper,
+    );
+    expect(plan.args).toContain('--no-network');
+    expect(plan.args).toContain('--appcontainer');
+    expect(plan.args).not.toContain('--allow-network');
+  });
+
   it('an explicit opt-out is the only way to run without containment', () => {
     const plan = planSandbox({
       policy: { ...defaultPolicy(), backend: 'none' },
@@ -122,52 +163,61 @@ describe('planSandbox — fail closed', () => {
 });
 
 describe('sandbox capability report', () => {
-  it('reports Windows Job Object limits without claiming filesystem or network isolation', async () => {
+  it('keeps Windows unavailable when the live AppContainer profile probe fails', async () => {
     const helper = path.join(tmp, 'helion-sandbox.exe');
     await fsp.writeFile(helper, 'helper');
     const report = getSandboxCapabilityReport(
-      { ...defaultPolicy(), backend: 'windows-job-object', allowUnisolatedWindowsShell: true },
+      { ...defaultPolicy(), backend: 'windows-appcontainer' },
       'win32',
       helper,
     );
     expect(report).toMatchObject({
-      backend: 'windows-job-object',
-      available: true,
-      shellAllowed: true,
-      filesystemReadOutside: 'not enforced',
-      filesystemWriteOutside: 'not enforced',
-      network: 'not enforced',
-      processTree: 'enforced',
-      processCount: 'enforced',
-      memory: 'enforced',
-      cpu: 'not enforced',
-      disk: 'not enforced',
+      backend: 'windows-appcontainer',
+      available: false,
+      shellAllowed: false,
+      reason: expect.stringContaining('AppContainer profile probe failed'),
     });
   });
 
-  it('disables Windows shell by default while reporting missing isolation accurately', async () => {
+  it('does not claim Windows isolation when the helper cannot create an AppContainer profile', async () => {
     const helper = path.join(tmp, 'helion-sandbox.exe');
     await fsp.writeFile(helper, 'helper');
-    const policy = { ...defaultPolicy(), backend: 'windows-job-object' as const };
+    const policy = { ...defaultPolicy(), backend: 'windows-appcontainer' as const };
     expect(sandboxAvailable(policy, 'win32', helper)).toMatchObject({
       available: false,
-      reason: expect.stringContaining('HELION_UNSAFE_WINDOWS_SHELL=1'),
+      reason: expect.stringContaining('AppContainer profile probe failed'),
     });
     expect(() =>
       planSandbox({ policy, root: tmp, command: 'echo hi', platform: 'win32', helperPath: helper }),
-    ).toThrow(/Windows shell is disabled/);
+    ).toThrow(/AppContainer profile probe failed/);
     expect(getSandboxCapabilityReport(policy, 'win32', helper)).toMatchObject({
-      backend: 'windows-job-object',
-      available: true,
+      backend: 'windows-appcontainer',
+      available: false,
       shellAllowed: false,
-      filesystemReadOutside: 'not enforced',
-      filesystemWriteOutside: 'not enforced',
-      network: 'not enforced',
-      processTree: 'enforced',
-      processCount: 'enforced',
-      memory: 'enforced',
+      filesystemReadOutside: 'unavailable',
+      filesystemWriteOutside: 'unavailable',
+      network: 'unavailable',
     });
   });
+
+  it.skipIf(process.platform !== 'win32')(
+    'reports Windows isolation after the helper profile probe succeeds',
+    () => {
+      const helper = path.resolve('packages/sandbox-helper/bin/helion-sandbox.exe');
+      const policy = { ...defaultPolicy(), backend: 'windows-appcontainer' as const };
+      const availability = sandboxAvailable(policy, 'win32', helper);
+      if (!availability.available) return;
+      expect(getSandboxCapabilityReport(policy, 'win32', helper)).toMatchObject({
+        backend: 'windows-appcontainer',
+        available: true,
+        shellAllowed: true,
+        filesystemReadOutside: 'enforced',
+        filesystemWriteOutside: 'enforced',
+        network: 'enforced',
+        processTree: 'enforced',
+      });
+    },
+  );
 
   it.skipIf(process.platform !== 'darwin')('reports Seatbelt enforcement on macOS', () => {
     const policy = { ...defaultPolicy(), backend: 'macos-seatbelt' as const };
@@ -324,6 +374,8 @@ describe('the sandbox on this machine', () => {
     ...defaultPolicy(),
     backend: 'auto' as const,
     allowUnisolatedWindowsShell: true,
+    // These fixed commands exercise process containment, not network denial.
+    allowNetwork: process.platform === 'win32',
   };
   const availability = sandboxAvailable(policy);
 

@@ -1,12 +1,11 @@
 import type { JSONSchema, Tool } from '@helion/agent-core';
 import { errorResult, textResult } from '@helion/agent-core';
-import type { FileStore } from '@helion/fs';
+import type { FileFingerprint, FileStat, FileStore } from '@helion/fs';
 import {
   type GroundingTracker,
   assertNotAborted,
   authorizeEffect,
   recordWrite,
-  requiresRead,
 } from '../grounding.js';
 
 export const DEFAULT_RULES_PATH = '.helion/rules.md';
@@ -72,7 +71,10 @@ export function createUpdateRulesTool(fs: FileStore, options: UpdateRulesToolOpt
       assertNotAborted(ctx);
       const { rule, action } = args as { rule?: unknown; action?: unknown; path?: unknown };
       if (typeof rule !== 'string' || rule.trim() === '') {
-        return errorResult('Error: update_project_rules requires a non-empty rule string');
+        return errorResult(
+          'Error: update_project_rules requires a non-empty rule string',
+          'E_INVALID_ARGUMENTS',
+        );
       }
       // The target path is part of the call so the permission prompt shows
       // which file is about to change.
@@ -84,38 +86,58 @@ export function createUpdateRulesTool(fs: FileStore, options: UpdateRulesToolOpt
           : rulesPath;
       const mode = action === 'replace' ? 'replace' : 'append';
       const ruleText = rule.trim();
-      const diff = await requiresRead(grounding, fs, target);
-      if (diff && grounding) {
-        return errorResult(grounding.reason(diff));
+      const authorized = await authorizeEffect(
+        ctx,
+        (approvedAction) =>
+          approvedAction.kind === 'file_write' &&
+          approvedAction.tool === 'update_project_rules' &&
+          approvedAction.path === target,
+        args,
+      );
+      if (!authorized) {
+        return errorResult(
+          'authorization expired or was revoked before the rules update',
+          'E_PERMISSION_REVOKED',
+        );
       }
-      const exists = await fs.exists(target);
       try {
-        const current = exists ? await fs.read(target) : '';
+        let current: string | null = null;
+        let expectedFingerprint: FileFingerprint | null = null;
+        try {
+          const observed = await fs.readWithStat(target);
+          current = observed.content;
+          expectedFingerprint = fingerprintFor(observed.stat);
+          if (grounding) {
+            const diff = grounding.statusFor(target, expectedFingerprint);
+            if (diff.kind !== 'ok') return errorResult(grounding.reason(diff), 'E_STALE_GROUNDING');
+          }
+        } catch (error) {
+          if (!isMissingPath(error)) throw error;
+          const tracked = grounding?.tracked(target);
+          if (grounding && tracked?.read) {
+            const diff = grounding.statusFor(target, null);
+            return errorResult(grounding.reason(diff), 'E_STALE_GROUNDING');
+          }
+        }
         let next: string;
         if (mode === 'replace') {
           next = `${ruleText}\n`;
         } else {
-          const body = current.trimEnd();
+          const body = current?.trimEnd() ?? '';
           next = body.length > 0 ? `${body}\n\n- ${ruleText}\n` : `- ${ruleText}\n`;
         }
-        const authorized = await authorizeEffect(
-          ctx,
-          (approvedAction) =>
-            approvedAction.kind === 'file_write' &&
-            approvedAction.tool === 'update_project_rules' &&
-            approvedAction.path === target,
-          args,
-        );
-        if (!authorized) {
-          return errorResult('authorization expired or was revoked before the rules update');
-        }
+        assertNotAborted(ctx);
         const result = await fs.applyEdit(
-          exists
+          current !== null
             ? { kind: 'overwrite', path: target, content: next }
             : { kind: 'create', path: target, content: next },
+          { expectedFingerprint },
         );
         if (!result.ok) {
-          return errorResult(`Error updating ${target}: ${result.error} — ${result.details}`);
+          return errorResult(
+            `Error updating ${target}: ${result.error} — ${result.details}`,
+            'E_FILE_MUTATION',
+          );
         }
         await recordWrite(grounding, fs, target);
         return textResult(
@@ -123,10 +145,27 @@ export function createUpdateRulesTool(fs: FileStore, options: UpdateRulesToolOpt
             `Review it in ${target} — the file is part of the project.`,
         );
       } catch (err) {
+        if (ctx?.abortSignal?.aborted) throw err;
         return errorResult(
           `Error updating ${target}: ${err instanceof Error ? err.message : String(err)}`,
+          'E_RULES_UPDATE',
         );
       }
     },
   };
+}
+
+function fingerprintFor(stat: FileStat): FileFingerprint {
+  return {
+    mtimeMs: stat.mtimeMs,
+    size: stat.size,
+    ctimeMs: stat.ctimeMs,
+    ...(stat.dev !== undefined ? { dev: stat.dev } : {}),
+    ...(stat.ino !== undefined ? { ino: stat.ino } : {}),
+    ...(stat.contentHash !== undefined ? { contentHash: stat.contentHash } : {}),
+  };
+}
+
+function isMissingPath(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT';
 }

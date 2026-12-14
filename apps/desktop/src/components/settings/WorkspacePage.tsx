@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type React from 'react';
 import { useAppStore } from '../../state/store.js';
 import { Button, Input, Select, Toggle } from '../../ui/index.js';
-import { SettingsPage, SettingsRow, SettingsSection } from './fields.js';
+import { DisabledControl, SettingsPage, SettingsRow, SettingsSection } from './fields.js';
 import { prefBool, prefString } from './prefs.js';
 
 const FILE_VISIBILITY_OPTIONS = [
@@ -19,7 +19,6 @@ const SHELL_OPTIONS = [
 export function WorkspacePage(): React.ReactElement {
   const projects = useAppStore((s) => s.projects);
   const prefs = useAppStore((s) => s.prefs);
-  const setPref = useAppStore((s) => s.setPref);
   const ignoredPaths = useAppStore((s) => s.ignoredPaths);
   const setIgnoredPaths = useAppStore((s) => s.setIgnoredPaths);
 
@@ -45,18 +44,22 @@ export function WorkspacePage(): React.ReactElement {
     <SettingsPage title="Workspace">
       <SettingsSection title="Project">
         <SettingsRow title="Default project" description="Preselected when Helion launches.">
-          <Select
-            aria-label="Default project"
-            options={projectOptions}
-            value={prefString(prefs, 'defaultProject', '')}
-            onChange={(event) => setPref('defaultProject', event.target.value)}
-          />
+          <DisabledControl reason="Default project selection is not applied at startup yet.">
+            <Select
+              aria-label="Default project"
+              options={projectOptions}
+              value={prefString(prefs, 'defaultProject', '')}
+              disabled
+              onChange={() => undefined}
+            />
+          </DisabledControl>
         </SettingsRow>
       </SettingsSection>
 
       <SettingsSection title="Ignored paths">
         <p className="settings-hint">
-          Paths the file tree and agent skip. One entry per line, relative to the project root.
+          Paths hidden from the Desktop file tree. Agent access still follows the configured
+          permission rules. One entry per line, relative to the project root.
         </p>
         {ignoredPaths.map((path) => (
           <div className="settings-ignore-row" key={path}>
@@ -86,35 +89,47 @@ export function WorkspacePage(): React.ReactElement {
 
       <SettingsSection title="Files & terminal">
         <SettingsRow title="File visibility" description="Which files appear in the file tree.">
-          <Select
-            aria-label="File visibility"
-            options={FILE_VISIBILITY_OPTIONS}
-            value={prefString(prefs, 'fileVisibility', 'all')}
-            onChange={(event) => setPref('fileVisibility', event.target.value)}
-          />
+          <DisabledControl reason="File visibility preferences are not applied yet.">
+            <Select
+              aria-label="File visibility"
+              options={FILE_VISIBILITY_OPTIONS}
+              value={prefString(prefs, 'fileVisibility', 'all')}
+              disabled
+              onChange={() => undefined}
+            />
+          </DisabledControl>
         </SettingsRow>
         <SettingsRow title="Terminal shell" description="Applies when the terminal panel lands.">
-          <Select
-            aria-label="Terminal shell"
-            options={SHELL_OPTIONS}
-            value={prefString(prefs, 'terminalShell', 'powershell')}
-            onChange={(event) => setPref('terminalShell', event.target.value)}
-          />
+          <DisabledControl reason="Terminal shell selection is not applied to sessions yet.">
+            <Select
+              aria-label="Terminal shell"
+              options={SHELL_OPTIONS}
+              value={prefString(prefs, 'terminalShell', 'powershell')}
+              disabled
+              onChange={() => undefined}
+            />
+          </DisabledControl>
         </SettingsRow>
         <SettingsRow title="Git integration" description="Show file status and enable Git actions.">
-          <Toggle
-            checked={prefBool(prefs, 'gitIntegration', true)}
-            onChange={(checked) => setPref('gitIntegration', checked)}
-          />
+          <DisabledControl reason="Git integration preferences are not applied yet.">
+            <Toggle
+              checked={prefBool(prefs, 'gitIntegration', true)}
+              disabled
+              onChange={() => undefined}
+            />
+          </DisabledControl>
         </SettingsRow>
         <SettingsRow
           title="Automatic file refresh"
           description="Refresh the file tree when files change on disk."
         >
-          <Toggle
-            checked={prefBool(prefs, 'autoRefresh', true)}
-            onChange={(checked) => setPref('autoRefresh', checked)}
-          />
+          <DisabledControl reason="File refresh preferences are not applied yet.">
+            <Toggle
+              checked={prefBool(prefs, 'autoRefresh', true)}
+              disabled
+              onChange={() => undefined}
+            />
+          </DisabledControl>
         </SettingsRow>
       </SettingsSection>
     </SettingsPage>

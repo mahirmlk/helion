@@ -1,7 +1,8 @@
+import { execFileSync } from 'node:child_process';
 import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FileStore, FileVersionConflictError, PathEscapeError } from '../src/index.js';
 
 let tmpRoot: string;
@@ -48,6 +49,19 @@ describe('FileStore — read/write', () => {
     expect(s.size).toBe(5);
   });
 
+  it('stats a FIFO without blocking while preserving its special-file type', async ({ skip }) => {
+    if (process.platform === 'win32') {
+      skip('POSIX named pipes are not filesystem FIFOs on Windows');
+      return;
+    }
+    const fifo = path.join(tmpRoot, 'pipe');
+    execFileSync('mkfifo', [fifo]);
+    const stat = await store.stat('pipe');
+    expect(stat.isFile).toBe(false);
+    expect(stat.isDirectory).toBe(false);
+    expect(stat.isSymlink).toBe(false);
+  });
+
   it('rejects a write when the file changed after the grounded version was read', async () => {
     await fsp.writeFile(path.join(tmpRoot, 'race.txt'), 'before');
     const observed = await store.readWithStat('race.txt');
@@ -62,6 +76,29 @@ describe('FileStore — read/write', () => {
     await expect(store.read('race.txt')).resolves.toBe('after!');
   });
 
+  it('rejects a same-length rewrite when filesystem metadata collides', async () => {
+    const file = path.join(tmpRoot, 'timestamp-collision.txt');
+    await fsp.writeFile(file, 'old-content');
+    const observed = await store.readWithStat('timestamp-collision.txt');
+    await fsp.writeFile(file, 'new-content');
+    const current = await store.readWithStat('timestamp-collision.txt');
+
+    expect(current.stat.size).toBe(observed.stat.size);
+    expect(current.stat.contentHash).not.toBe(observed.stat.contentHash);
+    await expect(
+      store.applyEdit(
+        { kind: 'overwrite', path: 'timestamp-collision.txt', content: 'agent-content' },
+        {
+          expectedFingerprint: {
+            ...current.stat,
+            contentHash: observed.stat.contentHash,
+          },
+        },
+      ),
+    ).rejects.toBeInstanceOf(FileVersionConflictError);
+    await expect(store.read('timestamp-collision.txt')).resolves.toBe('new-content');
+  });
+
   it('does not overwrite a file created after an absent-path observation', async () => {
     await fsp.writeFile(path.join(tmpRoot, 'created.txt'), 'outside');
     await expect(
@@ -71,6 +108,26 @@ describe('FileStore — read/write', () => {
       ),
     ).rejects.toBeInstanceOf(FileVersionConflictError);
     await expect(store.read('created.txt')).resolves.toBe('outside');
+  });
+
+  it('does not replace a file created after the final absent-path check', async () => {
+    const originalLink = fsp.link.bind(fsp);
+    const linkSpy = vi.spyOn(fsp, 'link').mockImplementation(async (source, target) => {
+      await fsp.writeFile(target, 'concurrent creator');
+      return originalLink(source, target);
+    });
+    try {
+      await expect(store.write('late-created.txt', 'helion')).rejects.toBeInstanceOf(
+        FileVersionConflictError,
+      );
+      await expect(fsp.readFile(path.join(tmpRoot, 'late-created.txt'), 'utf8')).resolves.toBe(
+        'concurrent creator',
+      );
+      const entries = await fsp.readdir(tmpRoot);
+      expect(entries.some((entry) => entry.includes('helion-tmp'))).toBe(false);
+    } finally {
+      linkSpy.mockRestore();
+    }
   });
 
   it('serializes same-file compare-and-write operations across store instances', async () => {
@@ -110,6 +167,72 @@ describe('FileStore — read/write', () => {
     ).rejects.toBeInstanceOf(FileVersionConflictError);
     await expect(store.read('journal-race.txt')).resolves.toBe('external');
   });
+
+  it('does not overwrite an external update while journaling an ungrounded edit', async () => {
+    await fsp.writeFile(path.join(tmpRoot, 'ungrounded-edit-race.txt'), 'before');
+    const journaledStore = new FileStore(store.root, store.ignore, {
+      mutationJournal: {
+        recordPreImage: async () => {
+          await fsp.writeFile(path.join(tmpRoot, 'ungrounded-edit-race.txt'), 'external');
+        },
+      },
+    });
+    await expect(
+      journaledStore.applyEdit({
+        kind: 'overwrite',
+        path: 'ungrounded-edit-race.txt',
+        content: 'agent',
+      }),
+    ).rejects.toBeInstanceOf(FileVersionConflictError);
+    await expect(store.read('ungrounded-edit-race.txt')).resolves.toBe('external');
+  });
+
+  it('does not replace an externally created file while journaling an ungrounded create', async () => {
+    const journaledStore = new FileStore(store.root, store.ignore, {
+      mutationJournal: {
+        recordPreImage: async () => {
+          await fsp.writeFile(path.join(tmpRoot, 'ungrounded-create-race.txt'), 'external');
+        },
+      },
+    });
+    await expect(
+      journaledStore.applyEdit({
+        kind: 'create',
+        path: 'ungrounded-create-race.txt',
+        content: 'agent',
+      }),
+    ).rejects.toBeInstanceOf(FileVersionConflictError);
+    await expect(store.read('ungrounded-create-race.txt')).resolves.toBe('external');
+  });
+
+  it('does not overwrite an external update while journaling FileStore.write', async () => {
+    await fsp.writeFile(path.join(tmpRoot, 'write-journal-race.txt'), 'before');
+    const journaledStore = new FileStore(store.root, store.ignore, {
+      mutationJournal: {
+        recordPreImage: async () => {
+          await fsp.writeFile(path.join(tmpRoot, 'write-journal-race.txt'), 'external');
+        },
+      },
+    });
+    await expect(journaledStore.write('write-journal-race.txt', 'agent')).rejects.toBeInstanceOf(
+      FileVersionConflictError,
+    );
+    await expect(store.read('write-journal-race.txt')).resolves.toBe('external');
+  });
+
+  it('does not overwrite an externally created file while journaling FileStore.write', async () => {
+    const journaledStore = new FileStore(store.root, store.ignore, {
+      mutationJournal: {
+        recordPreImage: async () => {
+          await fsp.writeFile(path.join(tmpRoot, 'write-create-race.txt'), 'external');
+        },
+      },
+    });
+    await expect(journaledStore.write('write-create-race.txt', 'agent')).rejects.toBeInstanceOf(
+      FileVersionConflictError,
+    );
+    await expect(store.read('write-create-race.txt')).resolves.toBe('external');
+  });
 });
 
 describe('FileStore — path jail', () => {
@@ -127,21 +250,105 @@ describe('FileStore — path jail', () => {
     await expect(store.read(abs)).rejects.toBeInstanceOf(PathEscapeError);
   });
 
-  it('rejects reads through a symlink that points outside root', async () => {
+  it('rejects reads through a symlink that points outside root', async ({ skip }) => {
     const outside = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-fs-outside-'));
     await fsp.writeFile(path.join(outside, 'secret.txt'), 'secret');
     try {
-      await fsp.symlink(outside, path.join(tmpRoot, 'link'), 'dir');
-    } catch {
-      // symlink creation needs privileges/developer-mode on some platforms
-      await fsp.rm(outside, { recursive: true, force: true });
-      return;
-    }
-    try {
+      try {
+        await fsp.symlink(outside, path.join(tmpRoot, 'link'), 'dir');
+      } catch (error) {
+        const code =
+          typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+        if (code === 'EPERM' || code === 'EACCES') {
+          skip(`the environment denied symlink creation (${code})`);
+        }
+        throw error;
+      }
       await expect(store.read('link/secret.txt')).rejects.toBeInstanceOf(PathEscapeError);
       await expect(store.write('link/evil.txt', 'x')).rejects.toBeInstanceOf(PathEscapeError);
       await expect(store.stat('link')).rejects.toBeInstanceOf(PathEscapeError);
     } finally {
+      await fsp.rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects reads through a hard link to a file outside the workspace', async () => {
+    const outside = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-fs-hardlink-'));
+    const outsideFile = path.join(outside, 'secret.txt');
+    const workspaceLink = path.join(tmpRoot, 'secret.txt');
+    await fsp.writeFile(outsideFile, 'outside secret');
+    try {
+      await fsp.link(outsideFile, workspaceLink);
+      await expect(store.read('secret.txt')).rejects.toBeInstanceOf(PathEscapeError);
+      await expect(store.readBytes('secret.txt')).rejects.toBeInstanceOf(PathEscapeError);
+      await expect(store.write('secret.txt', 'overwritten')).rejects.toBeInstanceOf(
+        PathEscapeError,
+      );
+      await expect(fsp.readFile(outsideFile, 'utf8')).resolves.toBe('outside secret');
+    } finally {
+      await fsp.rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects a path replaced with a hard link between validation and open', async () => {
+    const outside = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-fs-race-'));
+    const outsideFile = path.join(outside, 'secret.txt');
+    const target = path.join(tmpRoot, 'race.txt');
+    await fsp.writeFile(outsideFile, 'outside secret');
+    await fsp.writeFile(target, 'workspace file');
+    const originalOpen = fsp.open.bind(fsp);
+    let replaced = false;
+    const openSpy = vi.spyOn(fsp, 'open').mockImplementation(async (file, flags) => {
+      if (!replaced) {
+        replaced = true;
+        await fsp.unlink(target);
+        await fsp.link(outsideFile, target);
+      }
+      return originalOpen(file, flags);
+    });
+    try {
+      await expect(store.read('race.txt')).rejects.toBeInstanceOf(PathEscapeError);
+      expect(replaced).toBe(true);
+      await expect(fsp.readFile(outsideFile, 'utf8')).resolves.toBe('outside secret');
+    } finally {
+      openSpy.mockRestore();
+      await fsp.rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects directory stat when its parent is replaced with an outside link before open', async ({
+    skip,
+  }) => {
+    const outside = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-fs-stat-race-'));
+    const insideDir = path.join(tmpRoot, 'directory');
+    await fsp.mkdir(insideDir);
+    await fsp.writeFile(path.join(outside, 'outside.txt'), 'outside');
+    const originalOpen = fsp.open.bind(fsp);
+    let replaced = false;
+    const openSpy = vi.spyOn(fsp, 'open').mockImplementation(async (file, flags) => {
+      if (!replaced) {
+        replaced = true;
+        await fsp.rename(insideDir, `${insideDir}-original`);
+        try {
+          if (process.platform === 'win32') {
+            await fsp.symlink(outside, insideDir, 'junction');
+          } else {
+            await fsp.symlink(outside, insideDir, 'dir');
+          }
+        } catch (error) {
+          const code =
+            typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+          if (code === 'EPERM' || code === 'EACCES') skip(`link creation denied (${code})`);
+          throw error;
+        }
+      }
+      return originalOpen(file, flags);
+    });
+    try {
+      await expect(store.stat('directory')).rejects.toBeInstanceOf(PathEscapeError);
+      expect(replaced).toBe(true);
+    } finally {
+      openSpy.mockRestore();
       await fsp.rm(outside, { recursive: true, force: true });
     }
   });

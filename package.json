@@ -4,7 +4,7 @@
   "private": true,
   "description": "Dual-interface (CLI + Desktop) AI agent harness for cloud and local models",
   "type": "module",
-  "workspaces": ["packages/*", "apps/*", "evals"],
+  "workspaces": ["packages/*", "packages/mcp-servers/*", "apps/*", "evals"],
   "engines": {
     "node": ">=20.0.0"
   },

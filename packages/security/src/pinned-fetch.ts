@@ -106,41 +106,85 @@ async function sendPinnedRequest(
     if (body !== undefined) outgoing.write(body);
     outgoing.end();
   });
-  const bytes = await readResponseBody(incoming, maxResponseBytes);
   const responseHeaders = new Headers();
   for (let index = 0; index < incoming.rawHeaders.length; index += 2) {
     const name = incoming.rawHeaders[index];
     const value = incoming.rawHeaders[index + 1];
     if (name !== undefined && value !== undefined) responseHeaders.append(name, value);
   }
-  const responseBody = bytes.byteLength > 0 ? new ArrayBuffer(bytes.byteLength) : null;
-  if (responseBody) new Uint8Array(responseBody).set(bytes);
+  const status = incoming.statusCode ?? 502;
+  const hasNoBody = request.method === 'HEAD' || status === 204 || status === 205 || status === 304;
+  if (hasNoBody) {
+    incoming.resume();
+  }
+  const responseBody = hasNoBody
+    ? null
+    : responseBodyStream(incoming, responseHeaders, maxResponseBytes);
   return new Response(responseBody, {
-    status: incoming.statusCode ?? 502,
+    status,
     ...(incoming.statusMessage === undefined ? {} : { statusText: incoming.statusMessage }),
     headers: responseHeaders,
   });
 }
 
-async function readResponseBody(response: IncomingMessage, limit: number): Promise<Uint8Array> {
-  const chunks: Uint8Array[] = [];
+function responseBodyStream(
+  response: IncomingMessage,
+  headers: Headers,
+  limit: number,
+): ReadableStream<Uint8Array> {
+  const isEventStream = headers.get('content-type')?.toLowerCase().startsWith('text/event-stream');
+  const iterator: AsyncIterator<unknown> = response[Symbol.asyncIterator]();
   let total = 0;
-  for await (const chunk of response) {
-    const bytes = typeof chunk === 'string' ? new TextEncoder().encode(chunk) : chunk;
-    total += bytes.byteLength;
-    if (total > limit) {
-      response.destroy(new Error(`response body exceeds ${limit} bytes`));
-      throw new Error(`response body exceeds ${limit} bytes`);
-    }
-    chunks.push(bytes);
-  }
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return out;
+  let eventBytes = 0;
+  let lineBytes = 0;
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const next: IteratorResult<unknown> = await iterator.next();
+        if (next.done) {
+          controller.close();
+          return;
+        }
+        const chunk =
+          typeof next.value === 'string' ? new TextEncoder().encode(next.value) : next.value;
+        if (!(chunk instanceof Uint8Array)) {
+          controller.error(new Error('HTTP response stream yielded a non-byte chunk'));
+          return;
+        }
+        if (!isEventStream) {
+          total += chunk.byteLength;
+          if (total > limit) {
+            const error = new Error(`response body exceeds ${limit} bytes`);
+            response.destroy(error);
+            controller.error(error);
+            return;
+          }
+        } else {
+          for (const byte of chunk) {
+            eventBytes += 1;
+            if (eventBytes > limit) {
+              const error = new Error(`response event exceeds ${limit} bytes`);
+              response.destroy(error);
+              controller.error(error);
+              return;
+            }
+            if (byte === 0x0a) {
+              if (lineBytes === 0) eventBytes = 0;
+              lineBytes = 0;
+            } else if (byte !== 0x0d) {
+              lineBytes += 1;
+            }
+          }
+        }
+        controller.enqueue(chunk);
+      } catch (error) {
+        controller.error(error);
+      }
+    },
+    cancel(reason) {
+      response.destroy(reason instanceof Error ? reason : undefined);
+    },
+  });
 }
 
 function hostnameForTls(url: URL): string {

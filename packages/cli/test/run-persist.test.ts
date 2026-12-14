@@ -9,11 +9,14 @@ import type {
   ProviderId,
   Tool,
 } from '@helion/agent-core';
-import { WorkspaceLeaseHeldError } from '@helion/fs';
+import { AutoApprovePermissionEngine } from '@helion/agent-core';
+import { FileStore, WorkspaceLeaseHeldError } from '@helion/fs';
 import { SessionStore } from '@helion/sessions';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runOnce } from '../src/commands/run.js';
+import { listBuiltInTools } from '../src/lib/built-in-tools.js';
 import { projectSessionsDir } from '../src/lib/paths.js';
+import { newUndoRedoState, pushUndo, redo, undo } from '../src/lib/undo-redo.js';
 
 let dataDir: string;
 let cwd: string;
@@ -36,12 +39,24 @@ class ScriptedProvider implements ModelProvider {
   };
   callCount = 0;
 
+  constructor(
+    private readonly firstToolCall: { name: string; arguments: Record<string, unknown> } = {
+      name: 'read',
+      arguments: { path: 'a.txt' },
+    },
+  ) {}
+
   async *complete(_req: CompletionRequest): AsyncIterable<CompletionChunk> {
     this.callCount += 1;
     yield { type: 'message_start' };
     if (this.callCount === 1) {
-      yield { type: 'tool_call_start', id: 'tc_1', name: 'read' };
-      yield { type: 'tool_call_end', id: 'tc_1', name: 'read', arguments: { path: 'a.txt' } };
+      yield { type: 'tool_call_start', id: 'tc_1', name: this.firstToolCall.name };
+      yield {
+        type: 'tool_call_end',
+        id: 'tc_1',
+        name: this.firstToolCall.name,
+        arguments: this.firstToolCall.arguments,
+      };
       yield { type: 'message_end', finish_reason: 'tool_use' };
       return;
     }
@@ -75,7 +90,7 @@ afterEach(async () => {
   await fsp.rm(cwd, { recursive: true, force: true });
 });
 
-describe('helion run --persist (IMP-037)', () => {
+describe('helion run sessions and persistence (IMP-037)', () => {
   it('refuses a concurrent one-shot run in the same workspace', async () => {
     let signalStarted: (() => void) | undefined;
     let finishProvider: (() => void) | undefined;
@@ -198,7 +213,7 @@ describe('helion run --persist (IMP-037)', () => {
     expect(roles).toContain('tool');
   });
 
-  it('persists nothing when --persist is not given', async () => {
+  it('keeps transcript messages transient without --persist while storing the session row', async () => {
     await runOnce({
       prompt: 'read a.txt',
       provider: new ScriptedProvider(),
@@ -215,6 +230,58 @@ describe('helion run --persist (IMP-037)', () => {
       await store.init();
       const saved = await store.load('sess_no_persist');
       expect(saved?.messages ?? []).toHaveLength(0);
+      expect(saved?.metadata.model).toBe('scripted/model');
+    } finally {
+      await store.close();
+    }
+  });
+
+  it('journals an explicitly allowed write when transcript persistence is off', async () => {
+    await runOnce({
+      prompt: 'create the output file',
+      provider: new ScriptedProvider({
+        name: 'write',
+        arguments: { path: 'created.txt', content: 'recoverable' },
+      }),
+      tools: await listBuiltInTools({ cwd, env: process.env as Record<string, string> }),
+      systemPrompt: 'be brief',
+      cwd,
+      env: process.env as Record<string, string>,
+      permissions: new AutoApprovePermissionEngine(),
+      sessionId: 'sess_unpersisted_write',
+      dataDir,
+    });
+
+    expect(await fsp.readFile(path.join(cwd, 'created.txt'), 'utf8')).toBe('recoverable');
+    const store = new SessionStore(projectSessionsDir(cwd, dataDir));
+    try {
+      await store.init();
+      const saved = await store.load('sess_unpersisted_write');
+      expect(saved?.messages ?? []).toHaveLength(0);
+      expect(saved?.fileJournal).toEqual([
+        expect.objectContaining({
+          path: 'created.txt',
+          content: '',
+          previousExists: false,
+          nextContent: 'recoverable',
+          nextExists: true,
+        }),
+      ]);
+      const journalEntry = saved?.fileJournal[0];
+      if (!journalEntry) throw new Error('the allowed write was not journaled');
+      const restoreStore = await FileStore.create(cwd);
+      const undoState = newUndoRedoState();
+      pushUndo(undoState, journalEntry);
+      await expect(undo(undoState, restoreStore)).resolves.toMatchObject({
+        restored: { path: 'created.txt', content: null },
+      });
+      await expect(fsp.access(path.join(cwd, 'created.txt'))).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
+      await redo(undoState, restoreStore);
+      await expect(fsp.readFile(path.join(cwd, 'created.txt'), 'utf8')).resolves.toBe(
+        'recoverable',
+      );
     } finally {
       await store.close();
     }

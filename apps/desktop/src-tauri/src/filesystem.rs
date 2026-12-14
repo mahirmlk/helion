@@ -1,9 +1,13 @@
+#[cfg(test)]
 use std::fs::OpenOptions;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::path::PathBuf;
 use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 use tauri::State;
+use tokio::io::AsyncReadExt;
+#[cfg(test)]
 use tokio::io::AsyncWriteExt;
 
 use crate::bridge::{assert_selected_workspace, BridgeState};
@@ -137,12 +141,23 @@ async fn read_file_in_root(root: String, relative: String) -> Result<FileRead, S
     let root_path = PathBuf::from(&root);
     let target = root_path.join(&relative);
     assert_within_root(&root_path, &target)?;
-    let metadata = tokio::fs::metadata(&target)
+    let mut file = tokio::fs::File::open(&target)
+        .await
+        .map_err(|e| format!("open({}): {e}", target.display()))?;
+    let metadata = file
+        .metadata()
         .await
         .map_err(|e| format!("stat({}): {e}", target.display()))?;
-    if metadata.is_dir() {
-        return Err(format!("is a directory: {}", target.display()));
+    if !metadata.is_file() {
+        return Err(format!("not a regular file: {}", target.display()));
     }
+    if has_multiple_links(&file, &metadata) {
+        return Err(format!(
+            "refusing to read hard-linked file: {}",
+            target.display()
+        ));
+    }
+    assert_open_path_matches_handle(&root_path, &target, &file).await?;
     if metadata.len() > MAX_FILE_BYTES {
         return Err(format!(
             "file too large ({} bytes > {} limit): {}",
@@ -151,9 +166,30 @@ async fn read_file_in_root(root: String, relative: String) -> Result<FileRead, S
             target.display()
         ));
     }
-    let bytes = tokio::fs::read(&target)
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    (&mut file)
+        .take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
         .await
         .map_err(|e| format!("read({}): {e}", target.display()))?;
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Err(format!(
+            "file grew beyond the {} byte limit while reading: {}",
+            MAX_FILE_BYTES,
+            target.display()
+        ));
+    }
+    let after_read = file
+        .metadata()
+        .await
+        .map_err(|e| format!("stat({}): {e}", target.display()))?;
+    let modified_changed = match (metadata.modified(), after_read.modified()) {
+        (Ok(before), Ok(after)) => before != after,
+        _ => true,
+    };
+    if after_read.len() != metadata.len() || modified_changed {
+        return Err(format!("file changed while reading: {}", target.display()));
+    }
     let text = String::from_utf8_lossy(&bytes).to_string();
     let modified_ms = metadata
         .modified()
@@ -173,6 +209,142 @@ async fn read_file_in_root(root: String, relative: String) -> Result<FileRead, S
     })
 }
 
+async fn assert_open_path_matches_handle(
+    root: &Path,
+    target: &Path,
+    opened: &tokio::fs::File,
+) -> Result<(), String> {
+    assert_within_root(root, target)?;
+    let current = tokio::fs::File::open(target)
+        .await
+        .map_err(|e| format!("reopen({}): {e}", target.display()))?;
+    if same_file_identity(opened, &current).await {
+        Ok(())
+    } else {
+        Err(format!("file changed while opening: {}", target.display()))
+    }
+}
+
+#[cfg(unix)]
+async fn same_file_identity(opened: &tokio::fs::File, current: &tokio::fs::File) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(opened) = opened.metadata().await else {
+        return false;
+    };
+    let Ok(current) = current.metadata().await else {
+        return false;
+    };
+    opened.dev() == current.dev() && opened.ino() == current.ino()
+}
+
+#[cfg(windows)]
+async fn same_file_identity(opened: &tokio::fs::File, current: &tokio::fs::File) -> bool {
+    use std::ffi::c_void;
+    use std::os::windows::io::AsRawHandle;
+
+    #[repr(C)]
+    struct FileTime {
+        low: u32,
+        high: u32,
+    }
+
+    #[repr(C)]
+    struct ByHandleFileInformation {
+        attributes: u32,
+        creation_time: FileTime,
+        last_access_time: FileTime,
+        last_write_time: FileTime,
+        volume_serial_number: u32,
+        file_size_high: u32,
+        file_size_low: u32,
+        number_of_links: u32,
+        file_index_high: u32,
+        file_index_low: u32,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetFileInformationByHandle(
+            file: *mut c_void,
+            information: *mut ByHandleFileInformation,
+        ) -> i32;
+    }
+
+    let get_identity = |file: &tokio::fs::File| {
+        let mut information = std::mem::MaybeUninit::<ByHandleFileInformation>::uninit();
+        let succeeded =
+            unsafe { GetFileInformationByHandle(file.as_raw_handle(), information.as_mut_ptr()) };
+        if succeeded == 0 {
+            return None;
+        }
+        let information = unsafe { information.assume_init() };
+        Some((
+            information.volume_serial_number,
+            information.file_index_high,
+            information.file_index_low,
+        ))
+    };
+    get_identity(opened).is_some_and(|opened| get_identity(current) == Some(opened))
+}
+
+#[cfg(not(any(unix, windows)))]
+async fn same_file_identity(_opened: &tokio::fs::File, _current: &tokio::fs::File) -> bool {
+    false
+}
+
+#[cfg(unix)]
+fn has_multiple_links(_file: &tokio::fs::File, metadata: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    metadata.nlink() > 1
+}
+
+#[cfg(windows)]
+fn has_multiple_links(file: &tokio::fs::File, _metadata: &std::fs::Metadata) -> bool {
+    use std::ffi::c_void;
+    use std::os::windows::io::AsRawHandle;
+
+    #[repr(C)]
+    struct FileTime {
+        low: u32,
+        high: u32,
+    }
+
+    #[repr(C)]
+    struct ByHandleFileInformation {
+        attributes: u32,
+        creation_time: FileTime,
+        last_access_time: FileTime,
+        last_write_time: FileTime,
+        volume_serial_number: u32,
+        file_size_high: u32,
+        file_size_low: u32,
+        number_of_links: u32,
+        file_index_high: u32,
+        file_index_low: u32,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetFileInformationByHandle(
+            file: *mut c_void,
+            information: *mut ByHandleFileInformation,
+        ) -> i32;
+    }
+
+    let mut information = std::mem::MaybeUninit::<ByHandleFileInformation>::uninit();
+    let succeeded =
+        unsafe { GetFileInformationByHandle(file.as_raw_handle(), information.as_mut_ptr()) };
+    if succeeded == 0 {
+        return true;
+    }
+    unsafe { information.assume_init().number_of_links > 1 }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn has_multiple_links(_file: &tokio::fs::File, _metadata: &std::fs::Metadata) -> bool {
+    false
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FileRead {
     pub path: String,
@@ -181,20 +353,7 @@ pub struct FileRead {
     pub text: String,
 }
 
-#[tauri::command]
-pub async fn write_file(
-    state: State<'_, BridgeState>,
-    root: String,
-    relative: String,
-    content: String,
-) -> Result<FileStat, String> {
-    let root = assert_selected_workspace(&state, &root)
-        .await?
-        .to_string_lossy()
-        .into_owned();
-    write_file_in_root(root, relative, content).await
-}
-
+#[cfg(test)]
 async fn write_file_in_root(
     root: String,
     relative: String,
@@ -267,6 +426,7 @@ async fn write_file_in_root(
     })
 }
 
+#[cfg(test)]
 fn create_temp_file(target: &Path) -> Result<(PathBuf, tokio::fs::File), String> {
     let parent = target
         .parent()
@@ -383,6 +543,61 @@ mod tests {
             .unwrap();
         assert_eq!(read.text, "hello");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn read_file_rejects_files_over_the_read_limit() {
+        let dir = tempdir();
+        std::fs::write(
+            dir.join("large.txt"),
+            vec![b'x'; (MAX_FILE_BYTES + 1) as usize],
+        )
+        .unwrap();
+
+        let result = read_file_in_root(dir.display().to_string(), "large.txt".to_string()).await;
+        assert!(result.is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn read_file_rejects_hard_linked_file() {
+        let dir = tempdir();
+        let outside = tempdir();
+        let outside_file = outside.join("secret.txt");
+        std::fs::write(&outside_file, "outside secret").unwrap();
+        std::fs::hard_link(&outside_file, dir.join("linked.txt")).unwrap();
+
+        let result = read_file_in_root(dir.display().to_string(), "linked.txt".to_string()).await;
+        assert!(result.is_err());
+        assert_eq!(
+            std::fs::read_to_string(outside_file).unwrap(),
+            "outside secret"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[tokio::test]
+    async fn read_file_rejects_path_replaced_after_open() {
+        let dir = tempdir();
+        let outside = tempdir();
+        let target = dir.join("document.txt");
+        let outside_file = outside.join("secret.txt");
+        std::fs::write(&target, "workspace content").unwrap();
+        std::fs::write(&outside_file, "outside secret").unwrap();
+        let opened = tokio::fs::File::open(&target).await.unwrap();
+
+        std::fs::remove_file(&target).unwrap();
+        std::fs::hard_link(&outside_file, &target).unwrap();
+
+        let result = assert_open_path_matches_handle(&dir, &target, &opened).await;
+        assert!(result.is_err());
+        assert_eq!(
+            std::fs::read_to_string(outside_file).unwrap(),
+            "outside secret"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 
     #[tokio::test]

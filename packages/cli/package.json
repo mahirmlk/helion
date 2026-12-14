@@ -34,6 +34,7 @@
     "@helion/provider-openai": "0.1.0",
     "@helion/provider-prompted": "0.1.0",
     "@helion/rag": "0.1.0",
+    "@helion/reach": "0.1.0",
     "@helion/repo-map": "0.1.0",
     "@helion/security": "0.1.0",
     "@helion/sessions": "0.1.0",

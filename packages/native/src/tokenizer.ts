@@ -4,9 +4,8 @@
 // emoji carry far more information per character and cost more tokens in every
 // provider tokenizer. This module counts ASCII runs at ~4 chars/token and each
 // non-ASCII codepoint at ~1 token, which tracks tiktoken/cl100k behavior much
-// more closely. It is the TypeScript fallback for the future Rust core; the
-// `NativeTokenizer` interface below is exactly what the napi-rs addon will
-// implement.
+// more closely. It is the supported TypeScript implementation; the
+// `NativeTokenizer` interface keeps a deferred native implementation separate.
 
 import { encode as encodeCl100k } from 'gpt-tokenizer/encoding/cl100k_base';
 import { encode as encodeO200k } from 'gpt-tokenizer/encoding/o200k_base';

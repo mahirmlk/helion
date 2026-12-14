@@ -1,5 +1,6 @@
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
+import { projectConfigTrustFingerprint } from '@helion/security';
 
 export type McpStdioServer = {
   type: 'stdio';
@@ -34,12 +35,15 @@ export type LoadConfigOptions = {
   explicitPath?: string;
   cwd?: string;
   userConfigPath?: string;
+  /** Environment used to resolve config references; defaults to `process.env`. */
+  env?: NodeJS.ProcessEnv;
 };
 
 export async function loadMcpConfig(opts: LoadConfigOptions = {}): Promise<{
   config: McpConfig;
   path: string | null;
   explicit: boolean;
+  projectTrustFingerprint?: string;
 }> {
   const candidates: string[] = [];
   if (opts.explicitPath) candidates.push(opts.explicitPath);
@@ -50,7 +54,8 @@ export async function loadMcpConfig(opts: LoadConfigOptions = {}): Promise<{
 
   for (const candidate of candidates) {
     if (await fileExists(candidate)) {
-      const raw = await fsp.readFile(candidate, 'utf8');
+      const rawBytes = await fsp.readFile(candidate);
+      const raw = rawBytes.toString('utf8');
       let parsed: unknown;
       try {
         parsed = JSON.parse(raw) as unknown;
@@ -60,10 +65,23 @@ export async function loadMcpConfig(opts: LoadConfigOptions = {}): Promise<{
         );
       }
       const validated = validateMcpConfig(parsed);
-      const interpolated = interpolateConfig(validated, process.env);
+      const interpolated = validateMcpConfig(interpolateConfig(validated, opts.env ?? process.env));
       const explicit =
         Boolean(opts.explicitPath) && path.resolve(candidate) === path.resolve(opts.explicitPath!);
-      return { config: interpolated, path: candidate, explicit };
+      const result: {
+        config: McpConfig;
+        path: string;
+        explicit: boolean;
+        projectTrustFingerprint?: string;
+      } = { config: interpolated, path: candidate, explicit };
+      if (!explicit && classifyMcpConfigSource(candidate, cwd) === 'project') {
+        const trustMaterial = Buffer.from(
+          JSON.stringify({ source: rawBytes.toString('base64'), effective: interpolated }),
+          'utf8',
+        );
+        result.projectTrustFingerprint = await projectConfigTrustFingerprint(cwd, trustMaterial);
+      }
+      return result;
     }
   }
 
@@ -142,6 +160,11 @@ function validateServer(name: string, raw: unknown): McpServer {
         if (typeof v !== 'string') {
           throw new McpConfigError(`stdio mcp server "${name}" env.${k} must be a string`);
         }
+        if (isProtectedCredentialName(k)) {
+          throw new McpConfigError(
+            `stdio mcp server "${name}" may not receive protected credential ${k}`,
+          );
+        }
         env[k] = v;
       }
     }
@@ -156,7 +179,7 @@ function validateServer(name: string, raw: unknown): McpServer {
     }
     let parsed: URL;
     try {
-      parsed = new URL(s.url);
+      parsed = new URL(s.url.replace(ENV_RE, 'helion-env-placeholder'));
     } catch {
       throw new McpConfigError(`${s.type} mcp server "${name}" has an invalid URL "${s.url}"`);
     }
@@ -226,12 +249,21 @@ const ENV_RE = /\$\{env:([A-Z0-9_]+)\}/g;
 
 export function interpolate(value: string, env: NodeJS.ProcessEnv): string {
   return value.replace(ENV_RE, (_, name: string) => {
+    if (isProtectedCredentialName(name)) {
+      throw new McpConfigError(`MCP configuration may not reference protected credential ${name}`);
+    }
     const v = env[name];
     if (v === undefined) {
       throw new McpConfigError(`environment variable "${name}" is not set`);
     }
     return v;
   });
+}
+
+function isProtectedCredentialName(name: string): boolean {
+  const normalized = name.toUpperCase();
+  if (normalized === 'HELION_IPC_TOKEN' || normalized.startsWith('HELION_PROVIDER_')) return true;
+  return normalized.endsWith('_API_KEY') && !normalized.startsWith('MCP_');
 }
 
 export class McpConfigError extends Error {

@@ -1,5 +1,5 @@
 import type { AgentEvent, PermissionRequest, Tool } from '@helion/agent-core';
-import { describeVerification } from '@helion/agent-core';
+import { describeVerification } from '@helion/agent-core/verification';
 import type { StateCreator } from 'zustand';
 import {
   getSession,
@@ -35,8 +35,38 @@ export type AgentAction = {
   status: AgentActionStatus;
 };
 
+function removePermissionFromQueue(
+  pending: PendingPermission | null,
+  queue: PendingPermission[],
+  requestId: string,
+): { pendingPermission: PendingPermission | null; permissionQueue: PendingPermission[] } {
+  const remaining = [...(pending ? [pending] : []), ...queue].filter(
+    (item) => item.requestId !== requestId,
+  );
+  return {
+    pendingPermission: remaining[0] ?? null,
+    permissionQueue: remaining.slice(1),
+  };
+}
+
 function truncate(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}\u2026` : text;
+}
+
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (typeof value !== 'object' || value === null) return value;
+  const record = value as Record<string, unknown>;
+  return Object.fromEntries(
+    Object.keys(record)
+      .sort((a, b) => a.localeCompare(b))
+      .map((key) => [key, canonicalize(record[key])]),
+  );
+}
+
+function permissionActionKey(request: PermissionRequest): string {
+  const { reason: _reason, ...action } = request;
+  return JSON.stringify(canonicalize(action)) ?? '';
 }
 
 function argString(args: unknown, keys: string[]): string | null {
@@ -166,6 +196,14 @@ function safeJsonPreview(value: unknown, max: number): string {
   }
 }
 
+function serializePermissionArguments(value: unknown): string {
+  try {
+    return JSON.stringify(value, null, 2) ?? String(value);
+  } catch {
+    return String(value);
+  }
+}
+
 function relativePath(cwd: string, path: string): string {
   const normalizedCwd = cwd.replace(/\\/g, '/').replace(/\/+$/, '');
   const normalizedPath = path.replace(/\\/g, '/');
@@ -204,27 +242,33 @@ function recordToMessage(
 export type ChatState = {
   id: string | null;
   model: string | null;
+  startingSession: boolean;
   messages: ChatMessage[];
   running: boolean;
   error: string | null;
   pendingPermission: PendingPermission | null;
+  permissionQueue: PendingPermission[];
   lastUsage: UsageSnapshot | null;
   tools: Tool[];
   agentActions: AgentAction[];
   runStartedAt: number | null;
   runEndedAt: number | null;
   changedFiles: string[];
-  alwaysAllowTools: string[];
+  sessionAllowedActions: Array<{ key: string; tool: string; detail: string }>;
   lastEventLabel: string | null;
   stopRequested: boolean;
   applyEvent(ev: AgentEvent): void;
   startSession(cwd: string, model?: string, force?: boolean): Promise<void>;
   loadSession(sessionId: string): Promise<void>;
-  stopSession(): Promise<void>;
+  stopSession(sessionId: string): Promise<void>;
   sendUserMessage(text: string): Promise<void>;
-  resolveCurrentPermission(decision: 'allow' | 'deny'): Promise<void>;
+  resolveCurrentPermission(decision: 'allow' | 'deny' | 'allow_always'): Promise<boolean>;
+  resolvePermissionRequest(
+    requestId: string,
+    decision: 'allow' | 'deny' | 'allow_always',
+  ): Promise<boolean>;
   switchToModel(model: string): Promise<void>;
-  rememberAlwaysAllow(tool: string): void;
+  rememberSessionAction(action: PendingPermission): void;
   clearMessages(): void;
   reset(): void;
 };
@@ -232,34 +276,41 @@ export type ChatState = {
 export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, get) => ({
   id: null,
   model: null,
+  startingSession: false,
   messages: [],
   running: false,
   error: null,
   pendingPermission: null,
+  permissionQueue: [],
   lastUsage: null,
   tools: [] as Tool[],
   agentActions: [],
   runStartedAt: null,
   runEndedAt: null,
   changedFiles: [],
-  alwaysAllowTools: [],
+  sessionAllowedActions: [],
   lastEventLabel: null,
   stopRequested: false,
 
   async startSession(cwd: string, model?: string, force = false) {
     if (get().running) {
       if (!force) return;
-      await get().stopSession();
+      const currentSessionId = get().id;
+      if (!currentSessionId) return;
+      await get().stopSession(currentSessionId);
     }
     const projectChanged = get().cwd !== cwd;
     if (projectChanged) get().resetEditor();
     set({
+      startingSession: true,
       running: true,
       error: null,
       stopRequested: false,
       cwd,
       messages: [],
       pendingPermission: null,
+      permissionQueue: [],
+      sessionAllowedActions: [],
       agentActions: [],
       changedFiles: [],
       runStartedAt: Date.now(),
@@ -269,10 +320,12 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
     get().setActiveProject(cwd);
     try {
       const info = await startSession({ cwd, ...(model ? { model } : {}) });
-      set({ id: info.id, model: info.model });
+      set({ id: info.id, model: info.model, startingSession: false });
       get().navigate({ name: 'chat', sessionId: info.id });
       if (unsubscribeEvents) unsubscribeEvents();
       unsubscribeEvents = await subscribeToAgentEvents((ev) => {
+        if (get().startingSession) return;
+        if (ev.session_id !== get().id) return;
         get().applyEvent(ev);
       });
       if (unsubscribeFs) unsubscribeFs();
@@ -303,7 +356,11 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
       get().setProjects(projects);
       await get().refreshSessions();
     } catch (err) {
-      set({ running: false, error: err instanceof Error ? err.message : String(err) });
+      set({
+        startingSession: false,
+        running: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   },
 
@@ -333,6 +390,7 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
     );
     get().setActiveProject(session.metadata.cwd);
     set({
+      startingSession: false,
       id: session.metadata.id,
       model: session.metadata.model,
       cwd: session.metadata.cwd,
@@ -341,36 +399,32 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
       error: null,
       stopRequested: false,
       pendingPermission: null,
+      permissionQueue: [],
       lastUsage: null,
       agentActions: [],
       changedFiles: [],
       runStartedAt: null,
       runEndedAt: null,
       lastEventLabel: null,
+      sessionAllowedActions: [],
     });
   },
 
-  async stopSession() {
+  async stopSession(sessionId: string) {
+    if (get().id !== sessionId) return;
+    if (get().stopRequested) return;
+    set({ stopRequested: true, lastEventLabel: 'stopping' });
     try {
-      await stopSession();
-    } catch {
-      // ignore
+      await stopSession(sessionId);
+    } catch (err) {
+      if (get().id === sessionId) {
+        set({
+          stopRequested: false,
+          error: err instanceof Error ? err.message : String(err),
+          lastEventLabel: 'stop failed',
+        });
+      }
     }
-    if (unsubscribeEvents) {
-      unsubscribeEvents();
-      unsubscribeEvents = null;
-    }
-    if (unsubscribeFs) {
-      unsubscribeFs();
-      unsubscribeFs = null;
-    }
-    set({
-      running: false,
-      stopRequested: true,
-      pendingPermission: null,
-      runEndedAt: Date.now(),
-      lastEventLabel: 'stopped',
-    });
   },
 
   async sendUserMessage(text: string) {
@@ -403,17 +457,30 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
     }
   },
 
-  async resolveCurrentPermission(decision: 'allow' | 'deny') {
-    const id = get().id;
+  async resolveCurrentPermission(decision: 'allow' | 'deny' | 'allow_always') {
     const pending = get().pendingPermission;
-    if (!id || !pending) return;
+    if (!pending) return false;
+    return get().resolvePermissionRequest(pending.requestId, decision);
+  },
+
+  async resolvePermissionRequest(requestId: string, decision: 'allow' | 'deny' | 'allow_always') {
+    const id = get().id;
+    if (!id) return false;
+    const current = get();
+    if (
+      current.pendingPermission?.requestId !== requestId &&
+      !current.permissionQueue.some((item) => item.requestId === requestId)
+    ) {
+      return false;
+    }
     try {
-      await grantPermission(id, pending.requestId, decision);
+      await grantPermission(id, requestId, decision);
     } catch (err) {
       set({ error: err instanceof Error ? err.message : String(err) });
-      return;
+      return false;
     }
-    set({ pendingPermission: null });
+    set(removePermissionFromQueue(get().pendingPermission, get().permissionQueue, requestId));
+    return true;
   },
 
   async switchToModel(model: string) {
@@ -430,9 +497,16 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
     }
   },
 
-  rememberAlwaysAllow(tool) {
-    const current = get().alwaysAllowTools;
-    if (!current.includes(tool)) set({ alwaysAllowTools: [...current, tool] });
+  rememberSessionAction(action) {
+    const current = get().sessionAllowedActions;
+    if (!current.some((item) => item.key === action.actionKey)) {
+      set({
+        sessionAllowedActions: [
+          ...current,
+          { key: action.actionKey, tool: action.tool, detail: action.detail },
+        ],
+      });
+    }
   },
 
   clearMessages() {
@@ -449,6 +523,7 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
       unsubscribeFs = null;
     }
     set({
+      startingSession: false,
       id: null,
       model: null,
       messages: [],
@@ -456,6 +531,7 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
       error: null,
       stopRequested: false,
       pendingPermission: null,
+      permissionQueue: [],
       lastUsage: null,
       openFile: null,
       agentActions: [],
@@ -463,6 +539,7 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
       runEndedAt: null,
       changedFiles: [],
       lastEventLabel: null,
+      sessionAllowedActions: [],
     });
   },
 
@@ -618,7 +695,11 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
       const snapshot: UsageSnapshot = {
         inputTokens: ev.input_tokens,
         outputTokens: ev.output_tokens,
+        cacheReadTokens: ev.cache_read_input_tokens ?? 0,
+        cacheCreationTokens: ev.cache_creation_input_tokens ?? 0,
         costUsd: ev.cost_usd,
+        tokenSource: ev.token_source,
+        costSource: ev.cost_source,
       };
       set({ lastUsage: snapshot });
       return;
@@ -690,10 +771,19 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
       const detail = describePermissionRequest(request);
       const pending: PendingPermission = {
         requestId: ev.requestId,
+        actionKey: permissionActionKey(request),
         tool: request.kind,
         detail,
         reason: request.reason,
         receivedAt: Date.now(),
+        workspace: get().cwd,
+        ...(request.origin !== undefined ? { origin: request.origin } : {}),
+        ...(request.kind === 'other' && request.source !== undefined
+          ? { source: request.source }
+          : {}),
+        ...(request.kind === 'other' && request.args !== undefined
+          ? { argsJson: serializePermissionArguments(request.args) }
+          : {}),
         ...structured,
         destructive: isDestructiveRequest(request),
       };
@@ -704,13 +794,21 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
         requestId: ev.requestId,
         createdAt: Date.now(),
       };
+      const currentPermission = get().pendingPermission;
+      const permissionItems = [
+        ...(currentPermission === null ? [] : [currentPermission]),
+        ...get().permissionQueue,
+      ];
+      if (permissionItems.some((item) => item.requestId === pending.requestId)) return;
+      permissionItems.push(pending);
       set({
-        pendingPermission: pending,
+        pendingPermission: permissionItems[0] ?? null,
+        permissionQueue: permissionItems.slice(1),
         messages: [...get().messages, note],
         lastEventLabel: `needs permission: ${request.kind}`,
       });
-      if (get().alwaysAllowTools.includes(request.kind)) {
-        void get().resolveCurrentPermission('allow');
+      if (get().sessionAllowedActions.some((action) => action.key === pending.actionKey)) {
+        void get().resolvePermissionRequest(pending.requestId, 'allow');
       }
       return;
     }
@@ -718,12 +816,18 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
       const messages = get().messages.filter(
         (m) => !(m.role === 'permission' && m.requestId === ev.requestId),
       );
-      set({ messages });
+      set({
+        messages,
+        ...removePermissionFromQueue(get().pendingPermission, get().permissionQueue, ev.requestId),
+      });
       return;
     }
     if (isSessionEnd(ev)) {
       set({
         running: false,
+        stopRequested: false,
+        pendingPermission: null,
+        permissionQueue: [],
         runEndedAt: Date.now(),
         lastEventLabel: ev.reason === 'completed' ? 'run completed' : `run ended: ${ev.reason}`,
       });
@@ -733,6 +837,9 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
       set({
         error: ev.error.message,
         running: false,
+        stopRequested: false,
+        pendingPermission: null,
+        permissionQueue: [],
         runEndedAt: Date.now(),
         lastEventLabel: 'error',
       });

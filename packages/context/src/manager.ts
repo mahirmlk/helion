@@ -3,7 +3,9 @@ import type { RelatedFile } from './related.js';
 import type { Tokenizer } from './tokenizer.js';
 
 const isSummaryBlock = (m: Message): boolean =>
-  m.role === 'system' && typeof m.content === 'string' && m.content.startsWith('<earlier_summary>');
+  (m.role === 'assistant' || m.role === 'system') &&
+  typeof m.content === 'string' &&
+  m.content.startsWith('<earlier_summary>');
 
 export type ContextBudget = {
   system: number;
@@ -136,13 +138,18 @@ export class ContextManager {
   toMessages(window: ContextWindow): Message[] {
     const messages: Message[] = [];
     messages.push({ role: 'system', content: this.composeSystemMessage(window) });
-    if (window.summary) {
-      messages.push({
-        role: 'system',
-        content: `<earlier_summary>\n${window.summary}\n</earlier_summary>`,
-      });
+    if (!window.summary) {
+      messages.push(...window.history);
+      return messages;
     }
-    for (const m of window.history) messages.push(m);
+    const historySystem = window.history.filter((m) => m.role === 'system' && !isSummaryBlock(m));
+    const historyUsers = window.history.filter((m) => m.role === 'user');
+    const historyAssistantAndTools = window.history.filter(
+      (m) => m.role !== 'system' && m.role !== 'user' && !isSummaryBlock(m),
+    );
+    messages.push(...historySystem, ...historyUsers);
+    if (historyUsers.length > 0) messages.push(earlierSummaryMessage(window.summary));
+    messages.push(...historyAssistantAndTools);
     return messages;
   }
 
@@ -182,22 +189,32 @@ export class ContextManager {
   planCompaction(window: ContextWindow): CompactionPlan {
     const maxSummaryTokens =
       this.summaryTokenBudget - (window.summary ? this.tokenizer.count(window.summary) : 0);
-    const conversation = window.history.filter((m) => m.role !== 'system');
-    if (conversation.length === 0) {
-      return { toSummarize: [], keep: window.history, maxSummaryTokens };
+    const conversation = window.history.filter((m) => m.role !== 'system' && !isSummaryBlock(m));
+    const users = conversation.filter((m) => m.role === 'user');
+    const assistantAndTools = conversation.filter((m) => m.role !== 'user');
+    if (users.length === 0 || assistantAndTools.length === 0) {
+      return {
+        toSummarize: [],
+        keep: window.history.filter((m) => !isSummaryBlock(m)),
+        maxSummaryTokens,
+      };
     }
-    let cutPoint = Math.max(1, Math.floor(conversation.length / 2));
+    let cutPoint = Math.max(1, Math.floor(assistantAndTools.length / 2));
     // Never split an assistant tool_calls message from its tool results:
     // nudge the cut forward past a trailing assistant-with-calls and any
     // run of tool messages, so each pair lands wholly on one side. A
     // summarizer that sees a bare tool result (or a call without its
     // result) invents context the model then treats as fact.
-    cutPoint = adjustCutForToolPairs(conversation, cutPoint);
+    cutPoint = adjustCutForToolPairs(assistantAndTools, cutPoint);
+    const summarizedMessages = new Set(assistantAndTools.slice(0, cutPoint));
     return {
-      toSummarize: conversation.slice(0, cutPoint),
+      toSummarize: conversation.filter(
+        (message) => message.role === 'user' || summarizedMessages.has(message),
+      ),
       keep: [
         ...window.history.filter((m) => m.role === 'system' && !isSummaryBlock(m)),
-        ...conversation.slice(cutPoint),
+        ...users,
+        ...assistantAndTools.slice(cutPoint),
       ],
       maxSummaryTokens,
     };
@@ -316,6 +333,14 @@ export class ContextManager {
     }
     return parts.join('\n\n');
   }
+}
+
+function earlierSummaryMessage(summary: string): Message {
+  return {
+    role: 'assistant',
+    content: `<earlier_summary>\n${summary}\n</earlier_summary>`,
+    finish_reason: 'stop',
+  };
 }
 
 // Escape XML/angle-bracket delimiters in untrusted file content so a file whose

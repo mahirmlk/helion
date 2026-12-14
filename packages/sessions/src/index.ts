@@ -67,7 +67,7 @@ export type SessionStoreOptions = {
   journalFlushIntervalMs?: number;
 };
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 const DEFAULT_FLUSH_THRESHOLD = 50;
 const DEFAULT_FLUSH_INTERVAL_MS = 100;
@@ -119,7 +119,9 @@ const CREATE_SQL = `
     seq INTEGER NOT NULL,
     path TEXT NOT NULL,
     content TEXT NOT NULL,
+    previous_exists INTEGER NOT NULL DEFAULT 1,
     next_content TEXT,
+    next_exists INTEGER NOT NULL DEFAULT 1,
     recorded_at INTEGER NOT NULL,
     PRIMARY KEY (session_id, seq)
   );
@@ -225,31 +227,74 @@ export class SessionStore {
     // Best-effort on Windows, where mode bits are not enforced.
     await fsp.chmod(this.dir, 0o700).catch(() => {});
     const db = await openDatabase(path.join(this.dir, 'helion.db'));
-    db.exec(CREATE_SQL);
-    // v3 migration: existing databases lack the pinned column.
     try {
-      const cols = db.prepare('PRAGMA table_info(sessions)').all() as Array<{ name: string }>;
-      if (!cols.some((c) => c.name === 'pinned')) {
-        db.exec('ALTER TABLE sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0');
+      db.exec(CREATE_SQL);
+      // v3 migration: existing databases lack the pinned column.
+      try {
+        const tableInfo = db.prepare('PRAGMA table_info(sessions)');
+        try {
+          const cols = tableInfo.all() as Array<{ name: string }>;
+          if (!cols.some((c) => c.name === 'pinned')) {
+            db.exec('ALTER TABLE sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0');
+          }
+        } finally {
+          tableInfo.finalize?.();
+        }
+      } catch {
+        // best-effort: fresh DBs already have the column via CREATE_SQL
       }
-    } catch {
-      // best-effort: fresh DBs already have the column via CREATE_SQL
-    }
-    // v4 migration: existing file_journal tables lack the post-image column
-    // undo/redo verify against. Old rows keep NULL — undo then reports the
-    // entry as unverifiable instead of clobbering a state it cannot check.
-    try {
-      const cols = db.prepare('PRAGMA table_info(file_journal)').all() as Array<{ name: string }>;
-      if (!cols.some((c) => c.name === 'next_content')) {
-        db.exec('ALTER TABLE file_journal ADD COLUMN next_content TEXT');
+      // New snapshots distinguish a known absent post-image from legacy rows
+      // that predate post-image recording and therefore cannot be verified.
+      try {
+        const tableInfo = db.prepare('PRAGMA table_info(file_journal)');
+        try {
+          const cols = tableInfo.all() as Array<{ name: string }>;
+          if (!cols.some((c) => c.name === 'next_exists')) {
+            db.exec('ALTER TABLE file_journal ADD COLUMN next_exists INTEGER NOT NULL DEFAULT 1');
+          }
+        } finally {
+          tableInfo.finalize?.();
+        }
+      } catch {
+        // best-effort: fresh DBs already have the column via CREATE_SQL
       }
-    } catch {
-      // best-effort: fresh DBs already have the column via CREATE_SQL
-    }
-    this.db = db;
-    this.stmt = {
-      upsertSession: db.prepare(
-        `INSERT INTO sessions (id, title, cwd, model, created_at, updated_at, summary, original_branch, current_branch, pinned)
+      // v5 migration: retain whether a mutation's pre-image was an absent file.
+      // Older journal rows represent existing files and keep the default 1.
+      try {
+        const tableInfo = db.prepare('PRAGMA table_info(file_journal)');
+        try {
+          const cols = tableInfo.all() as Array<{ name: string }>;
+          if (!cols.some((c) => c.name === 'previous_exists')) {
+            db.exec(
+              'ALTER TABLE file_journal ADD COLUMN previous_exists INTEGER NOT NULL DEFAULT 1',
+            );
+          }
+        } finally {
+          tableInfo.finalize?.();
+        }
+      } catch {
+        // best-effort: fresh DBs already have the column via CREATE_SQL
+      }
+      // v4 migration: existing file_journal tables lack the post-image column
+      // undo/redo verify against. Old rows keep NULL — undo then reports the
+      // entry as unverifiable instead of clobbering a state it cannot check.
+      try {
+        const tableInfo = db.prepare('PRAGMA table_info(file_journal)');
+        try {
+          const cols = tableInfo.all() as Array<{ name: string }>;
+          if (!cols.some((c) => c.name === 'next_content')) {
+            db.exec('ALTER TABLE file_journal ADD COLUMN next_content TEXT');
+          }
+        } finally {
+          tableInfo.finalize?.();
+        }
+      } catch {
+        // best-effort: fresh DBs already have the column via CREATE_SQL
+      }
+      this.db = db;
+      this.stmt = {
+        upsertSession: db.prepare(
+          `INSERT INTO sessions (id, title, cwd, model, created_at, updated_at, summary, original_branch, current_branch, pinned)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            title = excluded.title,
@@ -260,38 +305,52 @@ export class SessionStore {
            original_branch = COALESCE(excluded.original_branch, sessions.original_branch),
            current_branch = COALESCE(excluded.current_branch, sessions.current_branch),
            pinned = excluded.pinned`,
-      ),
-      updateSummary: db.prepare('UPDATE sessions SET summary = ? WHERE id = ?'),
-      touchSession: db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?'),
-      insertMessage: db.prepare(
-        'INSERT INTO messages (session_id, seq, role, content, tool_calls, tool_call_id, tool_name, finish_reason)\n         VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      ),
-      insertCompaction: db.prepare(
-        'INSERT INTO compaction_events (session_id, seq, before_tokens, after_tokens, summary, recorded_at)\n         VALUES (?, ?, ?, ?, ?, ?)',
-      ),
-      insertJournal: db.prepare(
-        // OR IGNORE: a flush replays the same journal file after a failed
-        // truncate, so a duplicate sequence number must not explode.
-        'INSERT OR IGNORE INTO file_journal (session_id, seq, path, content, next_content, recorded_at)\n         VALUES (?, ?, ?, ?, ?, ?)',
-      ),
-      deleteMessages: db.prepare('DELETE FROM messages WHERE session_id = ?'),
-      deleteCompaction: db.prepare('DELETE FROM compaction_events WHERE session_id = ?'),
-      deleteSession: db.prepare('DELETE FROM sessions WHERE id = ?'),
-      nextMessageSeq: db.prepare(
-        'SELECT COALESCE(MAX(seq), 0) AS m FROM messages WHERE session_id = ?',
-      ),
-      nextJournalSeq: db.prepare(
-        'SELECT COALESCE(MAX(seq), 0) AS m FROM file_journal WHERE session_id = ?',
-      ),
-      nextCompactionSeq: db.prepare(
-        'SELECT COALESCE(MAX(seq), 0) AS m FROM compaction_events WHERE session_id = ?',
-      ),
-      getJournalSeq: db.prepare('SELECT next_seq FROM journal_seq WHERE session_id = ?'),
-      setJournalSeq: db.prepare(
-        'INSERT INTO journal_seq (session_id, next_seq) VALUES (?, ?)\n         ON CONFLICT(session_id) DO UPDATE SET next_seq = excluded.next_seq',
-      ),
-    };
-    this.startFlushTimer();
+        ),
+        updateSummary: db.prepare('UPDATE sessions SET summary = ? WHERE id = ?'),
+        touchSession: db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?'),
+        insertMessage: db.prepare(
+          'INSERT INTO messages (session_id, seq, role, content, tool_calls, tool_call_id, tool_name, finish_reason)\n         VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        ),
+        insertCompaction: db.prepare(
+          'INSERT INTO compaction_events (session_id, seq, before_tokens, after_tokens, summary, recorded_at)\n         VALUES (?, ?, ?, ?, ?, ?)',
+        ),
+        insertJournal: db.prepare(
+          // OR IGNORE: a flush replays the same journal file after a failed
+          // truncate, so a duplicate sequence number must not explode.
+          'INSERT OR IGNORE INTO file_journal (session_id, seq, path, content, previous_exists, next_content, next_exists, recorded_at)\n         VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        ),
+        deleteMessages: db.prepare('DELETE FROM messages WHERE session_id = ?'),
+        deleteCompaction: db.prepare('DELETE FROM compaction_events WHERE session_id = ?'),
+        deleteSession: db.prepare('DELETE FROM sessions WHERE id = ?'),
+        nextMessageSeq: db.prepare(
+          'SELECT COALESCE(MAX(seq), 0) AS m FROM messages WHERE session_id = ?',
+        ),
+        nextJournalSeq: db.prepare(
+          'SELECT COALESCE(MAX(seq), 0) AS m FROM file_journal WHERE session_id = ?',
+        ),
+        nextCompactionSeq: db.prepare(
+          'SELECT COALESCE(MAX(seq), 0) AS m FROM compaction_events WHERE session_id = ?',
+        ),
+        getJournalSeq: db.prepare('SELECT next_seq FROM journal_seq WHERE session_id = ?'),
+        setJournalSeq: db.prepare(
+          'INSERT INTO journal_seq (session_id, next_seq) VALUES (?, ?)\n         ON CONFLICT(session_id) DO UPDATE SET next_seq = excluded.next_seq',
+        ),
+      };
+      this.startFlushTimer();
+    } catch (error) {
+      if (this.flushTimer) {
+        clearInterval(this.flushTimer);
+        this.flushTimer = null;
+      }
+      this.stmt = null;
+      if (this.db === db) this.db = null;
+      try {
+        db.close();
+      } catch {
+        // Preserve the initialization error for the caller.
+      }
+      throw error;
+    }
   }
 
   /**
@@ -347,7 +406,7 @@ export class SessionStore {
 
   private async ensureSession(id: string): Promise<void> {
     const { db } = this.requireDb();
-    const row = db.prepare('SELECT id FROM sessions WHERE id = ?').get(id);
+    const row = queryGet(db, 'SELECT id FROM sessions WHERE id = ?', id);
     if (!row) {
       await this.create({ id });
     }
@@ -360,7 +419,7 @@ export class SessionStore {
    */
   private async readMetadata(id: string): Promise<SessionMetadata> {
     const { db } = this.requireDb();
-    const row = db.prepare('SELECT * FROM sessions WHERE id = ?').get(id);
+    const row = queryGet(db, 'SELECT * FROM sessions WHERE id = ?', id);
     if (!row) throw new Error(`SessionStore: session not found: ${id}`);
     return rowToMetadata(row);
   }
@@ -428,20 +487,20 @@ export class SessionStore {
     const now = Date.now();
     const { metadata, messages, fileJournal, compactionEvents } = record;
     const summary = metadata.summary ?? null;
-    stmt.upsertSession.run(
-      metadata.id,
-      metadata.title,
-      metadata.cwd,
-      metadata.model,
-      metadata.createdAt,
-      now,
-      summary,
-      metadata.originalBranch ?? null,
-      metadata.currentBranch ?? null,
-      metadata.pinned ? 1 : 0,
-    );
     db.exec('BEGIN IMMEDIATE');
     try {
+      stmt.upsertSession.run(
+        metadata.id,
+        metadata.title,
+        metadata.cwd,
+        metadata.model,
+        metadata.createdAt,
+        now,
+        summary,
+        metadata.originalBranch ?? null,
+        metadata.currentBranch ?? null,
+        metadata.pinned ? 1 : 0,
+      );
       stmt.deleteMessages.run(metadata.id);
       stmt.deleteCompaction.run(metadata.id);
       for (let i = 0; i < messages.length; i++) {
@@ -470,7 +529,9 @@ export class SessionStore {
           e.seq,
           e.path,
           e.content,
+          e.previousExists === false ? 0 : 1,
           e.nextContent ?? null,
+          e.nextExists === false ? 0 : 1,
           e.recordedAt,
         );
       }
@@ -485,8 +546,8 @@ export class SessionStore {
   async load(id: string): Promise<SessionRecord | null> {
     await this.init();
     const { db } = this.requireDb();
-    await this.flushJournal(id).catch(() => {});
-    const row = db.prepare('SELECT * FROM sessions WHERE id = ?').get(id);
+    await this.flushJournal(id);
+    const row = queryGet(db, 'SELECT * FROM sessions WHERE id = ?', id);
     if (!row) return null;
     const metadata = rowToMetadata(row);
     const messages = readMessages(db, id);
@@ -498,8 +559,8 @@ export class SessionStore {
   async list(): Promise<SessionMetadata[]> {
     await this.init();
     const { db } = this.requireDb();
-    await this.flushAllJournals().catch(() => {});
-    const rows = db.prepare('SELECT * FROM sessions').all();
+    await this.flushAllJournals();
+    const rows = queryAll(db, 'SELECT * FROM sessions');
     const out = rows.map(rowToMetadata);
     return out.sort((a, b) => {
       const pin = Number(b.pinned ?? false) - Number(a.pinned ?? false);
@@ -513,7 +574,9 @@ export class SessionStore {
     await this.init();
     const { db } = this.requireDb();
     try {
-      db.prepare('UPDATE sessions SET pinned = ?, updated_at = ? WHERE id = ?').run(
+      queryRun(
+        db,
+        'UPDATE sessions SET pinned = ?, updated_at = ? WHERE id = ?',
         pinned ? 1 : 0,
         Date.now(),
         id,
@@ -733,6 +796,39 @@ export class SessionStore {
     return this.lightRecord(id);
   }
 
+  /** Replaces a repaired transcript only if the loaded snapshot is still current. */
+  async replaceMessagesIfUnchanged(
+    id: string,
+    expected: readonly Message[],
+    messages: Message[],
+  ): Promise<boolean> {
+    await this.init();
+    const { db, stmt } = this.requireDb();
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (!queryGet(db, 'SELECT id FROM sessions WHERE id = ?', id)) {
+        db.exec('ROLLBACK');
+        return false;
+      }
+      const current = readMessages(db, id);
+      if (JSON.stringify(current) !== JSON.stringify(expected)) {
+        db.exec('ROLLBACK');
+        return false;
+      }
+      stmt.deleteMessages.run(id);
+      for (let seq = 0; seq < messages.length; seq++) {
+        const message = messages[seq];
+        if (message) insertMessageRow(stmt.insertMessage, id, seq, message);
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      rollback(db);
+      throw err;
+    }
+    await this.touch(id);
+    return true;
+  }
+
   async appendFileSnapshot(
     id: string,
     entry: Omit<FileJournalEntry, 'seq' | 'recordedAt'>,
@@ -896,23 +992,32 @@ export class SessionStore {
   private async flushJournalInner(id: string): Promise<number> {
     await this.drainTouch(id);
     const { db, stmt } = this.requireDb();
-    // Hold the session's append chain across read → insert → truncate: an
-    // append landing between the read and the truncate would be wiped from
-    // the file before ever reaching SQLite. Appends never flush from inside
-    // the chain, so this cannot deadlock.
+    // Hold the session's append chain across read → insert → commit →
+    // truncate: an append landing between the read and the truncate would be
+    // wiped from the file before ever reaching SQLite. Appends never flush
+    // from inside the chain, so this cannot deadlock.
     const entries = await this.runPerSession(id, async () => {
       // Immediate, for the same reason as the append path: the write lock
       // is what keeps another process from appending to the file between
-      // the read and the truncate. The whole critical section — read,
-      // insert, truncate — happens under it.
+      // the read and the truncate. Commit SQLite before truncating the durable
+      // append log: a failed commit must leave the log available to replay.
       db.exec('BEGIN IMMEDIATE');
       try {
         const journal = await readJournalEntries(this.dir, id);
         for (const e of journal) {
-          stmt.insertJournal.run(id, e.seq, e.path, e.content, e.nextContent ?? null, e.recordedAt);
+          stmt.insertJournal.run(
+            id,
+            e.seq,
+            e.path,
+            e.content,
+            e.previousExists === false ? 0 : 1,
+            e.nextContent ?? null,
+            e.nextExists === false ? 0 : 1,
+            e.recordedAt,
+          );
         }
-        await truncateJournal(this.dir, id);
         db.exec('COMMIT');
+        await truncateJournal(this.dir, id);
         return journal;
       } catch (err) {
         rollback(db);
@@ -938,12 +1043,7 @@ export class SessionStore {
   async flushAllJournals(): Promise<number> {
     await this.init();
     await this.drainAllTouches();
-    let names: string[];
-    try {
-      names = await fsp.readdir(this.dir);
-    } catch {
-      return 0;
-    }
+    const names = await fsp.readdir(this.dir);
     let flushed = 0;
     for (const name of names) {
       if (isJournalFile(name)) {
@@ -958,14 +1058,51 @@ export class SessionStore {
       clearInterval(this.flushTimer);
       this.flushTimer = null;
     }
+    let closeError: unknown;
+    let closeFailed = false;
+    const initialization = this.initPromise;
+    if (initialization) {
+      try {
+        await initialization;
+      } catch (error) {
+        closeError = error;
+        closeFailed = true;
+      }
+    }
     if (this.db) {
       // Flush what is pending before the database goes away: the buffered
       // journal entries would otherwise never reach SQLite.
-      await this.drainAllTouches().catch(() => {});
-      await this.flushPendingJournals().catch(() => {});
-      this.db.close();
-      this.db = null;
+      await Promise.all([...this.journalAppendChains.values()]);
+      await Promise.all([...this.auditChains.values()]);
+      try {
+        await this.drainAllTouches();
+        await this.flushAllJournals();
+      } catch (error) {
+        closeError = error;
+        closeFailed = true;
+      }
+      // A timer callback may already have queued a flush before the timer was
+      // cleared. It can still be running after the pending map becomes empty,
+      // so drain the serialization chain before closing SQLite or allowing
+      // callers to remove the store directory.
+      await this.flushChain;
+      for (const statement of Object.values(this.stmt ?? {})) {
+        try {
+          statement.finalize?.();
+        } catch (error) {
+          if (!closeFailed) closeError = error;
+          closeFailed = true;
+        }
+      }
       this.stmt = null;
+      const db = this.db;
+      this.db = null;
+      try {
+        db.close();
+      } catch (error) {
+        if (!closeFailed) closeError = error;
+        closeFailed = true;
+      }
     }
     // The store can be opened again after a close.
     this.initPromise = null;
@@ -975,6 +1112,34 @@ export class SessionStore {
     this.journalSeq.clear();
     this.journalAppendChains.clear();
     this.auditChains.clear();
+    if (closeFailed) throw closeError;
+  }
+}
+
+function queryGet(db: SqliteDatabase, sql: string, ...params: unknown[]): SqliteRow | null {
+  const statement = db.prepare(sql);
+  try {
+    return statement.get(...params);
+  } finally {
+    statement.finalize?.();
+  }
+}
+
+function queryAll(db: SqliteDatabase, sql: string, ...params: unknown[]): SqliteRow[] {
+  const statement = db.prepare(sql);
+  try {
+    return statement.all(...params);
+  } finally {
+    statement.finalize?.();
+  }
+}
+
+function queryRun(db: SqliteDatabase, sql: string, ...params: unknown[]): number {
+  const statement = db.prepare(sql);
+  try {
+    return statement.run(...params);
+  } finally {
+    statement.finalize?.();
   }
 }
 
@@ -1079,25 +1244,32 @@ function parseJson(value: string): unknown {
 }
 
 function readMessages(db: SqliteDatabase, id: string): Message[] {
-  const rows = db.prepare('SELECT * FROM messages WHERE session_id = ? ORDER BY seq').all(id);
+  const rows = queryAll(db, 'SELECT * FROM messages WHERE session_id = ? ORDER BY seq', id);
   return rows.map(rowToMessage);
 }
 
 function readFileJournal(db: SqliteDatabase, id: string): FileJournalEntry[] {
-  const rows = db.prepare('SELECT * FROM file_journal WHERE session_id = ? ORDER BY seq').all(id);
+  const rows = queryAll(db, 'SELECT * FROM file_journal WHERE session_id = ? ORDER BY seq', id);
   return rows.map((row) => ({
     seq: Number(row.seq),
     path: String(row.path),
     content: String(row.content),
-    ...(typeof row.next_content === 'string' ? { nextContent: row.next_content } : {}),
+    previousExists: Number(row.previous_exists) !== 0,
+    ...(Number(row.next_exists) === 0
+      ? { nextExists: false }
+      : typeof row.next_content === 'string'
+        ? { nextContent: row.next_content, nextExists: true }
+        : {}),
     recordedAt: Number(row.recorded_at),
   }));
 }
 
 function readCompactionEvents(db: SqliteDatabase, id: string): CompactionEvent[] {
-  const rows = db
-    .prepare('SELECT * FROM compaction_events WHERE session_id = ? ORDER BY seq')
-    .all(id);
+  const rows = queryAll(
+    db,
+    'SELECT * FROM compaction_events WHERE session_id = ? ORDER BY seq',
+    id,
+  );
   return rows.map((row) => ({
     seq: Number(row.seq),
     beforeTokens: Number(row.before_tokens),

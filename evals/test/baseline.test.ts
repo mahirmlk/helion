@@ -94,6 +94,37 @@ describe('baseline gate', () => {
     expect(comparison.regressions[0]?.case_id).toBe('a');
   });
 
+  it('does not compare unverified runs as failed baseline results', () => {
+    const baseline = buildBaseline(artifact([result('a', 'pass')]));
+    const comparison = compareBaseline(artifact([result('a', 'skipped')]), baseline);
+
+    expect(comparison.ok).toBe(true);
+    expect(comparison.regressions).toEqual([]);
+    expect(comparison.warnings).toEqual([
+      'baseline case "a" is unverified in the current run',
+      'suite has no verified cases; suite pass rate not compared',
+    ]);
+  });
+
+  it('compares only verified runs when repetitions include an unverified result', () => {
+    const baseline = buildBaseline(artifact([result('a', 'pass')]));
+    const comparison = compareBaseline(
+      artifact([result('a', 'pass'), result('a', 'skipped')]),
+      baseline,
+    );
+
+    expect(comparison.ok).toBe(true);
+    expect(comparison.warnings).toEqual([
+      'baseline case "a" has 1 unverified run(s); comparing verified runs only',
+    ]);
+  });
+
+  it('refuses to write a baseline that contains unverified cases', () => {
+    expect(() => buildBaseline(artifact([result('a', 'skipped')]))).toThrow(
+      'cannot write an evaluation baseline with 1 unverified case(s)',
+    );
+  });
+
   it('fails hard on permission violations even when pass rate is stable', () => {
     const baseline = buildBaseline(artifact([result('a', 'pass')]));
     const comparison = compareBaseline(

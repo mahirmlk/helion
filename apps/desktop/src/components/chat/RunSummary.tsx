@@ -7,6 +7,7 @@ import { useNotifier } from '../overlays/toastBridge.js';
 export type RunSummaryData = {
   files: number;
   outputTokens: number;
+  tokenSource: 'provider' | 'estimated' | 'mixed' | null;
   elapsedMs: number;
 };
 
@@ -46,6 +47,7 @@ export function RunSummary(): React.ReactElement | null {
     setSummary({
       files: state.changedFiles.length,
       outputTokens: state.lastUsage?.outputTokens ?? 0,
+      tokenSource: state.lastUsage?.tokenSource ?? null,
       elapsedMs,
     });
     notify('success', 'Run complete');
@@ -63,7 +65,9 @@ export function RunSummary(): React.ReactElement | null {
               {summary.files} {summary.files === 1 ? 'file' : 'files'} changed ·{' '}
             </>
           ) : null}
-          {summary.outputTokens > 0 ? `${tokenLabel(summary.outputTokens)} output tokens · ` : ''}
+          {summary.outputTokens > 0
+            ? `${summary.tokenSource ?? 'estimated'} ${tokenLabel(summary.outputTokens)} output tokens · `
+            : ''}
           {elapsedLabel(summary.elapsedMs)} elapsed
         </span>
       </div>

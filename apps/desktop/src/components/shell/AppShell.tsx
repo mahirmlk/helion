@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 import {
   getShortcutsSnapshot,
@@ -14,9 +14,7 @@ import { Drawer, IconButton, ToastHost } from '../../ui/index.js';
 import { PermissionModal } from '../PermissionModal.js';
 import { StatusBar } from '../StatusBar.js';
 import { ActivityView } from '../activity/ActivityView.js';
-import { ArtifactsView } from '../artifacts/ArtifactsView.js';
 import { ChatView } from '../chat/ChatView.js';
-import { FilesWorkspace } from '../files/FilesWorkspace.js';
 import { OverlayHost } from '../overlays/OverlayHost.js';
 import { TasksView } from '../tasks/TasksView.js';
 import { HomeView } from '../views/HomeView.js';
@@ -34,6 +32,15 @@ import {
 } from './UtilityPanel.js';
 import { contextPanelSizes, useLayoutMode } from './layout.js';
 import './shell.css';
+
+const ArtifactsView = lazy(async () => {
+  const module = await import('../artifacts/ArtifactsView.js');
+  return { default: module.ArtifactsView };
+});
+const FilesWorkspace = lazy(async () => {
+  const module = await import('../files/FilesWorkspace.js');
+  return { default: module.FilesWorkspace };
+});
 
 type SidecarStatus = 'checking' | 'ready' | 'missing' | 'unknown';
 
@@ -96,6 +103,8 @@ export function AppShell(): React.ReactElement {
 
   const ctx = contextPanelSizes(width);
   const showUtility = mode === 'wide' && !utility.collapsed;
+  const mainDefaultSize =
+    100 - (sidebarCollapsed ? 0 : ctx.defaultSize) - (showUtility ? UTILITY_DEFAULT_PCT : 0);
   const main = <MainWorkspace route={route} />;
 
   return (
@@ -131,7 +140,9 @@ export function AppShell(): React.ReactElement {
                     <PanelResizeHandle className="subtle-divider" />
                   </>
                 ) : null}
-                <Panel minSize={35}>{main}</Panel>
+                <Panel defaultSize={mainDefaultSize} minSize={35}>
+                  {main}
+                </Panel>
                 {showUtility ? (
                   <>
                     <PanelResizeHandle className="subtle-divider" />
@@ -186,7 +197,11 @@ function MainWorkspace({ route }: { route: Route }): React.ReactElement {
     case 'chat':
       return <ChatView />;
     case 'files':
-      return <FilesWorkspace />;
+      return (
+        <Suspense fallback={<WorkspaceLoading label="Loading files…" />}>
+          <FilesWorkspace />
+        </Suspense>
+      );
     case 'settings':
       return <SettingsView />;
     case 'projects':
@@ -194,10 +209,22 @@ function MainWorkspace({ route }: { route: Route }): React.ReactElement {
     case 'activity':
       return <ActivityView />;
     case 'artifacts':
-      return <ArtifactsView />;
+      return (
+        <Suspense fallback={<WorkspaceLoading label="Loading artifacts…" />}>
+          <ArtifactsView />
+        </Suspense>
+      );
     case 'tasks':
       return <TasksView />;
   }
+}
+
+function WorkspaceLoading({ label }: { label: string }): React.ReactElement {
+  return (
+    <div className="workspace-loading" role="status">
+      {label}
+    </div>
+  );
 }
 
 function SidecarMissingBanner({ info }: { info: AppInfo | null }): React.ReactElement {
@@ -205,7 +232,7 @@ function SidecarMissingBanner({ info }: { info: AppInfo | null }): React.ReactEl
     <div data-testid="sidecar-missing-banner" className="sidecar-banner">
       <strong>Helion sidecar not found.</strong> Build it with <code>bun run build:sidecar</code>{' '}
       and restart the desktop, or set the <code>HELION_SIDECAR_PATH</code> env var.{' '}
-      {info?.sandboxStatus?.shellAllowed === false ? '(Windows shell disabled by default.)' : ''}
+      {info?.sandboxStatus?.shellAllowed === false ? '(OS sandbox unavailable.)' : ''}
     </div>
   );
 }

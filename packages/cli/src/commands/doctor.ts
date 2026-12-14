@@ -190,7 +190,7 @@ async function checkPermissions(cwd: string, configDir?: string): Promise<CheckR
     message:
       ruleCount === 0
         ? 'no permission rules configured — using built-in defaults'
-        : `${ruleCount} rule(s) active (default: ${loaded.defaultDecision})`,
+        : `${ruleCount} rule(s) active (${loaded.hasConfiguredDefault ? `default: ${loaded.defaultDecision}` : 'built-in per-action defaults'})`,
     details,
   };
 }

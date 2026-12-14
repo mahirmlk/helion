@@ -288,6 +288,8 @@ export type PermissionExplanation = {
 
 export interface PermissionEngine {
   check(action: PermissionAction): Promise<PermissionDecision>;
+  /** Recheck current policy without prompting before a remembered grant is used. */
+  revalidate?(action: PermissionAction): Promise<PermissionDecision>;
   /** Changes whenever the engine's effective policy changes. */
   policyVersion?(): string;
   /**

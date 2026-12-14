@@ -28,6 +28,12 @@ export const MAX_BACKLOG_FRAMES = 1000;
 /** Max bytes retained before a client authenticates, in addition to the frame-count cap. */
 export const MAX_BACKLOG_BYTES = 16 * 1024 * 1024;
 const MAX_CLIENT_BUFFER_BYTES = 16 * 1024 * 1024;
+/** Maximum frames accepted from one client during a quota window. */
+export const MAX_CLIENT_INBOUND_FRAMES = 1_000;
+/** Maximum bytes accepted from one client during a quota window. */
+export const MAX_CLIENT_INBOUND_BYTES = 4 * 1024 * 1024;
+/** Quota window for authenticated client requests. */
+export const CLIENT_INBOUND_QUOTA_WINDOW_MS = 10_000;
 
 /** Default time a client has to authenticate before it is dropped. */
 export const DEFAULT_AUTH_TIMEOUT_MS = 5_000;
@@ -68,6 +74,10 @@ export class IpcServer {
   private client: Socket | null = null;
   private clientAuthenticated = false;
   private authTimer: NodeJS.Timeout | null = null;
+  private inboundWindowStartedAt = 0;
+  private inboundFrameCount = 0;
+  private inboundByteCount = 0;
+  private inboundQuotaExceeded = false;
   /** Frames queued before a client connects (e.g. session_start). */
   private backlog: Buffer[] = [];
   private backlogBytes = 0;
@@ -123,7 +133,20 @@ export class IpcServer {
     this.client = socket;
     this.clientAuthenticated = false;
     this.connectHandler.reset();
-    socket.on('data', (chunk: Buffer) => this.connectHandler.push(chunk));
+    this.inboundWindowStartedAt = Date.now();
+    this.inboundFrameCount = 0;
+    this.inboundByteCount = 0;
+    this.inboundQuotaExceeded = false;
+    socket.on('data', (chunk: Buffer) => {
+      if (this.inboundQuotaExceeded) return;
+      if (!this.consumeInboundBytes(chunk.length)) {
+        this.inboundQuotaExceeded = true;
+        this.opts.onError?.(new Error('IPC client exceeded the inbound byte quota'));
+        socket.destroy();
+        return;
+      }
+      this.connectHandler.push(chunk);
+    });
     // An unauthenticated socket is not allowed to linger.
     this.authTimer = setTimeout(() => {
       if (this.client === socket && !this.clientAuthenticated) {
@@ -142,6 +165,13 @@ export class IpcServer {
    * message from an unauthenticated peer.
    */
   private onFrame(value: unknown): void {
+    if (this.inboundQuotaExceeded) return;
+    if (!this.consumeInboundFrame()) {
+      this.inboundQuotaExceeded = true;
+      this.opts.onError?.(new Error('IPC client exceeded the inbound frame quota'));
+      this.client?.destroy();
+      return;
+    }
     if (!this.clientAuthenticated) {
       const presented =
         typeof value === 'object' && value !== null
@@ -178,6 +208,29 @@ export class IpcServer {
     this.opts.onMessage(value);
   }
 
+  private resetInboundWindowIfElapsed(now: number): void {
+    if (now - this.inboundWindowStartedAt < CLIENT_INBOUND_QUOTA_WINDOW_MS) return;
+    this.inboundWindowStartedAt = now;
+    this.inboundFrameCount = 0;
+    this.inboundByteCount = 0;
+  }
+
+  private consumeInboundBytes(bytes: number): boolean {
+    const now = Date.now();
+    this.resetInboundWindowIfElapsed(now);
+    if (this.inboundByteCount + bytes > MAX_CLIENT_INBOUND_BYTES) return false;
+    this.inboundByteCount += bytes;
+    return true;
+  }
+
+  private consumeInboundFrame(): boolean {
+    const now = Date.now();
+    this.resetInboundWindowIfElapsed(now);
+    if (this.inboundFrameCount >= MAX_CLIENT_INBOUND_FRAMES) return false;
+    this.inboundFrameCount += 1;
+    return true;
+  }
+
   private dropClient(): void {
     this.client = null;
     this.clientAuthenticated = false;
@@ -198,10 +251,20 @@ export class IpcServer {
     }
     return new Promise((resolve, reject) => {
       this.server.once('error', reject);
-      this.server.listen(this.opts.path, () => {
-        this.server.removeListener('error', reject);
-        resolve();
-      });
+      this.server.listen(
+        {
+          path: this.opts.path,
+          // Keep Windows IPC unavailable to other users. These are Node's
+          // defaults, but spelling them out makes the pipe access policy
+          // explicit at the creation boundary.
+          readableAll: false,
+          writableAll: false,
+        },
+        () => {
+          this.server.removeListener('error', reject);
+          resolve();
+        },
+      );
     });
   }
 

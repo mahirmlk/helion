@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
 import {
   getSession,
+  grantPermission,
   isError,
   isSessionEnd,
   isTextDelta,
@@ -88,17 +89,21 @@ beforeEach(() => {
   startSessionIpc.mockReset();
   stopSessionIpc.mockReset();
   vi.mocked(listSessions).mockResolvedValue([]);
+  vi.mocked(isSessionEnd).mockReturnValue(false);
   vi.mocked(sendUserMessage).mockResolvedValue(undefined);
   vi.mocked(subscribeToAgentEvents).mockResolvedValue(() => {});
   vi.mocked(subscribeToFileChanges).mockResolvedValue(() => {});
   useAppStore.setState({
     id: null,
     model: null,
+    startingSession: false,
     messages: [],
     running: false,
     error: null,
     stopRequested: false,
     pendingPermission: null,
+    permissionQueue: [],
+    sessionAllowedActions: [],
     agentActions: [],
     changedFiles: [],
     runStartedAt: null,
@@ -116,7 +121,12 @@ beforeEach(() => {
 describe('loadSession', () => {
   it('loads the target session into chat state', async () => {
     getSessionMock.mockResolvedValue(sessionFileFor('C:/proj', 's1'));
-    useAppStore.setState({ cwd: 'C:/proj', running: false, id: null });
+    useAppStore.setState({
+      cwd: 'C:/proj',
+      running: false,
+      id: null,
+      sessionAllowedActions: [{ key: 'shell', tool: 'shell', detail: 'run git status' }],
+    });
 
     await useAppStore.getState().loadSession('s1');
 
@@ -133,6 +143,7 @@ describe('loadSession', () => {
     expect(s.messages[2]!.role).toBe('info');
     expect(s.agentActions).toEqual([]);
     expect(s.changedFiles).toEqual([]);
+    expect(s.sessionAllowedActions).toEqual([]);
   });
 
   it('is a no-op while a run is active', async () => {
@@ -155,6 +166,156 @@ describe('loadSession', () => {
   });
 });
 
+describe('permission queue', () => {
+  it('keeps concurrent requests ordered and resolves each by its own id', async () => {
+    useAppStore.setState({ id: 'session-1' });
+    const first = {
+      type: 'permission_required' as const,
+      requestId: 'req-1',
+      request: { kind: 'shell' as const, command: 'git status', cwd: '/repo', reason: '' },
+    };
+    const second = {
+      type: 'permission_required' as const,
+      requestId: 'req-2',
+      request: { kind: 'shell' as const, command: 'git diff', cwd: '/repo', reason: '' },
+    };
+
+    useAppStore.getState().applyEvent(first);
+    useAppStore.getState().applyEvent(second);
+
+    expect(useAppStore.getState().pendingPermission?.requestId).toBe('req-1');
+    expect(useAppStore.getState().permissionQueue.map((item) => item.requestId)).toEqual(['req-2']);
+
+    await expect(useAppStore.getState().resolveCurrentPermission('allow')).resolves.toBe(true);
+
+    expect(grantPermission).toHaveBeenCalledWith('session-1', 'req-1', 'allow');
+    expect(useAppStore.getState().pendingPermission?.requestId).toBe('req-2');
+
+    useAppStore.getState().applyEvent({
+      type: 'permission_resolved',
+      requestId: 'req-2',
+      request: second.request,
+      decision: 'allow',
+    });
+    expect(useAppStore.getState().pendingPermission).toBeNull();
+    expect(useAppStore.getState().permissionQueue).toEqual([]);
+  });
+
+  it('reports a failed IPC grant so it cannot be remembered as approved', async () => {
+    useAppStore.setState({ id: 'session-1' });
+    useAppStore.getState().applyEvent({
+      type: 'permission_required',
+      requestId: 'req-failed',
+      request: { kind: 'shell', command: 'git status', cwd: '/repo', reason: '' },
+    });
+    vi.mocked(grantPermission).mockRejectedValueOnce(new Error('permission bridge failed'));
+
+    await expect(useAppStore.getState().resolveCurrentPermission('allow')).resolves.toBe(false);
+
+    expect(useAppStore.getState().pendingPermission?.requestId).toBe('req-failed');
+    expect(useAppStore.getState().error).toBe('permission bridge failed');
+    expect(useAppStore.getState().sessionAllowedActions).toEqual([]);
+  });
+
+  it('ignores duplicate request events instead of showing the same decision twice', () => {
+    const event = {
+      type: 'permission_required' as const,
+      requestId: 'req-1',
+      request: { kind: 'shell' as const, command: 'git status', cwd: '/repo', reason: '' },
+    };
+    useAppStore.getState().applyEvent(event);
+    useAppStore.getState().applyEvent(event);
+
+    expect(useAppStore.getState().pendingPermission?.requestId).toBe('req-1');
+    expect(useAppStore.getState().permissionQueue).toEqual([]);
+    expect(
+      useAppStore.getState().messages.filter((message) => message.requestId === 'req-1'),
+    ).toHaveLength(1);
+  });
+
+  it('reuses a remembered session decision only for the same action', async () => {
+    useAppStore.setState({ id: 'session-1' });
+    const first = {
+      type: 'permission_required' as const,
+      requestId: 'req-1',
+      request: { kind: 'shell' as const, command: 'git status', cwd: '/repo', reason: '' },
+    };
+    useAppStore.getState().applyEvent(first);
+    const approvedAction = useAppStore.getState().pendingPermission;
+    expect(approvedAction).not.toBeNull();
+    if (!approvedAction) return;
+    useAppStore.getState().rememberSessionAction(approvedAction);
+    await useAppStore.getState().resolvePermissionRequest('req-1', 'allow');
+
+    useAppStore.getState().applyEvent({ ...first, requestId: 'req-2' });
+
+    await vi.waitFor(() => {
+      expect(grantPermission).toHaveBeenCalledWith('session-1', 'req-2', 'allow');
+    });
+    expect(useAppStore.getState().pendingPermission).toBeNull();
+  });
+
+  it('sends explicit project-scoped approvals through the permission bridge', async () => {
+    useAppStore.setState({ id: 'session-1' });
+    useAppStore.getState().applyEvent({
+      type: 'permission_required',
+      requestId: 'req-project',
+      request: { kind: 'shell', command: 'git status', cwd: '/repo', reason: '' },
+    });
+
+    await expect(useAppStore.getState().resolveCurrentPermission('allow_always')).resolves.toBe(
+      true,
+    );
+    expect(grantPermission).toHaveBeenCalledWith('session-1', 'req-project', 'allow_always');
+  });
+
+  it('does not reuse a remembered decision for different arguments', async () => {
+    useAppStore.setState({ id: 'session-1' });
+    const first = {
+      type: 'permission_required' as const,
+      requestId: 'req-1',
+      request: { kind: 'shell' as const, command: 'git status', cwd: '/repo', reason: '' },
+    };
+    useAppStore.getState().applyEvent(first);
+    const approvedAction = useAppStore.getState().pendingPermission;
+    expect(approvedAction).not.toBeNull();
+    if (!approvedAction) return;
+    useAppStore.getState().rememberSessionAction(approvedAction);
+    await useAppStore.getState().resolvePermissionRequest('req-1', 'allow');
+
+    useAppStore.getState().applyEvent({
+      type: 'permission_required',
+      requestId: 'req-2',
+      request: { kind: 'shell', command: 'git diff', cwd: '/repo', reason: '' },
+    });
+
+    expect(useAppStore.getState().pendingPermission?.requestId).toBe('req-2');
+    expect(grantPermission).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears all outstanding prompts when the run ends', () => {
+    useAppStore.getState().applyEvent({
+      type: 'permission_required',
+      requestId: 'req-1',
+      request: { kind: 'shell', command: 'git status', cwd: '/repo', reason: '' },
+    });
+    useAppStore.getState().applyEvent({
+      type: 'permission_required',
+      requestId: 'req-2',
+      request: { kind: 'shell', command: 'git diff', cwd: '/repo', reason: '' },
+    });
+
+    vi.mocked(isSessionEnd).mockReturnValue(true);
+    useAppStore.getState().applyEvent({
+      type: 'session_end',
+      reason: 'aborted',
+    });
+
+    expect(useAppStore.getState().pendingPermission).toBeNull();
+    expect(useAppStore.getState().permissionQueue).toEqual([]);
+  });
+});
+
 describe('startSession force', () => {
   it('does not start while running without force', async () => {
     useAppStore.setState({ running: true, cwd: 'C:/a' });
@@ -167,7 +328,12 @@ describe('startSession force', () => {
 
   it('stops the active run and starts the new session when forced', async () => {
     startSessionIpc.mockResolvedValue({ id: 'new-id', model: 'm2' });
-    useAppStore.setState({ running: true, cwd: 'C:/a', id: 'old-id' });
+    useAppStore.setState({
+      running: true,
+      cwd: 'C:/a',
+      id: 'old-id',
+      sessionAllowedActions: [{ key: 'shell', tool: 'shell', detail: 'run git status' }],
+    });
 
     await useAppStore.getState().startSession('C:/b', undefined, true);
 
@@ -177,6 +343,17 @@ describe('startSession force', () => {
     expect(s.cwd).toBe('C:/b');
     expect(s.id).toBe('new-id');
     expect(s.error).toBeNull();
+    expect(s.sessionAllowedActions).toEqual([]);
+  });
+
+  it('clears remembered action approvals when the chat resets', () => {
+    useAppStore.setState({
+      sessionAllowedActions: [{ key: 'shell', tool: 'shell', detail: 'run git status' }],
+    });
+
+    useAppStore.getState().reset();
+
+    expect(useAppStore.getState().sessionAllowedActions).toEqual([]);
   });
 
   it('resets the editor when the project changes', async () => {
@@ -208,6 +385,100 @@ describe('startSession force', () => {
     await useAppStore.getState().startSession('C:/a');
 
     expect(useAppStore.getState().tabs).toHaveLength(1);
+  });
+
+  it('ignores old sidecar terminal events during and after session replacement', async () => {
+    vi.mocked(isSessionEnd).mockImplementation(
+      (event: AgentEvent): event is Extract<AgentEvent, { type: 'session_end' }> =>
+        event.type === 'session_end',
+    );
+    const emitters: Array<(event: AgentEvent & { session_id?: string }) => void> = [];
+    vi.mocked(subscribeToAgentEvents).mockImplementation(async (handler) => {
+      emitters.push(handler);
+      return () => {};
+    });
+
+    startSessionIpc.mockResolvedValueOnce({ id: 'old-id', model: 'm1' });
+    await useAppStore.getState().startSession('C:/a');
+    expect(emitters).toHaveLength(1);
+
+    let resolveStart: ((value: { id: string; model: string }) => void) | undefined;
+    startSessionIpc.mockImplementation(
+      () =>
+        new Promise<{ id: string; model: string }>((resolve) => {
+          resolveStart = resolve;
+        }),
+    );
+    const replacement = useAppStore.getState().startSession('C:/b', undefined, true);
+    await vi.waitFor(() => expect(useAppStore.getState().startingSession).toBe(true));
+    emitters[0]!({ type: 'session_end', reason: 'error', session_id: 'old-id' });
+    expect(useAppStore.getState().running).toBe(true);
+    expect(useAppStore.getState().error).toBeNull();
+
+    resolveStart?.({ id: 'new-id', model: 'm2' });
+    await replacement;
+    emitters[0]!({ type: 'session_end', reason: 'error', session_id: 'old-id' });
+    expect(useAppStore.getState().running).toBe(true);
+    expect(useAppStore.getState().error).toBeNull();
+
+    emitters[1]!({ type: 'session_end', reason: 'completed', session_id: 'new-id' });
+    expect(useAppStore.getState().running).toBe(false);
+  });
+});
+
+describe('session-bound stop requests', () => {
+  it('keeps the run active until the sidecar reports its terminal event', async () => {
+    useAppStore.setState({ id: 'current-session', running: true });
+
+    await useAppStore.getState().stopSession('current-session');
+
+    expect(useAppStore.getState().running).toBe(true);
+    expect(useAppStore.getState().stopRequested).toBe(true);
+    expect(useAppStore.getState().lastEventLabel).toBe('stopping');
+
+    vi.mocked(isSessionEnd).mockImplementation(
+      (event: AgentEvent): event is Extract<AgentEvent, { type: 'session_end' }> =>
+        event.type === 'session_end',
+    );
+    useAppStore.getState().applyEvent({ type: 'session_end', reason: 'aborted' });
+
+    expect(useAppStore.getState().running).toBe(false);
+    expect(useAppStore.getState().stopRequested).toBe(false);
+  });
+
+  it('keeps a failed stop request visible and allows another attempt', async () => {
+    useAppStore.setState({ id: 'current-session', running: true });
+    stopSessionIpc.mockRejectedValueOnce(new Error('sidecar did not accept abort'));
+
+    await useAppStore.getState().stopSession('current-session');
+
+    expect(useAppStore.getState().running).toBe(true);
+    expect(useAppStore.getState().stopRequested).toBe(false);
+    expect(useAppStore.getState().error).toBe('sidecar did not accept abort');
+    expect(useAppStore.getState().lastEventLabel).toBe('stop failed');
+  });
+
+  it('ignores a stop request from a replaced session', async () => {
+    useAppStore.setState({ id: 'current-session', running: true });
+
+    await useAppStore.getState().stopSession('replaced-session');
+
+    expect(stopSessionIpc).not.toHaveBeenCalled();
+    expect(useAppStore.getState().id).toBe('current-session');
+    expect(useAppStore.getState().running).toBe(true);
+  });
+
+  it('does not clear a replacement session when an older stop request completes', async () => {
+    useAppStore.setState({ id: 'old-session', running: true });
+    stopSessionIpc.mockImplementationOnce(async () => {
+      useAppStore.setState({ id: 'new-session', running: true });
+    });
+
+    await useAppStore.getState().stopSession('old-session');
+
+    expect(stopSessionIpc).toHaveBeenCalledWith('old-session');
+    expect(useAppStore.getState().id).toBe('new-session');
+    expect(useAppStore.getState().running).toBe(true);
   });
 });
 
@@ -347,12 +618,18 @@ describe('applyEvent', () => {
       input_tokens: 120,
       output_tokens: 45,
       cost_usd: 0.01,
+      token_source: 'provider',
+      cost_source: 'catalog_estimate',
     });
 
     expect(useAppStore.getState().lastUsage).toEqual({
       inputTokens: 120,
       outputTokens: 45,
+      cacheReadTokens: 0,
+      cacheCreationTokens: 0,
       costUsd: 0.01,
+      tokenSource: 'provider',
+      costSource: 'catalog_estimate',
     });
   });
 
@@ -421,6 +698,10 @@ describe('applyEvent', () => {
     expect(pending?.detail).toContain('from mcp github');
     // The arguments are the only thing there is to judge the call by.
     expect(pending?.detail).toContain('a bug');
+    expect(pending?.workspace).toBe(useAppStore.getState().cwd);
+    expect(pending?.origin).toBe('mcp');
+    expect(pending?.source).toBe('github');
+    expect(pending?.argsJson).toContain('a bug');
   });
 
   it('says what a shell permission does (IMP-027)', () => {

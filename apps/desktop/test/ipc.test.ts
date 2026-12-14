@@ -14,6 +14,7 @@ vi.mock('@tauri-apps/api/event', () => ({
 }));
 
 import {
+  getSandboxStatus,
   grantPermission,
   isCompaction,
   isError,
@@ -26,6 +27,7 @@ import {
   isToolResult,
   isUsage,
   ping,
+  revokeProjectPermissions,
   sendUserMessage,
   startSession,
   stopSession,
@@ -78,10 +80,12 @@ describe('ipc sendUserMessage', () => {
 });
 
 describe('ipc stopSession', () => {
-  it('invokes the rust stop_session command', async () => {
+  it('binds the rust stop_session command to its originating session', async () => {
     invokeMock.mockResolvedValueOnce(undefined);
-    await stopSession();
-    expect(invokeMock).toHaveBeenCalledWith('stop_session');
+    await stopSession('sess_1');
+    expect(invokeMock).toHaveBeenCalledWith('stop_session', {
+      req: { session_id: 'sess_1' },
+    });
   });
 });
 
@@ -105,9 +109,39 @@ describe('ipc switchModel', () => {
   });
 });
 
+describe('ipc revokeProjectPermissions', () => {
+  it('forwards the active workspace to the sidecar command', async () => {
+    invokeMock.mockResolvedValueOnce('Revoked persistent project permissions.');
+    await expect(revokeProjectPermissions('/tmp/project')).resolves.toBe(
+      'Revoked persistent project permissions.',
+    );
+    expect(invokeMock).toHaveBeenCalledWith('revoke_project_permissions', {
+      cwd: '/tmp/project',
+    });
+  });
+});
+
 describe('ipc ping', () => {
   it('returns pong', async () => {
     expect(await ping()).toBe('pong');
+  });
+});
+
+describe('ipc sandbox status', () => {
+  it('accepts the Windows AppContainer backend reported by the native host', async () => {
+    invokeMock.mockResolvedValueOnce({
+      backend: 'WindowsAppContainer',
+      backendName: 'Windows AppContainer',
+      shellAllowed: true,
+      guarantee: 'workspace and network isolation',
+      allowNetwork: false,
+      policyPath: 'policy.toml',
+      policyLoaded: true,
+    });
+
+    const status = await getSandboxStatus();
+
+    expect(status.backend).toBe('WindowsAppContainer');
   });
 });
 

@@ -9,17 +9,34 @@ import {
 import { FileStore } from '@helion/fs';
 import { defaultPolicy } from '@helion/security/policy';
 import { sandboxAvailable } from '@helion/shell';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createBashTool, createBuiltinTools, createEditTool } from '../src/index.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  createBashTool,
+  createBuiltinTools,
+  createEditTool,
+  createUpdateRulesTool,
+} from '../src/index.js';
+import { executeAuthorized } from './authorized-execute.js';
 
 let tmpDir: string;
 let fs: FileStore;
 let ctx: ToolContext;
 let tools: ReturnType<typeof createBuiltinTools>;
-const sandboxPolicy = { ...defaultPolicy(), allowUnisolatedWindowsShell: true };
 
 const byName = (): Map<string, ReturnType<typeof createBuiltinTools>[number]> =>
-  new Map(tools.map((t) => [t.name, t]));
+  new Map(
+    tools.map((tool) => [
+      tool.name,
+      { ...tool, execute: (args, context) => executeAuthorized(tool, args, context) },
+    ]),
+  );
+
+// These fixed local commands test process and output handling, not network isolation.
+const sandboxPolicy = {
+  ...defaultPolicy(),
+  allowUnisolatedWindowsShell: true,
+  allowNetwork: true,
+};
 
 beforeEach(async () => {
   tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-tools-'));
@@ -39,6 +56,16 @@ afterEach(async () => {
 });
 
 describe('read tool', () => {
+  it('refuses direct execution without an action-bound grant', async () => {
+    await fs.write('secret.txt', 'sensitive');
+    const out = await tools
+      .find((tool) => tool.name === 'read')
+      ?.execute({ path: 'secret.txt' }, ctx);
+    expect(out?.type).toBe('error');
+    if (out?.type === 'error') expect(out.code).toBe('E_PERMISSION_REVOKED');
+    expect(stringifyToolResult(out!)).toContain('authorization expired');
+  });
+
   it('reads a full file with line numbers', async () => {
     await fs.write('a.txt', 'one\ntwo\nthree\n');
     const out = await byName().get('read')?.execute({ path: 'a.txt' }, ctx);
@@ -59,7 +86,55 @@ describe('read tool', () => {
   });
 });
 
+describe('bash sandbox failures', () => {
+  it('returns a structured failure when the requested backend is unavailable', async () => {
+    const unavailableBackend =
+      process.platform === 'win32' ? 'macos-seatbelt' : 'windows-appcontainer';
+    const bash = createBashTool({
+      policy: { ...defaultPolicy(), backend: unavailableBackend },
+    });
+
+    const result = await executeAuthorized(bash, { command: 'echo must-not-run' }, ctx);
+
+    expect(result.type).toBe('error');
+    if (result.type !== 'error') throw new Error('sandbox failure was not structured');
+    expect(result.code).toBe('E_SANDBOX_SETUP');
+    expect(result.message).toContain('Denied by sandbox');
+  });
+});
+
 describe('write tool', () => {
+  it.each([
+    { tool: 'write', args: { path: 'existing.txt', content: 'replacement' } },
+    { tool: 'edit', args: { path: 'existing.txt', old: 'original', new: 'replacement' } },
+    {
+      tool: 'update_project_rules',
+      args: { path: '.helion/rules.md', rule: 'new convention' },
+    },
+  ])('does not inspect the target before an effect grant ($tool)', async ({ tool, args }) => {
+    const target = tool === 'update_project_rules' ? '.helion/rules.md' : 'existing.txt';
+    await fs.write(target, 'original');
+    const exists = vi.spyOn(fs, 'exists');
+    const stat = vi.spyOn(fs, 'stat');
+    const read = vi.spyOn(fs, 'read');
+
+    const selected =
+      tool === 'update_project_rules'
+        ? createUpdateRulesTool(fs)
+        : tools.find((candidate) => candidate.name === tool);
+    const out = await selected?.execute(args, ctx);
+
+    expect(out?.type).toBe('error');
+    if (out?.type === 'error') expect(out.code).toBe('E_PERMISSION_REVOKED');
+    expect(stringifyToolResult(out!)).toContain('authorization expired');
+    expect(exists).not.toHaveBeenCalled();
+    expect(stat).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+    exists.mockRestore();
+    stat.mockRestore();
+    read.mockRestore();
+  });
+
   it('creates a new file', async () => {
     const out = await byName().get('write')?.execute({ path: 'n.txt', content: 'hi' }, ctx);
     expect(stringifyToolResult(out!)).toContain('wrote n.txt');
@@ -83,9 +158,11 @@ describe('edit tool', () => {
     expect(await fs.read('e.ts')).toBe('const x = 1;\nconst y = 99;');
   });
 
-  it('returns an error string for ambiguous match (not replace_all)', async () => {
+  it('returns a structured mutation error for ambiguous match (not replace_all)', async () => {
     await fs.write('e.txt', 'foo foo foo');
     const out = await byName().get('edit')?.execute({ path: 'e.txt', old: 'foo', new: 'bar' }, ctx);
+    expect(out?.type).toBe('error');
+    if (out?.type === 'error') expect(out.code).toBe('E_FILE_MUTATION');
     expect(stringifyToolResult(out!)).toContain('error');
     expect(stringifyToolResult(out!)).toContain('ambiguous');
   });
@@ -112,10 +189,8 @@ describe('edit diagnostics hook', () => {
         return 'd.ts:1:7: error — type mismatch';
       },
     });
-    const out = await edit.execute?.(
-      { path: 'd.ts', old: 'const x: number = 2;', new: 'const x = "oops";' },
-      ctx,
-    );
+    const args = { path: 'd.ts', old: 'const x: number = 2;', new: 'const x = "oops";' };
+    const out = await executeAuthorized(edit, args, ctx);
     expect(stringifyToolResult(out!)).toContain('edited');
     expect(stringifyToolResult(out!)).toContain('[diagnostics]');
     expect(stringifyToolResult(out!)).toContain('type mismatch');
@@ -126,10 +201,8 @@ describe('edit diagnostics hook', () => {
   it('leaves output unchanged when provider returns empty', async () => {
     await fs.write('x.ts', 'const x = 1;');
     const edit = createEditTool(fs, { diagnostics: async () => '' });
-    const out = await edit.execute?.(
-      { path: 'x.ts', old: 'const x = 1;', new: 'const x = 2;' },
-      ctx,
-    );
+    const args = { path: 'x.ts', old: 'const x = 1;', new: 'const x = 2;' };
+    const out = await executeAuthorized(edit, args, ctx);
     expect(stringifyToolResult(out!)).toContain('edited');
     expect(stringifyToolResult(out!)).not.toContain('[diagnostics]');
   });
@@ -141,12 +214,13 @@ describe('edit diagnostics hook', () => {
         throw new Error('ls failed');
       },
     });
-    const out = await edit.execute?.(
-      { path: 'y.ts', old: 'const y = 1;', new: 'const y = 2;' },
-      ctx,
-    );
+    const args = { path: 'y.ts', old: 'const y = 1;', new: 'const y = 2;' };
+    const out = await executeAuthorized(edit, args, ctx);
+    expect(out?.type).toBe('text');
     expect(stringifyToolResult(out!)).toContain('edited');
+    expect(stringifyToolResult(out!)).toContain('[diagnostics unavailable]');
     expect(stringifyToolResult(out!)).toContain('ls failed');
+    await expect(fs.read('y.ts')).resolves.toBe('const y = 2;');
   });
 });
 
@@ -186,6 +260,18 @@ describe('glob tool', () => {
     expect(stringifyToolResult(out!)).toContain('src/one.ts');
     expect(stringifyToolResult(out!)).toContain('src/deep/two.ts');
   });
+
+  it('does not list files classified as sensitive', async () => {
+    await fs.write('.env', 'API_KEY=secret');
+    await fs.write('src/credentials.json', '{"token":"secret"}');
+    await fs.write('src/ordinary.ts', 'export const visible = true;');
+    const out = stringifyToolResult(
+      (await byName().get('glob')?.execute({ pattern: '**/*' }, ctx))!,
+    );
+    expect(out).not.toContain('.env\n');
+    expect(out).not.toContain('credentials.json');
+    expect(out).toContain('src/ordinary.ts');
+  });
 });
 
 describe('grep tool', () => {
@@ -195,6 +281,21 @@ describe('grep tool', () => {
     expect(stringifyToolResult(out!)).toContain('a.ts:1:');
     expect(stringifyToolResult(out!)).toContain('a.ts:2:');
     expect(stringifyToolResult(out!)).toContain('a.ts:3:');
+  });
+
+  it('does not search files classified as sensitive through a broad path', async () => {
+    await fs.write('.env', 'VERY_SENSITIVE_VALUE');
+    await fs.write('src/credentials.json', '{"token":"VERY_SENSITIVE_VALUE"}');
+    await fs.write('src/plain.ts', 'ordinary content');
+    const out = stringifyToolResult(
+      (await byName().get('grep')?.execute(
+        {
+          pattern: 'VERY_SENSITIVE_VALUE',
+        },
+        ctx,
+      ))!,
+    );
+    expect(out).toBe('(no matches)');
   });
 
   it('honors include glob', async () => {
@@ -278,7 +379,10 @@ describe('bash tool', () => {
       await fsp.writeFile(path.join(tmpDir, 'long-running.js'), 'setTimeout(() => {}, 30000);');
       const cmd = process.platform === 'win32' ? 'node long-running.js' : 'sleep 30';
       const out = await byName().get('bash')?.execute({ command: cmd, timeout_ms: 0 }, ctx);
-      expect(stringifyToolResult(out!)).toContain('timed out');
+      expect(out?.type).toBe('error');
+      if (out?.type !== 'error') throw new Error('a timed-out command must be an error result');
+      expect(out.code).toBe('E_TOOL_TIMEOUT');
+      expect(stringifyToolResult(out)).toContain('timed out');
     },
   );
 
@@ -300,7 +404,10 @@ describe('bash tool', () => {
     try {
       const marker = path.join(tmpDir, 'ran.txt');
       const cmd = `echo ran > ${JSON.stringify(marker)}`;
-      const out = await createBashTool().execute({ command: cmd }, ctx);
+      const bash = createBashTool();
+      const out = await executeAuthorized(bash, { command: cmd }, ctx);
+      expect(out?.type).toBe('error');
+      if (out?.type === 'error') expect(out.code).toBe('E_POLICY_LOAD');
       expect(stringifyToolResult(out!)).toContain('Denied by policy');
       // The command must not have run.
       const exists = await fsp

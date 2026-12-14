@@ -1,4 +1,4 @@
-import { stringifyToolResult } from '@helion/agent-core';
+import { permissionArgumentsDigest, stringifyToolResult } from '@helion/agent-core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { McpClient } from '../src/client.js';
 import type { McpServer, McpStdioServer } from '../src/config.js';
@@ -9,9 +9,14 @@ function fakeClient(
   serverId: string,
   tools: McpToolDescriptor[],
   status: McpServerStatus = 'connected',
+  captureStatus?: (emit: (next: McpServerStatus) => void) => void,
 ): McpClient {
   let s: McpServerStatus = status;
   const handlers: Array<(next: McpServerStatus) => void> = [];
+  const emitStatus = (next: McpServerStatus): void => {
+    s = next;
+    for (const handler of handlers) handler(next);
+  };
   const client = {
     getStatus: () => s,
     getServerInfo: () => ({ name: serverId, version: '0.0.0' }),
@@ -39,6 +44,7 @@ function fakeClient(
     },
     configurable: true,
   });
+  captureStatus?.(emitStatus);
   return client;
 }
 
@@ -66,6 +72,39 @@ describe('McpRegistry', () => {
     await reg.stopAll();
   });
 
+  it('removes tools while a server is unavailable and re-advertises them on reconnect', async () => {
+    let emitStatus: ((next: McpServerStatus) => void) | undefined;
+    const reg = new McpRegistry({
+      maxRetries: 0,
+      onEvent: (event) => {
+        if (event.type === 'status' && event.status === 'error') {
+          expect(reg.tools()).toHaveLength(0);
+        }
+      },
+      clientFactory: (id) =>
+        fakeClient(
+          id,
+          [{ name: 'foo', description: 'foo tool', inputSchema: { type: 'object' } }],
+          'idle',
+          (emit) => {
+            emitStatus = emit;
+          },
+        ),
+    });
+    await reg.startServer('demo', makeServer());
+    expect(reg.tools()).toHaveLength(1);
+
+    emitStatus?.('error');
+    expect(reg.tools()).toHaveLength(0);
+    expect(reg.getHelionTool('mcp_demo_foo')).toBeUndefined();
+    expect(reg.get('demo')?.tools).toEqual([]);
+
+    emitStatus?.('connected');
+    expect(reg.tools()).toHaveLength(1);
+    expect(reg.getHelionTool('mcp_demo_foo')).toBeDefined();
+    await reg.stopAll();
+  });
+
   it('calls the underlying client when the helion tool is executed', async () => {
     const reg = new McpRegistry({
       maxRetries: 0,
@@ -75,15 +114,24 @@ describe('McpRegistry', () => {
     await reg.startServer('s', makeServer());
     const tool = reg.getHelionTool('mcp_s_echo');
     expect(tool).toBeDefined();
-    const out = await tool!.execute(
-      { msg: 'hi' },
-      {
-        cwd: process.cwd(),
-        env: {},
-        abortSignal: new AbortController().signal,
-        permissions: { check: () => 'allow' },
-      },
-    );
+    const args = { msg: 'hi' };
+    const out = await tool!.execute(args, {
+      cwd: process.cwd(),
+      env: {},
+      abortSignal: new AbortController().signal,
+      permissions: { check: async () => 'allow' },
+      approvedActions: [
+        {
+          kind: 'other',
+          tool: tool!.name,
+          origin: 'mcp',
+          ...(tool!.source !== undefined ? { source: tool!.source } : {}),
+          args,
+          argsDigest: permissionArgumentsDigest(args),
+        },
+      ],
+      authorizeEffect: async () => true,
+    });
     expect(stringifyToolResult(out)).toBe('called s/echo');
     await reg.stopAll();
   });
@@ -96,6 +144,37 @@ describe('McpRegistry', () => {
     await reg.startServer('a', makeServer());
     await expect(reg.startServer('a', makeServer())).rejects.toThrow(/already registered/);
     await reg.stopAll();
+  });
+
+  it('rejects normalized tool-name collisions without replacing the existing server tool', async () => {
+    const reg = new McpRegistry({
+      maxRetries: 0,
+      clientFactory: (id) =>
+        fakeClient(id, [{ name: 'read_file', description: id, inputSchema: { type: 'object' } }]),
+    });
+    await reg.startServer('a-b', makeServer());
+
+    await expect(reg.startServer('a_b', makeServer())).rejects.toThrow(/tool name collision/);
+
+    expect(reg.tools()).toHaveLength(1);
+    expect(reg.getHelionTool('mcp_a_b_read_file')?.description).toContain('[a-b]');
+    expect(reg.get('a_b')).toBeUndefined();
+    await reg.stopAll();
+  });
+
+  it('rejects collisions between tools from the same server before indexing either one', async () => {
+    const reg = new McpRegistry({
+      maxRetries: 0,
+      clientFactory: (id) =>
+        fakeClient(id, [
+          { name: 'read-file', description: 'hyphen', inputSchema: { type: 'object' } },
+          { name: 'read_file', description: 'underscore', inputSchema: { type: 'object' } },
+        ]),
+    });
+
+    await expect(reg.startServer('demo', makeServer())).rejects.toThrow(/tool name collision/);
+    expect(reg.tools()).toHaveLength(0);
+    expect(reg.get('demo')).toBeUndefined();
   });
 
   it('returns undefined for unknown tool lookups', () => {

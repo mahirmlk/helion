@@ -109,6 +109,14 @@ export async function resolveReal(
   if (!isWithin(ancestorReal, rootReal)) {
     throw new PathEscapeError(requested, rootAbs);
   }
+  try {
+    const target = await fsp.stat(abs);
+    if (target.isFile() && target.nlink > 1) {
+      throw new PathEscapeError(requested, rootAbs);
+    }
+  } catch (error) {
+    if (!isMissingPath(error)) throw error;
+  }
   return abs;
 }
 

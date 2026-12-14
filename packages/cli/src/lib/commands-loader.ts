@@ -2,6 +2,7 @@ import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { resolveReal } from '@helion/fs';
+import { isSensitivePath } from '@helion/security';
 import { policyFromEnv } from '@helion/security/policy';
 import {
   type SandboxPlan,
@@ -187,7 +188,7 @@ export async function renderCommand(
   if (shellMatches.length > 0) {
     // Project-supplied markdown must not execute shell during rendering by
     // default — that is pre-prompt RCE from a cloned repo. Opt in explicitly
-    // (same convention as HELION_ALLOW_PROJECT_MCP).
+    // via an explicit operator setting.
     const allowProjectShell =
       cmd.source === 'user' || process.env.HELION_ALLOW_PROJECT_SHELL === '1';
     for (const m of shellMatches) {
@@ -211,6 +212,11 @@ export async function renderCommand(
       fp = await resolveReal(rel, cwd, { allowAbsolute: true });
     } catch {
       text = text.replace(m[0], `${m[1] ?? ''}@${rel} [outside workspace]`);
+      continue;
+    }
+    const realRelative = path.relative(path.resolve(cwd), fp);
+    if (isSensitivePath(rel) || isSensitivePath(realRelative)) {
+      text = text.replace(m[0], `${m[1] ?? ''}@${rel} [sensitive file omitted]`);
       continue;
     }
     if (await pathExists(fp)) {

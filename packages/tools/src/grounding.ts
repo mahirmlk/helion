@@ -33,7 +33,7 @@ export async function authorizeEffect(
   matches: (action: PermissionAction) => boolean,
   args?: unknown,
 ): Promise<boolean> {
-  if (ctx?.approvedActions === undefined) return true;
+  if (ctx?.approvedActions === undefined) return false;
   const action = ctx.approvedActions.find(matches);
   if (
     action === undefined ||

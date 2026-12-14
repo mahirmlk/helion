@@ -21,6 +21,8 @@ function ElapsedTimer({ since }: { since: number }): React.ReactElement {
 
 export function RunHeader(): React.ReactElement | null {
   const running = useAppStore((s) => s.running);
+  const stopRequested = useAppStore((s) => s.stopRequested);
+  const sessionId = useAppStore((s) => s.id);
   const error = useAppStore((s) => s.error);
   const runStartedAt = useAppStore((s) => s.runStartedAt);
   const runEndedAt = useAppStore((s) => s.runEndedAt);
@@ -37,11 +39,18 @@ export function RunHeader(): React.ReactElement | null {
       <div className="run-header run-header-working">
         <span className="run-dot run-dot-working" aria-hidden="true" />
         <div className="run-header-info">
-          <span className="run-header-title">Working</span>
+          <span className="run-header-title">{stopRequested ? 'Stopping' : 'Working'}</span>
           <ElapsedTimer since={runStartedAt ?? Date.now()} />
         </div>
-        <Button variant="danger" size="sm" onClick={() => void stopSession()}>
-          Stop
+        <Button
+          variant="danger"
+          size="sm"
+          disabled={!sessionId || stopRequested}
+          onClick={() => {
+            if (sessionId && !stopRequested) void stopSession(sessionId);
+          }}
+        >
+          {stopRequested ? 'Stopping…' : 'Stop'}
         </Button>
       </div>
     );

@@ -158,14 +158,31 @@ describe('policyFromEnv', () => {
       /unknown policy key/,
     );
   });
-  it('migrates the legacy Windows backend label', () => {
+  it('rejects uncontained shell opt-ins in compiled product builds', () => {
+    const previous = process.env.HELION_PRODUCT_BUILD;
+    process.env.HELION_PRODUCT_BUILD = '1';
+    try {
+      expect(policyFromEnv({ HELION_UNSAFE_WINDOWS_SHELL: '1' }).allowUnisolatedWindowsShell).toBe(
+        false,
+      );
+      expect(() => policyFromEnv({ HELION_SANDBOX: 'none' })).toThrow(
+        /unavailable in product builds/,
+      );
+    } finally {
+      if (previous === undefined) process.env.HELION_PRODUCT_BUILD = undefined;
+      else process.env.HELION_PRODUCT_BUILD = previous;
+    }
+  });
+  it('accepts the Windows AppContainer backend and preserves the Job Object alias', () => {
     expect(policyFromEnv({ HELION_SANDBOX: 'windows-appcontainer' }).backend).toBe(
-      'windows-job-object',
+      'windows-appcontainer',
     );
     expect(policyFromEnv({ HELION_SANDBOX: 'windows-job-object' }).backend).toBe(
       'windows-job-object',
     );
-    expect(parsePolicyToml('backend = "windows-appcontainer"').backend).toBe('windows-job-object');
+    expect(parsePolicyToml('backend = "windows-appcontainer"').backend).toBe(
+      'windows-appcontainer',
+    );
   });
   it('overrides with HELION_ALLOW_BIN', () => {
     const p = policyFromEnv({ HELION_ALLOW_BIN: 'node,bun,tsx' });

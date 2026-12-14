@@ -7,6 +7,7 @@ pub mod sessions;
 pub mod sidecar;
 pub mod watcher;
 
+#[cfg(debug_assertions)]
 use tauri::Manager;
 
 use crate::bridge::BridgeState;
@@ -14,8 +15,9 @@ use crate::bridge::BridgeState;
 pub fn run() {
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,helion_desktop_lib=debug")),
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+                tracing_subscriber::EnvFilter::new("info,helion_desktop_lib=debug")
+            }),
         )
         .init();
 
@@ -23,10 +25,10 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(BridgeState::new())
-        .setup(|app| {
+        .setup(|_app| {
             #[cfg(debug_assertions)]
             {
-                if let Some(window) = app.get_webview_window("main") {
+                if let Some(window) = _app.get_webview_window("main") {
                     window.open_devtools();
                 }
             }
@@ -45,11 +47,11 @@ pub fn run() {
             bridge::send_user_message,
             bridge::grant_permission,
             bridge::switch_model,
+            bridge::revoke_project_permissions,
             bridge::stop_session,
             bridge::restart_watcher,
             filesystem::list_dir,
             filesystem::read_file,
-            filesystem::write_file,
             filesystem::stat_file,
             sessions::list_sessions,
             sessions::get_session,

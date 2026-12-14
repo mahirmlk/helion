@@ -20,7 +20,12 @@ export type AppInfo = {
 };
 
 export type SandboxStatus = {
-  backend: 'MacosSeatbelt' | 'LinuxBubblewrap' | 'WindowsJobObject' | 'None';
+  backend:
+    | 'MacosSeatbelt'
+    | 'LinuxBubblewrap'
+    | 'WindowsAppContainer'
+    | 'WindowsJobObject'
+    | 'None';
   shellAllowed: boolean;
   /** The human-readable name of the mechanism. */
   backendName: string;
@@ -38,7 +43,7 @@ export type IpcSessionInfo = {
   startedAt: number;
 };
 
-export type PermissionDecision = 'allow' | 'deny';
+export type PermissionDecision = 'allow' | 'deny' | 'allow_always';
 
 export type StartSessionRequest = {
   cwd: string;
@@ -111,8 +116,12 @@ export async function switchModel(sessionId: string, model: string): Promise<voi
   });
 }
 
-export async function stopSession(): Promise<void> {
-  await invoke<void>('stop_session');
+export async function revokeProjectPermissions(cwd: string): Promise<string> {
+  return invoke<string>('revoke_project_permissions', { cwd });
+}
+
+export async function stopSession(sessionId: string): Promise<void> {
+  await invoke<void>('stop_session', { req: { session_id: sessionId } });
 }
 
 export async function listDir(root: string, relative?: string): Promise<DirEntry[]> {
@@ -121,14 +130,6 @@ export async function listDir(root: string, relative?: string): Promise<DirEntry
 
 export async function readFile(root: string, relative: string): Promise<FileRead> {
   return invoke<FileRead>('read_file', { root, relative });
-}
-
-export async function writeFile(
-  root: string,
-  relative: string,
-  content: string,
-): Promise<FileStat> {
-  return invoke<FileStat>('write_file', { root, relative, content });
 }
 
 export async function statFile(root: string, relative: string): Promise<FileStat> {
@@ -171,10 +172,12 @@ export async function ping(): Promise<string> {
 }
 
 export async function subscribeToAgentEvents(
-  handler: (ev: AgentEvent) => void,
+  handler: (ev: DesktopAgentEvent) => void,
 ): Promise<UnlistenFn> {
-  return listen<AgentEvent>('agent://event', (e) => handler(e.payload));
+  return listen<DesktopAgentEvent>('agent://event', (e) => handler(e.payload));
 }
+
+type DesktopAgentEvent = AgentEvent & { session_id?: string };
 
 export async function subscribeToFileChanges(
   handler: (ev: WatchEvent) => void,

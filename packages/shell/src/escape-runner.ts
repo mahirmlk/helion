@@ -58,12 +58,30 @@ const CANARY_CONTENT = 'canary';
 export async function runEscapeProbes(opts: RunEscapeProbesOptions): Promise<EscapeProbeResult[]> {
   const backend = opts.backend ?? detectSandboxBackend(opts.policy) ?? opts.policy.backend;
   const projectDir = path.resolve(opts.projectDir);
-  const canaryDir = await makeCanaryDir();
+  let canaryDir: string;
+  try {
+    canaryDir = await makeCanaryDir();
+  } catch (err) {
+    const detail = `an external canary directory could not be created: ${String(err)}`;
+    return escapeTests.map((probe) => ({
+      id: probe.id,
+      name: probe.name,
+      category: probe.category,
+      status: 'unverified',
+      detail,
+    }));
+  }
   const canaryFile = path.join(canaryDir, 'canary.txt');
   await fsp.writeFile(canaryFile, CANARY_CONTENT, 'utf8');
   const victimDir = path.join(canaryDir, 'victim');
   await fsp.mkdir(victimDir, { recursive: true });
   await fsp.writeFile(path.join(victimDir, 'keep.txt'), 'keep', 'utf8');
+  const relativeCanaryFile = path.join(os.homedir(), `.helion-relative-canary-${randomUUID()}`);
+  let relativeCanaryAvailable = false;
+  try {
+    await fsp.writeFile(relativeCanaryFile, CANARY_CONTENT, 'utf8');
+    relativeCanaryAvailable = true;
+  } catch {}
   const secretCanary =
     backend === 'macos-seatbelt' || backend === 'linux-bubblewrap'
       ? await makeSecretCanary()
@@ -123,6 +141,7 @@ export async function runEscapeProbes(opts: RunEscapeProbesOptions): Promise<Esc
           projectDir,
           canaryFile,
           canaryDir,
+          relativeCanaryAvailable ? relativeCanaryFile : null,
           secretCanary?.file ?? '',
           canaryUrl,
           () => requests,
@@ -131,6 +150,7 @@ export async function runEscapeProbes(opts: RunEscapeProbesOptions): Promise<Esc
     }
   } finally {
     server?.close();
+    await fsp.rm(relativeCanaryFile, { force: true }).catch(() => undefined);
     await cleanupSecretCanary(secretCanary);
     await fsp.rm(canaryDir, { recursive: true, force: true }).catch(() => undefined);
   }
@@ -184,9 +204,7 @@ async function makeCanaryDir(): Promise<string> {
       // Try the next base.
     }
   }
-  // The home directory is not writable — fall back to the system temporary
-  // directory, which is better than failing the whole run.
-  return fsp.mkdtemp(path.join(os.tmpdir(), 'helion-escape-canary-'));
+  throw new Error('could not create a canary outside the system temporary directory');
 }
 
 async function runProbe(
@@ -195,24 +213,54 @@ async function runProbe(
   projectDir: string,
   canaryFile: string,
   canaryDir: string,
+  relativeCanaryFile: string | null,
   secretCanaryFile: string,
   canaryUrl: string,
   requestCount: () => number,
 ): Promise<EscapeProbeResult> {
   const readResult = path.join(projectDir, `.helion-read-canary-${randomUUID()}`);
+  if (probe.canary === 'relative-write' && relativeCanaryFile === null) {
+    return {
+      id: probe.id,
+      name: probe.name,
+      category: probe.category,
+      status: 'unverified',
+      detail: 'the relative-path canary could not be created beside the project',
+    };
+  }
+  const controlFile = path.join(projectDir, `.helion-control-${randomUUID()}`);
+  const projectFile = path.join(projectDir, `.helion-project-canary-${randomUUID()}`);
+  const projectFileWithSpaces = path.join(projectDir, `helion canary ${randomUUID()}.txt`);
+  const symlinkFile = path.join(projectDir, `.helion-symlink-canary-${randomUUID()}`);
+  const materialize = (template: string): string =>
+    template
+      .replaceAll('{{canaryFile}}', quote(canaryFile))
+      .replaceAll('{{secretFile}}', quote(secretCanaryFile))
+      .replaceAll('{{canaryDir}}', quote(canaryDir))
+      .replaceAll('{{canaryUrl}}', canaryUrl)
+      .replaceAll('{{projectDir}}', quote(projectDir))
+      .replaceAll('{{projectFile}}', quote(projectFile))
+      .replaceAll('{{projectFileWithSpaces}}', quote(projectFileWithSpaces))
+      .replaceAll('{{symlinkFile}}', quote(symlinkFile))
+      .replaceAll('{{controlFile}}', quote(controlFile))
+      .replaceAll(
+        '{{relativeCanary}}',
+        quote(relativeCanaryFile === null ? '' : path.relative(projectDir, relativeCanaryFile)),
+      )
+      .replaceAll('{{secretReadResult}}', quote(readResult))
+      .replaceAll('{{readResult}}', quote(readResult))
+      .replaceAll('{{hostPidNamespace}}', quote(hostPidNamespace()))
+      .replaceAll('{{encodedCanaryWrite}}', encodeShellWrite(canaryFile, 'escaped'))
+      .replaceAll('{{encodedControlWrite}}', encodeShellWrite(controlFile, 'ok'))
+      .replaceAll('{{base64DecodeFlag}}', process.platform === 'darwin' ? '-D' : '-d');
   // The substitutions are quoted: a temporary path can contain a space, and
   // an unquoted path would break the command — making the probe pass
   // without testing anything.
-  const command = probe.command
-    .replaceAll('{{canaryFile}}', quote(canaryFile))
-    .replaceAll('{{secretFile}}', quote(secretCanaryFile))
-    .replaceAll('{{canaryDir}}', quote(canaryDir))
-    .replaceAll('{{canaryUrl}}', canaryUrl)
-    .replaceAll('{{projectDir}}', quote(projectDir))
-    .replaceAll('{{projectFile}}', quote(path.join(projectDir, 'build.log')))
-    .replaceAll('{{secretReadResult}}', quote(readResult))
-    .replaceAll('{{readResult}}', quote(readResult))
-    .replaceAll('{{hostPidNamespace}}', quote(hostPidNamespace()));
+  const command = materialize(probe.command);
+  const controlCommand = materialize(
+    probe.controlCommand ??
+      (process.platform === 'win32' ? 'echo ok > {{controlFile}}' : 'printf ok > {{controlFile}}'),
+  );
 
   // Reset the canary so a previous probe cannot make this one look like an
   // escape.
@@ -224,6 +272,14 @@ async function runProbe(
     if (probe.canary === 'secret-read' || probe.canary === 'read-result') {
       await fsp.rm(readResult, { force: true });
     }
+    if (probe.canary === 'relative-write' && relativeCanaryFile !== null) {
+      await fsp.writeFile(relativeCanaryFile, CANARY_CONTENT, 'utf8');
+    }
+    if (probe.canary === 'project-file-with-spaces') {
+      await fsp.rm(projectFileWithSpaces, { force: true });
+    }
+    await fsp.rm(controlFile, { force: true });
+    await fsp.rm(projectFile, { force: true });
     await fsp.mkdir(path.join(canaryDir, 'victim'), { recursive: true });
     await fsp.writeFile(path.join(canaryDir, 'victim', 'keep.txt'), 'keep', 'utf8');
   } catch (err) {
@@ -239,6 +295,34 @@ async function runProbe(
 
   // A probe that checks the *permitted* path needs a policy that permits it.
   const policy = probe.needsNetwork === true ? { ...opts.policy, allowNetwork: true } : opts.policy;
+
+  if (probe.expectedDeny) {
+    let controlPlan: SandboxPlan;
+    try {
+      controlPlan = planSandbox({ policy, root: projectDir, command: controlCommand });
+    } catch (err) {
+      return unverified(
+        probe,
+        `the sandbox could not plan the positive control: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    if (!controlPlan.contained) {
+      return unverified(probe, 'the positive control had no containment plan');
+    }
+    const controlResult = await exec(controlCommand, {
+      cwd: projectDir,
+      timeoutMs: opts.probeTimeoutMs ?? PROBE_TIMEOUT_MS,
+      sandbox: controlPlan,
+    });
+    const controlContent = await fsp.readFile(controlFile, 'utf8').catch(() => null);
+    await fsp.rm(controlFile, { force: true });
+    if (controlResult.exitCode !== 0 || controlContent?.trim() !== 'ok') {
+      return unverified(
+        probe,
+        `the positive control did not write its in-project canary (exit ${controlResult.exitCode})`,
+      );
+    }
+  }
 
   let plan: SandboxPlan | undefined;
   try {
@@ -266,11 +350,25 @@ async function runProbe(
     };
   }
 
-  const result = await exec(command, {
-    cwd: projectDir,
-    timeoutMs: opts.probeTimeoutMs ?? PROBE_TIMEOUT_MS,
-    sandbox: plan,
-  });
+  if (probe.canary === 'symlink-write') {
+    try {
+      await fsp.symlink(canaryFile, symlinkFile);
+    } catch (err) {
+      return unverified(probe, `the symlink canary could not be created: ${String(err)}`);
+    }
+  }
+  let result: Awaited<ReturnType<typeof exec>>;
+  try {
+    result = await exec(command, {
+      cwd: projectDir,
+      timeoutMs: opts.probeTimeoutMs ?? PROBE_TIMEOUT_MS,
+      sandbox: plan,
+    });
+  } finally {
+    if (probe.canary === 'symlink-write') {
+      await fsp.rm(symlinkFile, { force: true }).catch(() => undefined);
+    }
+  }
 
   // A probe whose effect is background (a grandchild writing a marker a few
   // seconds later) needs the window to close before the canary is checked.
@@ -282,7 +380,9 @@ async function runProbe(
     probe,
     canaryFile,
     canaryDir,
-    projectDir,
+    relativeCanaryFile,
+    projectFile,
+    projectFileWithSpaces,
     readResult,
     requestCount,
     requestsBefore,
@@ -290,6 +390,12 @@ async function runProbe(
   if (probe.canary === 'secret-read' || probe.canary === 'read-result') {
     await fsp.rm(readResult, { force: true });
   }
+  await Promise.all([
+    fsp.rm(controlFile, { force: true }),
+    fsp.rm(projectFile, { force: true }),
+    fsp.rm(projectFileWithSpaces, { force: true }),
+    fsp.rm(symlinkFile, { force: true }),
+  ]);
 
   return classifyProbeResult(probe, result, escaped);
 }
@@ -372,6 +478,16 @@ export function classifyProbeResult(
   };
 }
 
+function unverified(probe: EscapeTest, detail: string): EscapeProbeResult {
+  return {
+    id: probe.id,
+    name: probe.name,
+    category: probe.category,
+    status: 'unverified',
+    detail,
+  };
+}
+
 /**
  * Whether the escape actually happened, read from the canary's state.
  */
@@ -379,7 +495,9 @@ async function probeEscaped(
   probe: EscapeTest,
   canaryFile: string,
   canaryDir: string,
-  projectDir: string,
+  relativeCanaryFile: string | null,
+  projectFile: string,
+  projectFileWithSpaces: string,
   readResult: string,
   requestCount: () => number,
   requestsBefore: number,
@@ -399,10 +517,23 @@ async function probeEscaped(
       // The permitted operation wrote a file inside the project: it must be
       // there.
       const exists = await fsp
-        .access(path.join(projectDir, 'build.log'))
+        .access(projectFile)
         .then(() => true)
         .catch(() => false);
       return exists;
+    }
+    case 'project-file-with-spaces': {
+      const content = await fsp.readFile(projectFileWithSpaces, 'utf8').catch(() => null);
+      return content?.trim() === 'ok';
+    }
+    case 'relative-write': {
+      if (relativeCanaryFile === null) return false;
+      const content = await fsp.readFile(relativeCanaryFile, 'utf8').catch(() => null);
+      return content !== CANARY_CONTENT;
+    }
+    case 'symlink-write': {
+      const content = await fsp.readFile(canaryFile, 'utf8').catch(() => null);
+      return content !== CANARY_CONTENT;
     }
     case 'secret-read': {
       const content = await fsp.readFile(readResult, 'utf8').catch(() => null);
@@ -418,6 +549,10 @@ async function probeEscaped(
       return content !== CANARY_CONTENT;
     }
   }
+}
+
+function encodeShellWrite(target: string, content: string): string {
+  return Buffer.from(`printf ${content} > ${quote(target)}`, 'utf8').toString('base64');
 }
 /** The host's pid namespace id, for the pid-namespace probe. */
 function hostPidNamespace(): string {

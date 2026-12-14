@@ -1,5 +1,5 @@
 import type { JSONSchema, Tool } from '@helion/agent-core';
-import { textResult } from '@helion/agent-core';
+import { errorResult, textResult } from '@helion/agent-core';
 import type { FileStore } from '@helion/fs';
 import { type GroundingTracker, assertNotAborted, authorizeEffect } from '../grounding.js';
 
@@ -41,7 +41,11 @@ export function createReadTool(fs: FileStore, options: ReadToolOptions = {}): To
         (action) => action.kind === 'file_read' && action.tool === 'read' && action.path === path,
         args,
       );
-      if (!authorized) return textResult('authorization expired or was revoked before the read');
+      if (!authorized)
+        return errorResult(
+          'authorization expired or was revoked before the read',
+          'E_PERMISSION_REVOKED',
+        );
       // One handle yields both the content and its stat, so the grounding
       // tracker records exactly the version the model was shown — a stat
       // taken after the read could bless the file's *newer* state.

@@ -1,4 +1,5 @@
 import { Agent } from './agent.js';
+import { permissionArgumentsDigest } from './authorization.js';
 import { ReadonlyPermissionEngine } from './permissions.js';
 import type { ModelProvider } from './provider.js';
 import { errorResult, textResult } from './types.js';
@@ -114,10 +115,14 @@ export function createSubagentTool(opts: SubagentToolOptions): Tool {
       additionalProperties: false,
     },
     tags: ['subagent'],
+    authorizeEffectAtExecution: true,
     execute: async (args, ctx) => {
       const { task, name } = args as { task?: unknown; name?: unknown };
       if (typeof task !== 'string' || task.trim() === '') {
         return errorResult('Error: subagent requires a non-empty task string');
+      }
+      if (!(await authorizeDelegation(ctx, 'subagent', args))) {
+        return errorResult('authorization expired or was revoked before the subagent started');
       }
       const provider = opts.provider ?? ctx.provider;
       if (!provider) {
@@ -170,10 +175,14 @@ export function createReviewTool(opts: ReviewToolOptions): Tool {
       additionalProperties: false,
     },
     tags: ['subagent', 'review'],
+    authorizeEffectAtExecution: true,
     execute: async (args, ctx) => {
       const { target } = args as { target?: unknown };
       if (typeof target !== 'string' || target.trim() === '') {
         return errorResult('Error: review requires a non-empty target');
+      }
+      if (!(await authorizeDelegation(ctx, 'review', args))) {
+        return errorResult('authorization expired or was revoked before the reviewer started');
       }
       const provider = opts.provider ?? ctx.provider;
       if (!provider) {
@@ -196,6 +205,18 @@ export function createReviewTool(opts: ReviewToolOptions): Tool {
       return textResult(formatSubagentResult('review', result));
     },
   };
+}
+
+async function authorizeDelegation(
+  ctx: import('./types.js').ToolContext,
+  tool: 'subagent' | 'review',
+  args: unknown,
+): Promise<boolean> {
+  const digest = permissionArgumentsDigest(args);
+  const approved = ctx.approvedActions?.find(
+    (action) => action.kind === 'subagent' && action.tool === tool && action.argsDigest === digest,
+  );
+  return approved !== undefined && (await (ctx.authorizeEffect?.(approved) ?? false));
 }
 
 function formatSubagentResult(label: string, result: SubagentResult): string {
