@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -27,9 +27,16 @@ pub struct SidecarConfig {
 
 /// A spawned sidecar: the child process plus a slot that will hold the
 /// MessagePack socket writer once the sidecar has bound and we connect.
+///
+/// `ready` resolves when the sidecar acknowledges its session
+/// (`session_start` observed on either transport) or fails trying. The
+/// bridge awaits it before committing the session as active, so a
+/// session is never reported started when its writer slot is still
+/// empty or its child died during startup.
 pub struct SidecarHandle {
     pub child: CommandChild,
     pub writer: Arc<tokio::sync::Mutex<Option<ipc::WriteHalf>>>,
+    pub ready: tokio::sync::oneshot::Receiver<Result<(), String>>,
 }
 
 /// How long a `helion` query may take before the desktop gives up on it.
@@ -136,11 +143,21 @@ fn append_query_output(
     Ok(())
 }
 
-pub async fn spawn(app: &tauri::AppHandle, cfg: SidecarConfig) -> Result<SidecarHandle, String> {
-    spawn_inner(app.clone(), cfg).await
+pub async fn spawn(
+    app: &tauri::AppHandle,
+    cfg: SidecarConfig,
+    generation: u64,
+    committed_generation: Arc<AtomicU64>,
+) -> Result<SidecarHandle, String> {
+    spawn_inner(app.clone(), cfg, generation, committed_generation).await
 }
 
-async fn spawn_inner(app: tauri::AppHandle, cfg: SidecarConfig) -> Result<SidecarHandle, String> {
+async fn spawn_inner(
+    app: tauri::AppHandle,
+    cfg: SidecarConfig,
+    generation: u64,
+    committed_generation: Arc<AtomicU64>,
+) -> Result<SidecarHandle, String> {
     let cwd = PathBuf::from(&cfg.cwd);
     if !cwd.exists() {
         return Err(format!("cwd does not exist: {}", cwd.display()));
@@ -191,8 +208,14 @@ async fn spawn_inner(app: tauri::AppHandle, cfg: SidecarConfig) -> Result<Sideca
     let writer_slot: Arc<tokio::sync::Mutex<Option<ipc::WriteHalf>>> =
         Arc::new(tokio::sync::Mutex::new(None));
     let writer_slot_for_handle = writer_slot.clone();
+    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
+    let ready_signal: Arc<
+        std::sync::Mutex<Option<tokio::sync::oneshot::Sender<Result<(), String>>>>,
+    > = Arc::new(std::sync::Mutex::new(Some(ready_tx)));
+    let ready_signal_for_thread = ready_signal.clone();
 
     let _ = std::thread::spawn(move || {
+        let ready_signal = ready_signal_for_thread;
         async_runtime::block_on(async move {
             let mut stdout_buf: Vec<String> = Vec::new();
             let mut socket_ok = false;
@@ -226,20 +249,31 @@ async fn spawn_inner(app: tauri::AppHandle, cfg: SidecarConfig) -> Result<Sideca
                             let terminal_seen_for_pump = terminal_seen.clone();
                             let terminal_seen_for_cleanup = terminal_seen.clone();
                             let writer_slot_for_pump = writer_slot.clone();
+                            let ready_for_pump = ready_signal.clone();
+                            let committed_for_pump = committed_generation.clone();
+                            let generation_for_pump = generation;
                             let _ = async_runtime::spawn(async move {
                                 let result = ipc::pump_frames(reader, |value| {
                                     match value.get("type").and_then(serde_json::Value::as_str) {
                                         Some("session_start") => {
                                             terminal_seen_for_pump.store(false, Ordering::Relaxed);
+                                            signal_ready(&ready_for_pump, Ok(()));
                                         }
                                         Some("session_end") => {
                                             terminal_seen_for_pump.store(true, Ordering::Relaxed);
                                         }
                                         _ => {}
                                     }
+                                    if !should_forward(generation_for_pump, &committed_for_pump) {
+                                        return;
+                                    }
                                     let _ = app_events.emit(
                                         "agent://event",
-                                        attach_session_id(value, session_id_for_pump.as_deref()),
+                                        attach_session_context(
+                                            value,
+                                            session_id_for_pump.as_deref(),
+                                            generation_for_pump,
+                                        ),
                                     );
                                 })
                                 .await;
@@ -256,34 +290,38 @@ async fn spawn_inner(app: tauri::AppHandle, cfg: SidecarConfig) -> Result<Sideca
                                     })
                                 });
                                 if let Some(message) = error_message {
-                                    let _ = app_events.emit(
-                                        "agent://event",
-                                        attach_session_id(
-                                            serde_json::json!({
-                                                "type": "error",
-                                                "error": {
-                                                    "code": "E_IPC_EVENT_STREAM",
-                                                    "message": message,
-                                                },
-                                            }),
-                                            session_id_for_cleanup.as_deref(),
-                                        ),
-                                    );
-                                    if missing_terminal {
+                                    if should_forward(generation_for_pump, &committed_for_pump) {
                                         let _ = app_events.emit(
                                             "agent://event",
-                                            attach_session_id(
+                                            attach_session_context(
                                                 serde_json::json!({
-                                                    "type": "session_end",
-                                                    "reason": "error",
+                                                    "type": "error",
                                                     "error": {
                                                         "code": "E_IPC_EVENT_STREAM",
                                                         "message": message,
                                                     },
                                                 }),
                                                 session_id_for_cleanup.as_deref(),
+                                                generation_for_pump,
                                             ),
                                         );
+                                        if missing_terminal {
+                                            let _ = app_events.emit(
+                                                "agent://event",
+                                                attach_session_context(
+                                                    serde_json::json!({
+                                                        "type": "session_end",
+                                                        "reason": "error",
+                                                        "error": {
+                                                            "code": "E_IPC_EVENT_STREAM",
+                                                            "message": message,
+                                                        },
+                                                    }),
+                                                    session_id_for_cleanup.as_deref(),
+                                                    generation_for_pump,
+                                                ),
+                                            );
+                                        }
                                     }
                                 }
                             });
@@ -316,20 +354,24 @@ async fn spawn_inner(app: tauri::AppHandle, cfg: SidecarConfig) -> Result<Sideca
                                                 .and_then(serde_json::Value::as_str)
                                             {
                                                 Some("session_start") => {
-                                                    terminal_seen.store(false, Ordering::Relaxed)
+                                                    terminal_seen.store(false, Ordering::Relaxed);
+                                                    signal_ready(&ready_signal, Ok(()));
                                                 }
                                                 Some("session_end") => {
                                                     terminal_seen.store(true, Ordering::Relaxed)
                                                 }
                                                 _ => {}
                                             }
-                                            let _ = app_clone.emit(
-                                                "agent://event",
-                                                attach_session_id(
-                                                    value,
-                                                    event_session_id.as_deref(),
-                                                ),
-                                            );
+                                            if should_forward(generation, &committed_generation) {
+                                                let _ = app_clone.emit(
+                                                    "agent://event",
+                                                    attach_session_context(
+                                                        value,
+                                                        event_session_id.as_deref(),
+                                                        generation,
+                                                    ),
+                                                );
+                                            }
                                         }
                                         Err(err) => tracing::warn!(
                                             target: "sidecar",
@@ -348,6 +390,13 @@ async fn spawn_inner(app: tauri::AppHandle, cfg: SidecarConfig) -> Result<Sideca
                     }
                     Some(CommandEvent::Terminated(payload)) => {
                         tracing::info!(target: "sidecar", "terminated code={:?}", payload.code);
+                        signal_ready(
+                            &ready_signal,
+                            Err(format!(
+                                "sidecar exited before session acknowledgement (code {:?})",
+                                payload.code
+                            )),
+                        );
                         if socket_failed {
                             for line in stdout_buf.drain(..) {
                                 let _ = app_clone.emit("agent://event:raw", line);
@@ -360,10 +409,10 @@ async fn spawn_inner(app: tauri::AppHandle, cfg: SidecarConfig) -> Result<Sideca
                         // leaving a dead sidecar and dead IPC. Surface the exit
                         // and let the UI offer an explicit reconnect instead.
                         let clean = payload.code == Some(0) || payload.code == Some(130);
-                        if !clean {
+                        if !clean && should_forward(generation, &committed_generation) {
                             let _ = app_clone.emit(
                                 "agent://event",
-                                attach_session_id(serde_json::json!({
+                                attach_session_context(serde_json::json!({
                                     "type": "error",
                                     "error": {
                                         "message": format!(
@@ -371,15 +420,18 @@ async fn spawn_inner(app: tauri::AppHandle, cfg: SidecarConfig) -> Result<Sideca
                                             payload.code,
                                         ),
                                     },
-                                }), event_session_id.as_deref()),
+                                }), event_session_id.as_deref(), generation),
                             );
                         }
-                        if mark_terminal_if_missing(&terminal_seen) {
+                        if mark_terminal_if_missing(&terminal_seen)
+                            && should_forward(generation, &committed_generation)
+                        {
                             let _ = app_clone.emit(
                                 "agent://event",
-                                attach_session_id(
+                                attach_session_context(
                                     serde_json::json!({ "type": "session_end", "reason": "aborted" }),
                                     event_session_id.as_deref(),
+                                    generation,
                                 ),
                             );
                         }
@@ -395,7 +447,43 @@ async fn spawn_inner(app: tauri::AppHandle, cfg: SidecarConfig) -> Result<Sideca
     Ok(SidecarHandle {
         child,
         writer: writer_slot_for_handle,
+        ready: ready_rx,
     })
+}
+
+type ReadySignal = Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<Result<(), String>>>>>;
+
+/** Resolve the startup acknowledgement exactly once, on whichever path wins. */
+fn signal_ready(signal: &ReadySignal, result: Result<(), String>) {
+    let sender = signal.lock().ok().and_then(|mut slot| slot.take());
+    if let Some(sender) = sender {
+        let _ = sender.send(result);
+    }
+}
+
+/**
+ * Forward only events from the committed generation or the candidate
+ * generation being started. A replaced session's pump may still emit
+ * late events after a new session commits; those are stale and dropped
+ * here instead of crossing into the new session's stream.
+ */
+fn should_forward(generation: u64, committed_generation: &AtomicU64) -> bool {
+    generation >= committed_generation.load(Ordering::Relaxed)
+}
+
+fn attach_session_context(
+    mut value: serde_json::Value,
+    session_id: Option<&str>,
+    generation: u64,
+) -> serde_json::Value {
+    value = attach_session_id(value, session_id);
+    if let Some(object) = value.as_object_mut() {
+        object.insert(
+            "generation".to_string(),
+            serde_json::Value::Number(generation.into()),
+        );
+    }
+    value
 }
 
 fn attach_session_id(mut value: serde_json::Value, session_id: Option<&str>) -> serde_json::Value {
@@ -414,8 +502,11 @@ fn mark_terminal_if_missing(terminal_seen: &AtomicBool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{append_query_output, attach_session_id, mark_terminal_if_missing};
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use super::{
+        append_query_output, attach_session_context, attach_session_id, mark_terminal_if_missing,
+        should_forward,
+    };
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
     #[test]
     fn process_exit_does_not_duplicate_an_agent_terminal_event() {
@@ -425,6 +516,34 @@ mod tests {
 
         terminal_seen.store(false, Ordering::Relaxed);
         assert!(mark_terminal_if_missing(&terminal_seen));
+    }
+
+    #[test]
+    fn stale_generation_events_are_not_forwarded() {
+        let committed = AtomicU64::new(2);
+        assert!(!should_forward(1, &committed));
+        assert!(should_forward(2, &committed));
+        assert!(
+            should_forward(3, &committed),
+            "candidate generation passes during startup"
+        );
+    }
+
+    #[test]
+    fn sidecar_event_includes_its_generation() {
+        let event = attach_session_context(
+            serde_json::json!({ "type": "session_start" }),
+            Some("sess_current"),
+            3,
+        );
+        assert_eq!(
+            event.get("generation").and_then(serde_json::Value::as_u64),
+            Some(3)
+        );
+        assert_eq!(
+            event.get("session_id").and_then(serde_json::Value::as_str),
+            Some("sess_current")
+        );
     }
 
     #[test]

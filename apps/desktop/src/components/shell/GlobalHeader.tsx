@@ -36,7 +36,7 @@ import { useNotifier } from '../overlays/toastBridge.js';
 import { RenameDialog } from './RenameDialog.js';
 import type { LayoutMode } from './layout.js';
 
-type SidecarStatus = 'checking' | 'ready' | 'missing' | 'unknown';
+type SidecarStatus = 'checking' | 'ready' | 'starting' | 'missing' | 'unknown';
 
 const STATUS_META = {
   ready: { label: 'Ready', tone: 'success' as const, glyph: '\u25CF' },

@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,6 +12,10 @@ use crate::ipc;
 use crate::sidecar::{self, SidecarConfig};
 use crate::watcher::{self, WatcherHandle};
 
+/// The single session owner: one child, writer, watcher, workspace, and
+/// generation. A new session is built beside the current owner and only
+/// committed (replacing it) after the sidecar acknowledges its session;
+/// a failed startup leaves the previous owner untouched.
 #[derive(Default)]
 pub struct BridgeState {
     pub session_control: Arc<Mutex<()>>,
@@ -19,6 +24,12 @@ pub struct BridgeState {
     pub watcher: Arc<Mutex<Option<WatcherHandle>>>,
     pub active_session: Arc<Mutex<Option<ActiveSession>>>,
     pub workspace: Arc<Mutex<Option<PathBuf>>>,
+    /// Generation of the committed session. Events from older generations
+    /// are dropped by the sidecar pump; the candidate generation (last
+    /// committed + 1) may forward while its startup is in flight.
+    pub committed_generation: Arc<AtomicU64>,
+    /// True once the committed sidecar acknowledged its session.
+    pub session_ready: Arc<Mutex<bool>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +57,38 @@ impl BridgeState {
     async fn send_command(&self, payload: serde_json::Value) -> Result<(), String> {
         self.send_raw(payload).await
     }
+
+    /// Distinct readiness facts for the frontend status surface. Host
+    /// responsiveness is `ping`; these describe the sidecar itself:
+    /// whether its binary resolves, whether its socket is connected, and
+    /// whether the committed session acknowledged startup.
+    pub async fn sidecar_status_snapshot(&self) -> SidecarStatusSnapshot {
+        let connected = self.writer.lock().await.is_some();
+        let ready = *self.session_ready.lock().await;
+        let session_id = self
+            .active_session
+            .lock()
+            .await
+            .as_ref()
+            .map(|session| session.id.clone());
+        SidecarStatusSnapshot {
+            binary_present: ensure_sidecar_built(),
+            connected,
+            ready,
+            session_id,
+            generation: self.committed_generation.load(Ordering::Relaxed),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SidecarStatusSnapshot {
+    pub binary_present: bool,
+    pub connected: bool,
+    pub ready: bool,
+    pub session_id: Option<String>,
+    pub generation: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -62,6 +105,9 @@ pub struct StartSessionRequest {
 pub struct StartSessionResponse {
     pub session_id: String,
     pub model: String,
+    /// Generation of the committed session; events carry the same value
+    /// so the frontend can drop stale-session traffic after a switch.
+    pub generation: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -92,6 +138,11 @@ pub struct StopSessionRequest {
     pub session_id: String,
 }
 
+/// Bounded wait for the sidecar's session acknowledgement during start:
+/// long enough for a cold Bun binary boot, short enough that a wedged
+/// child surfaces as an actionable error instead of a stuck UI.
+const STARTUP_ACK_TIMEOUT_MS: u64 = 15_000;
+
 #[tauri::command]
 pub async fn start_session(
     app: AppHandle,
@@ -105,15 +156,6 @@ pub async fn start_session(
         return Err(format!("cwd is not a directory: {}", cwd_path.display()));
     }
 
-    {
-        let mut w = state.watcher.lock().await;
-        *w = None;
-        match watcher::watch(app.clone(), &cwd_path) {
-            Ok(handle) => *w = Some(handle),
-            Err(e) => tracing::warn!("watcher start failed: {e}"),
-        }
-    }
-
     let session_id = new_session_id()?;
 
     let model = req.model.clone().unwrap_or_else(|| "default".to_string());
@@ -125,24 +167,76 @@ pub async fn start_session(
         // survives a restart and the next turn sees the previous one.
         session_id: Some(session_id.clone()),
     };
-    let handle = sidecar::spawn(&app, cfg).await?;
+    let candidate_generation = state.committed_generation.load(Ordering::Relaxed) + 1;
+    let mut handle = sidecar::spawn(
+        &app,
+        cfg,
+        candidate_generation,
+        state.committed_generation.clone(),
+    )
+    .await?;
 
-    let mut slot = state.child.lock().await;
-    if let Some(old) = slot.take() {
-        let _ = old.kill();
+    // Await the acknowledgement before committing anything: the writer
+    // slot is only taken (and therefore only sendable) once this resolves.
+    let ack =
+        tokio::time::timeout(Duration::from_millis(STARTUP_ACK_TIMEOUT_MS), handle.ready).await;
+    let ack_result = match ack {
+        Ok(Ok(result)) => result,
+        Ok(Err(_closed)) => Err("sidecar closed before acknowledging its session".to_string()),
+        Err(_elapsed) => Err(format!(
+            "sidecar did not acknowledge its session within {STARTUP_ACK_TIMEOUT_MS}ms"
+        )),
+    };
+    if let Err(error) = ack_result {
+        let _ = handle.child.kill();
+        return Err(error);
     }
-    *slot = Some(handle.child);
+    let writer = handle.writer.lock().await.take();
+    let Some(writer) = writer else {
+        let _ = handle.child.kill();
+        return Err("sidecar socket not connected after acknowledgement".to_string());
+    };
 
-    let mut ws = state.writer.lock().await;
-    *ws = handle.writer.lock().await.take();
-    drop(ws);
+    // Prepare the watcher beside the current owner; install only on commit.
+    let new_watcher = match watcher::watch(app.clone(), &cwd_path) {
+        Ok(handle) => Some(handle),
+        Err(e) => {
+            tracing::warn!("watcher start failed: {e}");
+            None
+        }
+    };
+
+    // Commit: install the new owner, then dispose of the previous one.
+    state
+        .committed_generation
+        .store(candidate_generation, Ordering::Relaxed);
+    {
+        let mut slot = state.child.lock().await;
+        if let Some(old) = slot.take() {
+            let _ = old.kill();
+        }
+        *slot = Some(handle.child);
+    }
+    {
+        let mut ws = state.writer.lock().await;
+        *ws = Some(writer);
+    }
+    {
+        let mut w = state.watcher.lock().await;
+        *w = new_watcher;
+    }
     *state.active_session.lock().await = Some(ActiveSession {
         id: session_id.clone(),
         cwd: cwd_path.clone(),
     });
     *state.workspace.lock().await = Some(cwd_path);
+    *state.session_ready.lock().await = true;
 
-    Ok(StartSessionResponse { session_id, model })
+    Ok(StartSessionResponse {
+        session_id,
+        model,
+        generation: candidate_generation,
+    })
 }
 
 #[tauri::command]
@@ -265,6 +359,7 @@ pub async fn stop_session(
     let mut w = state.watcher.lock().await;
     *w = None;
     *state.active_session.lock().await = None;
+    *state.session_ready.lock().await = false;
     Ok(())
 }
 
@@ -459,6 +554,16 @@ mod tests {
             }))
             .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn status_snapshot_reports_disconnected_unready_state_by_default() {
+        let state = BridgeState::new();
+        let snapshot = state.sidecar_status_snapshot().await;
+        assert!(!snapshot.connected);
+        assert!(!snapshot.ready);
+        assert_eq!(snapshot.session_id, None);
+        assert_eq!(snapshot.generation, 0);
     }
 
     #[test]

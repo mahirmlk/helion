@@ -41,6 +41,17 @@ export type IpcSessionInfo = {
   model: string;
   cwd: string;
   startedAt: number;
+  /** Committed session generation; events carry the same value. */
+  generation: number;
+};
+
+/** Distinct readiness facts about the sidecar (see bridge.rs). */
+export type SidecarStatus = {
+  binaryPresent: boolean;
+  connected: boolean;
+  ready: boolean;
+  sessionId: string | null;
+  generation: number;
 };
 
 export type PermissionDecision = 'allow' | 'deny' | 'allow_always';
@@ -85,12 +96,16 @@ export type SessionFile = {
 export type WatchEvent = { path: string; kind: string };
 
 export async function startSession(req: StartSessionRequest): Promise<IpcSessionInfo> {
-  const res = await invoke<{ session_id: string; model: string }>('start_session', { req });
+  const res = await invoke<{ session_id: string; model: string; generation: number }>(
+    'start_session',
+    { req },
+  );
   return {
     id: res.session_id,
     model: res.model,
     cwd: req.cwd,
     startedAt: Date.now(),
+    generation: res.generation,
   };
 }
 
@@ -167,8 +182,13 @@ export async function getSandboxStatus(): Promise<SandboxStatus> {
   return invoke<SandboxStatus>('get_sandbox_status');
 }
 
+/** Host responsiveness only; says nothing about the sidecar. */
 export async function ping(): Promise<string> {
   return invoke<string>('ping');
+}
+
+export async function getSidecarStatus(): Promise<SidecarStatus> {
+  return invoke<SidecarStatus>('sidecar_status');
 }
 
 export async function subscribeToAgentEvents(
@@ -177,7 +197,7 @@ export async function subscribeToAgentEvents(
   return listen<DesktopAgentEvent>('agent://event', (e) => handler(e.payload));
 }
 
-type DesktopAgentEvent = AgentEvent & { session_id?: string };
+export type DesktopAgentEvent = AgentEvent & { session_id?: string; generation?: number };
 
 export async function subscribeToFileChanges(
   handler: (ev: WatchEvent) => void,

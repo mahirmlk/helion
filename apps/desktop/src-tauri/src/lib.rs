@@ -41,6 +41,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::ping,
+            commands::sidecar_status,
             commands::get_app_info,
             commands::get_sandbox_status,
             bridge::start_session,
