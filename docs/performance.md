@@ -431,7 +431,31 @@ That lazy-init pass has since been done for `--version`: the command registry
 and the system prompt are imported dynamically, so `--version` never evaluates
 them. On the compiled binary that is a modest saving — the image load dominates,
 and the warm `--version` p50 went from ~359ms to ~301ms — but on the source
-path it is the difference between ~3.3s and ~1.7s (`node --import tsx`).
+path it is the difference between ~3.3s and ~1.7s (`node --import tsx`). The
+bin entrypoint now also short-circuits a sole `--version`/`-V` argument before
+loading the program module at all.
+
+**Measured workload budgets (2026-12-14):** host Intel Core i5-8350U, 16 GB,
+Windows 11, Node 24.13.0 harness, Bun-compiled binary (93.5 MB). Numbers are
+host-and-runtime-specific; rerun (`bun run bench:workloads -- --out <file>`,
+`bun run bench:cold-start`, `bun run bench:repomap-10k`) before comparing.
+
+| Workload | Target | Measured p50 / p95 | Status |
+|---|---|---|---|
+| CLI `--version` cold start | 200 ms | 151 / 158 ms (9 runs) | **Met on this host** (was 237 / 279 ms on 2026-12-08 before the bin fast path) |
+| CLI `--help` / `sessions list` / `providers list` cold start | 200 ms (p50) | 160 / 201 ms; 172 / 194 ms; 168 / 179 ms | Met (p50) on this host |
+| Repo map 10k files | 5 s | cold 4015 / 4383 ms; warm 3463 / 4293 ms (Bun) | Met, close to ceiling on this host |
+| File read (`readWithStat`, 8 KiB) | — | 3.0 / 3.5 ms | Measured |
+| Edit apply (10k-line replace, journaled) | — | 22.6 / 41.4 ms | Measured |
+| Journal append (2 KiB snapshot) | — | 2.3 / 2.8 ms | Measured |
+| Compaction planning (240 msgs, stub summarizer) | loop never blocks | 0.05 / 0.26 ms local prep only | Measured (model summarization excluded by design; provider time is measured per-run in `run_metrics`) |
+| Retrieval query, BM25 over 100k chunks | — | 2.5–4.1 s p50 across runs | **Measured stress ceiling**: exact BM25 scoring + sort is linear in corpus size; product indexes are far smaller (file-count capped). Treat 100k as the ceiling probe, not a typical repo. Index build time is in the bench artifact. |
+| CLI event formatting | — | 0.5 ms per 1000 events | Measured |
+| Desktop sidecar startup (spawn + auth + `session_start`) | — | 0.74–1.02 s p50 across runs | Measured |
+| Desktop renderer frame p95 (repeatable) | 16 ms/frame | — | **Unmeasured as a benchmark**; the runtime `p95RenderTimeMs` telemetry in `/perf` is the current signal, not a reproducible render benchmark |
+| Provider TTFT / end-to-end task time & cost | — | — | Measured per live run (`run_metrics`, eval artifacts), not synthetically; depends on model/network |
+
+
 
 ---
 
