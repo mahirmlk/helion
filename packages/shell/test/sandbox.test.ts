@@ -4,6 +4,7 @@ import path from 'node:path';
 import { defaultPolicy } from '@helion/security/policy';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  RLIMIT_WRAPPER_SCRIPT,
   SandboxUnavailableError,
   buildBubblewrapArgs,
   buildSeatbeltProfile,
@@ -14,6 +15,7 @@ import {
   getSandboxCapabilityReport,
   planSandbox,
   sandboxAvailable,
+  wrapWithResourceLimits,
 } from '../src/index.js';
 
 let tmp: string;
@@ -150,6 +152,58 @@ describe('planSandbox — fail closed', () => {
     expect(plan.args).not.toContain('--allow-network');
   });
 
+  it('passes policy resource ceilings to the Windows helper', async () => {
+    const helper = path.join(tmp, 'helion-sandbox.exe');
+    await fsp.writeFile(helper, 'helper');
+    const plan = buildWindowsAppContainerPlan(
+      {
+        policy: {
+          ...defaultPolicy(),
+          backend: 'windows-job-object',
+          allowUnisolatedWindowsShell: true,
+          maxCpuSeconds: 42,
+          maxProcesses: 7,
+          maxProcessMemoryMb: 256,
+          maxJobMemoryMb: 512,
+        },
+        root: tmp,
+        command: 'echo hi',
+        platform: 'win32',
+      },
+      { command: 'cmd.exe', args: ['/d', '/c'] },
+      helper,
+    );
+    const argAfter = (flag: string): string | undefined =>
+      plan.args[plan.args.indexOf(flag) + 1];
+    expect(argAfter('--max-cpu-seconds')).toBe('42');
+    expect(argAfter('--max-processes')).toBe('7');
+    expect(argAfter('--max-process-memory-mb')).toBe('256');
+    expect(argAfter('--max-job-memory-mb')).toBe('512');
+    expect(plan.description).toContain('42s CPU-time limit');
+  });
+
+  it('wraps POSIX payloads with CPU and per-file-size rlimits', () => {
+    const wrapped = wrapWithResourceLimits({ command: '/bin/sh', args: ['-c'] }, {
+      ...defaultPolicy(),
+      maxCpuSeconds: 90,
+      maxFileSizeMb: 10,
+    });
+    expect(wrapped.command).toBe('/bin/sh');
+    expect(wrapped.args).toEqual([
+      '-c',
+      RLIMIT_WRAPPER_SCRIPT,
+      'helion-rlimit',
+      '90',
+      String(10 * 2048),
+      '/bin/sh',
+      '-c',
+    ]);
+    expect(RLIMIT_WRAPPER_SCRIPT).toContain('ulimit -t');
+    expect(RLIMIT_WRAPPER_SCRIPT).toContain('ulimit -f');
+    expect(RLIMIT_WRAPPER_SCRIPT).toContain('|| exit 70');
+    expect(RLIMIT_WRAPPER_SCRIPT).toContain('exec "$@"');
+  });
+
   it('an explicit opt-out is the only way to run without containment', () => {
     const plan = planSandbox({
       policy: { ...defaultPolicy(), backend: 'none' },
@@ -200,6 +254,19 @@ describe('sandbox capability report', () => {
     });
   });
 
+  it.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')(
+    'reports POSIX CPU enforcement but not memory/process/disk quotas',
+    () => {
+      const report = getSandboxCapabilityReport({ ...defaultPolicy(), backend: 'auto' });
+      if (!report.available) return; // mechanism unusable on this host; availability is covered elsewhere
+      expect(report.cpu).toBe('enforced');
+      expect(report.memory).toBe('not enforced');
+      expect(report.processCount).toBe('not enforced');
+      expect(report.disk).toBe('not enforced');
+      expect(report.reason).toContain('RLIMIT_CPU');
+    },
+  );
+
   it.skipIf(process.platform !== 'win32')(
     'reports Windows isolation after the helper profile probe succeeds',
     () => {
@@ -215,6 +282,10 @@ describe('sandbox capability report', () => {
         filesystemWriteOutside: 'enforced',
         network: 'enforced',
         processTree: 'enforced',
+        processCount: 'enforced',
+        memory: 'enforced',
+        cpu: 'enforced',
+        disk: 'not enforced',
       });
     },
   );

@@ -1,4 +1,5 @@
 export {
+  RESOURCE_LIMIT_BOUNDS,
   defaultPolicy,
   evaluateBinary,
   evaluateNetwork,
@@ -6,11 +7,13 @@ export {
   loadPolicy,
   matchesPattern,
   parsePolicyToml,
+  parseResourceLimit,
   policyFromEnv,
   PolicyLoadError,
   type Policy,
   type PolicyDecision,
   type PolicyRule,
+  type ResourceLimitField,
   type SandboxBackend,
 } from './policy.js';
 

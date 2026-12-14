@@ -100,18 +100,13 @@ mod imp {
     const CREATE_SUSPENDED: DWORD = 0x0000_0004;
     const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: DWORD = 0x0000_2000;
     const JOB_OBJECT_LIMIT_ACTIVE_PROCESS: DWORD = 0x0000_0008;
+    const JOB_OBJECT_LIMIT_PER_PROCESS_TIME: DWORD = 0x0000_0002;
+    const JOB_OBJECT_LIMIT_PER_JOB_TIME: DWORD = 0x0000_0004;
     const JOB_OBJECT_LIMIT_PROCESS_MEMORY: DWORD = 0x0000_0100;
     const JOB_OBJECT_LIMIT_JOB_MEMORY: DWORD = 0x0000_0200;
     const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS: DWORD = 9;
     const INFINITE: DWORD = 0xFFFF_FFFF;
     const WAIT_OBJECT_0: DWORD = 0;
-
-    /// The maximum number of processes in the job.
-    const MAX_JOB_PROCESSES: DWORD = 64;
-    /// Per-process memory ceiling: 2 GiB.
-    const MAX_PROCESS_MEMORY: usize = 2 * 1024 * 1024 * 1024;
-    /// Whole-job memory ceiling: 4 GiB.
-    const MAX_JOB_MEMORY: usize = 4 * 1024 * 1024 * 1024;
 
     #[repr(C)]
     #[derive(Clone, Copy, Default)]
@@ -226,6 +221,10 @@ mod imp {
         pub no_network: bool,
         pub appcontainer: bool,
         pub command: Vec<OsString>,
+        pub max_cpu_seconds: u64,
+        pub max_processes: u32,
+        pub max_process_memory_mb: u64,
+        pub max_job_memory_mb: u64,
     }
 
     pub fn run(opts: &Options) -> u32 {
@@ -233,7 +232,7 @@ mod imp {
             eprintln!("helion-sandbox: {reason}");
             return 70;
         }
-        let job = match create_job() {
+        let job = match create_job(opts) {
             Ok(job) => job,
             Err(e) => {
                 eprintln!("helion-sandbox: could not create the job object: {e}");
@@ -249,19 +248,27 @@ mod imp {
         }
     }
 
-    fn create_job() -> Result<HANDLE, String> {
+    fn create_job(opts: &Options) -> Result<HANDLE, String> {
         let job = unsafe { CreateJobObjectW(std::ptr::null_mut(), std::ptr::null()) };
         if job.is_null() {
             return Err(format!("CreateJobObjectW failed: {}", last_error()));
         }
+        // Job Object times are in 100ns units. The per-job user-time limit
+        // is the total CPU budget across the tree; combined with the
+        // shell executor's wall-time cap this bounds both dimensions.
+        let cpu_limit = (opts.max_cpu_seconds * 10_000_000) as i64;
         let mut info = ExtendedLimitInformation::default();
         info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
             | JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+            | JOB_OBJECT_LIMIT_PER_PROCESS_TIME
+            | JOB_OBJECT_LIMIT_PER_JOB_TIME
             | JOB_OBJECT_LIMIT_PROCESS_MEMORY
             | JOB_OBJECT_LIMIT_JOB_MEMORY;
-        info.BasicLimitInformation.ActiveProcessLimit = MAX_JOB_PROCESSES;
-        info.ProcessMemoryLimit = MAX_PROCESS_MEMORY;
-        info.JobMemoryLimit = MAX_JOB_MEMORY;
+        info.BasicLimitInformation.PerProcessUserTimeLimit = cpu_limit;
+        info.BasicLimitInformation.PerJobUserTimeLimit = cpu_limit;
+        info.BasicLimitInformation.ActiveProcessLimit = opts.max_processes;
+        info.ProcessMemoryLimit = (opts.max_process_memory_mb * 1024 * 1024) as usize;
+        info.JobMemoryLimit = (opts.max_job_memory_mb * 1024 * 1024) as usize;
         let ok = unsafe {
             SetInformationJobObject(
                 job,
@@ -505,6 +512,10 @@ mod imp {
         pub no_network: bool,
         pub appcontainer: bool,
         pub command: Vec<OsString>,
+        pub max_cpu_seconds: u64,
+        pub max_processes: u32,
+        pub max_process_memory_mb: u64,
+        pub max_job_memory_mb: u64,
     }
 
     pub fn run(_opts: &Options) -> u32 {
@@ -519,6 +530,29 @@ pub struct Invocation {
     pub no_network: bool,
     pub appcontainer: bool,
     pub command: Vec<OsString>,
+    pub max_cpu_seconds: u64,
+    pub max_processes: u32,
+    pub max_process_memory_mb: u64,
+    pub max_job_memory_mb: u64,
+}
+
+/// Resource-ceiling defaults, mirroring the TypeScript policy defaults.
+const DEFAULT_MAX_CPU_SECONDS: u64 = 600;
+const DEFAULT_MAX_PROCESSES: u32 = 64;
+const DEFAULT_MAX_PROCESS_MEMORY_MB: u64 = 2048;
+const DEFAULT_MAX_JOB_MEMORY_MB: u64 = 4096;
+
+fn parse_limit_value(flag: &str, raw: &OsString, min: u64, max: u64) -> Result<u64, String> {
+    let text = raw.to_string_lossy();
+    let value: u64 = text
+        .parse()
+        .map_err(|_| format!("{flag} requires an integer value, got \"{text}\""))?;
+    if !(min..=max).contains(&value) {
+        return Err(format!(
+            "{flag} must be between {min} and {max}, got {value}"
+        ));
+    }
+    Ok(value)
 }
 
 fn validate_network_policy(no_network: bool, appcontainer: bool) -> Result<(), &'static str> {
@@ -552,12 +586,48 @@ fn parse_args(args: &[OsString]) -> Result<Invocation, String> {
     let mut root = PathBuf::from(".");
     let mut no_network = true;
     let mut appcontainer = false;
+    let mut max_cpu_seconds = DEFAULT_MAX_CPU_SECONDS;
+    let mut max_processes = DEFAULT_MAX_PROCESSES;
+    let mut max_process_memory_mb = DEFAULT_MAX_PROCESS_MEMORY_MB;
+    let mut max_job_memory_mb = DEFAULT_MAX_JOB_MEMORY_MB;
     let mut command: Vec<OsString> = Vec::new();
     let mut i = 0usize;
     while i < args.len() {
         let a = args[i].to_string_lossy().to_string();
         if a == "--root" && i + 1 < args.len() {
             root = PathBuf::from(&args[i + 1]);
+            i += 2;
+            continue;
+        }
+        if a == "--max-cpu-seconds" {
+            let raw = args
+                .get(i + 1)
+                .ok_or_else(|| "--max-cpu-seconds requires a value".to_string())?;
+            max_cpu_seconds = parse_limit_value("--max-cpu-seconds", raw, 1, 600)?;
+            i += 2;
+            continue;
+        }
+        if a == "--max-processes" {
+            let raw = args
+                .get(i + 1)
+                .ok_or_else(|| "--max-processes requires a value".to_string())?;
+            max_processes = parse_limit_value("--max-processes", raw, 1, 1024)? as u32;
+            i += 2;
+            continue;
+        }
+        if a == "--max-process-memory-mb" {
+            let raw = args
+                .get(i + 1)
+                .ok_or_else(|| "--max-process-memory-mb requires a value".to_string())?;
+            max_process_memory_mb = parse_limit_value("--max-process-memory-mb", raw, 16, 65_536)?;
+            i += 2;
+            continue;
+        }
+        if a == "--max-job-memory-mb" {
+            let raw = args
+                .get(i + 1)
+                .ok_or_else(|| "--max-job-memory-mb requires a value".to_string())?;
+            max_job_memory_mb = parse_limit_value("--max-job-memory-mb", raw, 16, 131_072)?;
             i += 2;
             continue;
         }
@@ -592,6 +662,10 @@ fn parse_args(args: &[OsString]) -> Result<Invocation, String> {
         no_network,
         appcontainer,
         command,
+        max_cpu_seconds,
+        max_processes,
+        max_process_memory_mb,
+        max_job_memory_mb,
     })
 }
 
@@ -625,7 +699,7 @@ fn main() -> ExitCode {
         Ok(invocation) => invocation,
         Err(reason) => {
             eprintln!("helion-sandbox: {reason}");
-            eprintln!("usage: helion-sandbox --root <dir> [--appcontainer] [--no-network|--allow-network] -- <command> [args...]");
+            eprintln!("usage: helion-sandbox --root <dir> [--appcontainer] [--no-network|--allow-network] [--max-cpu-seconds N] [--max-processes N] [--max-process-memory-mb N] [--max-job-memory-mb N] -- <command> [args...]");
             return ExitCode::from(71u8);
         }
     };
@@ -634,6 +708,10 @@ fn main() -> ExitCode {
         no_network: invocation.no_network,
         appcontainer: invocation.appcontainer,
         command: invocation.command,
+        max_cpu_seconds: invocation.max_cpu_seconds,
+        max_processes: invocation.max_processes,
+        max_process_memory_mb: invocation.max_process_memory_mb,
+        max_job_memory_mb: invocation.max_job_memory_mb,
     };
     let code = run_with_network_policy(opts.no_network, opts.appcontainer, || imp::run(&opts));
     // The child's exit code is a u32: truncating it to a u8 would turn an
@@ -737,6 +815,87 @@ mod tests {
         assert!(parse_args(&args(&[])).is_err());
         assert!(parse_args(&args(&["--root", "/tmp"])).is_err());
         assert!(parse_args(&args(&["--"])).is_err());
+    }
+
+    #[test]
+    fn parses_resource_limit_flags_and_defaults() {
+        let invocation = parse_args(&args(&[
+            "--max-cpu-seconds",
+            "30",
+            "--max-processes",
+            "8",
+            "--max-process-memory-mb",
+            "512",
+            "--max-job-memory-mb",
+            "1024",
+            "--",
+            "echo",
+            "hi",
+        ]))
+        .expect("parsed");
+        assert_eq!(invocation.max_cpu_seconds, 30);
+        assert_eq!(invocation.max_processes, 8);
+        assert_eq!(invocation.max_process_memory_mb, 512);
+        assert_eq!(invocation.max_job_memory_mb, 1024);
+
+        let defaulted = parse_args(&args(&["--", "echo", "hi"])).expect("parsed");
+        assert_eq!(defaulted.max_cpu_seconds, 600);
+        assert_eq!(defaulted.max_processes, 64);
+        assert_eq!(defaulted.max_process_memory_mb, 2048);
+        assert_eq!(defaulted.max_job_memory_mb, 4096);
+    }
+
+    #[test]
+    fn rejects_invalid_resource_limit_flags() {
+        for flag_args in [
+            vec!["--max-cpu-seconds", "0"],
+            vec!["--max-cpu-seconds", "601"],
+            vec!["--max-cpu-seconds", "abc"],
+            vec!["--max-cpu-seconds"],
+            vec!["--max-processes", "0"],
+            vec!["--max-processes", "1025"],
+            vec!["--max-process-memory-mb", "8"],
+            vec!["--max-job-memory-mb", "-1"],
+        ] {
+            let mut full = flag_args.clone();
+            full.extend(["--", "echo", "hi"]);
+            assert!(
+                parse_args(&args(&full)).is_err(),
+                "expected rejection for {flag_args:?}"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn job_object_cpu_limit_terminates_a_busy_command() {
+        // A tight CPU loop must be killed by the Job Object user-time
+        // limit instead of running until some external timeout. The
+        // assertion is on bounded wall time, not on the exit code the
+        // terminated process reports.
+        let opts = imp::Options {
+            root: std::env::temp_dir(),
+            no_network: false,
+            appcontainer: false,
+            command: vec![
+                OsString::from("powershell.exe"),
+                OsString::from("-NoProfile"),
+                OsString::from("-NonInteractive"),
+                OsString::from("-Command"),
+                OsString::from("while($true){}"),
+            ],
+            max_cpu_seconds: 1,
+            max_processes: 4,
+            max_process_memory_mb: 512,
+            max_job_memory_mb: 1024,
+        };
+        let started = std::time::Instant::now();
+        let _code = imp::run(&opts);
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < std::time::Duration::from_secs(20),
+            "busy command was not CPU-limited (elapsed {elapsed:?})"
+        );
     }
 }
 

@@ -8,6 +8,7 @@ export {
   type ShellInvocation,
 } from './platform.js';
 export {
+  RLIMIT_WRAPPER_SCRIPT,
   buildBubblewrapArgs,
   buildWindowsAppContainerPlan,
   buildSeatbeltProfile,
@@ -17,6 +18,7 @@ export {
   pathDirectories,
   planSandbox,
   sandboxAvailable,
+  wrapWithResourceLimits,
   SandboxUnavailableError,
   type SandboxBackend,
   type SandboxCapabilityReport,
