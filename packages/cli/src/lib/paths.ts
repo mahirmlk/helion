@@ -58,10 +58,7 @@ export function projectSessionsDir(cwd: string, dataDir: string = defaultDataDir
   return path.join(sessionsDir(dataDir), projectHash(cwd));
 }
 
-export function legacyProjectSessionsDir(
-  cwd: string,
-  dataDir: string = defaultDataDir(),
-): string {
+export function legacyProjectSessionsDir(cwd: string, dataDir: string = defaultDataDir()): string {
   return path.join(sessionsDir(dataDir), legacyProjectHash(cwd));
 }
 
@@ -75,10 +72,7 @@ export function legacyProjectSessionsDir(
  * attempted). Concurrent migrations race on the rename; the loser sees
  * the source gone and simply uses the migrated directory.
  */
-export function ensureProjectSessionsDir(
-  cwd: string,
-  dataDir: string = defaultDataDir(),
-): string {
+export function ensureProjectSessionsDir(cwd: string, dataDir: string = defaultDataDir()): string {
   const dir = projectSessionsDir(cwd, dataDir);
   const legacyDir = legacyProjectSessionsDir(cwd, dataDir);
   if (legacyDir !== dir && existsSync(legacyDir) && !existsSync(dir)) {

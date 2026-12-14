@@ -382,9 +382,7 @@ describe('FileStore — path jail', () => {
       // Remove the junction itself (and the renamed original) before the
       // outside tree: leaving the junction for the suite cleanup makes
       // the recursive remove fail with ENOTEMPTY on Windows.
-      await fsp
-        .rm(insideDir, { recursive: true, force: true })
-        .catch(() => {});
+      await fsp.rm(insideDir, { recursive: true, force: true }).catch(() => {});
       await fsp.rm(`${insideDir}-original`, { recursive: true, force: true }).catch(() => {});
       await fsp.rm(outside, { recursive: true, force: true });
     }

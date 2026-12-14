@@ -80,9 +80,7 @@ export async function loadSubagents(
         registry.register({
           name: parsed.name,
           description: typeof parsed.description === 'string' ? parsed.description : '',
-          ...(typeof parsed.systemPrompt === 'string'
-            ? { systemPrompt: parsed.systemPrompt }
-            : {}),
+          ...(typeof parsed.systemPrompt === 'string' ? { systemPrompt: parsed.systemPrompt } : {}),
           ...(typeof parsed.model === 'string' && parsed.model.trim() !== ''
             ? { model: parsed.model }
             : {}),

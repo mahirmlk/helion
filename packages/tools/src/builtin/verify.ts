@@ -109,8 +109,7 @@ export function createVerifyTool(options: VerifyToolOptions = {}): Tool {
                 (action) => action.kind === 'shell' && action.command === check.command,
               ),
             );
-      const attemptedBackend =
-        detectSandboxBackend(policy, process.platform) ?? 'auto';
+      const attemptedBackend = detectSandboxBackend(policy, process.platform) ?? 'auto';
       if (checks.length === 0) {
         const result: VerificationResult = {
           status: 'tests_not_run',
@@ -196,9 +195,7 @@ export function createVerifyTool(options: VerifyToolOptions = {}): Tool {
         data: result,
         meta: {
           backend: observedBackend,
-          phase: result.checks.some((check) =>
-            check.summary.startsWith('E_SANDBOX_SETUP:'),
-          )
+          phase: result.checks.some((check) => check.summary.startsWith('E_SANDBOX_SETUP:'))
             ? 'spawn_failed'
             : result.checks.some((check) => check.summary.startsWith('E_TOOL_TIMEOUT:'))
               ? 'timeout'

@@ -18,12 +18,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { decode, encode } from '@msgpack/msgpack';
-import { FileStore } from '../packages/fs/src/index.ts';
-import { SessionStore } from '../packages/sessions/src/index.ts';
+import { formatEvent } from '../packages/cli/src/lib/event-format.ts';
 import { ContextManager, DEFAULT_BUDGET } from '../packages/context/src/manager.ts';
 import { ApproxTokenizer } from '../packages/context/src/tokenizer.ts';
+import { FileStore } from '../packages/fs/src/index.ts';
 import { RagIndex } from '../packages/rag/src/store.ts';
-import { formatEvent } from '../packages/cli/src/lib/event-format.ts';
+import { SessionStore } from '../packages/sessions/src/index.ts';
 import { parsePositiveSafeInteger } from './lib/numeric-args.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
@@ -82,7 +82,10 @@ async function benchFsRead(reps) {
     const store = await FileStore.create(root);
     await timeReps(3, (i) => store.readWithStat(`file-${i % 200}.ts`));
     const samples = await timeReps(reps, (i) => store.readWithStat(`file-${i % 200}.ts`));
-    return summarize('fs-read (8KiB file, readWithStat)', samples, { files: 200, bytesPerFile: 8192 });
+    return summarize('fs-read (8KiB file, readWithStat)', samples, {
+      files: 200,
+      bytesPerFile: 8192,
+    });
   } finally {
     await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
@@ -129,9 +132,7 @@ async function benchJournal(reps) {
       nextContent: 'y'.repeat(2000),
     };
     await timeReps(3, () => store.appendFileSnapshot('bench-session', entry));
-    const samples = await timeReps(reps, () =>
-      store.appendFileSnapshot('bench-session', entry),
-    );
+    const samples = await timeReps(reps, () => store.appendFileSnapshot('bench-session', entry));
     return summarize('journal-append (2KiB snapshot)', samples, { bytesPerEntry: 4000 });
   } finally {
     await store.close().catch(() => {});
@@ -142,7 +143,11 @@ async function benchJournal(reps) {
 // ---------------------------------------------------------- compaction
 async function benchCompaction(reps) {
   const tokenizer = new ApproxTokenizer();
-  const mgr = new ContextManager(tokenizer, { ...DEFAULT_BUDGET, total: 20_000, historyMax: 18_000 });
+  const mgr = new ContextManager(tokenizer, {
+    ...DEFAULT_BUDGET,
+    total: 20_000,
+    historyMax: 18_000,
+  });
   const filler = 'The quick brown fox jumps over the lazy dog. '.repeat(30);
   const history = [];
   for (let i = 0; i < 240; i++) {
@@ -230,7 +235,8 @@ function benchEventFormat(reps) {
     let total = 0;
     for (const ev of events) {
       const formatted = formatEvent(ev);
-      if (typeof formatted !== 'string') throw new Error('formatEvent returned no string for tool_result');
+      if (typeof formatted !== 'string')
+        throw new Error('formatEvent returned no string for tool_result');
       total += formatted.length;
     }
     if (total === 0) throw new Error('formatEvent produced no output');
@@ -287,7 +293,10 @@ async function benchIpcSidecar(reps) {
     const start = performance.now();
     try {
       await new Promise((resolve, reject) => {
-        const deadline = setTimeout(() => reject(new Error('sidecar did not emit session_start in 15s')), 15_000);
+        const deadline = setTimeout(
+          () => reject(new Error('sidecar did not emit session_start in 15s')),
+          15_000,
+        );
         let buffer = Buffer.alloc(0);
         let socket;
         let attempts = 0;
@@ -305,32 +314,32 @@ async function benchIpcSidecar(reps) {
           attachSocket(socket);
         };
         const attachSocket = (s) => {
-        s.once('connect', () => {
-          const payload = Buffer.from(encode({ type: 'auth', protocol_version: 1, token }));
-          const header = Buffer.allocUnsafe(4);
-          header.writeUInt32BE(payload.length, 0);
-          s.write(Buffer.concat([header, payload]));
-        });
-        s.on('data', (chunk) => {
-          buffer = Buffer.concat([buffer, chunk]);
-          while (buffer.length >= 4) {
-            const len = buffer.readUInt32BE(0);
-            if (buffer.length < 4 + len) break;
-            const frame = buffer.subarray(4, 4 + len);
-            buffer = buffer.subarray(4 + len);
-            try {
-              const decoded = decode(frame);
-              if (decoded && typeof decoded === 'object' && decoded.type === 'session_start') {
-                clearTimeout(deadline);
-                s.destroy();
-                resolve();
-                return;
+          s.once('connect', () => {
+            const payload = Buffer.from(encode({ type: 'auth', protocol_version: 1, token }));
+            const header = Buffer.allocUnsafe(4);
+            header.writeUInt32BE(payload.length, 0);
+            s.write(Buffer.concat([header, payload]));
+          });
+          s.on('data', (chunk) => {
+            buffer = Buffer.concat([buffer, chunk]);
+            while (buffer.length >= 4) {
+              const len = buffer.readUInt32BE(0);
+              if (buffer.length < 4 + len) break;
+              const frame = buffer.subarray(4, 4 + len);
+              buffer = buffer.subarray(4 + len);
+              try {
+                const decoded = decode(frame);
+                if (decoded && typeof decoded === 'object' && decoded.type === 'session_start') {
+                  clearTimeout(deadline);
+                  s.destroy();
+                  resolve();
+                  return;
+                }
+              } catch {
+                // partial frame; keep reading
               }
-            } catch {
-              // partial frame; keep reading
             }
-          }
-        });
+          });
         };
         connect();
       });
@@ -342,7 +351,9 @@ async function benchIpcSidecar(reps) {
       await rm(workdir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   }
-  return summarize('ipc-sidecar-startup (spawn+auth+session_start)', samples, { binary: path.basename(binary) });
+  return summarize('ipc-sidecar-startup (spawn+auth+session_start)', samples, {
+    binary: path.basename(binary),
+  });
 }
 
 // ------------------------------------------------------------------ main
@@ -376,7 +387,9 @@ async function main() {
     else if (a === '--reps') repsOverride = parsePositiveSafeInteger(args[++i] ?? '', '--reps');
     else if (a === '--out') outPath = args[++i] ?? '';
     else if (a === '--help' || a === '-h') {
-      console.log(`Usage: node --import tsx scripts/bench-workloads.mjs [--bench <${Object.keys(BENCHES).join('|')}|all>] [--reps <n>] [--out <file>]`);
+      process.stdout.write(
+        `Usage: node --import tsx scripts/bench-workloads.mjs [--bench <${Object.keys(BENCHES).join('|')}|all>] [--reps <n>] [--out <file>]\n`,
+      );
       return;
     } else {
       throw new Error(`unknown arg: ${a}`);
@@ -384,7 +397,10 @@ async function main() {
   }
   const names = bench === 'all' ? Object.keys(BENCHES) : [bench];
   for (const name of names) {
-    if (!BENCHES[name]) throw new Error(`unknown bench "${name}" (expected one of ${Object.keys(BENCHES).join(', ')}, all)`);
+    if (!BENCHES[name])
+      throw new Error(
+        `unknown bench "${name}" (expected one of ${Object.keys(BENCHES).join(', ')}, all)`,
+      );
   }
   const { version } = await import('../packages/cli/src/version.ts');
   const results = [];
@@ -394,8 +410,8 @@ async function main() {
     try {
       const result = await BENCHES[name](reps);
       results.push(result);
-      console.log(
-        `${result.name}: p50=${result.p50Ms}ms p95=${result.p95Ms}ms min=${result.minMs}ms max=${result.maxMs}ms (n=${result.reps})`,
+      process.stdout.write(
+        `${result.name}: p50=${result.p50Ms}ms p95=${result.p95Ms}ms min=${result.minMs}ms max=${result.maxMs}ms (n=${result.reps})\n`,
       );
     } catch (err) {
       failed = true;
@@ -412,7 +428,7 @@ async function main() {
   };
   if (outPath) {
     await writeFile(outPath, `${JSON.stringify(artifact, null, 2)}\n`, 'utf8');
-    console.log(`artifact written: ${outPath}`);
+    process.stdout.write(`artifact written: ${outPath}\n`);
   }
   if (failed) process.exitCode = 1;
 }

@@ -1,9 +1,4 @@
-import {
-  errorResult,
-  stringifyToolResult,
-  type Tool,
-  type ToolResult,
-} from '@helion/agent-core';
+import { type Tool, type ToolResult, errorResult, stringifyToolResult } from '@helion/agent-core';
 import { HookRunner } from '@helion/hooks';
 import { redactSecrets } from '@helion/security';
 import { loadExtensionContext } from './extensions.js';
@@ -60,7 +55,10 @@ export function withHooks(tools: Tool[], runner: HookRunner, cwd: string): Tool[
     execute: async (args, ctx) => {
       const signal = ctx.abortSignal;
       const cwdForHook = ctx.cwd || cwd;
-      const pre = await runner.run({ type: 'pre-tool-call', tool: tool.name, args, cwd: cwdForHook }, signal);
+      const pre = await runner.run(
+        { type: 'pre-tool-call', tool: tool.name, args, cwd: cwdForHook },
+        signal,
+      );
       if (pre.exitCode !== 0) {
         return errorResult(
           `[hook pre-tool-call vetoed ${tool.name}] ${hookNote(pre)}`.trim(),
@@ -88,7 +86,10 @@ export function withHooks(tools: Tool[], runner: HookRunner, cwd: string): Tool[
           signal,
         );
         if (postEdit.exitCode !== 0) {
-          out = appendNote(out, `[hook post-edit failed (${postEdit.exitCode})] ${hookNote(postEdit)}`.trim());
+          out = appendNote(
+            out,
+            `[hook post-edit failed (${postEdit.exitCode})] ${hookNote(postEdit)}`.trim(),
+          );
         }
       }
       const post = await runner.run(
@@ -96,7 +97,10 @@ export function withHooks(tools: Tool[], runner: HookRunner, cwd: string): Tool[
         signal,
       );
       if (post.exitCode !== 0) {
-        out = appendNote(out, `[hook post-tool-call failed (${post.exitCode})] ${hookNote(post)}`.trim());
+        out = appendNote(
+          out,
+          `[hook post-tool-call failed (${post.exitCode})] ${hookNote(post)}`.trim(),
+        );
       }
       return out;
     },

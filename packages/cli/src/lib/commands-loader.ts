@@ -11,8 +11,8 @@ import {
   planSandbox,
   sanitizeChildEnv,
 } from '@helion/shell';
-import { load } from 'js-yaml';
 import { loadSkills } from '@helion/skills';
+import { load } from 'js-yaml';
 import { loadExtensionContext } from './extensions.js';
 import { defaultConfigDir, pathExists } from './paths.js';
 

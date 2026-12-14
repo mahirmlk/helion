@@ -156,12 +156,7 @@ async function runChatWithLease(flags: ChatFlags): Promise<void> {
     },
   });
   try {
-    const {
-      config,
-      explicit,
-      projectTrustFingerprint,
-      serverOrigins,
-    } = await loadMcpConfig({
+    const { config, explicit, projectTrustFingerprint, serverOrigins } = await loadMcpConfig({
       ...(flags.mcpConfigPath ? { explicitPath: flags.mcpConfigPath } : {}),
       cwd: flags.cwd,
       userConfigPath: path.join(defaultConfigDir(), 'mcp.json'),

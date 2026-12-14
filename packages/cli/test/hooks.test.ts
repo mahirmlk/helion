@@ -64,20 +64,23 @@ describe('withHooks', () => {
     }
   });
 
-  it.skipIf(!sandboxOk)('lets the call through when the hook succeeds and passes data via env to the hook', async () => {
-    const marker = path.join(tmp, 'hook-saw.txt');
-    const { tool, calls } = spyTool('echo');
-    const script =
-      process.platform === 'win32'
-        ? `echo %HELION_TOOL%> "${marker}"`
-        : `printf %s "$HELION_TOOL" > "${marker}"`;
-    const runner = new HookRunner({ 'pre-tool-call': script });
-    const [wrapped] = withHooks([tool], runner, tmp);
-    const out = await wrapped!.execute({ message: 'hi' }, ctx());
-    expect(calls).toEqual([{ message: 'hi' }]);
-    expect(out.type).toBe('text');
-    await expect(fsp.readFile(marker, 'utf8')).resolves.toContain('echo');
-  });
+  it.skipIf(!sandboxOk)(
+    'lets the call through when the hook succeeds and passes data via env to the hook',
+    async () => {
+      const marker = path.join(tmp, 'hook-saw.txt');
+      const { tool, calls } = spyTool('echo');
+      const script =
+        process.platform === 'win32'
+          ? `echo %HELION_TOOL%> "${marker}"`
+          : `printf %s "$HELION_TOOL" > "${marker}"`;
+      const runner = new HookRunner({ 'pre-tool-call': script });
+      const [wrapped] = withHooks([tool], runner, tmp);
+      const out = await wrapped!.execute({ message: 'hi' }, ctx());
+      expect(calls).toEqual([{ message: 'hi' }]);
+      expect(out.type).toBe('text');
+      await expect(fsp.readFile(marker, 'utf8')).resolves.toContain('echo');
+    },
+  );
 
   it.skipIf(!sandboxOk)('appends a nonfatal warning when post-tool-call fails', async () => {
     const { tool, calls } = spyTool('echo');

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { SessionStore } from '@helion/sessions';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { pruneSessions, setSessionPinned } from '../src/commands/sessions.js';
 import {
   ensureProjectSessionsDir,
   legacyProjectHash,
@@ -10,7 +11,6 @@ import {
   projectHash,
   projectSessionsDir,
 } from '../src/lib/paths.js';
-import { pruneSessions, setSessionPinned } from '../src/commands/sessions.js';
 
 let tmp: string;
 let cwd: string;
@@ -117,11 +117,11 @@ describe('sessions prune', () => {
   });
 
   it('rejects invalid retention windows', async () => {
-    await expect(
-      pruneSessions({ cwd, dataDir, olderThanDays: 0 }),
-    ).rejects.toThrow(/older-than-days/);
-    await expect(
-      pruneSessions({ cwd, dataDir, olderThanDays: Number.NaN }),
-    ).rejects.toThrow(/older-than-days/);
+    await expect(pruneSessions({ cwd, dataDir, olderThanDays: 0 })).rejects.toThrow(
+      /older-than-days/,
+    );
+    await expect(pruneSessions({ cwd, dataDir, olderThanDays: Number.NaN })).rejects.toThrow(
+      /older-than-days/,
+    );
   });
 });

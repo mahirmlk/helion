@@ -144,12 +144,7 @@ export async function runSessionsPrune(flags: SessionsPruneFlags): Promise<void>
 }
 
 export async function runSessionsPin(flags: SessionsDeleteFlags): Promise<void> {
-  const ok = await setSessionPinned(
-    flags.sessionId,
-    flags.cwd,
-    flags.dataDir,
-    true,
-  );
+  const ok = await setSessionPinned(flags.sessionId, flags.cwd, flags.dataDir, true);
   if (!ok) {
     process.stderr.write(`session not found: ${flags.sessionId}\n`);
     process.exitCode = 1;
@@ -159,12 +154,7 @@ export async function runSessionsPin(flags: SessionsDeleteFlags): Promise<void> 
 }
 
 export async function runSessionsUnpin(flags: SessionsDeleteFlags): Promise<void> {
-  const ok = await setSessionPinned(
-    flags.sessionId,
-    flags.cwd,
-    flags.dataDir,
-    false,
-  );
+  const ok = await setSessionPinned(flags.sessionId, flags.cwd, flags.dataDir, false);
   if (!ok) {
     process.stderr.write(`session not found: ${flags.sessionId}\n`);
     process.exitCode = 1;

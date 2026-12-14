@@ -362,19 +362,11 @@ function applyTomlKey(policy: Policy, key: string, value: string): void {
       return;
     case 'maxJobMemoryMb':
     case 'max_job_memory_mb':
-      policy.maxJobMemoryMb = parseResourceLimit(
-        'maxJobMemoryMb',
-        stripQuotes(value),
-        '<inline>',
-      );
+      policy.maxJobMemoryMb = parseResourceLimit('maxJobMemoryMb', stripQuotes(value), '<inline>');
       return;
     case 'maxFileSizeMb':
     case 'max_file_size_mb':
-      policy.maxFileSizeMb = parseResourceLimit(
-        'maxFileSizeMb',
-        stripQuotes(value),
-        '<inline>',
-      );
+      policy.maxFileSizeMb = parseResourceLimit('maxFileSizeMb', stripQuotes(value), '<inline>');
       return;
     default:
       throw new PolicyLoadError('<inline>', `unknown policy key "${key}"`);

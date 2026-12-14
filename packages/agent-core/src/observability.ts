@@ -529,8 +529,7 @@ function auditEntries(
                 command: redact(check.command, 300),
                 cwd: redact(cwd, 300),
                 sandbox_backend: event.meta?.backend ?? null,
-                sandbox_phase:
-                  errorCode === 'E_SANDBOX_SETUP' ? 'spawn_failed' : 'timeout',
+                sandbox_phase: errorCode === 'E_SANDBOX_SETUP' ? 'spawn_failed' : 'timeout',
               },
               message: redact(check.summary, 400),
             }));

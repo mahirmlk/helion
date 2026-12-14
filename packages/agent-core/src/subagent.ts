@@ -188,9 +188,7 @@ export function createSubagentTool(opts: SubagentToolOptions): Tool {
             );
           }
           childProvider = switched;
-          definitionNote = [definitionNote, `model ${definition.model}`]
-            .filter(Boolean)
-            .join('; ');
+          definitionNote = [definitionNote, `model ${definition.model}`].filter(Boolean).join('; ');
         }
       }
       const result = await runSubagent({
