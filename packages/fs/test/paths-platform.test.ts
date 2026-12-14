@@ -27,6 +27,18 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  // Remove junction/symlink entries while their targets still exist:
+  // recursive remove over a dangling junction fails with ENOTEMPTY on
+  // Windows, which would mask the test result with a cleanup failure.
+  try {
+    for (const entry of await fsp.readdir(tmpRoot, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) {
+        await fsp
+          .rm(path.join(tmpRoot, entry.name), { recursive: true, force: true })
+          .catch(() => {});
+      }
+    }
+  } catch {}
   await fsp.rm(tmpRoot, { recursive: true, force: true });
 });
 
@@ -168,6 +180,10 @@ describe('path forms — real containment (resolveReal)', () => {
       await expect(store.read('junction/secret.txt')).rejects.toBeInstanceOf(PathEscapeError);
       await expect(store.write('junction/evil.txt', 'x')).rejects.toBeInstanceOf(PathEscapeError);
     } finally {
+      // Remove the junction while its target exists (see afterEach).
+      await fsp
+        .rm(path.join(tmpRoot, 'junction'), { recursive: true, force: true })
+        .catch(() => {});
       await fsp.rm(outside, { recursive: true, force: true }).catch(() => {});
     }
   });

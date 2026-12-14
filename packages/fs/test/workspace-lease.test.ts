@@ -18,6 +18,18 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  // Remove junction/symlink entries while their targets still exist:
+  // recursive remove over a dangling junction fails with ENOTEMPTY on
+  // Windows, which would mask the test result with a cleanup failure.
+  try {
+    for (const entry of await fsp.readdir(root, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) {
+        await fsp
+          .rm(path.join(root, entry.name), { recursive: true, force: true })
+          .catch(() => {});
+      }
+    }
+  } catch {}
   await fsp.rm(root, { recursive: true, force: true });
 });
 

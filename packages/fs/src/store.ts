@@ -209,7 +209,30 @@ export class FileStore {
           content: '',
         });
       } else {
-        await fsp.unlink(abs);
+        // Fallback conditional remove: backup-link the target inode,
+        // verify, unlink, verify again. An in-place writer racing the
+        // unlink changes the backup inode and is restored by name.
+        const backup = `${abs}.helion-bak-${process.pid}-${randomBytes(8).toString('hex')}`;
+        await fsp.link(abs, backup);
+        let backupLinked = true;
+        try {
+          const before = await fingerprintLax(backup);
+          if (before === null || !sameBackupFingerprint(expected, before)) {
+            throw new FileVersionConflictError(requested);
+          }
+          await fsp.unlink(abs);
+          const after = await fingerprintLax(backup);
+          if (after !== null && sameBackupFingerprint(expected, after)) {
+            await fsp.unlink(backup).catch(() => {});
+            backupLinked = false;
+          } else {
+            await fsp.link(backup, abs).catch(() => {});
+            throw new FileVersionConflictError(requested);
+          }
+        } catch (error) {
+          if (backupLinked) await fsp.unlink(backup).catch(() => {});
+          throw error;
+        }
       }
       if (process.platform !== 'win32') {
         const dir = await fsp.open(path.dirname(abs), 'r').catch(() => null);
@@ -435,6 +458,21 @@ function toFingerprint(stat: FileStat): FileFingerprint {
   };
 }
 
+/**
+ * Backup-name comparison: creating the backup hard link itself updates the
+ * inode ctime, so ctime cannot be part of the backup fingerprint. Size,
+ * mtime, identity, and the content hash still detect in-place writers.
+ */
+function sameBackupFingerprint(expected: FileFingerprint, actual: FileFingerprint): boolean {
+  return (
+    expected.mtimeMs === actual.mtimeMs &&
+    expected.size === actual.size &&
+    (expected.dev === undefined || actual.dev === undefined || expected.dev === actual.dev) &&
+    (expected.ino === undefined || actual.ino === undefined || expected.ino === actual.ino) &&
+    (expected.contentHash === undefined || expected.contentHash === actual.contentHash)
+  );
+}
+
 function sameFingerprint(expected: FileFingerprint, actual: FileFingerprint): boolean {
   return (
     expected.mtimeMs === actual.mtimeMs &&
@@ -503,23 +541,45 @@ async function atomicWrite(
     await syncParentDirectory(abs);
     return;
   }
+  // Conditional existing-file publish without the native broker: link a
+  // backup name for the current target inode in the same directory and
+  // fingerprint it before and after the rename. An in-place external
+  // writer changes that inode, so a post-rename mismatch restores their
+  // content over ours and reports a conflict instead of losing it. (A
+  // rename-replacing writer in the final window remains a documented
+  // residual of this fallback; the compiled product uses the broker.)
+  const expectedVersion = expectedFingerprint;
+  if (expectedVersion === undefined || expectedVersion === null) {
+    await fsp.unlink(tmp).catch(() => {});
+    throw new FileVersionConflictError(abs);
+  }
+  const backup = `${abs}.helion-bak-${process.pid}-${randomBytes(8).toString('hex')}`;
+  let backupLinked = false;
   try {
-    await assertExpectedVersion(abs, expectedFingerprint);
-    await fsp.rename(tmp, abs);
-  } catch (err) {
-    // Windows AV/indexers briefly lock new files: retry once on EPERM before
-    // giving up, and never leave the orphan tmp behind on any failure.
-    if ((err as NodeJS.ErrnoException).code === 'EPERM') {
-      await sleep(50);
-      try {
-        await assertExpectedVersion(abs, expectedFingerprint);
-        await fsp.rename(tmp, abs);
-        return;
-      } catch (retryErr) {
-        await fsp.unlink(tmp).catch(() => {});
-        throw retryErr;
-      }
+    await fsp.link(abs, backup);
+    backupLinked = true;
+    const before = await fingerprintLax(backup);
+    if (before === null || !sameBackupFingerprint(expectedVersion, before)) {
+      throw new FileVersionConflictError(abs);
     }
+    try {
+      await fsp.rename(tmp, abs);
+    } catch (err) {
+      // Windows AV/indexers briefly lock new files: retry once on EPERM.
+      if ((err as NodeJS.ErrnoException).code !== 'EPERM') throw err;
+      await sleep(50);
+      await fsp.rename(tmp, abs);
+    }
+    const after = await fingerprintLax(backup);
+    if (after === null || !sameBackupFingerprint(expectedVersion, after)) {
+      await fsp.rename(backup, abs);
+      backupLinked = false;
+      throw new FileVersionConflictError(abs);
+    }
+    await fsp.unlink(backup).catch(() => {});
+    backupLinked = false;
+  } catch (err) {
+    if (backupLinked) await fsp.unlink(backup).catch(() => {});
     await fsp.unlink(tmp).catch(() => {});
     throw err;
   }
@@ -568,6 +628,29 @@ async function assertExpectedVersion(
       : actual === null || !sameFingerprint(expectedFingerprint, actual)
   ) {
     throw new FileVersionConflictError(abs);
+  }
+}
+
+/**
+ * Fingerprint a path known to be a hard-link backup of a workspace file.
+ * Unlike `fingerprintOnDisk`, a link count above one is expected here (it
+ * is the backup name itself), so containment/nlink rejection is skipped;
+ * identity stability across the read is still required.
+ */
+async function fingerprintLax(abs: string): Promise<FileFingerprint | null> {
+  let handle: Awaited<ReturnType<typeof fsp.open>> | undefined;
+  try {
+    handle = await fsp.open(abs, 'r');
+    const before = await handle.stat({ bigint: true });
+    const bytes = await handle.readFile();
+    const after = await handle.stat({ bigint: true });
+    if (!sameStatIdentity(before, after)) throw new FileVersionConflictError(abs);
+    return toFingerprint(toFileStat(abs, after, contentHash(bytes)));
+  } catch (error) {
+    if (isMissingPath(error)) return null;
+    throw error;
+  } finally {
+    await handle?.close();
   }
 }
 

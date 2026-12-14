@@ -233,6 +233,36 @@ describe('FileStore — read/write', () => {
     );
     await expect(store.read('write-create-race.txt')).resolves.toBe('external');
   });
+
+  it('does not remove an externally updated file while journaling remove', async () => {
+    await fsp.writeFile(path.join(tmpRoot, 'remove-journal-race.txt'), 'before');
+    const journaledStore = new FileStore(store.root, store.ignore, {
+      mutationJournal: {
+        recordPreImage: async () => {
+          await fsp.writeFile(path.join(tmpRoot, 'remove-journal-race.txt'), 'external');
+        },
+      },
+    });
+    await expect(journaledStore.remove('remove-journal-race.txt', 'before')).rejects.toBeInstanceOf(
+      FileVersionConflictError,
+    );
+    await expect(store.read('remove-journal-race.txt')).resolves.toBe('external');
+    const leftovers = (await fsp.readdir(tmpRoot)).filter((name) => name.includes('.helion-bak-'));
+    expect(leftovers).toEqual([]);
+  });
+
+  it('commits a journaled write and remove without leaving backup names behind', async () => {
+    await fsp.writeFile(path.join(tmpRoot, 'backup-clean.txt'), 'before');
+    const journaledStore = new FileStore(store.root, store.ignore, {
+      mutationJournal: { recordPreImage: async () => {} },
+    });
+    await journaledStore.write('backup-clean.txt', 'agent');
+    await expect(store.read('backup-clean.txt')).resolves.toBe('agent');
+    await journaledStore.remove('backup-clean.txt', 'agent');
+    await expect(store.exists('backup-clean.txt')).resolves.toBe(false);
+    const leftovers = (await fsp.readdir(tmpRoot)).filter((name) => name.includes('.helion-bak-'));
+    expect(leftovers).toEqual([]);
+  });
 });
 
 describe('FileStore — path jail', () => {
@@ -349,6 +379,13 @@ describe('FileStore — path jail', () => {
       expect(replaced).toBe(true);
     } finally {
       openSpy.mockRestore();
+      // Remove the junction itself (and the renamed original) before the
+      // outside tree: leaving the junction for the suite cleanup makes
+      // the recursive remove fail with ENOTEMPTY on Windows.
+      await fsp
+        .rm(insideDir, { recursive: true, force: true })
+        .catch(() => {});
+      await fsp.rm(`${insideDir}-original`, { recursive: true, force: true }).catch(() => {});
       await fsp.rm(outside, { recursive: true, force: true });
     }
   });
