@@ -39,53 +39,113 @@ export type LoadConfigOptions = {
   env?: NodeJS.ProcessEnv;
 };
 
-export async function loadMcpConfig(opts: LoadConfigOptions = {}): Promise<{
+export type McpConfigOrigin = 'project' | 'user' | 'explicit';
+
+export type McpConfigSource = {
+  path: string;
+  origin: McpConfigOrigin;
+};
+
+export type LoadMcpConfigResult = {
   config: McpConfig;
+  /** Highest-precedence contributing source, or null when nothing loaded. */
   path: string | null;
   explicit: boolean;
   projectTrustFingerprint?: string;
-}> {
-  const candidates: string[] = [];
-  if (opts.explicitPath) candidates.push(opts.explicitPath);
-  const cwd = opts.cwd ?? process.cwd();
-  candidates.push(path.join(cwd, 'mcp.json'));
-  candidates.push(path.join(cwd, '.helion', 'mcp.json'));
-  if (opts.userConfigPath) candidates.push(opts.userConfigPath);
+  /** Every contributing source, lowest precedence first. */
+  sources: McpConfigSource[];
+  /** Per-server origin after merging (later sources win per server). */
+  serverOrigins: Record<string, McpConfigOrigin>;
+};
 
-  for (const candidate of candidates) {
-    if (await fileExists(candidate)) {
-      const rawBytes = await fsp.readFile(candidate);
-      const raw = rawBytes.toString('utf8');
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(raw) as unknown;
-      } catch (err) {
-        throw new McpConfigError(
-          `failed to parse ${candidate}: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
-      const validated = validateMcpConfig(parsed);
-      const interpolated = validateMcpConfig(interpolateConfig(validated, opts.env ?? process.env));
-      const explicit =
-        Boolean(opts.explicitPath) && path.resolve(candidate) === path.resolve(opts.explicitPath!);
-      const result: {
-        config: McpConfig;
-        path: string;
-        explicit: boolean;
-        projectTrustFingerprint?: string;
-      } = { config: interpolated, path: candidate, explicit };
-      if (!explicit && classifyMcpConfigSource(candidate, cwd) === 'project') {
-        const trustMaterial = Buffer.from(
-          JSON.stringify({ source: rawBytes.toString('base64'), effective: interpolated }),
-          'utf8',
-        );
-        result.projectTrustFingerprint = await projectConfigTrustFingerprint(cwd, trustMaterial);
-      }
-      return result;
+/**
+ * Load and merge MCP configuration.
+ *
+ * Discovery (no explicit path) merges every existing source, lowest
+ * precedence first: the user config (`opts.userConfigPath`, when the
+ * caller supplies one), then `<cwd>/.helion/mcp.json`, then
+ * `<cwd>/mcp.json`. Merging is per-server: a higher-precedence source
+ * replaces a same-named server wholesale and contributes the rest.
+ *
+ * An explicit path is the sole source when it exists (the operator named
+ * it deliberately); a missing explicit path falls through to discovery.
+ *
+ * `allowLocalhost` is stripped from servers whose winning origin is
+ * `project` — a checked-in config cannot opt into loopback. The trust
+ * fingerprint binds every project source's exact bytes plus the merged
+ * effective config, so any project byte or resolved-value change
+ * requires reapproval.
+ */
+export async function loadMcpConfig(
+  opts: LoadConfigOptions = {},
+): Promise<LoadMcpConfigResult> {
+  const cwd = opts.cwd ?? process.cwd();
+  const env = opts.env ?? process.env;
+
+  type Candidate = { filePath: string; origin: McpConfigOrigin };
+  const layers: Candidate[] = [];
+  if (opts.userConfigPath) layers.push({ filePath: opts.userConfigPath, origin: 'user' });
+  layers.push({ filePath: path.join(cwd, '.helion', 'mcp.json'), origin: 'project' });
+  layers.push({ filePath: path.join(cwd, 'mcp.json'), origin: 'project' });
+
+  let explicitLayer: Candidate | null = null;
+  if (opts.explicitPath && (await fileExists(opts.explicitPath))) {
+    explicitLayer = { filePath: opts.explicitPath, origin: 'explicit' };
+  }
+  const active = explicitLayer ? [explicitLayer] : layers;
+
+  const servers: Record<string, McpServer> = {};
+  const serverOrigins: Record<string, McpConfigOrigin> = {};
+  const sources: McpConfigSource[] = [];
+  const projectMaterials: Array<{ path: string; bytesBase64: string }> = [];
+
+  for (const candidate of active) {
+    if (!(await fileExists(candidate.filePath))) continue;
+    const rawBytes = await fsp.readFile(candidate.filePath);
+    const raw = rawBytes.toString('utf8');
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw) as unknown;
+    } catch (err) {
+      throw new McpConfigError(
+        `failed to parse ${candidate.filePath}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    const validated = validateMcpConfig(parsed);
+    const interpolated = validateMcpConfig(interpolateConfig(validated, env));
+    sources.push({ path: candidate.filePath, origin: candidate.origin });
+    if (candidate.origin === 'project') {
+      projectMaterials.push({ path: candidate.filePath, bytesBase64: rawBytes.toString('base64') });
+    }
+    for (const [name, server] of Object.entries(interpolated.servers)) {
+      servers[name] = stripProjectLocalhostOptIn(server, candidate.origin);
+      serverOrigins[name] = candidate.origin;
     }
   }
 
-  return { config: { servers: {} }, path: null, explicit: false };
+  const result: LoadMcpConfigResult = {
+    config: { servers },
+    path: sources.length > 0 ? sources[sources.length - 1]!.path : null,
+    explicit: explicitLayer !== null,
+    sources,
+    serverOrigins,
+  };
+  if (explicitLayer === null && projectMaterials.length > 0) {
+    const trustMaterial = Buffer.from(
+      JSON.stringify({ sources: projectMaterials, effective: result.config }),
+      'utf8',
+    );
+    result.projectTrustFingerprint = await projectConfigTrustFingerprint(cwd, trustMaterial);
+  }
+  return result;
+}
+
+function stripProjectLocalhostOptIn(server: McpServer, origin: McpConfigOrigin): McpServer {
+  if (origin !== 'project' || server.type === 'stdio' || server.allowLocalhost !== true) {
+    return server;
+  }
+  const { allowLocalhost: _ignored, ...rest } = server;
+  return rest;
 }
 
 export function classifyMcpConfigSource(
@@ -242,6 +302,7 @@ function interpolateServer(server: McpServer, env: NodeJS.ProcessEnv): McpServer
     for (const [k, v] of Object.entries(server.headers)) h[k] = interpolate(v, env);
     out.headers = h;
   }
+  if (server.allowLocalhost === true) out.allowLocalhost = true;
   return out;
 }
 

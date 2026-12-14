@@ -1,16 +1,22 @@
 # `mcp.json` configuration reference
 
-The CLI loads the first existing MCP config in this order:
+The CLI **merges** MCP configs per server. Sources, lowest precedence first:
 
-1. `--mcp-config <path>` CLI flag (explicit override)
-2. `<cwd>/mcp.json`
-3. `<cwd>/.helion/mcp.json`
-4. A user config path supplied by an embedding caller (the CLI does not load a user-wide MCP config automatically today)
+1. User config: `<config-dir>/mcp.json` (the same directory as `models.yaml`)
+2. `<cwd>/.helion/mcp.json` (project)
+3. `<cwd>/mcp.json` (project)
 
-The CLI uses one file per run. It does not merge project and user configs; an explicit
-`--mcp-config` path replaces the discovered project config. If both project paths
-exist, `<cwd>/mcp.json` wins and `<cwd>/.helion/mcp.json` is ignored. Project files
-must pass the exact-config trust check before their servers are started.
+A higher-precedence source replaces a same-named server wholesale and
+contributes its other servers. An explicit `--mcp-config <path>` replaces
+discovery entirely (it is the sole source when it exists).
+
+Trust is per origin: project-origin servers start only after the
+exact-config trust check approves the fingerprint over every project
+source's bytes plus the merged effective config; when it does not,
+project servers are skipped (with a warning naming them) and
+user/explicit servers still start. `allowLocalhost` is stripped from
+project-origin servers regardless — only user and explicit configs may
+opt into loopback destinations.
 
 ## Top-level shape
 

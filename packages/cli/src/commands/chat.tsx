@@ -380,7 +380,11 @@ export function ChatApp(opts: ChatAppOptions) {
       useCliStore.getState().setContextWidth(cfg.contextWidth);
     });
     // Merge project-defined subagents (.helion/agents/*.json) into @-completion.
-    void loadSubagents(opts.cwd)
+    void (async () => {
+      const { loadExtensionContext } = await import('../lib/extensions.js');
+      const ext = await loadExtensionContext({ cwd: opts.cwd });
+      return loadSubagents(opts.cwd, ext.pluginSubagentDirs);
+    })()
       .then((reg) => {
         const known = new Set(SUBAGENTS.map((a) => a.name));
         const extra: SubagentEntry[] = [];

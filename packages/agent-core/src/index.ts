@@ -163,6 +163,7 @@ export {
   REVIEW_SYSTEM_PROMPT,
   type RunSubagentOptions,
   type SubagentResult,
+  type SubagentDefinitionLike,
   type SubagentToolOptions,
   type ReviewToolOptions,
 } from './subagent.js';

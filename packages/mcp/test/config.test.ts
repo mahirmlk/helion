@@ -255,27 +255,104 @@ describe('loadMcpConfig', () => {
     expect(p).toBe(file);
   });
 
-  it('uses the first existing project config and does not merge a user config', async () => {
+  it('merges user, nested project, and project configs with per-server precedence', async () => {
     const projectFile = path.join(tmp, 'mcp.json');
     const nestedFile = path.join(tmp, '.helion', 'mcp.json');
     const userFile = path.join(tmp, 'user-mcp.json');
     await fsp.mkdir(path.dirname(nestedFile), { recursive: true });
     await fsp.writeFile(
       projectFile,
-      JSON.stringify({ servers: { project: { type: 'stdio', command: 'project' } } }),
+      JSON.stringify({
+        servers: {
+          project: { type: 'stdio', command: 'project' },
+          shared: { type: 'stdio', command: 'from-project-root' },
+        },
+      }),
     );
     await fsp.writeFile(
       nestedFile,
-      JSON.stringify({ servers: { nested: { type: 'stdio', command: 'nested' } } }),
+      JSON.stringify({
+        servers: {
+          nested: { type: 'stdio', command: 'nested' },
+          shared: { type: 'stdio', command: 'from-nested' },
+        },
+      }),
     );
     await fsp.writeFile(
       userFile,
-      JSON.stringify({ servers: { user: { type: 'stdio', command: 'user' } } }),
+      JSON.stringify({
+        servers: {
+          user: { type: 'stdio', command: 'user' },
+          shared: { type: 'stdio', command: 'from-user' },
+        },
+      }),
     );
 
     const result = await loadMcpConfig({ cwd: tmp, userConfigPath: userFile });
     expect(result.path).toBe(projectFile);
-    expect(Object.keys(result.config.servers)).toEqual(['project']);
+    expect(Object.keys(result.config.servers).sort()).toEqual([
+      'nested',
+      'project',
+      'shared',
+      'user',
+    ]);
+    const shared = result.config.servers.shared;
+    if (shared?.type === 'stdio') expect(shared.command).toBe('from-project-root');
+    expect(result.serverOrigins).toEqual({
+      user: 'user',
+      nested: 'project',
+      shared: 'project',
+      project: 'project',
+    });
+    expect(result.sources.map((s) => s.origin)).toEqual(['user', 'project', 'project']);
+    expect(result.projectTrustFingerprint).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it('keeps the loopback opt-in for user servers but strips it from project servers', async () => {
+    const projectFile = path.join(tmp, 'mcp.json');
+    const userFile = path.join(tmp, 'user-mcp.json');
+    await fsp.writeFile(
+      projectFile,
+      JSON.stringify({
+        servers: {
+          local: { type: 'http', url: 'http://127.0.0.1:3000/mcp', allowLocalhost: true },
+        },
+      }),
+    );
+    await fsp.writeFile(
+      userFile,
+      JSON.stringify({
+        servers: {
+          mine: { type: 'http', url: 'http://127.0.0.1:4000/mcp', allowLocalhost: true },
+        },
+      }),
+    );
+    const result = await loadMcpConfig({ cwd: tmp, userConfigPath: userFile });
+    expect(result.config.servers.local).toEqual({
+      type: 'http',
+      url: 'http://127.0.0.1:3000/mcp',
+    });
+    expect(result.config.servers.mine).toEqual({
+      type: 'http',
+      url: 'http://127.0.0.1:4000/mcp',
+      allowLocalhost: true,
+    });
+  });
+
+  it('binds the trust fingerprint to every project source byte', async () => {
+    const nestedFile = path.join(tmp, '.helion', 'mcp.json');
+    await fsp.mkdir(path.dirname(nestedFile), { recursive: true });
+    await fsp.writeFile(
+      nestedFile,
+      JSON.stringify({ servers: { a: { type: 'stdio', command: 'a' } } }),
+    );
+    const before = await loadMcpConfig({ cwd: tmp });
+    await fsp.writeFile(
+      nestedFile,
+      JSON.stringify({ servers: { a: { type: 'stdio', command: 'a-changed' } } }),
+    );
+    const after = await loadMcpConfig({ cwd: tmp });
+    expect(before.projectTrustFingerprint).not.toBe(after.projectTrustFingerprint);
   });
 
   it('respects explicitPath over cwd', async () => {

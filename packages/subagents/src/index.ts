@@ -52,9 +52,16 @@ export class SubagentRegistry {
   }
 }
 
-export async function loadSubagents(cwd: string): Promise<SubagentRegistry> {
+export async function loadSubagents(
+  cwd: string,
+  extraDirs: readonly string[] = [],
+): Promise<SubagentRegistry> {
   const registry = new SubagentRegistry();
-  const candidates = [path.join(cwd, '.helion', 'agents'), path.join(cwd, 'subagents')];
+  const candidates = [
+    path.join(cwd, '.helion', 'agents'),
+    path.join(cwd, 'subagents'),
+    ...extraDirs,
+  ];
   for (const dir of candidates) {
     if (!(await fileExists(dir))) continue;
     const files = await fsp.readdir(dir);
@@ -62,8 +69,26 @@ export async function loadSubagents(cwd: string): Promise<SubagentRegistry> {
       if (!f.endsWith('.json')) continue;
       const raw = await fsp.readFile(path.join(dir, f), 'utf8');
       try {
-        const def = JSON.parse(raw) as SubagentDefinition;
-        if (def.name) registry.register(def);
+        const parsed = JSON.parse(raw) as Partial<SubagentDefinition>;
+        if (typeof parsed.name !== 'string' || parsed.name.trim() === '') continue;
+        const strings = (value: unknown): string[] | undefined =>
+          Array.isArray(value) && value.every((v) => typeof v === 'string')
+            ? (value as string[])
+            : undefined;
+        const toolAllow = strings(parsed.toolAllow);
+        const toolDeny = strings(parsed.toolDeny);
+        registry.register({
+          name: parsed.name,
+          description: typeof parsed.description === 'string' ? parsed.description : '',
+          ...(typeof parsed.systemPrompt === 'string'
+            ? { systemPrompt: parsed.systemPrompt }
+            : {}),
+          ...(typeof parsed.model === 'string' && parsed.model.trim() !== ''
+            ? { model: parsed.model }
+            : {}),
+          ...(toolAllow ? { toolAllow } : {}),
+          ...(toolDeny ? { toolDeny } : {}),
+        });
       } catch {
         // skip malformed file
       }
