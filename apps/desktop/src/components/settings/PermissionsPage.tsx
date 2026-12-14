@@ -2,40 +2,24 @@ import { useState } from 'react';
 import type React from 'react';
 import { revokeProjectPermissions } from '../../state/ipc.js';
 import { useAppStore } from '../../state/store.js';
-import { Button, Dialog, SegmentedControl } from '../../ui/index.js';
-import { DisabledControl, SettingsPage, SettingsSection } from './fields.js';
-import { prefString } from './prefs.js';
+import { Button, Dialog } from '../../ui/index.js';
+import { SettingsPage, SettingsRow, SettingsSection } from './fields.js';
 
-const CATEGORIES = ['Files', 'Terminal', 'Network', 'Browser', 'System'] as const;
-
-type Category = (typeof CATEGORIES)[number];
-
-const LEVEL_OPTIONS = [
-  { value: 'always-allow', label: 'Always allow' },
-  { value: 'ask', label: 'Ask' },
-  { value: 'always-deny', label: 'Always deny' },
-] as const;
-
-function prefKey(category: Category): string {
-  return `perm:${category.toLowerCase()}`;
-}
-
+/**
+ * Approval scopes as they actually work: exact decisions come from the
+ * configured permission rules (permissions.json) and the approval
+ * prompts. There are no per-category level switches in this build —
+ * earlier saved category preferences were never enforced and have been
+ * removed rather than presented as policy.
+ */
 export function PermissionsPage(): React.ReactElement {
-  const prefs = useAppStore((s) => s.prefs);
-  const clearPrefs = useAppStore((s) => s.clearPrefs);
   const sessionAllowedActions = useAppStore((s) => s.sessionAllowedActions);
   const cwd = useAppStore((s) => s.cwd);
   const running = useAppStore((s) => s.running);
 
-  const [confirmOpen, setConfirmOpen] = useState(false);
   const [revokeOpen, setRevokeOpen] = useState(false);
   const [revoking, setRevoking] = useState(false);
   const [revokeStatus, setRevokeStatus] = useState<string | null>(null);
-
-  const resetPermissions = (): void => {
-    clearPrefs('perm:');
-    setConfirmOpen(false);
-  };
 
   const revokeWorkspacePermissions = async (): Promise<void> => {
     setRevoking(true);
@@ -55,34 +39,19 @@ export function PermissionsPage(): React.ReactElement {
 
   return (
     <SettingsPage title="Permissions">
-      <SettingsSection title="Categories">
-        {CATEGORIES.map((category) => {
-          const current = prefString(prefs, prefKey(category), 'ask');
-          return (
-            <div className="settings-row" key={category}>
-              <div className="settings-row-text">
-                <span className="settings-row-title">{category}</span>
-              </div>
-              <div className="settings-row-control">
-                <DisabledControl reason="Category preferences are not applied by the runtime yet.">
-                  <SegmentedControl
-                    aria-label={`${category} permission level`}
-                    options={[...LEVEL_OPTIONS]}
-                    value={
-                      current === 'always-allow' || current === 'always-deny' ? current : 'ask'
-                    }
-                    disabled
-                    onChange={() => undefined}
-                  />
-                </DisabledControl>
-              </div>
-            </div>
-          );
-        })}
-        <p className="settings-hint">
-          Category preferences are saved but do not change runtime policy. Approval decisions still
-          follow the configured permission rules.
-        </p>
+      <SettingsSection title="Approval scopes">
+        <SettingsRow
+          title="Once / this chat / this project"
+          description="One-time approvals expire after the operation. Chat approvals end with the session. Project approvals persist only the exact action you reviewed, bound to this workspace."
+        >
+          <span>Exact actions</span>
+        </SettingsRow>
+        <SettingsRow
+          title="Rules"
+          description="Automatic allow/deny/ask decisions come from permissions.json (deny wins over allow over ask), not from switches here."
+        >
+          <span>permissions.json</span>
+        </SettingsRow>
       </SettingsSection>
 
       <SettingsSection title="Recent decisions">
@@ -90,7 +59,7 @@ export function PermissionsPage(): React.ReactElement {
           <ul className="settings-ignore-list">
             {sessionAllowedActions.map((action) => (
               <li className="settings-ignore-row" key={action.key}>
-                Allowed for this chat: {action.tool} — {action.detail}
+                Allowed for this chat: {action.tool} - {action.detail}
               </li>
             ))}
           </ul>
@@ -112,32 +81,8 @@ export function PermissionsPage(): React.ReactElement {
           chat ends. Stop an active run before revoking project approvals.
         </p>
         {revokeStatus ? <p role="status">{revokeStatus}</p> : null}
-        <Button variant="danger" onClick={() => setConfirmOpen(true)}>
-          Clear saved category preferences
-        </Button>
       </SettingsSection>
 
-      <Dialog
-        open={confirmOpen}
-        onClose={() => setConfirmOpen(false)}
-        onConfirm={resetPermissions}
-        title="Clear saved category preferences"
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setConfirmOpen(false)}>
-              Cancel
-            </Button>
-            <Button variant="danger" onClick={resetPermissions}>
-              Reset
-            </Button>
-          </>
-        }
-      >
-        <p className="settings-prose">
-          This removes the unused category preference values from local settings. It does not change
-          configured permission rules or decisions already made in this session.
-        </p>
-      </Dialog>
       <Dialog
         open={revokeOpen}
         onClose={() => setRevokeOpen(false)}

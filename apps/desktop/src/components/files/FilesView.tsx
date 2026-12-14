@@ -202,6 +202,7 @@ export function FilesView(): React.ReactElement {
           refreshToken={treeRefreshToken}
           collapseToken={collapseToken}
           changedPaths={changedFiles}
+          ignoredPaths={ignoredPaths}
           showMeta
         />
       )}

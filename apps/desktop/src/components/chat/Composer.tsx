@@ -69,6 +69,12 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
   useEffect(() => {
     if (sessionMode !== null) setModeChoice(sessionMode);
   }, [sessionMode]);
+
+  // Prompt recall is scoped to the active project.
+  const syncHistoryProject = useAppStore((s) => s.syncHistoryProject);
+  useEffect(() => {
+    if (cwd.length > 0) syncHistoryProject(cwd);
+  }, [cwd, syncHistoryProject]);
   const addContextChip = useAppStore((s) => s.addContextChip);
   const notify = useNotifier();
 

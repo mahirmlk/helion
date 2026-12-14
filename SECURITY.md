@@ -10,9 +10,9 @@ The current mechanisms provide different guarantees by platform:
 
 | Platform | Mechanism | Enforced | Not enforced by this mechanism |
 |---|---|---|---|
-| macOS | Seatbelt (`sandbox-exec`) | Reads are allowed from the workspace, approved toolchain paths and selected system configuration files; writes are scoped to workspace and temporary storage; network follows policy. | CPU, memory, process-count and disk limits are unavailable. Native Seatbelt probes passed in CI run `eefa7c8`; rerun them for the release candidate. |
-| Linux | Bubblewrap (`bwrap`) | The workspace and approved toolchain paths are mounted; other top-level host paths are masked; private `/proc`, `/dev`, `/tmp` and process namespaces; network follows policy. | CPU, memory, process-count and disk limits are not enforced. Ubuntu sandbox probes passed in CI run `eefa7c8`; rerun them for the release candidate. |
-| Windows | AppContainer + Job Object (`windows-appcontainer`) | Workspace access is explicitly granted; sibling user files are denied; Windows-default AppContainer resources and private profile storage remain accessible; network follows policy; process-tree, process-count and memory limits apply. Helper capability probe fails closed. | CPU and disk limits are not enforced. Release CI must pass Windows boundary and escape probes. |
+| macOS | Seatbelt (`sandbox-exec`) | Reads are allowed from the workspace, approved toolchain paths and selected system configuration files; writes are scoped to workspace and temporary storage; network follows policy; payload CPU time is capped (`RLIMIT_CPU`, policy `maxCpuSeconds`) with a per-file size cap (`RLIMIT_FSIZE`). | Memory, process-count and total-disk limits are not enforced (a per-file cap is not a quota). Native Seatbelt probes passed in CI run `eefa7c8`; rerun them for the release candidate. |
+| Linux | Bubblewrap (`bwrap`) | The workspace and approved toolchain paths are mounted; other top-level host paths are masked; private `/proc`, `/dev`, `/tmp` and process namespaces; network follows policy; payload CPU time is capped (`RLIMIT_CPU`) with a per-file size cap. | Memory, process-count and total-disk limits are not enforced. Ubuntu sandbox probes passed in CI run `eefa7c8`; rerun them for the release candidate. |
+| Windows | AppContainer + Job Object (`windows-appcontainer`) | Workspace access is explicitly granted; sibling user files are denied; Windows-default AppContainer resources and private profile storage remain accessible; network follows policy; process-tree, process-count, memory, and CPU-time limits apply (per-process and per-job Job Object limits). Helper capability probe fails closed. | Total disk limits are not enforced. Release CI must pass Windows boundary and escape probes. |
 
 Windows commands run in AppContainer and Job Object containment. Compiled
 product binaries reject `HELION_SANDBOX=none`; shell is refused when the helper
@@ -28,6 +28,13 @@ runtime self-test. Setting
 commands without OS-level containment. Compiled product binaries reject it.
 Permission checks still apply in development, but they do not replace OS
 containment.
+
+## Supported versions
+
+Only the latest 0.1.x developer-preview build receives security fixes.
+Older builds have no security support commitment; upgrade to the newest
+published build when a fix matters to you. There is no supported-version
+policy for stable releases yet because none has been published.
 
 ## Reporting a vulnerability
 

@@ -8,16 +8,8 @@ vi.mock('../../state/ipc.js', async (importOriginal) => {
   return { ...actual, revokeProjectPermissions: revokeProjectPermissionsMock };
 });
 
-import { loadString } from '../../lib/persist.js';
 import { useAppStore } from '../../state/store.js';
 import { PermissionsPage } from './PermissionsPage.js';
-
-const STORAGE_KEY = 'helion.settings.v1';
-
-function segmentedButton(groupLabel: string, label: string): HTMLButtonElement | undefined {
-  const group = screen.getByRole('radiogroup', { name: groupLabel });
-  return Array.from(group.querySelectorAll('button')).find((b) => b.textContent === label);
-}
 
 beforeEach(() => {
   window.localStorage.clear();
@@ -28,28 +20,11 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('PermissionsPage', () => {
-  it('keeps unapplied category controls disabled', () => {
+  it('presents no category level switches (rules decide, not settings)', () => {
     render(<PermissionsPage />);
-    fireEvent.click(segmentedButton('Files permission level', 'Always deny')!);
-    expect(segmentedButton('Files permission level', 'Always deny')!.disabled).toBe(true);
-    expect(useAppStore.getState().prefs['perm:files']).toBeUndefined();
-    expect(loadString(STORAGE_KEY)).toBeNull();
-    expect(
-      screen.getByText(/Category preferences are saved but do not change runtime policy/),
-    ).toBeDefined();
-  });
-
-  it('reset requires confirmation and then clears category levels', () => {
-    useAppStore.setState({ prefs: { 'perm:files': 'always-deny' } });
-    render(<PermissionsPage />);
-    fireEvent.click(screen.getByRole('button', { name: 'Clear saved category preferences' }));
-    expect(screen.getByRole('dialog')).toBeDefined();
-    expect(useAppStore.getState().prefs['perm:files']).toBe('always-deny');
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(useAppStore.getState().prefs['perm:files']).toBe('always-deny');
-    fireEvent.click(screen.getByRole('button', { name: 'Clear saved category preferences' }));
-    fireEvent.click(screen.getByRole('dialog').querySelectorAll('button')[1]!);
-    expect(useAppStore.getState().prefs['perm:files']).toBeUndefined();
+    expect(screen.queryByRole('radiogroup', { name: 'Files permission level' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Clear saved category preferences' })).toBeNull();
+    expect(screen.getAllByText(/permissions\.json/).length).toBeGreaterThan(0);
   });
 
   it('lists recent action approvals from this chat session', () => {
@@ -60,7 +35,11 @@ describe('PermissionsPage', () => {
     });
     render(<PermissionsPage />);
     expect(
-      screen.getByText(/Allowed for this chat: shell — run git status in C:\/repo/),
+      screen.getByText((_content, element) =>
+        element !== null && element.tagName === 'LI'
+          ? element.textContent === 'Allowed for this chat: shell - run git status in C:/repo'
+          : false,
+      ),
     ).toBeDefined();
   });
 

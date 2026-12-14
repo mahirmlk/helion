@@ -1,34 +1,10 @@
 import type React from 'react';
 import { useAppStore } from '../../state/store.js';
-import { Toggle } from '../../ui/index.js';
-import { DisabledControl, SettingsPage, SettingsRow, SettingsSection } from './fields.js';
+import { SettingsPage, SettingsRow, SettingsSection } from './fields.js';
 
 function formatTokens(count: number): string {
   return count.toLocaleString('en-US');
 }
-
-const MEMORY_FEATURES = [
-  {
-    id: 'conversationMemory',
-    title: 'Conversation memory',
-    description: 'Carry context across messages in a session.',
-  },
-  {
-    id: 'projectMemory',
-    title: 'Project memory',
-    description: 'Remember facts about this project between sessions.',
-  },
-  {
-    id: 'autoCompaction',
-    title: 'Automatic compaction',
-    description: 'Compress the conversation when the context fills up.',
-  },
-  {
-    id: 'pinnedContext',
-    title: 'Pinned context',
-    description: 'Keep selected files always in context.',
-  },
-] as const;
 
 export function MemoryPage(): React.ReactElement {
   const lastUsage = useAppStore((s) => s.lastUsage);
@@ -67,14 +43,31 @@ export function MemoryPage(): React.ReactElement {
         )}
       </SettingsSection>
 
-      <SettingsSection title="Memory">
-        {MEMORY_FEATURES.map((feature) => (
-          <SettingsRow key={feature.id} title={feature.title} description={feature.description}>
-            <DisabledControl reason="Not yet available">
-              <Toggle checked={false} disabled onChange={() => undefined} />
-            </DisabledControl>
-          </SettingsRow>
-        ))}
+      <SettingsSection title="How context is kept">
+        <SettingsRow
+          title="Conversation context"
+          description="The session transcript is carried between turns and persisted in the session store."
+        >
+          <span>Session transcript</span>
+        </SettingsRow>
+        <SettingsRow
+          title="Project rules"
+          description="Repository rules are included as untrusted context after the operator instructions; they never outrank them."
+        >
+          <span>rules.md / AGENTS.md</span>
+        </SettingsRow>
+        <SettingsRow
+          title="Compaction"
+          description="When the context budget fills, older assistant/tool history is summarized in the background while user messages and instructions are kept verbatim."
+        >
+          <span>Automatic at budget</span>
+        </SettingsRow>
+        <SettingsRow
+          title="Pinned context"
+          description="Pinning files into context is not available in this build. Attach files explicitly in the composer instead."
+        >
+          <span>Not available</span>
+        </SettingsRow>
       </SettingsSection>
     </SettingsPage>
   );

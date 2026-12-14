@@ -872,12 +872,15 @@ Built on **Tauri 2** with React + Vite frontend. Three-pane layout:
   enabled, and Windows release CI runs filesystem and network canaries.
 - macOS and Linux expose reduced filesystem views. Native Seatbelt/Bubblewrap
   probes passed in CI run `eefa7c8`; rerun them against the release candidate.
-  Linux CPU, memory, process-count and disk limits are not enforced; macOS has
-  no configured CPU, memory, process-count or disk limits either.
+  Linux/macOS payloads run under `RLIMIT_CPU` (policy `maxCpuSeconds`) and a
+  per-file `RLIMIT_FSIZE` cap via a `/bin/sh` ulimit wrapper; memory,
+  process-count, and total-disk limits are not enforced on POSIX (see the
+  sandbox planner for why RLIMIT_AS/RLIMIT_NPROC are deliberately unused).
 - Windows uses AppContainer to grant the workspace, deny sibling user files,
   and enforce the selected network capability; Windows-default readable
   resources and private profile storage remain available. The Job Object
-  controls descendants, process count and memory. Helper setup fails closed,
+  controls descendants, process count, memory, and CPU time (per-process and
+  per-job user-time limits from policy). Helper setup fails closed,
   and the release gate requires Windows boundary probes.
 - The sandbox is planned per command from the policy, and a failure to plan or
   create it **fails closed**: the command does not run. Uncontained execution

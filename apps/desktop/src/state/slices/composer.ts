@@ -1,5 +1,5 @@
 import type { StateCreator } from 'zustand';
-import { loadJson, saveJson } from '../../lib/persist.js';
+import { loadJson, remove, saveJson } from '../../lib/persist.js';
 import type { AppStore } from '../types.js';
 
 export const COMPOSER_MAX_LENGTH = 4000;
@@ -34,6 +34,12 @@ export type ComposerState = {
   toggleQueuePaused(): void;
   shiftQueue(): QueuedMessage | null;
   pushHistory(text: string): void;
+  /** Load the recall list for `cwd` (project-scoped prompt history). */
+  syncHistoryProject(cwd: string): void;
+  /** Forget recalled prompts for the current project only. */
+  clearHistory(): void;
+  /** Forget recalled prompts for every project (used by cache clear). */
+  clearAllHistory(): void;
   setFindInChatOpen(open: boolean): void;
   addContextChip(value: string): void;
   removeContextChip(value: string): void;
@@ -53,17 +59,62 @@ function nextQueueId(): string {
   return `q_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function loadHistory(): string[] {
-  const stored = loadJson<unknown>(HISTORY_STORAGE_KEY, []);
-  if (!Array.isArray(stored)) return [];
-  return stored.filter((entry): entry is string => typeof entry === 'string');
+/**
+ * Prompt recall is scoped per project: prompts typed in one workspace
+ * are never recalled in another. Storage keys are
+ * `helion.composer.history.v1:<fnv1a(cwd)>`. The pre-scoping global key
+ * carried unattributed prompts from every project; on first scoped
+ * access it is deleted rather than migrated into any project (the old
+ * data cannot be attributed honestly) — see Privacy settings.
+ */
+export function historyScopeKey(cwd: string): string {
+  const normalized = cwd.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < normalized.length; i++) {
+    hash ^= normalized.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, '0');
+}
+
+export function historyStorageKeyFor(cwd: string): string {
+  return `${HISTORY_STORAGE_KEY}:${historyScopeKey(cwd)}`;
+}
+
+const historyCache = new Map<string, string[]>();
+
+function migrateLegacyHistory(): void {
+  // Idempotent: the unattributed global list is deleted on every scoped
+  // load until it is gone (an older build could rewrite it meanwhile).
+  remove(HISTORY_STORAGE_KEY);
+}
+
+function loadHistoryFor(cwd: string): string[] {
+  migrateLegacyHistory();
+  const key = historyStorageKeyFor(cwd);
+  const cached = historyCache.get(key);
+  if (cached) return cached;
+  const stored = loadJson<unknown>(key, []);
+  const entries = (
+    Array.isArray(stored) ? stored.filter((e): e is string => typeof e === 'string') : []
+  ).slice(-HISTORY_LIMIT);
+  historyCache.set(key, entries);
+  return entries;
+}
+
+function saveHistoryFor(cwd: string, entries: string[]): void {
+  const key = historyStorageKeyFor(cwd);
+  historyCache.set(key, entries);
+  saveJson(key, entries);
 }
 
 export const createComposerSlice: StateCreator<AppStore, [], [], ComposerState> = (set, get) => ({
   draft: '',
   queue: [],
   queuePaused: false,
-  history: loadHistory(),
+  // Project-scoped on first sync (Composer effect / explicit calls);
+  // starts empty rather than leaking another project's prompts.
+  history: [],
   findInChatOpen: false,
   contextChips: [],
 
@@ -139,13 +190,33 @@ export const createComposerSlice: StateCreator<AppStore, [], [], ComposerState> 
   pushHistory(text) {
     const trimmed = text.trim();
     if (trimmed.length === 0) return;
-    const current = get().history;
+    const cwd = get().cwd;
+    const current = loadHistoryFor(cwd);
     const previous = current[current.length - 1];
     if (previous === trimmed) return;
-    const next = [...current, trimmed];
-    while (next.length > HISTORY_LIMIT) next.shift();
-    saveJson(HISTORY_STORAGE_KEY, next);
-    set({ history: next });
+    const next = [...current, trimmed].slice(-HISTORY_LIMIT);
+    saveHistoryFor(cwd, next);
+    if (cwd === get().cwd) set({ history: next });
+  },
+
+  syncHistoryProject(cwd) {
+    set({ history: loadHistoryFor(cwd) });
+  },
+
+  clearHistory() {
+    const cwd = get().cwd;
+    historyCache.set(historyStorageKeyFor(cwd), []);
+    remove(historyStorageKeyFor(cwd));
+    set({ history: [] });
+  },
+
+  clearAllHistory() {
+    migrateLegacyHistory();
+    for (const key of [...historyCache.keys()]) {
+      remove(key);
+      historyCache.set(key, []);
+    }
+    set({ history: [] });
   },
 
   setFindInChatOpen(open) {

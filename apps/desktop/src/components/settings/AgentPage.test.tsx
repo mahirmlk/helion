@@ -4,16 +4,11 @@ import { AgentPage } from './AgentPage.js';
 
 afterEach(() => cleanup());
 
-describe('AgentPage runtime-backed controls', () => {
-  it('disables preferences that the runtime does not apply', () => {
+describe('AgentPage effective-state summaries', () => {
+  it('presents no unapplied preference controls', () => {
     render(<AgentPage />);
-
-    expect(
-      screen.getAllByRole('switch').every((control) => (control as HTMLButtonElement).disabled),
-    ).toBe(true);
-    expect(
-      (screen.getByRole('spinbutton', { name: 'Max iterations' }) as HTMLInputElement).disabled,
-    ).toBe(true);
-    expect(screen.getByText(/These saved preferences do not change execution yet/)).toBeTruthy();
+    expect(screen.queryAllByRole('switch')).toHaveLength(0);
+    expect(screen.queryByRole('spinbutton', { name: 'Max iterations' })).toBeNull();
+    expect(screen.getByText(/10 minutes of execution|10 min execution/)).toBeTruthy();
   });
 });

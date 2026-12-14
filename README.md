@@ -140,7 +140,7 @@ The full design lives in [`ARCHITECTURE.md`](./ARCHITECTURE.md). The non-negotia
 2. Every tool call is validated against its JSON Schema.
 3. Every file mutation goes through `FileStore` and is journaled to the session.
 4. Every UI consumes the *same* `AsyncIterable<AgentEvent>`.
-5. No login, no central server, no telemetry by default.
+5. No login, no central server, and no telemetry at all (not implemented).
 
 ---
 
