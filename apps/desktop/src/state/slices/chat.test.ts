@@ -26,7 +26,7 @@ vi.mock('../ipc.js', () => ({
   isTextDelta: vi.fn(() => false),
   isUsage: vi.fn(() => false),
   listSessions: vi.fn(async () => []),
-  sendUserMessage: vi.fn(async () => {}),
+  sendUserMessage: vi.fn(async () => true),
   startSession: vi.fn(),
   stopSession: vi.fn(async () => {}),
   subscribeToAgentEvents: vi.fn(async () => () => {}),
@@ -392,7 +392,9 @@ describe('startSession force', () => {
       (event: AgentEvent): event is Extract<AgentEvent, { type: 'session_end' }> =>
         event.type === 'session_end',
     );
-    const emitters: Array<(event: AgentEvent & { session_id?: string }) => void> = [];
+    const emitters: Array<
+      (event: AgentEvent & { session_id?: string; generation?: number }) => void
+    > = [];
     vi.mocked(subscribeToAgentEvents).mockImplementation(async (handler) => {
       emitters.push(handler);
       return () => {};
@@ -402,7 +404,9 @@ describe('startSession force', () => {
     await useAppStore.getState().startSession('C:/a');
     expect(emitters).toHaveLength(1);
 
-    let resolveStart: ((value: { id: string; model: string }) => void) | undefined;
+    let resolveStart:
+      | ((value: { id: string; model: string; generation: number }) => void)
+      | undefined;
     startSessionIpc.mockImplementation(
       () =>
         new Promise<{ id: string; model: string }>((resolve) => {
@@ -432,7 +436,9 @@ describe('startSession force', () => {
   });
 
   it('buffers events that arrive before startSession resolves and applies them after', async () => {
-    const emitters: Array<(event: AgentEvent & { session_id?: string }) => void> = [];
+    const emitters: Array<
+      (event: AgentEvent & { session_id?: string; generation?: number }) => void
+    > = [];
     vi.mocked(subscribeToAgentEvents).mockImplementation(async (handler) => {
       emitters.push(handler);
       return () => {};

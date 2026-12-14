@@ -2,7 +2,8 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import { useMenuAnchor } from '../../lib/menu-anchor.js';
-import { COMPOSER_MAX_LENGTH } from '../../state/slices/composer.js';
+import { readFile } from '../../state/ipc.js';
+import { COMPOSER_MAX_LENGTH, exceedsComposerLimit } from '../../state/slices/composer.js';
 import { useAppStore } from '../../state/store.js';
 import {
   Button,
@@ -10,6 +11,7 @@ import {
   IconButton,
   IconChevronDown,
   IconChevronUp,
+  IconClose,
   IconCommand,
   IconEdit,
   IconPlus,
@@ -19,11 +21,13 @@ import {
   Input,
   Menu,
   type MenuEntry,
+  SegmentedControl,
 } from '../../ui/index.js';
 import { useNotifier } from '../overlays/toastBridge.js';
 import { ComposerSuggestMenu, useComposerSuggest } from './ComposerSuggest.js';
 
-const COMMANDS = ['/plan', '/review', '/fix', '/test', '/explain', '/search', '/commit'];
+const COMMANDS = ['/review', '/fix', '/test', '/explain', '/search', '/commit'];
+const MAX_CHIP_CHARS = 32_768;
 
 export type ComposerProps = {
   autoFocus?: boolean | undefined;
@@ -52,6 +56,19 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
   const moveQueued = useAppStore((s) => s.moveQueued);
   const toggleQueuePaused = useAppStore((s) => s.toggleQueuePaused);
   const pushHistory = useAppStore((s) => s.pushHistory);
+  const contextChips = useAppStore((s) => s.contextChips);
+  const removeContextChip = useAppStore((s) => s.removeContextChip);
+  const clearContextChips = useAppStore((s) => s.clearContextChips);
+  const viewingHistory = useAppStore((s) => s.viewingHistory);
+  const sessionMode = useAppStore((s) => s.sessionMode);
+  const [modeChoice, setModeChoice] = useState<'build' | 'plan'>('build');
+  const [sendNotice, setSendNotice] = useState<string | null>(null);
+
+  // The toggle edits the mode for the NEXT session; the active session's
+  // echoed mode resyncs the control whenever a session starts elsewhere.
+  useEffect(() => {
+    if (sessionMode !== null) setModeChoice(sessionMode);
+  }, [sessionMode]);
   const addContextChip = useAppStore((s) => s.addContextChip);
   const notify = useNotifier();
 
@@ -66,20 +83,87 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
   const [editingText, setEditingText] = useState('');
   const recallIndex = useRef<number | null>(null);
 
-  const canSend = draft.trim().length > 0 && cwd.length > 0 && !running && !sending;
+  const oversize = exceedsComposerLimit(draft);
+  const canSend =
+    draft.trim().length > 0 &&
+    cwd.length > 0 &&
+    !running &&
+    !sending &&
+    !viewingHistory &&
+    !oversize;
+
+  /**
+   * Resolve attached chips to in-workspace file contents. Nothing is
+   * sent until every chip resolves: an unresolved or oversized chip
+   * aborts the send with the draft (and chips) preserved, instead of
+   * silently dropping the attachment as the old filename-only chips did.
+   */
+  const composeWithChips = async (text: string): Promise<string | null> => {
+    if (contextChips.length === 0) return text;
+    const blocks: string[] = [];
+    const unresolved: string[] = [];
+    const normalizedCwd = cwd.replace(/\\/g, '/').replace(/\/+$/, '');
+    for (const chip of contextChips) {
+      const normalized = chip.replace(/\\/g, '/');
+      const rel = normalized.startsWith(`${normalizedCwd}/`)
+        ? normalized.slice(normalizedCwd.length + 1)
+        : normalized;
+      try {
+        const file = await readFile(cwd, rel);
+        if (file.text.length > MAX_CHIP_CHARS) {
+          unresolved.push(`${chip} (larger than ${MAX_CHIP_CHARS} characters)`);
+          continue;
+        }
+        blocks.push(`<context_file path="${rel}">\n${file.text}\n</context_file>`);
+      } catch {
+        unresolved.push(chip);
+      }
+    }
+    if (unresolved.length > 0) {
+      setSendNotice(
+        `Could not include ${unresolved.join(', ')}. Remove those attachments or check the paths — nothing was sent.`,
+      );
+      return null;
+    }
+    return [...blocks, text].join('\n\n');
+  };
 
   const handleSend = async (): Promise<void> => {
     const text = draft.trim();
     if (text.length === 0 || running || cwd.length === 0 || sending) return;
+    if (viewingHistory) {
+      setSendNotice(
+        'Viewing history is read-only. Resume this session or start a new one to send.',
+      );
+      return;
+    }
+    if (oversize) {
+      setSendNotice(
+        `Message is ${draft.length} characters — the limit is ${COMPOSER_MAX_LENGTH}. Shorten it to send; nothing was truncated.`,
+      );
+      return;
+    }
     setSending(true);
-    clearDraft();
-    recallIndex.current = null;
+    setSendNotice(null);
     try {
+      const composed = await composeWithChips(text);
+      if (composed === null) return;
       if (useAppStore.getState().id === null) {
-        await startSession(cwd);
-        if (useAppStore.getState().id === null) return;
+        await startSession(cwd, undefined, false, { plan: modeChoice === 'plan' });
+        if (useAppStore.getState().id === null) {
+          setSendNotice('Could not start a session. Your draft was kept.');
+          return;
+        }
       }
-      await sendUserMessage(text);
+      const accepted = await sendUserMessage(composed);
+      if (!accepted) {
+        setSendNotice('The message could not be delivered. Your draft was kept.');
+        return;
+      }
+      // Accepted: only now are the draft and its attachments consumed.
+      clearDraft();
+      clearContextChips();
+      recallIndex.current = null;
       pushHistory(text);
     } finally {
       setSending(false);
@@ -89,6 +173,18 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
   const handleQueue = (): void => {
     const text = draft.trim();
     if (text.length === 0 || cwd.length === 0) return;
+    if (viewingHistory) {
+      setSendNotice(
+        'Viewing history is read-only. Resume this session or start a new one to send.',
+      );
+      return;
+    }
+    if (oversize) {
+      setSendNotice(
+        `Message is ${draft.length} characters — the limit is ${COMPOSER_MAX_LENGTH}. Shorten it to queue.`,
+      );
+      return;
+    }
     enqueue(text);
     pushHistory(text);
     clearDraft();
@@ -179,9 +275,11 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
 
   const hint = !cwd
     ? 'Open a project first'
-    : running
-      ? 'Agent is working\u2026 · Enter queues'
-      : 'Ctrl/Cmd + Enter to send';
+    : viewingHistory
+      ? 'Viewing history — read-only'
+      : running
+        ? 'Agent is working\u2026 · Ctrl+Enter queues · Esc stops'
+        : 'Ctrl/Cmd + Enter to send';
 
   const composerClasses = dropActive ? 'composer composer-drop-active' : 'composer';
 
@@ -292,6 +390,23 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
           </ol>
         </div>
       ) : null}
+      {contextChips.length > 0 ? (
+        <div className="composer-chips" role="region" aria-label="Attached files">
+          {contextChips.map((chip) => (
+            <span key={chip} className="composer-chip">
+              <span className="composer-chip-label" title={chip}>
+                {chip}
+              </span>
+              <IconButton
+                label={`Remove attachment ${chip}`}
+                onClick={() => removeContextChip(chip)}
+              >
+                <IconClose size={16} />
+              </IconButton>
+            </span>
+          ))}
+        </div>
+      ) : null}
       <label htmlFor="chat-composer" className="visually-hidden">
         Message Helion
       </label>
@@ -333,11 +448,8 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
             else void handleSend();
             return;
           }
-          if (e.key === 'Enter' && running) {
-            e.preventDefault();
-            handleQueue();
-            return;
-          }
+          // Plain Enter is always a newline (including while running);
+          // queueing is the explicit Ctrl/Cmd+Enter or the Queue button.
           if (e.key === 'ArrowUp') {
             if (recallHistory('up')) e.preventDefault();
             return;
@@ -352,12 +464,22 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
           }
         }}
         placeholder={
-          running ? 'Agent is working\u2026' : 'Ask Helion to build, debug, inspect or explain...'
+          viewingHistory
+            ? 'Viewing history — resume or start a new session to continue'
+            : running
+              ? 'Agent is working\u2026'
+              : 'Ask Helion to build, debug, inspect or explain...'
         }
         aria-describedby="chat-composer-hint"
+        aria-invalid={oversize || undefined}
         rows={3}
-        disabled={!cwd}
+        disabled={!cwd || viewingHistory}
       />
+      {sendNotice !== null ? (
+        <div className="composer-notice" role="alert">
+          {sendNotice}
+        </div>
+      ) : null}
       <div className="composer-footer">
         <span className="composer-tools">
           <IconButton label="Add attachment" aria-haspopup="menu" onClick={plusMenu.openFrom}>
@@ -369,11 +491,23 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
           <IconButton label="Commands" aria-haspopup="menu" onClick={commandMenu.openFrom}>
             <IconCommand size={16} />
           </IconButton>
+          <SegmentedControl
+            aria-label="Mode for the next session"
+            options={[
+              { value: 'build', label: 'Build' },
+              { value: 'plan', label: 'Plan' },
+            ]}
+            value={modeChoice}
+            onChange={(value) => setModeChoice(value)}
+          />
         </span>
         <span id="chat-composer-hint" className="composer-hint">
           {hint}
         </span>
-        <span aria-live="polite" className="composer-count">
+        <span
+          aria-live="polite"
+          className={oversize ? 'composer-count composer-count-over' : 'composer-count'}
+        >
           {!cwd
             ? 'Open a project first'
             : running
@@ -381,16 +515,27 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
               : `${draft.length}/${COMPOSER_MAX_LENGTH}`}
         </span>
         {running ? (
-          <Button
-            variant="danger"
-            size="sm"
-            disabled={!sessionId || stopRequested}
-            onClick={() => {
-              if (sessionId && !stopRequested) void stopSession(sessionId);
-            }}
-          >
-            <IconStop size={16} /> {stopRequested ? 'Stopping…' : 'Stop'}
-          </Button>
+          <>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={draft.trim().length === 0 || viewingHistory}
+              onClick={handleQueue}
+              aria-label="Queue message"
+            >
+              Queue
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              disabled={!sessionId || stopRequested}
+              onClick={() => {
+                if (sessionId && !stopRequested) void stopSession(sessionId);
+              }}
+            >
+              <IconStop size={16} /> {stopRequested ? 'Stopping…' : 'Stop'}
+            </Button>
+          </>
         ) : (
           <Button
             size="sm"

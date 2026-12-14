@@ -134,6 +134,7 @@ export async function runRun(flags: RunFlags): Promise<void> {
         permissions,
         sessionStore: store,
         sessionId,
+        ...(flags.plan !== undefined ? { plan: flags.plan } : {}),
         ...(flags.ipc ? { ipc: flags.ipc } : {}),
       });
       process.exitCode = code;

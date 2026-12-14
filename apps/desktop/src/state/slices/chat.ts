@@ -1,5 +1,5 @@
 import type { AgentEvent, PermissionRequest, Tool } from '@helion/agent-core';
-import { describeVerification } from '@helion/agent-core/verification';
+import { type VerificationResult, describeVerification } from '@helion/agent-core/verification';
 import type { StateCreator } from 'zustand';
 import {
   getSession,
@@ -24,6 +24,7 @@ import type {
   UsageSnapshot,
 } from '../types.js';
 import type { AppStore } from '../types.js';
+import type { TurnOutcome } from './queue-policy.js';
 
 export type AgentActionStatus = 'running' | 'done' | 'error';
 
@@ -184,6 +185,41 @@ let unsubscribeFs: (() => void) | null = null;
  */
 let pendingStartupEvents: DesktopAgentEvent[] = [];
 
+/**
+ * The typed outcome of a finished turn, derived from the terminal reason
+ * plus the verification record produced during it. Queue advancement and
+ * run summaries consume this — never an inference from error/stop flags.
+ */
+export function outcomeFromTerminal(
+  reason: string,
+  errorMessage: string | undefined,
+  verification: VerificationResult | null,
+): TurnOutcome {
+  switch (reason) {
+    case 'completed': {
+      const status = verification?.status;
+      const checks =
+        status === 'verified_success'
+          ? 'passed'
+          : status === 'tests_failed' || status === 'partial'
+            ? 'failed'
+            : status === 'environment_blocked'
+              ? 'blocked'
+              : 'none';
+      return { kind: 'completed', reason, checks };
+    }
+    case 'plan':
+      return { kind: 'plan', reason };
+    case 'aborted':
+      return { kind: 'aborted', reason };
+    case 'budget_exceeded':
+    case 'max_steps':
+      return { kind: 'limit', reason };
+    default:
+      return { kind: 'error', reason, message: errorMessage ?? reason };
+  }
+}
+
 function nextId(): string {
   return `m_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -263,15 +299,34 @@ export type ChatState = {
   runEndedAt: number | null;
   /** Committed session generation; stale-generation events are dropped. */
   sessionGeneration: number | null;
+  /** Typed outcome of the last finished turn; drives queue + summary UI. */
+  turnOutcome: TurnOutcome | null;
+  lastVerification: VerificationResult | null;
+  lastTerminalEventId: string | null;
+  /** Mutations the tools actually confirmed, with their tool-call identity. */
+  changeRecords: Array<{ path: string; toolCallId: string; toolName: string }>;
+  /** Watcher-observed filesystem changes (not agent-confirmed edits). */
+  externalChanges: string[];
+  /** True while viewing a stored transcript without a live session. */
+  viewingHistory: boolean;
+  /** Mode the committed session was started in, echoed by the bridge. */
+  sessionMode: 'build' | 'plan' | null;
   changedFiles: string[];
   sessionAllowedActions: Array<{ key: string; tool: string; detail: string }>;
   lastEventLabel: string | null;
   stopRequested: boolean;
   applyEvent(ev: AgentEvent): void;
-  startSession(cwd: string, model?: string, force?: boolean): Promise<void>;
+  startSession(
+    cwd: string,
+    model?: string,
+    force?: boolean,
+    options?: { plan?: boolean; sessionId?: string },
+  ): Promise<void>;
   loadSession(sessionId: string): Promise<void>;
+  resumeSession(sessionId: string): Promise<void>;
   stopSession(sessionId: string): Promise<void>;
-  sendUserMessage(text: string): Promise<void>;
+  /** Resolves true only when the sidecar accepted the message frame. */
+  sendUserMessage(text: string): Promise<boolean>;
   resolveCurrentPermission(decision: 'allow' | 'deny' | 'allow_always'): Promise<boolean>;
   resolvePermissionRequest(
     requestId: string,
@@ -298,12 +353,24 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
   runStartedAt: null,
   runEndedAt: null,
   sessionGeneration: null,
+  turnOutcome: null,
+  lastVerification: null,
+  lastTerminalEventId: null,
+  changeRecords: [],
+  externalChanges: [],
+  viewingHistory: false,
+  sessionMode: null,
   changedFiles: [],
   sessionAllowedActions: [],
   lastEventLabel: null,
   stopRequested: false,
 
-  async startSession(cwd: string, model?: string, force = false) {
+  async startSession(
+    cwd: string,
+    model?: string,
+    force = false,
+    options?: { plan?: boolean; sessionId?: string },
+  ) {
     if (get().running) {
       if (!force) return;
       const currentSessionId = get().id;
@@ -329,6 +396,12 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
       changedFiles: [],
       runStartedAt: null,
       runEndedAt: null,
+      turnOutcome: null,
+      lastVerification: null,
+      lastTerminalEventId: null,
+      changeRecords: [],
+      externalChanges: [],
+      viewingHistory: false,
       lastEventLabel: null,
     });
     get().setActiveProject(cwd);
@@ -359,15 +432,26 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
       });
       unsubscribeFs = await subscribeToFileChanges((ev) => {
         if (!get().running) return;
+        // Watcher observations are NOT agent-confirmed changes: they live
+        // in externalChanges so counts/diffs/artifacts only ever count
+        // journaled tool-confirmed mutations.
         const rel = relativePath(get().cwd, ev.path);
-        const changed = get().changedFiles;
-        if (!changed.includes(rel)) set({ changedFiles: [...changed, rel] });
+        const external = get().externalChanges;
+        if (!external.includes(rel)) {
+          set({ externalChanges: [...external.slice(-99), rel] });
+        }
       });
-      const info = await startSession({ cwd, ...(model ? { model } : {}) });
+      const info = await startSession({
+        cwd,
+        ...(model ? { model } : {}),
+        ...(options?.plan ? { plan: true } : {}),
+        ...(options?.sessionId ? { sessionId: options.sessionId } : {}),
+      });
       set({
         id: info.id,
         model: info.model,
         sessionGeneration: info.generation,
+        sessionMode: info.plan ? 'plan' : 'build',
         startingSession: false,
       });
       get().navigate({ name: 'chat', sessionId: info.id });
@@ -430,14 +514,11 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
     }
     if (file === null || get().running) return;
     const session: SessionFile = file;
-    if (unsubscribeEvents) {
-      unsubscribeEvents();
-      unsubscribeEvents = null;
-    }
-    if (unsubscribeFs) {
-      unsubscribeFs();
-      unsubscribeFs = null;
-    }
+    // History is a read-only view over the stored transcript. The live
+    // subscriptions stay in place (events for other sessions are dropped
+    // by id/generation guards); sending is blocked while viewingHistory
+    // so a historical id can never be mistaken for the live session the
+    // bridge requires. Resume reattaches explicitly (resumeSession).
     const messages = session.messages.map((record, index) =>
       recordToMessage(record, session.metadata.id, index, session.metadata.updatedAt),
     );
@@ -445,6 +526,7 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
     set({
       startingSession: false,
       id: session.metadata.id,
+      sessionGeneration: null,
       model: session.metadata.model,
       cwd: session.metadata.cwd,
       messages,
@@ -456,11 +538,30 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
       lastUsage: null,
       agentActions: [],
       changedFiles: [],
+      changeRecords: [],
+      externalChanges: [],
+      turnOutcome: null,
+      lastVerification: null,
+      lastTerminalEventId: null,
+      viewingHistory: true,
+      sessionMode: null,
       runStartedAt: null,
       runEndedAt: null,
       lastEventLabel: null,
       sessionAllowedActions: [],
     });
+  },
+
+  async resumeSession(sessionId: string) {
+    const cwd = get().cwd;
+    if (cwd.length === 0 || get().running || get().startingSession) return;
+    const model = get().model ?? undefined;
+    await get().startSession(cwd, model, true, { sessionId });
+    if (get().id !== sessionId || get().error !== null) return;
+    // Reattach succeeded against the same stored session: hydrate the
+    // transcript (prior turns included) and leave the read-only view.
+    await get().loadSession(sessionId);
+    if (get().id === sessionId) set({ viewingHistory: false });
   },
 
   async stopSession(sessionId: string) {
@@ -481,10 +582,16 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
   },
 
   async sendUserMessage(text: string) {
+    if (get().viewingHistory) {
+      set({
+        error: 'Viewing history is read-only. Start a new session or resume this one to continue.',
+      });
+      return false;
+    }
     const id = get().id;
     if (!id) {
       set({ error: 'no active session' });
-      return;
+      return false;
     }
     const userMsg: ChatMessage = {
       id: nextId(),
@@ -499,14 +606,20 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
       stopRequested: false,
       agentActions: [],
       changedFiles: [],
+      changeRecords: [],
+      turnOutcome: null,
+      lastVerification: null,
+      lastTerminalEventId: null,
       runStartedAt: Date.now(),
       runEndedAt: null,
       lastEventLabel: null,
     });
     try {
       await sendUserMessage(id, text);
+      return true;
     } catch (err) {
       set({ running: false, error: err instanceof Error ? err.message : String(err) });
+      return false;
     }
   },
 
@@ -580,6 +693,13 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
       startingSession: false,
       id: null,
       sessionGeneration: null,
+      turnOutcome: null,
+      lastVerification: null,
+      lastTerminalEventId: null,
+      changeRecords: [],
+      externalChanges: [],
+      viewingHistory: false,
+      sessionMode: null,
       model: null,
       messages: [],
       running: false,
@@ -702,13 +822,8 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
           a.id === ev.id ? { ...a, label: described.label, target: described.target } : a,
         ),
       });
-      if (
-        described.target !== null &&
-        isFileWriteTool(ev.name) &&
-        !get().changedFiles.includes(described.target)
-      ) {
-        set({ changedFiles: [...get().changedFiles, described.target] });
-      }
+      // Proposed targets are NOT changes: only a successful tool_result
+      // records a confirmed change (see tool_result handling below).
       const messages = get().messages.slice();
       const last = messages[messages.length - 1];
       const argsPreview = safeJsonPreview(ev.arguments, 120);
@@ -736,6 +851,22 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
           a.id === ev.id ? { ...a, status: ev.is_error ? 'error' : 'done' } : a,
         ),
       });
+      if (!ev.is_error && isFileWriteTool(ev.name)) {
+        const action = get().agentActions.find((a) => a.id === ev.id);
+        const rawTarget = action?.target ?? null;
+        if (rawTarget !== null) {
+          const pathKey = relativePath(get().cwd, rawTarget);
+          const records = get().changeRecords;
+          if (!records.some((r) => r.toolCallId === ev.id)) {
+            set({
+              changeRecords: [...records, { path: pathKey, toolCallId: ev.id, toolName: ev.name }],
+              changedFiles: get().changedFiles.includes(pathKey)
+                ? get().changedFiles
+                : [...get().changedFiles, pathKey],
+            });
+          }
+        }
+      }
       const note: ChatMessage = {
         id: nextId(),
         role: ev.is_error ? 'error' : 'info',
@@ -785,6 +916,7 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
       };
       set({
         messages: [...get().messages, note],
+        lastVerification: ev.result,
         lastEventLabel: describeVerification(ev.result),
       });
       return;
@@ -878,23 +1010,40 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
       return;
     }
     if (isSessionEnd(ev)) {
+      // One terminal outcome per turn: a duplicate delivery (same
+      // correlation event id) must not re-decide the turn or re-drive
+      // the queue.
+      const eventId = (ev as { event_id?: string }).event_id;
+      if (eventId !== undefined && eventId === get().lastTerminalEventId) return;
       set({
         running: false,
         stopRequested: false,
         pendingPermission: null,
         permissionQueue: [],
+        turnOutcome: outcomeFromTerminal(ev.reason, ev.error?.message, get().lastVerification),
+        ...(eventId !== undefined ? { lastTerminalEventId: eventId } : {}),
         runEndedAt: Date.now(),
         lastEventLabel: ev.reason === 'completed' ? 'run completed' : `run ended: ${ev.reason}`,
       });
       return;
     }
     if (isError(ev)) {
+      const wasRunning = get().running;
       set({
         error: ev.error.message,
         running: false,
         stopRequested: false,
         pendingPermission: null,
         permissionQueue: [],
+        ...(wasRunning
+          ? {
+              turnOutcome: {
+                kind: 'error',
+                reason: 'error',
+                message: ev.error.message,
+              } as TurnOutcome,
+            }
+          : {}),
         runEndedAt: Date.now(),
         lastEventLabel: 'error',
       });

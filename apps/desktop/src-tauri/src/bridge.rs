@@ -99,6 +99,11 @@ pub struct StartSessionRequest {
     pub model: Option<String>,
     #[serde(default)]
     pub plan: bool,
+    /// Reattach an existing stored session (resume) instead of minting a
+    /// new id. Validated to the canonical `sess_<32 hex>` shape before use
+    /// as a store key.
+    #[serde(default)]
+    pub session_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -108,6 +113,8 @@ pub struct StartSessionResponse {
     /// Generation of the committed session; events carry the same value
     /// so the frontend can drop stale-session traffic after a switch.
     pub generation: u64,
+    /// The mode this session actually started in (echoed, never assumed).
+    pub plan: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -156,7 +163,15 @@ pub async fn start_session(
         return Err(format!("cwd is not a directory: {}", cwd_path.display()));
     }
 
-    let session_id = new_session_id()?;
+    let session_id = match &req.session_id {
+        Some(existing) => {
+            if !is_valid_session_id(existing) {
+                return Err("invalid session id for resume".to_string());
+            }
+            existing.clone()
+        }
+        None => new_session_id()?,
+    };
 
     let model = req.model.clone().unwrap_or_else(|| "default".to_string());
     let cfg = SidecarConfig {
@@ -236,6 +251,7 @@ pub async fn start_session(
         session_id,
         model,
         generation: candidate_generation,
+        plan: req.plan,
     })
 }
 
@@ -408,6 +424,12 @@ pub async fn assert_selected_workspace(
 
 fn active_session_matches(active: Option<&ActiveSession>, session_id: &str) -> bool {
     active.is_some_and(|session| session.id == session_id)
+}
+
+fn is_valid_session_id(id: &str) -> bool {
+    id.len() == 37
+        && id.starts_with("sess_")
+        && id[5..].chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
 }
 
 fn new_session_id() -> Result<String, String> {

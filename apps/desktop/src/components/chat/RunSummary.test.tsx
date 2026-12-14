@@ -12,6 +12,8 @@ beforeEach(() => {
     runStartedAt: null,
     runEndedAt: null,
     changedFiles: [],
+    changeRecords: [],
+    turnOutcome: null,
     lastUsage: null,
     lastNotification: null,
     error: null,
@@ -20,27 +22,38 @@ beforeEach(() => {
   });
 });
 
+const completedPassed = {
+  kind: 'completed',
+  reason: 'completed',
+  checks: 'passed',
+} as const;
+const completedNone = { kind: 'completed', reason: 'completed', checks: 'none' } as const;
+
 describe('RunSummary', () => {
   it('renders nothing before any run', () => {
     render(<RunSummary />);
-    expect(screen.queryByText('Run complete')).toBeNull();
+    expect(screen.queryByText('Checks passed')).toBeNull();
   });
 
   it('renders nothing while the agent is running', () => {
     useAppStore.setState({ running: true });
     render(<RunSummary />);
-    expect(screen.queryByText('Run complete')).toBeNull();
+    expect(screen.queryByText('Checks passed')).toBeNull();
   });
 
-  it('appears when the run transitions from running to done', async () => {
+  it('appears with the passed-checks title when the typed outcome completes', async () => {
     useAppStore.setState({ running: true });
     render(<RunSummary />);
     act(() => {
       useAppStore.setState({
         running: false,
+        turnOutcome: completedPassed,
         runStartedAt: 1_000_000,
         runEndedAt: 1_042_000,
-        changedFiles: ['src/auth.ts', 'src/session.ts'],
+        changeRecords: [
+          { path: 'src/auth.ts', toolCallId: 't1', toolName: 'write' },
+          { path: 'src/session.ts', toolCallId: 't2', toolName: 'edit' },
+        ],
         lastUsage: {
           inputTokens: 100,
           outputTokens: 2300,
@@ -52,32 +65,49 @@ describe('RunSummary', () => {
         },
       });
     });
-    expect(await screen.findByText('Run complete')).toBeDefined();
+    expect(await screen.findByText('Checks passed')).toBeDefined();
     expect(
       screen.getByText('2 files changed · provider 2.3k output tokens · 00:42 elapsed'),
     ).toBeDefined();
   });
 
-  it('records a success notification on completion', () => {
+  it('records a success notification only when checks passed', () => {
     useAppStore.setState({ running: true });
     render(<RunSummary />);
     act(() => {
       useAppStore.setState({
         running: false,
+        turnOutcome: completedPassed,
         runStartedAt: 1_000_000,
         runEndedAt: 1_010_000,
-        changedFiles: [],
+        changeRecords: [],
         lastUsage: null,
       });
     });
-    expect(useAppStore.getState().lastNotification?.message).toBe('Run complete');
+    expect(useAppStore.getState().lastNotification?.message).toBe('Run complete — checks passed');
+  });
+
+  it('says no checks ran when completed without verification, without a success toast', async () => {
+    useAppStore.setState({ running: true });
+    render(<RunSummary />);
+    act(() => {
+      useAppStore.setState({
+        running: false,
+        turnOutcome: completedNone,
+        runStartedAt: 1_000_000,
+        runEndedAt: 1_005_000,
+        changeRecords: [{ path: 'a.ts', toolCallId: 't1', toolName: 'write' }],
+      });
+    });
+    expect(await screen.findByText('Finished · No checks ran')).toBeDefined();
+    expect(useAppStore.getState().lastNotification).toBeNull();
   });
 
   it('hides the Review changes button when no files changed', () => {
     useAppStore.setState({ running: true });
     render(<RunSummary />);
     act(() => {
-      useAppStore.setState({ running: false, changedFiles: [] });
+      useAppStore.setState({ running: false, turnOutcome: completedPassed, changeRecords: [] });
     });
     expect(screen.queryByRole('button', { name: 'Review changes' })).toBeNull();
   });
@@ -88,9 +118,10 @@ describe('RunSummary', () => {
     act(() => {
       useAppStore.setState({
         running: false,
+        turnOutcome: completedPassed,
         runStartedAt: 1_000_000,
         runEndedAt: 1_005_000,
-        changedFiles: ['a.ts'],
+        changeRecords: [{ path: 'a.ts', toolCallId: 't1', toolName: 'write' }],
       });
     });
     const button = await screen.findByRole('button', { name: 'Review changes' });
@@ -102,13 +133,17 @@ describe('RunSummary', () => {
     useAppStore.setState({ running: true });
     render(<RunSummary />);
     act(() => {
-      useAppStore.setState({ running: false, changedFiles: ['a.ts'] });
+      useAppStore.setState({
+        running: false,
+        turnOutcome: completedPassed,
+        changeRecords: [{ path: 'a.ts', toolCallId: 't1', toolName: 'write' }],
+      });
     });
-    await screen.findByText('Run complete');
+    await screen.findByText('Checks passed');
     act(() => {
       useAppStore.setState({ running: true });
     });
-    expect(screen.queryByText('Run complete')).toBeNull();
+    expect(screen.queryByText('Checks passed')).toBeNull();
   });
 
   it('does not report success when the run ended with an error', async () => {
@@ -117,13 +152,14 @@ describe('RunSummary', () => {
     act(() => {
       useAppStore.setState({
         running: false,
+        turnOutcome: { kind: 'error', reason: 'error', message: 'model exploded' },
         error: 'model exploded',
         runStartedAt: 1_000_000,
         runEndedAt: 1_042_000,
-        changedFiles: ['a.ts'],
+        changeRecords: [{ path: 'a.ts', toolCallId: 't1', toolName: 'write' }],
       });
     });
-    expect(screen.queryByText('Run complete')).toBeNull();
+    expect(screen.queryByText('Checks passed')).toBeNull();
     expect(useAppStore.getState().lastNotification).toBeNull();
   });
 
@@ -133,13 +169,30 @@ describe('RunSummary', () => {
     act(() => {
       useAppStore.setState({
         running: false,
+        turnOutcome: { kind: 'aborted', reason: 'aborted' },
         stopRequested: true,
         runStartedAt: 1_000_000,
         runEndedAt: 1_042_000,
-        changedFiles: ['a.ts'],
+        changeRecords: [{ path: 'a.ts', toolCallId: 't1', toolName: 'write' }],
       });
     });
-    expect(screen.queryByText('Run complete')).toBeNull();
+    expect(screen.queryByText('Checks passed')).toBeNull();
+    expect(useAppStore.getState().lastNotification).toBeNull();
+  });
+
+  it('does not report success for a plan, limit, or failed-check outcome', async () => {
+    useAppStore.setState({ running: true });
+    render(<RunSummary />);
+    act(() => {
+      useAppStore.setState({
+        running: false,
+        turnOutcome: { kind: 'completed', reason: 'completed', checks: 'failed' },
+        runStartedAt: 1_000_000,
+        runEndedAt: 1_042_000,
+        changeRecords: [{ path: 'a.ts', toolCallId: 't1', toolName: 'write' }],
+      });
+    });
+    expect(screen.queryByText('Checks passed')).toBeNull();
     expect(useAppStore.getState().lastNotification).toBeNull();
   });
 });

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type React from 'react';
+import type { TurnOutcome } from '../../state/slices/queue-policy.js';
 import { useAppStore } from '../../state/store.js';
 import { Button } from '../../ui/index.js';
 import { useNotifier } from '../overlays/toastBridge.js';
@@ -9,6 +10,7 @@ export type RunSummaryData = {
   outputTokens: number;
   tokenSource: 'provider' | 'estimated' | 'mixed' | null;
   elapsedMs: number;
+  checks: 'passed' | 'none';
 };
 
 function elapsedLabel(ms: number): string {
@@ -23,42 +25,56 @@ function tokenLabel(tokens: number): string {
   return String(tokens);
 }
 
+/**
+ * Terminal summary driven by the typed turn outcome — never by
+ * error/stop-flag inference. Only a completed turn renders here:
+ * with passing checks it earns the "Checks passed" title and success
+ * toast; completed without checks says so plainly and earns neither.
+ * Aborts, plans, limits, and failures are RunHeader's job.
+ */
 export function RunSummary(): React.ReactElement | null {
   const running = useAppStore((s) => s.running);
+  const turnOutcome = useAppStore((s) => s.turnOutcome);
   const navigate = useAppStore((s) => s.navigate);
   const notify = useNotifier();
-  const wasRunning = useRef(false);
+  const announced = useRef<TurnOutcome | null>(null);
   const [summary, setSummary] = useState<RunSummaryData | null>(null);
 
   useEffect(() => {
     if (running) {
-      wasRunning.current = true;
+      announced.current = null;
       setSummary(null);
       return;
     }
-    if (!wasRunning.current) return;
-    wasRunning.current = false;
+    if (turnOutcome === null || turnOutcome === announced.current) return;
+    announced.current = turnOutcome;
+    if (turnOutcome.kind !== 'completed') return;
+    if (turnOutcome.checks === 'failed' || turnOutcome.checks === 'blocked') return;
     const state = useAppStore.getState();
-    if (state.error !== null || state.stopRequested) return;
     const elapsedMs =
       state.runEndedAt !== null && state.runStartedAt !== null
         ? Math.max(0, state.runEndedAt - state.runStartedAt)
         : 0;
     setSummary({
-      files: state.changedFiles.length,
+      files: state.changeRecords.length,
       outputTokens: state.lastUsage?.outputTokens ?? 0,
       tokenSource: state.lastUsage?.tokenSource ?? null,
       elapsedMs,
+      checks: turnOutcome.checks === 'passed' ? 'passed' : 'none',
     });
-    notify('success', 'Run complete');
-  }, [running, notify]);
+    if (turnOutcome.checks === 'passed') {
+      notify('success', 'Run complete — checks passed');
+    }
+  }, [running, turnOutcome, notify]);
 
   if (running || summary === null) return null;
+
+  const title = summary.checks === 'passed' ? 'Checks passed' : 'Finished · No checks ran';
 
   return (
     <div className="run-summary" role="status" aria-label="Run summary">
       <div className="run-summary-body">
-        <span className="run-summary-title">Run complete</span>
+        <span className="run-summary-title">{title}</span>
         <span className="run-summary-stats">
           {summary.files > 0 ? (
             <>

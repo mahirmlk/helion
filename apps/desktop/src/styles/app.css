@@ -306,6 +306,60 @@
   font-size: var(--text-metadata);
 }
 
+.composer-count-over {
+  color: var(--hl-danger, #b3261e);
+  font-weight: 600;
+}
+
+.composer-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.composer-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--hl-border);
+  border-radius: 999px;
+  background: var(--hl-bg-soft);
+  font-size: var(--text-metadata);
+}
+
+.composer-chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-notice {
+  margin-top: var(--space-2);
+  color: var(--hl-danger, #b3261e);
+  font-size: var(--text-metadata);
+}
+
+.chat-history-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--hl-border);
+  background: var(--hl-bg-soft);
+  color: var(--hl-text-secondary);
+  font-size: var(--text-metadata);
+}
+
+.chat-history-actions {
+  display: inline-flex;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+
 .status-bar {
   min-height: 30px;
   display: flex;
