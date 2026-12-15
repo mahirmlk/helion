@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
+import { perfMark, perfSpan } from '../../lib/perf.js';
 import { loadJson, saveJson } from '../../lib/persist.js';
 import {
   getShortcutsSnapshot,
@@ -79,11 +80,19 @@ export function AppShell(): React.ReactElement {
   }, [mode, utility.toggle]);
 
   useEffect(() => {
+    perfMark('app_mount');
+    const raf = globalThis.requestAnimationFrame;
+    if (typeof raf === 'function') {
+      raf.call(globalThis, () => perfSpan('mount_to_first_frame', 'app_mount'));
+    }
     let cancelled = false;
     (async () => {
       try {
         const info = await getAppInfo();
-        if (!cancelled) setAppInfo(info);
+        if (!cancelled) {
+          setAppInfo(info);
+          perfSpan('app_info_ready', 'app_mount');
+        }
       } catch (err) {
         if (!cancelled) console.warn('get_app_info failed', err);
       }
@@ -94,6 +103,7 @@ export function AppShell(): React.ReactElement {
         const status = await getSidecarStatus();
         if (!cancelled) {
           setSidecar(!status.binaryPresent ? 'missing' : status.ready ? 'ready' : 'starting');
+          perfSpan('sidecar_status_ready', 'app_mount');
         }
       } catch (err) {
         if (!cancelled) {

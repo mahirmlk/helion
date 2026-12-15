@@ -97,7 +97,7 @@ export type SessionFile = {
   messages: ChatMessageRecord[];
 };
 
-export type WatchEvent = { path: string; kind: string };
+export type WatchEvent = { path: string; kind: string; generation?: number | undefined };
 
 export async function startSession(req: StartSessionRequest): Promise<IpcSessionInfo> {
   const res = await invoke<{
