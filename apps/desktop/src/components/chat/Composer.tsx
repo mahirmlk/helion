@@ -75,6 +75,17 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
   useEffect(() => {
     if (cwd.length > 0) syncHistoryProject(cwd);
   }, [cwd, syncHistoryProject]);
+
+  // Auto-grow the textarea from two lines up to 152px, then scroll.
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `draft` is an intentional re-run trigger — the effect measures the DOM after each draft change; it is not read in the body.
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (el === null) return;
+    el.style.height = 'auto';
+    const next = Math.min(el.scrollHeight, 152);
+    if (next > 0) el.style.height = `${next}px`;
+  }, [draft]);
   const addContextChip = useAppStore((s) => s.addContextChip);
   const notify = useNotifier();
 
@@ -396,163 +407,166 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
           </ol>
         </div>
       ) : null}
-      {contextChips.length > 0 ? (
-        <div className="composer-chips" role="region" aria-label="Attached files">
-          {contextChips.map((chip) => (
-            <span key={chip} className="composer-chip">
-              <span className="composer-chip-label" title={chip}>
-                {chip}
+      <div className="composer-box">
+        {contextChips.length > 0 ? (
+          <div className="composer-chips" role="region" aria-label="Attached files">
+            {contextChips.map((chip) => (
+              <span key={chip} className="composer-chip">
+                <span className="composer-chip-label" title={chip}>
+                  {chip}
+                </span>
+                <IconButton
+                  label={`Remove attachment ${chip}`}
+                  onClick={() => removeContextChip(chip)}
+                >
+                  <IconClose size={16} />
+                </IconButton>
               </span>
-              <IconButton
-                label={`Remove attachment ${chip}`}
-                onClick={() => removeContextChip(chip)}
-              >
-                <IconClose size={16} />
-              </IconButton>
-            </span>
-          ))}
-        </div>
-      ) : null}
-      <label htmlFor="chat-composer" className="visually-hidden">
-        Message Helion
-      </label>
-      <textarea
-        id="chat-composer"
-        className="composer-textarea"
-        value={draft}
-        autoFocus={autoFocus}
-        onChange={(e) => {
-          recallIndex.current = null;
-          setDraft(e.target.value);
-        }}
-        onKeyDown={(e) => {
-          if (suggestOpen) {
-            if (e.key === 'ArrowDown') {
+            ))}
+          </div>
+        ) : null}
+        <label htmlFor="chat-composer" className="visually-hidden">
+          Message Helion
+        </label>
+        <textarea
+          ref={textareaRef}
+          id="chat-composer"
+          className="composer-textarea"
+          value={draft}
+          autoFocus={autoFocus}
+          onChange={(e) => {
+            recallIndex.current = null;
+            setDraft(e.target.value);
+          }}
+          onKeyDown={(e) => {
+            if (suggestOpen) {
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                suggest.moveActive(1);
+                return;
+              }
+              if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                suggest.moveActive(-1);
+                return;
+              }
+              if (e.key === 'Tab' || (e.key === 'Enter' && !e.metaKey && !e.ctrlKey)) {
+                e.preventDefault();
+                suggest.accept();
+                return;
+              }
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                suggest.close();
+                return;
+              }
+            }
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
               e.preventDefault();
-              suggest.moveActive(1);
+              if (running) handleQueue();
+              else void handleSend();
               return;
             }
+            // Plain Enter is always a newline (including while running);
+            // queueing is the explicit Ctrl/Cmd+Enter or the Queue button.
             if (e.key === 'ArrowUp') {
-              e.preventDefault();
-              suggest.moveActive(-1);
+              if (recallHistory('up')) e.preventDefault();
               return;
             }
-            if (e.key === 'Tab' || (e.key === 'Enter' && !e.metaKey && !e.ctrlKey)) {
-              e.preventDefault();
-              suggest.accept();
+            if (e.key === 'ArrowDown') {
+              if (recallHistory('down')) e.preventDefault();
               return;
             }
-            if (e.key === 'Escape') {
+            if (e.key === 'Escape' && running) {
               e.preventDefault();
-              suggest.close();
-              return;
+              if (sessionId) void stopSession(sessionId);
             }
+          }}
+          placeholder={
+            viewingHistory
+              ? 'Viewing history — resume or start a new session to continue'
+              : running
+                ? 'Agent is working\u2026'
+                : 'Ask Helion to build, debug, inspect or explain...'
           }
-          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-            e.preventDefault();
-            if (running) handleQueue();
-            else void handleSend();
-            return;
-          }
-          // Plain Enter is always a newline (including while running);
-          // queueing is the explicit Ctrl/Cmd+Enter or the Queue button.
-          if (e.key === 'ArrowUp') {
-            if (recallHistory('up')) e.preventDefault();
-            return;
-          }
-          if (e.key === 'ArrowDown') {
-            if (recallHistory('down')) e.preventDefault();
-            return;
-          }
-          if (e.key === 'Escape' && running) {
-            e.preventDefault();
-            if (sessionId) void stopSession(sessionId);
-          }
-        }}
-        placeholder={
-          viewingHistory
-            ? 'Viewing history — resume or start a new session to continue'
-            : running
-              ? 'Agent is working\u2026'
-              : 'Ask Helion to build, debug, inspect or explain...'
-        }
-        aria-describedby="chat-composer-hint"
-        aria-invalid={oversize || undefined}
-        rows={3}
-        disabled={!cwd || viewingHistory}
-      />
-      {sendNotice !== null ? (
-        <div className="composer-notice" role="alert">
-          {sendNotice}
-        </div>
-      ) : null}
-      <div className="composer-footer">
-        <span className="composer-tools">
-          <IconButton label="Add attachment" aria-haspopup="menu" onClick={plusMenu.openFrom}>
-            <IconPlus size={16} />
-          </IconButton>
-          <IconButton label="Add context" aria-haspopup="menu" onClick={contextMenu.openFrom}>
-            <IconAtSign size={16} />
-          </IconButton>
-          <IconButton label="Commands" aria-haspopup="menu" onClick={commandMenu.openFrom}>
-            <IconCommand size={16} />
-          </IconButton>
-          <SegmentedControl
-            aria-label="Mode for the next session"
-            options={[
-              { value: 'build', label: 'Build' },
-              { value: 'plan', label: 'Plan' },
-            ]}
-            value={modeChoice}
-            onChange={(value) => setModeChoice(value)}
-          />
-        </span>
-        <span id="chat-composer-hint" className="composer-hint">
-          {hint}
-        </span>
-        <span
-          aria-live="polite"
-          className={oversize ? 'composer-count composer-count-over' : 'composer-count'}
-        >
-          {!cwd
-            ? 'Open a project first'
-            : running
-              ? 'Agent is working\u2026'
-              : `${draft.length}/${COMPOSER_MAX_LENGTH}`}
-        </span>
-        {running ? (
-          <>
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={draft.trim().length === 0 || viewingHistory}
-              onClick={handleQueue}
-              aria-label="Queue message"
-            >
-              Queue
-            </Button>
-            <Button
-              variant="danger"
-              size="sm"
-              disabled={!sessionId || stopRequested}
-              onClick={() => {
-                if (sessionId && !stopRequested) void stopSession(sessionId);
-              }}
-            >
-              <IconStop size={16} /> {stopRequested ? 'Stopping…' : 'Stop'}
-            </Button>
-          </>
-        ) : (
-          <Button
-            size="sm"
-            onClick={() => void handleSend()}
-            disabled={!canSend}
-            aria-label="Send message"
-            className="composer-send"
+          aria-describedby="chat-composer-hint"
+          aria-invalid={oversize || undefined}
+          rows={2}
+          disabled={!cwd || viewingHistory}
+        />
+        {sendNotice !== null ? (
+          <div className="composer-notice" role="alert">
+            {sendNotice}
+          </div>
+        ) : null}
+        <div className="composer-footer">
+          <span className="composer-tools">
+            <IconButton label="Add attachment" aria-haspopup="menu" onClick={plusMenu.openFrom}>
+              <IconPlus size={16} />
+            </IconButton>
+            <IconButton label="Add context" aria-haspopup="menu" onClick={contextMenu.openFrom}>
+              <IconAtSign size={16} />
+            </IconButton>
+            <IconButton label="Commands" aria-haspopup="menu" onClick={commandMenu.openFrom}>
+              <IconCommand size={16} />
+            </IconButton>
+            <SegmentedControl
+              aria-label="Mode for the next session"
+              options={[
+                { value: 'build', label: 'Build' },
+                { value: 'plan', label: 'Plan' },
+              ]}
+              value={modeChoice}
+              onChange={(value) => setModeChoice(value)}
+            />
+          </span>
+          <span id="chat-composer-hint" className="composer-hint">
+            {hint}
+          </span>
+          <span
+            aria-live="polite"
+            className={oversize ? 'composer-count composer-count-over' : 'composer-count'}
           >
-            <IconSend size={16} />
-          </Button>
-        )}
+            {!cwd
+              ? 'Open a project first'
+              : running
+                ? 'Agent is working\u2026'
+                : `${draft.length}/${COMPOSER_MAX_LENGTH}`}
+          </span>
+          {running ? (
+            <>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={draft.trim().length === 0 || viewingHistory}
+                onClick={handleQueue}
+                aria-label="Queue message"
+              >
+                Queue
+              </Button>
+              <Button
+                variant="danger"
+                size="sm"
+                disabled={!sessionId || stopRequested}
+                onClick={() => {
+                  if (sessionId && !stopRequested) void stopSession(sessionId);
+                }}
+              >
+                <IconStop size={16} /> {stopRequested ? 'Stopping…' : 'Stop'}
+              </Button>
+            </>
+          ) : (
+            <Button
+              size="sm"
+              onClick={() => void handleSend()}
+              disabled={!canSend}
+              aria-label="Send message"
+              className="composer-send"
+            >
+              <IconSend size={16} />
+            </Button>
+          )}
+        </div>
       </div>
       <Menu
         open={plusMenu.isOpen}

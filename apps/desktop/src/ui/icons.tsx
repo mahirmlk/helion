@@ -287,6 +287,15 @@ export function IconPanelRight(props: IconProps): React.ReactElement {
   );
 }
 
+export function IconPanelLeft(props: IconProps): React.ReactElement {
+  return (
+    <IconBase {...props}>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M9 4v16" />
+    </IconBase>
+  );
+}
+
 export function IconSplit(props: IconProps): React.ReactElement {
   return (
     <IconBase {...props}>

@@ -11,6 +11,7 @@ import {
   IconClose,
   IconEdit,
   IconPin,
+  Input,
   type MenuEntry,
   Skeleton,
 } from '../../ui/index.js';
@@ -43,6 +44,7 @@ export function ContextSidebar(): React.ReactElement {
   const [deleting, setDeleting] = useState<SessionEntry | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [filter, setFilter] = useState('');
 
   const loadSessions = useCallback(async () => {
     if (!cwd) {
@@ -75,8 +77,18 @@ export function ContextSidebar(): React.ReactElement {
     void loadSessions();
   }, [loadSessions]);
 
-  const groups = groupSessions(sessions, overrides, Date.now());
-  const archived = sessions.filter((s) => overrides[s.id]?.archived === true);
+  // The column filter scopes to this list only (HELION_SHIP §6): it never
+  // widens into global/command search.
+  const needle = filter.trim().toLowerCase();
+  const visibleSessions =
+    needle.length === 0
+      ? sessions
+      : sessions.filter((s) => {
+          const title = (overrides[s.id]?.title ?? s.title).toLowerCase();
+          return title.includes(needle) || s.model.toLowerCase().includes(needle);
+        });
+  const groups = groupSessions(visibleSessions, overrides, Date.now());
+  const archived = visibleSessions.filter((s) => overrides[s.id]?.archived === true);
 
   const openProject = async (): Promise<void> => {
     const path = await pickProjectFolder();
@@ -157,6 +169,13 @@ export function ContextSidebar(): React.ReactElement {
       >
         + New session
       </Button>
+      <Input
+        className="context-filter"
+        aria-label="Filter sessions"
+        placeholder="Filter sessions…"
+        value={filter}
+        onChange={(event) => setFilter(event.target.value)}
+      />
       <div className="context-session-groups">
         {actionError !== null ? (
           <div className="context-inline-error" role="alert">
@@ -184,7 +203,9 @@ export function ContextSidebar(): React.ReactElement {
             <Skeleton width="72%" />
           </div>
         ) : loadError === null && groups.length === 0 && archived.length === 0 ? (
-          <div className="context-empty">No sessions yet.</div>
+          <div className="context-empty">
+            {needle.length > 0 ? `No sessions match "${filter.trim()}".` : 'No sessions yet.'}
+          </div>
         ) : (
           <>
             {groups.map((group) => (
@@ -211,7 +232,12 @@ export function ContextSidebar(): React.ReactElement {
                           title={`${session.model} · ${new Date(session.updatedAt).toLocaleString()}`}
                           onClick={() => navigate({ name: 'chat', sessionId: session.id })}
                         >
-                          <span className="context-session-title">{title}</span>
+                          <span className="context-session-title">
+                            {active ? (
+                              <span className="context-session-dot" aria-hidden="true" />
+                            ) : null}
+                            {title}
+                          </span>
                           <span className="context-session-meta">
                             {new Date(session.updatedAt).toLocaleDateString()}
                           </span>
