@@ -34,7 +34,9 @@ containment.
 Only the latest 0.1.x developer-preview build receives security fixes.
 Older builds have no security support commitment; upgrade to the newest
 published build when a fix matters to you. There is no supported-version
-policy for stable releases yet because none has been published.
+policy for stable releases yet because none has been published. Release
+evidence and the current decision state live in
+[`docs/releases/0.1.0/acceptance.md`](./docs/releases/0.1.0/acceptance.md).
 
 ## Reporting a vulnerability
 

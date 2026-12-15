@@ -478,4 +478,5 @@ Full suite: **1218 tests passing**, `tsc --noEmit` clean, Biome clean.
 - [`docs/archived-plans/08-phase-7-hardening.md`](../docs/archived-plans/08-phase-7-hardening.md) — delivery tracker & definition of done
 - [`ARCHITECTURE.md`](../ARCHITECTURE.md) — §8 provider layer, §8.4 pooling, §8.5 token counting
 - [`docs/concepts/providers.md`](./concepts/providers.md) — provider interface incl. `countRequestTokens` / `supportsExactCount`
-- [`CHANGELOG.md`](../CHANGELOG.md) — per-item delivery notes
+- [`CHANGELOG.md`](../CHANGELOG.md) - per-item delivery notes
+- [`docs/releases/0.1.0/acceptance.md`](./releases/0.1.0/acceptance.md) - 0.1.0 gate evidence incl. benchmark numbers vs HELION_SHIP §5 thresholds

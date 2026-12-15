@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Release evidence
+
+- **0.1.0 acceptance record**: `docs/releases/0.1.0/acceptance.md` (+ machine-readable `acceptance.yaml`) records the full local gate battery on the tested SHA (root 2175, Desktop 536, Rust 52+25, evals 15/10/4/2, Windows isolation gate, smokes, benchmarks) and keeps the release decision at **HOLD** until hosted gates pass (CI on final SHA, native macOS/Linux probes, signed installers, clean-machine journeys, attestation verification). See HELION_SHIP §11.
+
 ### Security
 
 - **Apply the operator network policy to network tools**: `allowNetwork = false` now denies `PermissionAction.network` before user rules or remembered approvals; enabling networking still leaves normal permission checks and `web_read` SSRF defenses in force.

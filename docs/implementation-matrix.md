@@ -22,6 +22,18 @@ acceptance evidence is present.
 `bun test` was also tried, but it invokes Bun's test runner rather than the
 repository's Vitest script and is not used as the project baseline.
 
+## Current checkpoint (2026-12-15, rc-08)
+
+The SHIP-program candidate (`update/rc-integration` at `794706c`) passed the
+full local gate battery on the final SHA — root 2175 passed, Desktop 536,
+Tauri Rust 52, helper Rust 25, evals 15/10/4/2, Windows isolation gate,
+smokes and benchmarks — recorded in
+[`docs/releases/0.1.0/acceptance.md`](./releases/0.1.0/acceptance.md).
+Decision remains HOLD: hosted CI rerun, native macOS/Linux probes, signed
+installers, clean-machine journeys and attestation verification are pending
+there, and `verify:sandbox` plus one security-eval case are unverified on the
+managed-shell host (recorded with reasons, 0 violations/escapes).
+
 ## Current checkpoint (2026-12-07)
 
 The baseline and requirement statuses below are historical starting-state
