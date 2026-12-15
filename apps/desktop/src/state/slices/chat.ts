@@ -1,6 +1,7 @@
 import type { AgentEvent, PermissionRequest, Tool } from '@helion/agent-core';
 import { type VerificationResult, describeVerification } from '@helion/agent-core/verification';
 import type { StateCreator } from 'zustand';
+import { perfMark, perfSpan } from '../../lib/perf.js';
 import {
   getSession,
   grantPermission,
@@ -184,6 +185,87 @@ let unsubscribeFs: (() => void) | null = null;
  * known locally; they are buffered and flushed in order once it is.
  */
 let pendingStartupEvents: DesktopAgentEvent[] = [];
+
+/**
+ * Streaming-delta batching (HELION_SHIP §5): consecutive text/thinking
+ * deltas accumulate and flush at most once per animation frame, and
+ * always before any structured event is applied (permission, journal,
+ * verification, terminal events are never coalesced). Buffered deltas
+ * are bound to the session/generation that produced them; a flush for
+ * a stale session is dropped, never appended to the new transcript.
+ */
+let pendingTextDelta = '';
+let pendingThinkingDelta = '';
+let pendingDeltaGeneration: number | null = null;
+let pendingDeltaSessionId: string | null = null;
+let deltaFlushScheduled = false;
+let firstDeltaRecorded = false;
+/** Highest watcher generation accepted; older batches are stale. */
+let fsChangeGenerationSeen = 0;
+
+type DeltaGet = () => ChatState;
+type DeltaSet = (partial: Partial<ChatState>) => void;
+
+export function discardPendingDeltas(): void {
+  pendingTextDelta = '';
+  pendingThinkingDelta = '';
+  pendingDeltaGeneration = null;
+  pendingDeltaSessionId = null;
+  deltaFlushScheduled = false;
+}
+
+function flushPendingDeltas(get: DeltaGet, set: DeltaSet): void {
+  const text = pendingTextDelta;
+  const thinking = pendingThinkingDelta;
+  pendingTextDelta = '';
+  pendingThinkingDelta = '';
+  deltaFlushScheduled = false;
+  if (text.length === 0 && thinking.length === 0) return;
+  const state = get();
+  if (state.sessionGeneration !== pendingDeltaGeneration || state.id !== pendingDeltaSessionId) {
+    return;
+  }
+  let messages = state.messages;
+  if (thinking.length > 0) {
+    const last = messages[messages.length - 1];
+    if (last && last.role === 'thinking' && last.streaming) {
+      messages = [...messages.slice(0, -1), { ...last, text: last.text + thinking }];
+    } else {
+      messages = [
+        ...messages,
+        { id: nextId(), role: 'thinking', text: thinking, streaming: true, createdAt: Date.now() },
+      ];
+    }
+  }
+  if (text.length > 0) {
+    const last = messages[messages.length - 1];
+    if (last && last.role === 'assistant' && last.streaming) {
+      messages = [...messages.slice(0, -1), { ...last, text: last.text + text }];
+    } else {
+      messages = [
+        ...messages,
+        { id: nextId(), role: 'assistant', text, streaming: true, createdAt: Date.now() },
+      ];
+    }
+    if (!firstDeltaRecorded) {
+      firstDeltaRecorded = true;
+      perfSpan('send_to_first_delta', 'send_ack');
+    }
+  }
+  set({ messages, lastEventLabel: text.length > 0 ? 'assistant reply' : 'thinking' });
+}
+
+function scheduleDeltaFlush(get: DeltaGet, set: DeltaSet): void {
+  if (deltaFlushScheduled) return;
+  deltaFlushScheduled = true;
+  const raf = (globalThis as { requestAnimationFrame?: (cb: () => void) => number | undefined })
+    .requestAnimationFrame;
+  if (typeof raf === 'function') {
+    raf.call(globalThis, () => flushPendingDeltas(get, set));
+  } else {
+    queueMicrotask(() => flushPendingDeltas(get, set));
+  }
+}
 
 /**
  * The typed outcome of a finished turn, derived from the terminal reason
@@ -379,6 +461,8 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
     }
     const projectChanged = get().cwd !== cwd;
     if (projectChanged) get().resetEditor();
+    discardPendingDeltas();
+    perfMark('session_start');
     set({
       startingSession: true,
       // A session that has not started is not a running turn: `running`
@@ -431,6 +515,15 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
         get().applyEvent(ev);
       });
       unsubscribeFs = await subscribeToFileChanges((ev) => {
+        if (typeof ev.generation === 'number') {
+          if (ev.generation < fsChangeGenerationSeen) return;
+          fsChangeGenerationSeen = ev.generation;
+        }
+        if (ev.path.length === 0) {
+          // Watcher overflow sentinel: the tree rescans from disk.
+          get().requestTreeRefresh();
+          return;
+        }
         if (!get().running) return;
         // Watcher observations are NOT agent-confirmed changes: they live
         // in externalChanges so counts/diffs/artifacts only ever count
@@ -454,6 +547,7 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
         sessionMode: info.plan ? 'plan' : 'build',
         startingSession: false,
       });
+      perfSpan('session_start_ack', 'session_start');
       get().navigate({ name: 'chat', sessionId: info.id });
       const buffered = pendingStartupEvents;
       pendingStartupEvents = [];
@@ -503,6 +597,7 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
 
   async loadSession(sessionId: string) {
     if (get().running) return;
+    discardPendingDeltas();
     const cwd = get().cwd;
     if (cwd.length === 0) return;
     let file: SessionFile | null;
@@ -593,6 +688,7 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
       set({ error: 'no active session' });
       return false;
     }
+    firstDeltaRecorded = false;
     const userMsg: ChatMessage = {
       id: nextId(),
       role: 'user',
@@ -616,6 +712,7 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
     });
     try {
       await sendUserMessage(id, text);
+      perfMark('send_ack');
       return true;
     } catch (err) {
       set({ running: false, error: err instanceof Error ? err.message : String(err) });
@@ -676,10 +773,12 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
   },
 
   clearMessages() {
+    discardPendingDeltas();
     set({ messages: [] });
   },
 
   reset() {
+    discardPendingDeltas();
     if (unsubscribeEvents) {
       unsubscribeEvents();
       unsubscribeEvents = null;
@@ -719,26 +818,19 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
   },
 
   applyEvent(ev) {
-    if (isTextDelta(ev)) {
-      const last = get().messages[get().messages.length - 1];
-      if (last && last.role === 'assistant' && last.streaming) {
-        const updated: ChatMessage = { ...last, text: last.text + ev.delta };
-        set({
-          messages: [...get().messages.slice(0, -1), updated],
-          lastEventLabel: 'assistant reply',
-        });
-      } else {
-        const msg: ChatMessage = {
-          id: nextId(),
-          role: 'assistant',
-          text: ev.delta,
-          streaming: true,
-          createdAt: Date.now(),
-        };
-        set({ messages: [...get().messages, msg], lastEventLabel: 'assistant reply' });
+    if (isTextDelta(ev) || ev.type === 'thinking_delta') {
+      if (pendingTextDelta.length === 0 && pendingThinkingDelta.length === 0) {
+        pendingDeltaGeneration = get().sessionGeneration;
+        pendingDeltaSessionId = get().id;
       }
+      if (isTextDelta(ev)) pendingTextDelta += ev.delta;
+      else pendingThinkingDelta += ev.delta;
+      scheduleDeltaFlush(get, set);
       return;
     }
+    // Structured events (permission, journal, verification, terminal)
+    // are never coalesced: buffered deltas land first, in order.
+    flushPendingDeltas(get, set);
     if (ev.type === 'message_start') {
       if (ev.role === 'assistant') {
         const last = get().messages[get().messages.length - 1];
@@ -761,23 +853,6 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
       if (last && last.role === 'assistant' && last.streaming) {
         const updated: ChatMessage = { ...last, streaming: false };
         set({ messages: [...get().messages.slice(0, -1), updated] });
-      }
-      return;
-    }
-    if (ev.type === 'thinking_delta') {
-      const last = get().messages[get().messages.length - 1];
-      if (last && last.role === 'thinking' && last.streaming) {
-        const updated: ChatMessage = { ...last, text: last.text + ev.delta };
-        set({ messages: [...get().messages.slice(0, -1), updated], lastEventLabel: 'thinking' });
-      } else {
-        const msg: ChatMessage = {
-          id: nextId(),
-          role: 'thinking',
-          text: ev.delta,
-          streaming: true,
-          createdAt: Date.now(),
-        };
-        set({ messages: [...get().messages, msg], lastEventLabel: 'thinking' });
       }
       return;
     }
@@ -994,6 +1069,7 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
         messages: [...get().messages, note],
         lastEventLabel: `needs permission: ${request.kind}`,
       });
+      perfSpan('send_to_permission', 'send_ack');
       if (get().sessionAllowedActions.some((action) => action.key === pending.actionKey)) {
         void get().resolvePermissionRequest(pending.requestId, 'allow');
       }
@@ -1025,6 +1101,7 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
         runEndedAt: Date.now(),
         lastEventLabel: ev.reason === 'completed' ? 'run completed' : `run ended: ${ev.reason}`,
       });
+      perfSpan('send_to_terminal', 'send_ack');
       return;
     }
     if (isError(ev)) {

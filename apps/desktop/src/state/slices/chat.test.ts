@@ -17,6 +17,13 @@ import {
 } from '../ipc.js';
 import type { SessionFile } from '../ipc.js';
 import { useAppStore } from '../store.js';
+import { discardPendingDeltas } from './chat.js';
+
+function nextFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    requestAnimationFrame(() => resolve());
+  });
+}
 
 vi.mock('../ipc.js', () => ({
   getSession: vi.fn(),
@@ -530,6 +537,7 @@ describe('session-bound stop requests', () => {
 
 describe('applyEvent', () => {
   beforeEach(() => {
+    discardPendingDeltas();
     vi.mocked(isTextDelta).mockImplementation(
       (ev: AgentEvent): ev is Extract<AgentEvent, { type: 'text_delta' }> =>
         ev.type === 'text_delta',
@@ -546,9 +554,10 @@ describe('applyEvent', () => {
     );
   });
 
-  it('creates a streaming assistant message from the first text_delta', () => {
+  it('creates a streaming assistant message from the first text_delta', async () => {
     useAppStore.setState({ messages: [], running: true });
     useAppStore.getState().applyEvent({ type: 'text_delta', delta: 'Hel' });
+    await nextFrame();
 
     const s = useAppStore.getState();
     expect(s.messages).toHaveLength(1);
@@ -558,9 +567,10 @@ describe('applyEvent', () => {
     expect(s.lastEventLabel).toBe('assistant reply');
   });
 
-  it('appends subsequent text_delta events to the streaming assistant message', () => {
+  it('appends subsequent text_delta events to the streaming assistant message', async () => {
     useAppStore.getState().applyEvent({ type: 'text_delta', delta: 'Hel' });
     useAppStore.getState().applyEvent({ type: 'text_delta', delta: 'lo again' });
+    await nextFrame();
 
     const s = useAppStore.getState();
     expect(s.messages).toHaveLength(1);
@@ -584,9 +594,10 @@ describe('applyEvent', () => {
     expect(useAppStore.getState().messages).toHaveLength(1);
   });
 
-  it('builds a thinking message from thinking_delta events', () => {
+  it('builds a thinking message from thinking_delta events', async () => {
     useAppStore.getState().applyEvent({ type: 'thinking_delta', delta: 'pondering ' });
     useAppStore.getState().applyEvent({ type: 'thinking_delta', delta: 'the plan' });
+    await nextFrame();
 
     const s = useAppStore.getState();
     expect(s.messages).toHaveLength(1);
@@ -803,5 +814,48 @@ describe('applyEvent', () => {
     expect(note?.text).toContain('not verified: 1 check(s) failed');
     expect(note?.text).toContain('test: 1 test failed');
     expect(state.lastEventLabel).toBe('not verified: 1 check(s) failed');
+  });
+});
+
+describe('streaming delta batching (HELION_SHIP §5)', () => {
+  beforeEach(() => {
+    discardPendingDeltas();
+    vi.mocked(isTextDelta).mockImplementation(
+      (ev: AgentEvent): ev is Extract<AgentEvent, { type: 'text_delta' }> =>
+        ev.type === 'text_delta',
+    );
+    useAppStore.setState({ messages: [], running: true, id: 'sess-batch', sessionGeneration: 3 });
+  });
+
+  it('coalesces consecutive deltas into one store update per frame', async () => {
+    let sets = 0;
+    const unsub = useAppStore.subscribe(() => {
+      sets += 1;
+    });
+    for (let i = 0; i < 50; i += 1) {
+      useAppStore.getState().applyEvent({ type: 'text_delta', delta: 'x' });
+    }
+    expect(useAppStore.getState().messages).toHaveLength(0);
+    await nextFrame();
+    unsub();
+    expect(sets).toBe(1);
+    const messages = useAppStore.getState().messages;
+    expect(messages).toHaveLength(1);
+    expect(messages[0]?.text).toBe('x'.repeat(50));
+  });
+
+  it('flushes buffered deltas before a structured event, in order', () => {
+    useAppStore.getState().applyEvent({ type: 'text_delta', delta: 'answer ' });
+    useAppStore.getState().applyEvent({ type: 'tool_call_start', id: 't9', name: 'read_file' });
+    const messages = useAppStore.getState().messages;
+    expect(messages.map((m) => m.role)).toEqual(['assistant', 'info']);
+    expect(messages[0]?.text).toBe('answer ');
+  });
+
+  it('drops deltas buffered for a stale generation', async () => {
+    useAppStore.getState().applyEvent({ type: 'text_delta', delta: 'stale' });
+    useAppStore.setState({ sessionGeneration: 4, messages: [] });
+    await nextFrame();
+    expect(useAppStore.getState().messages).toHaveLength(0);
   });
 });
