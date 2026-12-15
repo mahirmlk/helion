@@ -58,6 +58,7 @@ The two real-model runs are not a regression baseline; more repetitions and prov
 
 For the audit and the forward-looking roadmap, see [`improvement.md`](./improvement.md). For the design doc, see [`ARCHITECTURE.md`](./ARCHITECTURE.md).
 For the current support boundary by surface, see the [capability matrix](./docs/product/surface-capabilities.md).
+For 0.1.0 release evidence and the current decision (HOLD pending hosted gates), see the [acceptance record](./docs/releases/0.1.0/acceptance.md).
 
 ---
 

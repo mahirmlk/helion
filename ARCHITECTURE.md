@@ -1104,7 +1104,14 @@ These are the rules every PR must respect. Violations are blocking.
 
 ---
 
-## 12. Open Questions
+## 12. Release status
+
+The 0.1.0 acceptance record (gate evidence and decision state) lives in
+[`docs/releases/0.1.0/acceptance.md`](./docs/releases/0.1.0/acceptance.md).
+It currently records local evidence on the tested SHA with the release
+decision at HOLD pending hosted gates.
+
+## 13. Open Questions
 
 These are intentionally unresolved. They need user research or in-the-wild experience.
 
@@ -1116,7 +1123,7 @@ These are intentionally unresolved. They need user research or in-the-wild exper
 
 ---
 
-## 13. External specifications
+## 14. External specifications
 
 The implementation is informed by a small number of open specifications, not by other agent products:
 
