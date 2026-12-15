@@ -20,10 +20,12 @@ import {
   IconButton,
   IconChevronDown,
   IconClose,
-  IconCommand,
+  IconEdit,
   IconLogoMark,
   IconMoreHorizontal,
+  IconPanelLeft,
   IconPanelRight,
+  IconSearch,
   IconSettings,
   Input,
   Menu,
@@ -34,7 +36,6 @@ import {
 } from '../../ui/index.js';
 import { useNotifier } from '../overlays/toastBridge.js';
 import { RenameDialog } from './RenameDialog.js';
-import type { LayoutMode } from './layout.js';
 
 type SidecarStatus = 'checking' | 'ready' | 'starting' | 'missing' | 'unknown';
 
@@ -56,18 +57,25 @@ function basename(p: string): string {
   return slash === -1 ? norm : norm.slice(slash + 1);
 }
 
+const MOD_KEY_HINT =
+  typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl+K';
+
 export type GlobalHeaderProps = {
   appInfo: AppInfo | null;
   sidecar: SidecarStatus;
-  layoutMode: LayoutMode;
-  onToggleContext(): void;
+  sessionsOpen?: boolean | undefined;
+  utilityOpen?: boolean | undefined;
+  onToggleSessions(): void;
+  onToggleUtility(): void;
 };
 
 export function GlobalHeader({
   appInfo,
   sidecar,
-  layoutMode,
-  onToggleContext,
+  sessionsOpen,
+  utilityOpen,
+  onToggleSessions,
+  onToggleUtility,
 }: GlobalHeaderProps): React.ReactElement {
   const id = useAppStore((s) => s.id);
   const model = useAppStore((s) => s.model);
@@ -265,75 +273,92 @@ export function GlobalHeader({
 
   return (
     <header className="global-header" data-testid="title-bar">
-      <button
-        type="button"
-        className="header-identity"
-        aria-haspopup="menu"
-        onClick={identityMenu.openFrom}
-      >
-        <IconLogoMark size={18} />
-        <span>Helion</span>
-      </button>
-      <button
-        type="button"
-        className="header-project"
-        aria-haspopup="menu"
-        onClick={projectMenu.openFrom}
-        title={cwd || undefined}
-      >
-        {cwd ? basename(cwd) : 'No project'}
-        <IconChevronDown size={16} />
-      </button>
-      <button
-        type="button"
-        className="header-session"
-        aria-haspopup="menu"
-        onClick={sessionMenu.openFrom}
-      >
-        <span className="header-session-title">{sessionTitle}</span>
-        <IconMoreHorizontal size={16} />
-      </button>
-      <span className="header-spacer" />
-      {layoutMode === 'narrow' ? (
-        <IconButton label="Toggle context sidebar" onClick={onToggleContext}>
-          <IconPanelRight size={16} />
+      <div className="header-left">
+        <IconButton
+          label="Toggle session list"
+          aria-expanded={sessionsOpen ?? false}
+          onClick={onToggleSessions}
+        >
+          <IconPanelLeft size={16} />
         </IconButton>
-      ) : null}
+        <button
+          type="button"
+          className="header-identity"
+          aria-haspopup="menu"
+          onClick={identityMenu.openFrom}
+        >
+          <IconLogoMark size={18} />
+          <span>Helion</span>
+        </button>
+        <button
+          type="button"
+          className="header-project"
+          aria-haspopup="menu"
+          onClick={projectMenu.openFrom}
+          title={cwd || undefined}
+        >
+          {cwd ? basename(cwd) : 'No project'}
+          <IconChevronDown size={16} />
+        </button>
+        <button
+          type="button"
+          className="header-session"
+          aria-haspopup="menu"
+          onClick={sessionMenu.openFrom}
+        >
+          <span className="header-session-title">{sessionTitle}</span>
+          <IconMoreHorizontal size={16} />
+        </button>
+      </div>
       <button
         type="button"
-        className={`header-status header-status-${status}`}
-        aria-haspopup="dialog"
-        aria-expanded={statusOpen}
-        onClick={() => setStatusOpen((open) => !open)}
-      >
-        <StatusDot
-          tone={statusMeta.tone}
-          pulse={status === 'working'}
-          label={`Agent status: ${statusMeta.label}`}
-        />
-        <span>{statusMeta.label}</span>
-      </button>
-      <button
-        type="button"
-        className="header-model"
-        aria-haspopup="menu"
-        onClick={modelMenu.openFrom}
-      >
-        {model ?? 'Model'}
-        <IconChevronDown size={16} />
-      </button>
-      <button
-        type="button"
-        className="header-command"
+        className="header-search"
+        aria-label="Search or jump to"
         aria-haspopup="dialog"
         onClick={() => openOverlay('commandCenter')}
       >
-        <IconCommand size={16} />
-        <span>{'\u2318K'}</span>
+        <IconSearch size={16} />
+        <span className="header-search-placeholder">Search or jump to…</span>
+        <span className="header-search-kbd">{MOD_KEY_HINT}</span>
       </button>
-      <IconButton label="Open settings" onClick={() => setQuickSettingsOpen(true)}>
-        <IconSettings size={16} />
-      </IconButton>
+      <div className="header-right">
+        <button
+          type="button"
+          className={`header-status header-status-${status}`}
+          aria-haspopup="dialog"
+          aria-expanded={statusOpen}
+          onClick={() => setStatusOpen((open) => !open)}
+        >
+          <StatusDot
+            tone={statusMeta.tone}
+            pulse={status === 'working'}
+            label={`Agent status: ${statusMeta.label}`}
+          />
+          <span>{statusMeta.label}</span>
+        </button>
+        <button
+          type="button"
+          className="header-model"
+          aria-haspopup="menu"
+          onClick={modelMenu.openFrom}
+        >
+          {model ?? 'Model'}
+          <IconChevronDown size={16} />
+        </button>
+        <IconButton label="New session" onClick={() => openOverlay('newSession')}>
+          <IconEdit size={16} />
+        </IconButton>
+        <IconButton
+          label="Toggle utility panel"
+          aria-expanded={utilityOpen ?? false}
+          onClick={onToggleUtility}
+        >
+          <IconPanelRight size={16} />
+        </IconButton>
+        <IconButton label="Open settings" onClick={() => setQuickSettingsOpen(true)}>
+          <IconSettings size={16} />
+        </IconButton>
+      </div>
 
       <Menu
         open={identityMenu.isOpen}
@@ -393,6 +418,32 @@ export function GlobalHeader({
               ? `${lastUsage.tokenSource}: ${formatTokens(lastUsage.inputTokens + lastUsage.cacheReadTokens + lastUsage.cacheCreationTokens + lastUsage.outputTokens)} total (in ${formatTokens(lastUsage.inputTokens + lastUsage.cacheReadTokens + lastUsage.cacheCreationTokens)} / out ${formatTokens(lastUsage.outputTokens)})`
               : '\u2014'}
           </span>
+        </div>
+        <div className="status-popover-row">
+          <span className="status-popover-label">Cost</span>
+          <span>
+            {lastUsage
+              ? lastUsage.costSource === 'catalog_estimate'
+                ? `~$${lastUsage.costUsd.toFixed(4)} estimate`
+                : 'Unavailable'
+              : '—'}
+          </span>
+        </div>
+        <div className="status-popover-row">
+          <span className="status-popover-label">Sandbox</span>
+          <span>{appInfo?.sandboxStatus?.backendName ?? 'unknown'}</span>
+        </div>
+        <div className="status-popover-row">
+          <span className="status-popover-label">Containment</span>
+          <span>{appInfo?.sandboxStatus?.guarantee ?? 'unknown'}</span>
+        </div>
+        <div className="status-popover-row">
+          <span className="status-popover-label">Session</span>
+          <span>{id ?? '—'}</span>
+        </div>
+        <div className="status-popover-row">
+          <span className="status-popover-label">Directory</span>
+          <span title={cwd || undefined}>{cwd || '—'}</span>
         </div>
         <div className="status-popover-row">
           <span className="status-popover-label">Last event</span>

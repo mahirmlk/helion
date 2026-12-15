@@ -51,8 +51,10 @@ function renderHeader(): void {
     <GlobalHeader
       appInfo={null}
       sidecar="ready"
-      layoutMode="wide"
-      onToggleContext={() => undefined}
+      sessionsOpen
+      utilityOpen={false}
+      onToggleSessions={() => undefined}
+      onToggleUtility={() => undefined}
     />,
   );
 }
@@ -104,10 +106,31 @@ describe('GlobalHeader project-switch guard', () => {
 });
 
 describe('GlobalHeader command center trigger', () => {
-  it('opens the command center from the \u2318K button', () => {
+  it('opens the command center from the centered search field', () => {
     renderHeader();
-    fireEvent.click(screen.getByText('\u2318K').closest('.header-command') as HTMLElement);
+    fireEvent.click(screen.getByRole('button', { name: 'Search or jump to' }));
     expect(useAppStore.getState().activeOverlay).toBe('commandCenter');
+  });
+
+  it('wires the session-list and utility toggles', () => {
+    const onToggleSessions = vi.fn();
+    const onToggleUtility = vi.fn();
+    render(
+      <GlobalHeader
+        appInfo={null}
+        sidecar="ready"
+        sessionsOpen
+        utilityOpen={false}
+        onToggleSessions={onToggleSessions}
+        onToggleUtility={onToggleUtility}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle session list' }));
+    expect(onToggleSessions).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle utility panel' }));
+    expect(onToggleUtility).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'New session' }));
+    expect(useAppStore.getState().activeOverlay).toBe('newSession');
   });
 });
 

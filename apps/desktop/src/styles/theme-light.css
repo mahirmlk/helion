@@ -2,28 +2,40 @@
 [data-theme="light"] {
   color-scheme: light;
 
+  /* Desktop design surfaces (HELION_SHIP §6): canvas #FFFFFF, sessions
+     #F6F6F6, composer #F5F5F5, inspector #F1F1F1. */
   --hl-bg: #ffffff;
-  --hl-bg-soft: #f8f9fb;
-  --hl-bg-muted: #f3f5f8;
+  --hl-bg-soft: #f6f6f6;
+  --hl-bg-muted: #f1f1f1;
   --hl-surface: #ffffff;
   --hl-surface-raised: #ffffff;
-  --hl-surface-hover: #f6f7f9;
-  --hl-surface-active: #eef2f7;
+  --hl-surface-hover: #f1f1f1;
+  --hl-surface-active: #e8e8e8;
+  --hl-rail: #f6f6f6;
+  --hl-sidebar: #f6f6f6;
+  --hl-composer: #f5f5f5;
+  --hl-inspector: #f1f1f1;
 
   --hl-border: #e6e8ec;
   --hl-border-strong: #d7dbe2;
-  --hl-border-focus: #aeb7c5;
+  --hl-border-focus: #3268c7;
 
-  --hl-text: #16181d;
-  --hl-text-secondary: #5d6470;
-  --hl-text-tertiary: #89909c;
-  --hl-text-disabled: #b4bac4;
+  --hl-text: #171717;
+  --hl-text-secondary: #555555;
+  --hl-text-tertiary: #6e7683;
+  --hl-text-disabled: #a8adb5;
 
   --hl-accent: #5b5ce2;
   --hl-accent-hover: #4e4fcf;
   --hl-accent-soft: #eeefff;
   --hl-accent-border: #d7d8ff;
   --hl-on-accent: #ffffff;
+
+  /* Functional colors: darker semantic variants on light surfaces per
+     HELION_SHIP §6 (send/focus stay #3268C7; branch darkened for contrast). */
+  --hl-send: #3268c7;
+  --hl-focus-icon: #3268c7;
+  --hl-branch: #2e7d32;
 
   --hl-success: #198754;
   --hl-success-soft: #e5f3ec;

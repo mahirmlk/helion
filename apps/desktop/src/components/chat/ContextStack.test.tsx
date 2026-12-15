@@ -84,3 +84,25 @@ describe('ContextStack copy', () => {
     expect(screen.queryByText('Copied')).toBeNull();
   });
 });
+
+describe('ContextStack repository row', () => {
+  it('shows the folder basename when the project is not in recents', () => {
+    renderStack();
+    expect(screen.getByRole('button', { name: 'proj' })).toBeDefined();
+  });
+
+  it('shows the confirmed-change count only after writes are confirmed', () => {
+    renderStack();
+    expect(screen.queryByText(/files? changed/)).toBeNull();
+
+    cleanup();
+    useAppStore.setState({
+      changeRecords: [
+        { path: 'src/a.ts', toolCallId: 'tc-1', toolName: 'write_file' },
+        { path: 'src/b.ts', toolCallId: 'tc-2', toolName: 'edit_file' },
+      ],
+    });
+    renderStack();
+    expect(screen.getByText('2 files changed')).toBeDefined();
+  });
+});

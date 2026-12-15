@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
+import { loadJson, saveJson } from '../../lib/persist.js';
 import {
   getShortcutsSnapshot,
   isCapturing,
@@ -12,25 +13,18 @@ import { useAppStore } from '../../state/store.js';
 import { IconPanelRight } from '../../ui/icons.js';
 import { Drawer, IconButton, ToastHost } from '../../ui/index.js';
 import { PermissionModal } from '../PermissionModal.js';
-import { StatusBar } from '../StatusBar.js';
 import { ActivityView } from '../activity/ActivityView.js';
 import { ChatView } from '../chat/ChatView.js';
 import { OverlayHost } from '../overlays/OverlayHost.js';
 import { TasksView } from '../tasks/TasksView.js';
 import { HomeView } from '../views/HomeView.js';
 import { ProjectsView } from '../views/ProjectsView.js';
-import { SettingsView } from '../views/SettingsView.js';
+import { SettingsSectionColumn, SettingsView } from '../views/SettingsView.js';
 import { ContextSidebar } from './ContextSidebar.js';
 import { GlobalHeader } from './GlobalHeader.js';
 import { NavigationRail } from './NavigationRail.js';
-import {
-  UTILITY_DEFAULT_PCT,
-  UTILITY_MAX_PCT,
-  UTILITY_MIN_PCT,
-  UtilityPanel,
-  useUtilityPanelState,
-} from './UtilityPanel.js';
-import { contextPanelSizes, useLayoutMode } from './layout.js';
+import { UtilityPanel, useUtilityPanelState } from './UtilityPanel.js';
+import { contextPanelSizes, useLayoutMode, utilityPanelSizes } from './layout.js';
 import './shell.css';
 
 const ArtifactsView = lazy(async () => {
@@ -44,18 +38,45 @@ const FilesWorkspace = lazy(async () => {
 
 type SidecarStatus = 'checking' | 'ready' | 'starting' | 'missing' | 'unknown';
 
+const SHELL_STORAGE_KEY = 'helion.shell.v1';
+
+function loadSidebarCollapsed(): boolean {
+  return loadJson<{ sidebarCollapsed?: unknown }>(SHELL_STORAGE_KEY, {}).sidebarCollapsed === true;
+}
+
 export function AppShell(): React.ReactElement {
   const route = useAppStore((s) => s.route);
   const { mode, width } = useLayoutMode();
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [sidecar, setSidecar] = useState<SidecarStatus>('checking');
-  const [contextOpen, setContextOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsedState] = useState<boolean>(loadSidebarCollapsed);
+  const [sheet, setSheet] = useState<'context' | 'utility' | null>(null);
   const utility = useUtilityPanelState();
   const shortcuts = useSyncExternalStore(subscribeShortcuts, getShortcutsSnapshot);
-  const toggleSidebar = useCallback((): void => {
-    setSidebarCollapsed((collapsed) => !collapsed);
+
+  const panelsMode = mode === 'wide' || mode === 'medium';
+  const isSettings = route.name === 'settings';
+
+  const setSidebarCollapsed = useCallback((collapsed: boolean): void => {
+    setSidebarCollapsedState(collapsed);
+    saveJson(SHELL_STORAGE_KEY, { sidebarCollapsed: collapsed });
   }, []);
+
+  const toggleSessions = useCallback((): void => {
+    if (panelsMode) {
+      setSidebarCollapsed(!sidebarCollapsed);
+    } else {
+      setSheet((current) => (current === 'context' ? null : 'context'));
+    }
+  }, [panelsMode, setSidebarCollapsed, sidebarCollapsed]);
+
+  const toggleUtility = useCallback((): void => {
+    if (mode === 'wide') {
+      utility.toggle();
+    } else {
+      setSheet((current) => (current === 'utility' ? null : 'utility'));
+    }
+  }, [mode, utility.toggle]);
 
   useEffect(() => {
     let cancelled = false;
@@ -91,56 +112,58 @@ export function AppShell(): React.ReactElement {
       if (isCapturing()) return;
       if (matchesEvent(event, shortcuts.toggleUtilityPanel)) {
         event.preventDefault();
-        utility.toggle();
+        toggleUtility();
         return;
       }
       if (matchesEvent(event, shortcuts.toggleSidebar)) {
         event.preventDefault();
-        if (mode === 'narrow') setContextOpen((open) => !open);
-        else toggleSidebar();
+        toggleSessions();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [shortcuts, mode, utility.toggle, toggleSidebar]);
+  }, [shortcuts, toggleUtility, toggleSessions]);
 
   const ctx = contextPanelSizes(width);
-  const showUtility = mode === 'wide' && !utility.collapsed;
+  const util = utilityPanelSizes(width);
+  const showUtilityPanel = mode === 'wide' && !utility.collapsed;
+  const leftColumnOpen = panelsMode && !sidebarCollapsed;
   const mainDefaultSize =
-    100 - (sidebarCollapsed ? 0 : ctx.defaultSize) - (showUtility ? UTILITY_DEFAULT_PCT : 0);
-  const main = <MainWorkspace route={route} />;
+    100 - (leftColumnOpen ? ctx.defaultSize : 0) - (showUtilityPanel ? util.defaultSize : 0);
+  const main = <MainWorkspace route={route} externalNav={leftColumnOpen && isSettings} />;
+  const leftColumn = isSettings ? <SettingsSectionColumn /> : <ContextSidebar />;
 
   return (
     <div className="app-shell">
       <GlobalHeader
         appInfo={appInfo}
         sidecar={sidecar}
-        layoutMode={mode}
-        onToggleContext={() => setContextOpen((open) => !open)}
+        sessionsOpen={panelsMode ? !sidebarCollapsed : sheet === 'context'}
+        utilityOpen={mode === 'wide' ? !utility.collapsed : sheet === 'utility'}
+        onToggleSessions={toggleSessions}
+        onToggleUtility={toggleUtility}
       />
       {sidecar === 'missing' ? <SidecarMissingBanner info={appInfo} /> : null}
       <div className="app-body">
         <NavigationRail />
         <div className="app-workspace">
-          {mode === 'narrow' ? (
-            main
-          ) : (
+          {panelsMode ? (
             <>
               <PanelGroup
                 direction="horizontal"
                 autoSaveId={`helion-shell-${mode}`}
                 className="shell-panels"
               >
-                {!sidebarCollapsed ? (
+                {leftColumnOpen ? (
                   <>
                     <Panel
                       defaultSize={ctx.defaultSize}
                       minSize={ctx.minSize}
                       maxSize={ctx.maxSize}
                     >
-                      <ContextSidebar />
+                      {leftColumn}
                     </Panel>
                     <PanelResizeHandle className="subtle-divider" />
                   </>
@@ -148,13 +171,13 @@ export function AppShell(): React.ReactElement {
                 <Panel defaultSize={mainDefaultSize} minSize={35}>
                   {main}
                 </Panel>
-                {showUtility ? (
+                {showUtilityPanel ? (
                   <>
                     <PanelResizeHandle className="subtle-divider" />
                     <Panel
-                      defaultSize={UTILITY_DEFAULT_PCT}
-                      minSize={UTILITY_MIN_PCT}
-                      maxSize={UTILITY_MAX_PCT}
+                      defaultSize={util.defaultSize}
+                      minSize={util.minSize}
+                      maxSize={util.maxSize}
                     >
                       <UtilityPanel
                         tab={utility.tab}
@@ -176,18 +199,31 @@ export function AppShell(): React.ReactElement {
                 </div>
               ) : null}
             </>
+          ) : (
+            main
           )}
         </div>
       </div>
       <Drawer
-        open={mode === 'narrow' && contextOpen}
-        onClose={() => setContextOpen(false)}
-        title="Context"
+        open={!panelsMode && sheet === 'context'}
+        onClose={() => setSheet(null)}
+        title={isSettings ? 'Settings' : 'Sessions'}
         side="left"
       >
-        <ContextSidebar />
+        {leftColumn}
       </Drawer>
-      <StatusBar />
+      <Drawer
+        open={mode !== 'wide' && sheet === 'utility'}
+        onClose={() => setSheet(null)}
+        title="Utility panel"
+        side="right"
+      >
+        <UtilityPanel
+          tab={utility.tab}
+          onTabChange={utility.setTab}
+          onCollapse={() => setSheet(null)}
+        />
+      </Drawer>
       <PermissionModal />
       <OverlayHost />
       <ToastHost />
@@ -195,7 +231,13 @@ export function AppShell(): React.ReactElement {
   );
 }
 
-function MainWorkspace({ route }: { route: Route }): React.ReactElement {
+function MainWorkspace({
+  route,
+  externalNav,
+}: {
+  route: Route;
+  externalNav: boolean;
+}): React.ReactElement {
   switch (route.name) {
     case 'home':
       return <HomeView />;
@@ -208,7 +250,7 @@ function MainWorkspace({ route }: { route: Route }): React.ReactElement {
         </Suspense>
       );
     case 'settings':
-      return <SettingsView />;
+      return <SettingsView externalNav={externalNav} />;
     case 'projects':
       return <ProjectsView />;
     case 'activity':

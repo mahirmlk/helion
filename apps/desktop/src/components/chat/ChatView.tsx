@@ -26,6 +26,7 @@ import { ConversationTimeline } from './ConversationTimeline.js';
 import { MessageList } from './MessageList.js';
 import { PlanProgress } from './PlanProgress.js';
 import { RunHeader } from './RunHeader.js';
+import './chat.css';
 import './chat-power.css';
 
 const STATUS_LABEL = {

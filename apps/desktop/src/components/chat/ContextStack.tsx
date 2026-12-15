@@ -49,6 +49,12 @@ export function deriveContextChips(input: {
   return chips;
 }
 
+function basename(p: string): string {
+  const norm = p.replace(/\\/g, '/').replace(/\/+$/, '');
+  const slash = norm.lastIndexOf('/');
+  return slash === -1 ? norm : norm.slice(slash + 1);
+}
+
 export function ContextStack(): React.ReactElement | null {
   const cwd = useAppStore((s) => s.cwd);
   const projects = useAppStore((s) => s.projects);
@@ -60,6 +66,7 @@ export function ContextStack(): React.ReactElement | null {
   const setOpenFile = useAppStore((s) => s.setOpenFile);
   const contextChips = useAppStore((s) => s.contextChips);
   const removeContextChip = useAppStore((s) => s.removeContextChip);
+  const changeRecords = useAppStore((s) => s.changeRecords);
   const notify = useNotifier();
 
   const projectName = projects.find((p) => p.path === cwd)?.name ?? null;
@@ -73,6 +80,30 @@ export function ContextStack(): React.ReactElement | null {
     openFilePath: openFile?.path ?? null,
     extraChips: contextChips,
   });
+
+  // Repository context row (HELION_SHIP §6): the chosen folder is always
+  // visible, and the confirmed-change count appears only when this run
+  // actually confirmed writes. Branch/PR chips are omitted until a typed
+  // Git metadata source exists — never fabricated from model output.
+  if (projectName === null && cwd.length > 0) {
+    chips.unshift({
+      key: 'chip-folder',
+      label: basename(cwd),
+      copyValue: cwd,
+      removable: false,
+    });
+  }
+  if (changeRecords.length > 0) {
+    const at = chips.findIndex((c) => c.key === 'chip-file' || c.key.startsWith('chip-extra-'));
+    const changesChip: ContextChipModel = {
+      key: 'chip-changes',
+      label: `${changeRecords.length} ${changeRecords.length === 1 ? 'file' : 'files'} changed`,
+      copyValue: null,
+      removable: false,
+    };
+    if (at === -1) chips.push(changesChip);
+    else chips.splice(at, 0, changesChip);
+  }
 
   if (chips.length === 0) return null;
 
@@ -108,7 +139,13 @@ export function ContextStack(): React.ReactElement | null {
             onClick={() => {
               if (chip.copyValue !== null) copyValue(chip.copyValue);
             }}
-            title={chip.copyValue !== null ? 'Copy path' : undefined}
+            title={
+              chip.key === 'chip-folder'
+                ? (chip.copyValue ?? undefined)
+                : chip.copyValue !== null
+                  ? 'Copy path'
+                  : undefined
+            }
           >
             {chip.label}
           </button>
