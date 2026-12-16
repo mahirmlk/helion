@@ -82,11 +82,15 @@ jobs:
         run: bun run bench:cold-start
       - name: Retain benchmark artifacts
         if: always()
+        # Informational evidence only: retention must never redden the gate
+        # (e.g. account artifact-storage quota), per the note above.
+        continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: benchmark-artifacts
           path: bench-workloads.json
           if-no-files-found: ignore
+          retention-days: 14
       # The security suite asserts real filesystem, process, event, trace and
       # audit state. It runs after the CLI build because the CLI/sidecar
       # startup-parity case needs `dist/` to exist; without it that case is
@@ -104,11 +108,13 @@ jobs:
             bash -lc "apt-get update -qq >/dev/null && apt-get install -y -qq bubblewrap >/dev/null && node --import tsx evals/security/runner.ts"
       - name: Retain the security eval artifact
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: security-eval-artifact
           path: evals/artifacts/security/
           if-no-files-found: ignore
+          retention-days: 14
       - name: Provider isolation
         run: |
           command -v grep >/dev/null 2>&1 || { echo "::error::grep not found on PATH; provider-isolation guard cannot run"; exit 1; }
@@ -584,11 +590,13 @@ jobs:
             apps/desktop/src-tauri/target/release/bundle/appimage/*.AppImage
             apps/desktop/src-tauri/target/release/bundle/*.spdx.json
           if-no-files-found: error
+          retention-days: 30
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: helion-cli-${{ matrix.runs-on == 'windows-latest' && 'windows' || matrix.runs-on == 'macos-latest' && 'macos' || 'linux' }}
           path: release-cli/*/*
           if-no-files-found: error
+          retention-days: 30
 
   publish-release-draft:
     name: Assemble draft GitHub Release

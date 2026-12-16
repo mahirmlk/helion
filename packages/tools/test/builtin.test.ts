@@ -377,7 +377,12 @@ describe('bash tool', () => {
     'clamps timeout_ms 0 up to the minimum instead of disabling the timeout',
     async () => {
       await fsp.writeFile(path.join(tmpDir, 'long-running.js'), 'setTimeout(() => {}, 30000);');
-      const cmd = process.platform === 'win32' ? 'node long-running.js' : 'sleep 30';
+      // Absolute node path: the sandboxed shell's PATH need not contain a
+      // bare `node` (CI Windows runners resolve it only via the host PATH,
+      // which the AppContainer profile does not inherit), and a missing
+      // binary would exit instantly instead of exercising the timeout.
+      const cmd =
+        process.platform === 'win32' ? `"${process.execPath}" long-running.js` : 'sleep 30';
       const started = Date.now();
       const out = await byName().get('bash')?.execute({ command: cmd, timeout_ms: 0 }, ctx);
       // 1s clamp + startup + SIGKILL grace must stay well under any
