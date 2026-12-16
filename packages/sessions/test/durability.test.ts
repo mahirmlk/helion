@@ -225,7 +225,7 @@ describe('SessionStore — close() must flush pending work (IMP-039)', () => {
   it('commits journal rows before attempting to truncate the append log', async () => {
     const rec = await store.create({ title: 'T' });
     await store.appendFileSnapshot(rec.metadata.id, { path: 'a.ts', content: 'v1' });
-    vi.spyOn(journal, 'truncateJournal').mockRejectedValue(new Error('forced truncate failure'));
+    vi.spyOn(journal, 'rewriteJournal').mockRejectedValue(new Error('forced truncate failure'));
 
     await expect(store.flushJournal(rec.metadata.id)).rejects.toThrow('forced truncate failure');
 

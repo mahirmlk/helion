@@ -35,7 +35,7 @@ import {
   journalSessionId,
   readJournalEntries,
   removeJournal,
-  truncateJournal,
+  rewriteJournal,
 } from './journal.js';
 import type {
   CompactionEvent,
@@ -992,18 +992,21 @@ export class SessionStore {
   private async flushJournalInner(id: string): Promise<number> {
     await this.drainTouch(id);
     const { db, stmt } = this.requireDb();
-    // Hold the session's append chain across read → insert → commit →
-    // truncate: an append landing between the read and the truncate would be
-    // wiped from the file before ever reaching SQLite. Appends never flush
-    // from inside the chain, so this cannot deadlock.
+    // Two phases, because the cross-process write lock cannot span the
+    // commit: phase 1 inserts the read snapshot under BEGIN IMMEDIATE and
+    // commits (a failed commit leaves the log intact for replay). A
+    // concurrent process may then append before phase 2 — its seq is
+    // higher than every flushed seq (the DB counter is monotonic), so
+    // phase 2, under a fresh write lock, rewrites the log keeping only
+    // entries past the flushed maximum instead of truncating blindly.
+    // (Truncating after COMMIT lost exactly such appends: observed on CI
+    // as 15 of 16 entries surviving a two-process append test.)
+    let remainingCount = 0;
     const entries = await this.runPerSession(id, async () => {
-      // Immediate, for the same reason as the append path: the write lock
-      // is what keeps another process from appending to the file between
-      // the read and the truncate. Commit SQLite before truncating the durable
-      // append log: a failed commit must leave the log available to replay.
       db.exec('BEGIN IMMEDIATE');
+      let journal: Awaited<ReturnType<typeof readJournalEntries>>;
       try {
-        const journal = await readJournalEntries(this.dir, id);
+        journal = await readJournalEntries(this.dir, id);
         for (const e of journal) {
           stmt.insertJournal.run(
             id,
@@ -1017,14 +1020,29 @@ export class SessionStore {
           );
         }
         db.exec('COMMIT');
-        await truncateJournal(this.dir, id);
-        return journal;
       } catch (err) {
         rollback(db);
         throw err;
       }
+      const maxFlushedSeq = journal.reduce((max, e) => Math.max(max, e.seq), 0);
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const current = await readJournalEntries(this.dir, id);
+        const remaining = current.filter((e) => e.seq > maxFlushedSeq);
+        remainingCount = remaining.length;
+        await rewriteJournal(this.dir, id, remaining);
+        db.exec('COMMIT');
+      } catch (err) {
+        rollback(db);
+        throw err;
+      }
+      return journal;
     });
-    this.pendingJournal.delete(id);
+    if (remainingCount > 0) {
+      this.pendingJournal.set(id, remainingCount);
+    } else {
+      this.pendingJournal.delete(id);
+    }
     this.lastJournalFlush.set(id, Date.now());
     return entries.length;
   }

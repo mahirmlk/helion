@@ -137,9 +137,25 @@ export async function readJournalEntries(dir: string, sessionId: string): Promis
  * committed its rows.
  */
 export async function truncateJournal(dir: string, sessionId: string): Promise<void> {
+  await rewriteJournal(dir, sessionId, []);
+}
+
+/**
+ * Atomically replaces the log with exactly `entries` (write-tmp-then-
+ * rename). Used by the flush's second phase to drop only the entries it
+ * just committed, preserving any a concurrent process appended in the
+ * meantime — a blind truncate-to-empty would erase those. A failed
+ * rename leaves the original log in place (replay is idempotent).
+ */
+export async function rewriteJournal(
+  dir: string,
+  sessionId: string,
+  entries: readonly JournalEntry[],
+): Promise<void> {
   const p = journalPath(dir, sessionId);
   const tmp = `${p}${JOURNAL_TMP_SUFFIX}${process.pid}-${Date.now()}`;
-  await fsp.writeFile(tmp, '', 'utf8');
+  const content = entries.map((e) => `${serializeJournalEntry(e)}\n`).join('');
+  await fsp.writeFile(tmp, content, 'utf8');
   try {
     await fsp.rename(tmp, p);
   } catch {
