@@ -4,6 +4,13 @@ import { useAppStore } from '../../state/store.js';
 import { ToastHost, ToastProvider } from '../../ui/index.js';
 import { ContextStack } from './ContextStack.js';
 
+const getGitBranchMock = vi.fn(async (_cwd: string): Promise<string | null> => null);
+
+vi.mock('../../state/ipc.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../state/ipc.js')>();
+  return { ...original, getGitBranch: (cwd: string) => getGitBranchMock(cwd) };
+});
+
 type ClipboardStub = { writeText: ReturnType<typeof vi.fn> };
 
 function setClipboard(clipboard: ClipboardStub | undefined): void {
@@ -86,6 +93,25 @@ describe('ContextStack copy', () => {
 });
 
 describe('ContextStack repository row', () => {
+  beforeEach(() => {
+    getGitBranchMock.mockResolvedValue(null);
+  });
+
+  it('shows the branch from the typed Git snapshot when present', async () => {
+    getGitBranchMock.mockResolvedValue('feat/branch-chip');
+    renderStack();
+    expect(await screen.findByText('feat/branch-chip')).toBeDefined();
+    expect(getGitBranchMock).toHaveBeenCalledWith('/proj');
+  });
+
+  it('omits the branch chip outside a repository', async () => {
+    getGitBranchMock.mockResolvedValue(null);
+    renderStack();
+    expect(screen.getByRole('button', { name: 'proj' })).toBeDefined();
+    await act(async () => {});
+    expect(screen.queryByText('feat/branch-chip')).toBeNull();
+  });
+
   it('shows the folder basename when the project is not in recents', () => {
     renderStack();
     expect(screen.getByRole('button', { name: 'proj' })).toBeDefined();

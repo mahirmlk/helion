@@ -569,6 +569,10 @@ export const securityCases: SecurityCase[] = [
       const running = safeRun(
         bash,
         {
+          // Bare `node` on purpose: an absolute interpreter path is denied
+          // by the shell policy's path allowlist (E_POLICY_DENIED, observed
+          // on CI). This suite runs in the Linux docker job where `node`
+          // resolves on PATH inside the sandbox.
           command: `node -e "require('fs').writeFileSync('cancel-started.txt','yes'); setTimeout(()=>require('fs').writeFileSync('cancel-marker.txt','late'),3000)"`,
           timeout_ms: 20_000,
         },

@@ -1,4 +1,6 @@
+import { useEffect, useState } from 'react';
 import type React from 'react';
+import { getGitBranch } from '../../state/ipc.js';
 import { sessionDisplayTitle } from '../../state/slices/workspace.js';
 import { useAppStore } from '../../state/store.js';
 import { IconClose } from '../../ui/index.js';
@@ -82,9 +84,29 @@ export function ContextStack(): React.ReactElement | null {
   });
 
   // Repository context row (HELION_SHIP §6): the chosen folder is always
-  // visible, and the confirmed-change count appears only when this run
-  // actually confirmed writes. Branch/PR chips are omitted until a typed
-  // Git metadata source exists — never fabricated from model output.
+  // visible, the branch comes from the workspace-bound typed Git snapshot
+  // (omitted outside a repository), and the confirmed-change count
+  // appears only when this run actually confirmed writes. A linked-PR
+  // chip stays omitted until an authorized metadata source exists.
+  const [branch, setBranch] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    if (cwd.length === 0) {
+      setBranch(null);
+      return;
+    }
+    void getGitBranch(cwd)
+      .then((value) => {
+        if (!cancelled) setBranch(value);
+      })
+      .catch(() => {
+        if (!cancelled) setBranch(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [cwd]);
+
   if (projectName === null && cwd.length > 0) {
     chips.unshift({
       key: 'chip-folder',
@@ -92,6 +114,17 @@ export function ContextStack(): React.ReactElement | null {
       copyValue: cwd,
       removable: false,
     });
+  }
+  if (branch !== null) {
+    const at = chips.findIndex((c) => c.key === 'chip-file' || c.key.startsWith('chip-extra-'));
+    const branchChip: ContextChipModel = {
+      key: 'chip-branch',
+      label: branch,
+      copyValue: null,
+      removable: false,
+    };
+    if (at === -1) chips.push(branchChip);
+    else chips.splice(at, 0, branchChip);
   }
   if (changeRecords.length > 0) {
     const at = chips.findIndex((c) => c.key === 'chip-file' || c.key.startsWith('chip-extra-'));
@@ -131,7 +164,12 @@ export function ContextStack(): React.ReactElement | null {
   return (
     <div className="context-stack" role="region" aria-label="Context">
       {chips.map((chip) => (
-        <span key={chip.key} className="context-chip">
+        <span
+          key={chip.key}
+          className={
+            chip.key === 'chip-branch' ? 'context-chip context-chip-branch' : 'context-chip'
+          }
+        >
           <button
             type="button"
             className="context-chip-label"

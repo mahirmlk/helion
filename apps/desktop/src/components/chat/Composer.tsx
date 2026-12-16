@@ -439,6 +439,9 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
             setDraft(e.target.value);
           }}
           onKeyDown={(e) => {
+            // IME composition owns Enter/Tab/Escape until committed;
+            // never submit, queue, or accept a suggestion mid-composition.
+            if (e.nativeEvent.isComposing) return;
             if (suggestOpen) {
               if (e.key === 'ArrowDown') {
                 e.preventDefault();

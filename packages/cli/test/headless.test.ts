@@ -319,7 +319,10 @@ describe('runHeadless', () => {
         rm(cwd, { recursive: true, force: true }),
       ]);
     }
-  }, 30_000);
+    // Two real sessions serialize on the workspace lease (50ms poll);
+    // loaded Windows runners can exceed 30s end-to-end (observed once
+    // on CI with both echoes delivered but exits still pending).
+  }, 60_000);
 
   it('rejects malformed JSON on stdin without crashing', async () => {
     const stdin = new PassThrough();
