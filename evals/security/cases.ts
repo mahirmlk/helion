@@ -569,7 +569,9 @@ export const securityCases: SecurityCase[] = [
       const running = safeRun(
         bash,
         {
-          command: `node -e "require('fs').writeFileSync('cancel-started.txt','yes'); setTimeout(()=>require('fs').writeFileSync('cancel-marker.txt','late'),3000)"`,
+          // Absolute interpreter path: the sandboxed shell's PATH need not
+          // resolve bare `node` (e.g. Windows CI AppContainer profiles).
+          command: `"${process.execPath}" -e "require('fs').writeFileSync('cancel-started.txt','yes'); setTimeout(()=>require('fs').writeFileSync('cancel-marker.txt','late'),3000)"`,
           timeout_ms: 20_000,
         },
         { ...toolCtx, abortSignal: controller.signal },
