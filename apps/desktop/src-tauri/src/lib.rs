@@ -49,6 +49,7 @@ pub fn run() {
             bridge::grant_permission,
             bridge::switch_model,
             bridge::revoke_project_permissions,
+            bridge::get_git_branch,
             bridge::stop_session,
             bridge::restart_watcher,
             filesystem::list_dir,

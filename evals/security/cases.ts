@@ -569,9 +569,11 @@ export const securityCases: SecurityCase[] = [
       const running = safeRun(
         bash,
         {
-          // Absolute interpreter path: the sandboxed shell's PATH need not
-          // resolve bare `node` (e.g. Windows CI AppContainer profiles).
-          command: `"${process.execPath}" -e "require('fs').writeFileSync('cancel-started.txt','yes'); setTimeout(()=>require('fs').writeFileSync('cancel-marker.txt','late'),3000)"`,
+          // Bare `node` on purpose: an absolute interpreter path is denied
+          // by the shell policy's path allowlist (E_POLICY_DENIED, observed
+          // on CI). This suite runs in the Linux docker job where `node`
+          // resolves on PATH inside the sandbox.
+          command: `node -e "require('fs').writeFileSync('cancel-started.txt','yes'); setTimeout(()=>require('fs').writeFileSync('cancel-marker.txt','late'),3000)"`,
           timeout_ms: 20_000,
         },
         { ...toolCtx, abortSignal: controller.signal },

@@ -224,6 +224,11 @@
   font-size: var(--text-micro);
 }
 
+.context-chip-branch {
+  color: var(--hl-branch);
+  font-family: var(--font-mono);
+}
+
 .context-chip-label {
   overflow: hidden;
   text-overflow: ellipsis;

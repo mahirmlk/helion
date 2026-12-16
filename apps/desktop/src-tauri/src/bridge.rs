@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -357,6 +357,90 @@ pub async fn revoke_project_permissions(
 /// all of that and leave descendants running.
 const ABORT_GRACE_MS: u64 = 5_000;
 
+/// Parse a `.git/HEAD` payload into a display branch: `ref: refs/heads/x`
+/// yields `x`; a detached 40-hex HEAD yields the short commit id. Anything
+/// else (packed-refs-only heads still give a ref line here, garbage, path
+/// traversal, overlong names) yields `None`.
+fn parse_git_head(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    if let Some(reference) = trimmed.strip_prefix("ref:") {
+        let reference = reference.trim();
+        let branch = reference.strip_prefix("refs/heads/")?;
+        if branch.is_empty()
+            || branch.len() > 128
+            || branch.contains("..")
+            || branch
+                .chars()
+                .any(|c| c.is_control() || matches!(c, ' ' | '~' | '^' | ':' | '?' | '*' | '['))
+        {
+            return None;
+        }
+        return Some(branch.to_string());
+    }
+    if trimmed.len() >= 7 && trimmed.len() <= 40 && trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Some(trimmed[..7].to_string());
+    }
+    None
+}
+
+/// Read HEAD from a resolved gitdir, bounding the read size.
+fn read_git_branch_at(gitdir: &Path) -> Option<String> {
+    let head_path = gitdir.join("HEAD");
+    let metadata = std::fs::metadata(&head_path).ok()?;
+    if !metadata.is_file() || metadata.len() > 4096 {
+        return None;
+    }
+    let text = std::fs::read_to_string(&head_path).ok()?;
+    parse_git_head(&text)
+}
+
+/// Branch for a workspace from local `.git` metadata only — no shell-out,
+/// no network. Handles a plain `.git` directory and the linked-worktree
+/// `.git` file form. The requested path must equal the selected
+/// workspace (store-mutating command scoping, SEC-07): metadata is only
+/// ever read for the project the user opened here.
+#[tauri::command]
+pub async fn get_git_branch(
+    state: State<'_, BridgeState>,
+    cwd: String,
+) -> Result<Option<String>, String> {
+    if cwd.len() > 32 * 1024 {
+        return Err("project path exceeds the desktop IPC limit".to_string());
+    }
+    let workspace = PathBuf::from(&cwd)
+        .canonicalize()
+        .map_err(|error| format!("could not resolve project path: {error}"))?;
+    if !workspace.is_dir() {
+        return Err("project path is not a directory".to_string());
+    }
+    let selected = state.workspace.lock().await.clone();
+    if !revoke_target_allowed(selected.as_ref(), &workspace) {
+        return Ok(None);
+    }
+    let dot_git = workspace.join(".git");
+    let metadata = match std::fs::metadata(&dot_git) {
+        Ok(metadata) => metadata,
+        Err(_) => return Ok(None),
+    };
+    if metadata.is_dir() {
+        return Ok(read_git_branch_at(&dot_git));
+    }
+    if metadata.is_file() && metadata.len() <= 4096 {
+        let text = std::fs::read_to_string(&dot_git)
+            .map_err(|error| format!("could not read .git file: {error}"))?;
+        if let Some(target) = text.trim().strip_prefix("gitdir:") {
+            let target = target.trim();
+            let gitdir = if Path::new(target).is_absolute() {
+                PathBuf::from(target)
+            } else {
+                workspace.join(target)
+            };
+            return Ok(read_git_branch_at(&gitdir));
+        }
+    }
+    Ok(None)
+}
+
 #[tauri::command]
 pub async fn stop_session(
     state: State<'_, BridgeState>,
@@ -595,6 +679,35 @@ mod tests {
                 "force": true
             }))
             .is_err()
+        );
+    }
+
+    #[test]
+    fn parse_git_head_reads_branch_refs_and_detached_sha() {
+        assert_eq!(
+            parse_git_head("ref: refs/heads/feat/branch-chip\n"),
+            Some("feat/branch-chip".to_string())
+        );
+        assert_eq!(
+            parse_git_head("ref: refs/heads/main"),
+            Some("main".to_string())
+        );
+        assert_eq!(
+            parse_git_head("0123456789abcdef0123456789abcdef01234567\n"),
+            Some("0123456".to_string())
+        );
+    }
+
+    #[test]
+    fn parse_git_head_rejects_garbage_and_traversal() {
+        assert_eq!(parse_git_head(""), None);
+        assert_eq!(parse_git_head("ref: refs/tags/v1.0"), None);
+        assert_eq!(parse_git_head("ref: refs/heads/../escape"), None);
+        assert_eq!(parse_git_head("ref: refs/heads/has space"), None);
+        assert_eq!(parse_git_head("not-a-sha"), None);
+        assert_eq!(
+            parse_git_head(&format!("ref: refs/heads/{}", "x".repeat(200))),
+            None
         );
     }
 

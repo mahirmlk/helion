@@ -189,6 +189,11 @@ export async function getSandboxStatus(): Promise<SandboxStatus> {
   return invoke<SandboxStatus>('get_sandbox_status');
 }
 
+/** Branch (or short detached commit) from local `.git` metadata, or null. */
+export async function getGitBranch(cwd: string): Promise<string | null> {
+  return invoke<string | null>('get_git_branch', { cwd });
+}
+
 /** Host responsiveness only; says nothing about the sidecar. */
 export async function ping(): Promise<string> {
   return invoke<string>('ping');
