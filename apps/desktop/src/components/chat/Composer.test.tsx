@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAppStore } from '../../state/store.js';
 import { Composer } from './Composer.js';
@@ -41,6 +41,22 @@ describe('Composer', () => {
     await waitFor(() => {
       expect(useAppStore.getState().sendUserMessage).toHaveBeenCalledWith('hello world');
     });
+  });
+
+  it('does not submit or accept suggestions during IME composition', async () => {
+    render(<Composer />);
+    const textarea = screen.getByLabelText('Message Helion');
+    fireEvent.change(textarea, { target: { value: 'hello' } });
+    fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true, isComposing: true });
+    await act(async () => {});
+    expect(useAppStore.getState().sendUserMessage).not.toHaveBeenCalled();
+    expect(useAppStore.getState().draft).toBe('hello');
+
+    // Suggestion acceptance is suppressed mid-composition too.
+    fireEvent.change(textarea, { target: { value: '/he' } });
+    fireEvent.keyDown(textarea, { key: 'Enter', isComposing: true });
+    expect(useAppStore.getState().draft).toBe('/he');
+    expect(useAppStore.getState().sendUserMessage).not.toHaveBeenCalled();
   });
 
   it('clears the draft after sending', async () => {

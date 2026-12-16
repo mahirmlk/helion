@@ -213,3 +213,8 @@ try {
     throw 'The AppContainer verifier could not remove its workspace-scoped profile.'
   }
 }
+
+# Explicit success exit: pwsh 7 propagates the last native command's exit
+# code (the isolated curl above fails by design) when a script falls off
+# the end, which reddened CI despite every check passing locally (5.1).
+exit 0
