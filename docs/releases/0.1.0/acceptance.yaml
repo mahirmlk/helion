@@ -1,9 +1,9 @@
 # Helion 0.1.0 release acceptance — machine-readable record (see acceptance.md).
 candidate:
   version: 0.1.0
-  sha: 794706c1e8cef450536b90f3f45f7dec61b371fa
+  sha: 568d26e064960276d4ebaf6d4d962614fc95b5db
   tag: null
-  workflow_run: null
+  workflow_run: 49809551607
 target:
   os: windows
   version: "11"
@@ -23,8 +23,8 @@ gates:
   - { id: typecheck-desktop, required: true, status: pass, evidence: "tsc -p apps/desktop (via bunx)" }
   - { id: build-sandbox-helper, required: true, status: pass, evidence: "bun run build:sandbox-helper" }
   - { id: test-root, required: true, status: pass, evidence: "bun run test — 2175 passed, 32 skipped (platform-gated)" }
-  - { id: test-desktop, required: true, status: pass, evidence: "bun run test:desktop — 536 passed, 69 files" }
-  - { id: cargo-desktop, required: true, status: pass, evidence: "cargo test apps/desktop/src-tauri — 52 passed" }
+  - { id: test-desktop, required: true, status: pass, evidence: "bun run test:desktop — 539 passed, 69 files (final tree)" }
+  - { id: cargo-desktop, required: true, status: pass, evidence: "cargo test apps/desktop/src-tauri — 54 passed" }
   - { id: cargo-sandbox-helper, required: true, status: pass, evidence: "cargo test packages/sandbox-helper/native — 25 passed" }
   - { id: build-cli, required: true, status: pass, evidence: "bun run build:cli" }
   - { id: smoke-cli, required: true, status: pass, evidence: "bun run smoke:cli — version 0.1.0" }
@@ -35,13 +35,13 @@ gates:
   - { id: evals-v3, required: true, status: pass, evidence: "bun run evals:v3 — 4/4" }
   - { id: evals-v4, required: true, status: pass, evidence: "bun run evals:v4 — 2/2" }
   - { id: windows-isolation-gate, required: true, status: pass, evidence: "scripts/verify-windows-appcontainer.ps1 + require-windows-release-isolation.mjs (default TEMP)" }
-  - { id: verify-sandbox, required: true, status: pending, evidence: "bun run verify:sandbox — 0 verified / 18 unverified / 0 failed; probe denied (0x80070005) under managed-shell bun spawn; dedicated gate passes. Rerun on standard-integrity host." }
-  - { id: evals-security, required: true, status: pending, evidence: "bun run evals:security — 10/10 verified, 0 violations, 0 escapes, 1 unverified (cancellation case)" }
+  - { id: verify-sandbox, required: true, status: pass, evidence: "CI run 49809551607 Linux + Windows Verify jobs green. Local managed-shell spawn still denies the probe (0x80070005, 0 verified / 0 failed) — superseded by CI." }
+  - { id: evals-security, required: true, status: pass, evidence: "CI Linux docker suite green in run 49809551607 (11/11 incl. cancellation). Local: 10/10 verified + 1 unverified, 0 violations/escapes." }
   - { id: build-desktop-assets, required: true, status: pass, evidence: "node scripts/build-desktop.mjs — frontend + both external binaries verified (Windows leg)" }
-  - { id: ci-on-final-sha, required: true, status: pending, evidence: "GitHub Actions run on merge SHA not yet executed" }
-  - { id: linux-rust-clean-build, required: true, status: pending, evidence: "CI rust job on Linux; local WSL lacks sudo for GTK/WebKit libs" }
-  - { id: extracted-cli-macos-linux, required: true, status: pending, evidence: "candidate workflow archives on macOS/Linux" }
-  - { id: native-probes-macos-linux, required: true, status: pending, evidence: "Seatbelt/Bubblewrap probes on candidate (last pass eefa7c8)" }
+  - { id: ci-on-final-sha, required: true, status: pass, evidence: "GitHub Actions run 49809551607 on 568d26e — all 5 jobs green (record updates after are doc-only)" }
+  - { id: linux-rust-clean-build, required: true, status: pass, evidence: "CI Rust tests job on Linux (desktop crate compiles + tests); local WSL lacks GTK/WebKit (no sudo)" }
+  - { id: extracted-cli-macos-linux, required: true, status: pending, evidence: "candidate workflow archives on macOS/Linux (release workflow, tag-gated)" }
+  - { id: native-probes-macos-linux, required: true, status: pass, evidence: "CI run 49809551607: Linux verify:sandbox (bubblewrap) + macOS Verify job green on candidate" }
   - { id: signed-installers, required: true, status: pending, evidence: "Windows MSI/NSIS, macOS DMG notarized, Linux deb — release workflow with signing credentials" }
   - { id: clean-machine-journeys-a01-a12, required: true, status: pending, evidence: "SHIP §10 journeys on disposable ordinary-user machines" }
   - { id: attestation-verification, required: true, status: pending, evidence: "verify subjects against actual downloads" }
@@ -56,7 +56,7 @@ measurements:
   - { name: repomap-10k-warm, samples: null, p50_ms: 2803, p95_ms: 2836, failures: 0 }
 review:
   - { role: core-maintainer, owner: null, reviewer: null, checked_at_utc: null, remaining_risk: "hosted CI + packaged journeys pending" }
-  - { role: security-reviewer, owner: null, reviewer: null, checked_at_utc: null, remaining_risk: "verify:sandbox + 1 security case unverified on this host; native probes pending" }
+  - { role: security-reviewer, owner: null, reviewer: null, checked_at_utc: null, remaining_risk: "CI probes green on candidate; local managed-shell spawn denial noted; human security sign-off pending" }
   - { role: desktop-maintainer, owner: null, reviewer: null, checked_at_utc: null, remaining_risk: "packaged timings and clean-machine journeys pending" }
   - { role: release-engineer, owner: null, reviewer: null, checked_at_utc: null, remaining_risk: "no signed artifacts exist yet" }
   - { role: product-owner, owner: null, reviewer: null, checked_at_utc: null, remaining_risk: "claims scoped in acceptance.md; downloads not yet published" }
