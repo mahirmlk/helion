@@ -4,13 +4,15 @@ import { Agent, AutoApprovePermissionEngine } from '../src/index.js';
 import type { Tool, ToolCall } from '../src/types.js';
 import { NullProvider } from './fixtures/null-provider.js';
 
-type AsyncTool = Tool & { runs: () => number };
+type AsyncTool = Tool & { runs: () => number; starts: () => number[] };
 
 function asyncTool(name: string, delayMs: number): AsyncTool {
   let runs = 0;
+  const starts: number[] = [];
   const execute = async () => {
     runs += 1;
     const started = Date.now();
+    starts.push(started);
     await new Promise((r) => setTimeout(r, delayMs));
     return `${name}:${Date.now() - started}ms`;
   };
@@ -20,6 +22,7 @@ function asyncTool(name: string, delayMs: number): AsyncTool {
     parameters: { type: 'object', properties: {} },
     execute,
     runs: () => runs,
+    starts: () => starts,
   };
 }
 
