@@ -80,6 +80,34 @@ try {
 const st = statSync(outPath);
 console.warn(`[build-cli] binary ready: ${outPath} (${st.size} bytes)`);
 copySandboxHelper(outPath);
+await verifyBinary(outPath);
+
+/**
+ * Verify the artifact before it is published.
+ *
+ * A binary that starts but cannot create a directory is broken on
+ * Windows, and `--version` alone does not notice — the session store
+ * fails with EPERM only when a command really touches the filesystem.
+ * Running the smoke test here means a broken artifact fails the build
+ * instead of shipping.
+ *
+ * The smoke test runs under Node, not under whatever runtime happens to
+ * be executing this script: Bun's `node:net` has no Named Pipe support
+ * on Windows, so the sidecar smoke test can only connect to a Windows
+ * Named Pipe under Node.
+ */
+function verifyBinary(binaryPath) {
+  const smoke = join(repoRoot, 'scripts', 'smoke-cli.mjs');
+  const r = spawnSync('node', [smoke, binaryPath], {
+    encoding: 'utf8',
+    timeout: 120_000,
+  });
+  if (r.status !== 0) {
+    console.error(r.stdout ?? '');
+    console.error(r.stderr ?? '');
+    throw new Error('the built binary failed its smoke test');
+  }
+}
 
 /**
  * Ship the native mutation broker next to the binary. Windows also uses this
