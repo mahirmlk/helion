@@ -29,7 +29,7 @@ export function requiresArguments(spec: CommandSpec): boolean {
 
 /** Commands whose execution mutates state irreversibly enough to require
  *  an explicit confirmation tied to a preview (HELION_TUI.md §2/§6 C31). */
-const CONFIRM_COMMANDS: ReadonlySet<string> = new Set(['git-commit']);
+const CONFIRM_COMMANDS: ReadonlySet<string> = new Set(['git-commit', 'clear', 'init']);
 
 export function requiresConfirmation(spec: CommandSpec): boolean {
   return spec.confirmBeforeRun === true || CONFIRM_COMMANDS.has(spec.name);

@@ -46,7 +46,7 @@ const ACTION_LABELS: Record<string, string> = {
   globalSearch: 'Global search',
   searchConversation: 'Search conversation',
   showDiff: 'Show diff',
-  switchWorkspace: 'Switch workspace',
+  switchWorkspace: 'Layouts',
   cycleModel: 'Cycle model',
   switchModel: 'Switch model',
   toggleSessions: 'Toggle sessions panel',
