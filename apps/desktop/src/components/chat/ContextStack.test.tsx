@@ -131,4 +131,27 @@ describe('ContextStack repository row', () => {
     renderStack();
     expect(screen.getByText('2 files changed')).toBeDefined();
   });
+
+  it('adds ± totals only when every record carries line stats', () => {
+    cleanup();
+    useAppStore.setState({
+      changeRecords: [
+        { path: 'src/a.ts', toolCallId: 'tc-1', toolName: 'edit_file', additions: 3, deletions: 1 },
+        { path: 'src/b.ts', toolCallId: 'tc-2', toolName: 'edit_file', additions: 2, deletions: 4 },
+      ],
+    });
+    renderStack();
+    expect(screen.getByText(/2 files changed/)).toBeDefined();
+    expect(screen.getByText(/\+5/)).toBeDefined();
+
+    cleanup();
+    useAppStore.setState({
+      changeRecords: [
+        { path: 'src/a.ts', toolCallId: 'tc-1', toolName: 'edit_file', additions: 3, deletions: 1 },
+        { path: 'src/b.ts', toolCallId: 'tc-2', toolName: 'write_file' },
+      ],
+    });
+    renderStack();
+    expect(screen.getByText('2 files changed')).toBeDefined();
+  });
 });

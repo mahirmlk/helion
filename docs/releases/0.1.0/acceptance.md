@@ -9,17 +9,17 @@ credentials appear in this evidence.
 | Field | Value |
 |---|---|
 | Version | 0.1.0 (developer preview) |
-| Tested code SHA | `5eb1bb67900bf35fdd00a29ddf3e5c3857f28116` (`update/rc-integration`, incl. journal-flush race fix and Helion_Desktop.html completion) |
-| Integration line | `update/rc-integration`; rc-01…rc-08 + rc-ci-fixes + rc-desktop-prototype-finish branches preserved |
+| Tested code SHA | `81b3774b817c77a75d69c0241e996ef83034ac64` hosted-green (TUI merge tip); `0dbce3313497d747a2622552502ff69c22653830` locally verified on top (desktop residuals, `update/rc-desktop-residuals`). Earlier verified SHA `5eb1bb67900bf35fdd00a29ddf3e5c3857f28116` remains the pre-TUI evidence base. |
+| Integration line | `update/rc-integration`; rc-01…rc-08 + rc-ci-fixes + rc-desktop-prototype-finish + TUI branches preserved |
 | Tag | none (no release tag cut) |
-| Workflow run | [`50242167155`](https://github.com/mahirmlk/helion/actions/runs/50242167155) — **green** on the tested SHA (Verify Linux, Verify Windows, Verify macOS, Rust tests, Desktop lint & test). This record's follow-up edits are doc-only on top. |
+| Workflow run | [`50260019115`](https://github.com/mahirmlk/helion/actions/runs/50260019115) — **green** on `81b3774` (full battery incl. TUI suites); [`50242167155`](https://github.com/mahirmlk/helion/actions/runs/50242167155) green on `5eb1bb6`. Hosted rerun on the residuals tip pending push. This record's follow-up edits are doc-only on top. |
 | Test host | Windows 11, managed agent shell (see environment notes) |
 | Target of local gates | Windows x64 (native); macOS/Linux evidence pending hosted runs |
 
 ## Decision
 
 **HOLD.** All local gates and the full hosted CI battery pass on the
-candidate SHA (run `49809551607`). The decision stays HOLD until the
+candidate SHAs (runs `50242167155` and `50260019115`). The decision stays HOLD until the
 remaining release gates pass: signed installers, clean-machine
 install/upgrade/rollback/uninstall journeys (SHIP §10 A01–A12),
 extracted-CLI archives on macOS/Linux from the release workflow,
@@ -32,11 +32,11 @@ timings. No downloadable build is approved by this record.
 |---|---|---|
 | Release-asset validator (`node --test scripts/validate-release-assets.test.mjs`) | pass (2/2) | §9 verification list |
 | Package boundaries (`bun run check:boundaries`) | pass (31 packages, acyclic) | |
-| Biome (`bun run check`) | pass (816 files) | |
+| Biome (`bun run check`) | pass (816 files at `5eb1bb6`); scoped re-check pass at `0dbce33` (397 files: `packages/cli`, `packages/ui`, `apps/desktop/src`) | |
 | TypeScript: root, evals, desktop (`tsc --noEmit` ×3) | pass | |
 | Sandbox helper build (`bun run build:sandbox-helper`) | pass | |
-| Root test suite (`bun run test`) | pass — 2175 passed, 32 skipped (platform-gated), 203 files | Skips are platform-gated cases; each needs its matching positive evidence on the applicable platform (§9) |
-| Desktop suite (`bun run test:desktop`) | pass — 547 passed, 69 files (final tree) | |
+| Root test suite (`bun run test`) | pass — 2243 passed, 32 skipped (platform-gated), 210 files at `0dbce33` (2175 passed at `5eb1bb6`) | Skips are platform-gated cases; each needs its matching positive evidence on the applicable platform (§9) |
+| Desktop suite (`bun run test:desktop`) | pass — 554 passed, 69 files at `0dbce33` (547 at `5eb1bb6`); frontend build (`bun run build`) pass | |
 | Rust desktop crate (`cargo test src-tauri`) | pass — 52 passed | incl. session-owner, SEC-07 scope guard, watcher coalescing |
 | Rust sandbox helper (`cargo test native`) | pass — 25 passed | |
 | CLI build (`bun run build:cli`) | pass | |
@@ -71,8 +71,10 @@ machines and are pending below.
 
 ## Hosted CI evidence
 
-Run [`50242167155`](https://github.com/mahirmlk/helion/actions/runs/50242167155)
-on the tested SHA — all jobs green:
+Run [`50260019115`](https://github.com/mahirmlk/helion/actions/runs/50260019115)
+on `81b3774` (TUI redesign merged) — all jobs green. Run
+[`50242167155`](https://github.com/mahirmlk/helion/actions/runs/50242167155)
+on `5eb1bb6` — all jobs green:
 
 - **Verify (Linux)**: release-asset validation, boundaries, bubblewrap
   mechanism check, root + desktop tests, lint/typecheck, `verify:sandbox`,
@@ -132,12 +134,12 @@ flush that rewrites only entries past the flushed max sequence.
   enabled hooks, endpoint, trust state): that data has no typed,
   redacted bridge snapshot today, and §7 requires implementing data
   requirements before exposing controls.
-- Sidebar collapse persists as one preference rather than per
-  width-range (panel sizes themselves persist per mode).
 - Command blocks show tool + status + bounded output excerpt +
-  duration from `tool_result` (600-char ANSI-stripped cap). ± line
-  counts in the context row remain omitted: change records carry no
-  before/after line stats to compute them truthfully.
+  duration from `tool_result` (600-char ANSI-stripped cap). Closed at
+  `0dbce33`: sidebar collapse persists per width range (legacy single
+  preference migrates), and the context row shows ± line totals when
+  every confirmed change record carries recorded edit stats (whole-file
+  writes without prior content stay count-only).
 - Repo-map warm rebuild remains above the §5 ≤1.5s target; cold
   budget holds and navigation never blocks on indexing.
 

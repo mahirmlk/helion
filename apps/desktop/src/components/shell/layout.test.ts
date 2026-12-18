@@ -7,8 +7,44 @@ import {
   UTILITY_MIN_PX,
   contextPanelSizes,
   layoutModeForWidth,
+  parseSidebarPreferences,
+  resolveSidebarCollapsed,
   utilityPanelSizes,
+  withSidebarCollapsed,
 } from './layout.js';
+
+describe('sidebar collapse per width range (HELION_SHIP §6)', () => {
+  it('parses per-mode choices and the legacy single preference', () => {
+    expect(parseSidebarPreferences(null)).toEqual({ byMode: {}, legacy: undefined });
+    expect(parseSidebarPreferences({ sidebarCollapsed: true })).toEqual({
+      byMode: {},
+      legacy: true,
+    });
+    expect(
+      parseSidebarPreferences({
+        sidebarCollapsedByMode: { wide: true, medium: 'yes' },
+        sidebarCollapsed: false,
+      }),
+    ).toEqual({ byMode: { wide: true }, legacy: false });
+  });
+
+  it('resolves each range independently, inheriting legacy when unset', () => {
+    const prefs = { byMode: { wide: true }, legacy: false } as const;
+    expect(resolveSidebarCollapsed(prefs, 'wide')).toBe(true);
+    expect(resolveSidebarCollapsed(prefs, 'medium')).toBe(false);
+    expect(resolveSidebarCollapsed({ byMode: {}, legacy: true }, 'medium')).toBe(true);
+    expect(resolveSidebarCollapsed({ byMode: {}, legacy: undefined }, 'wide')).toBe(false);
+    expect(resolveSidebarCollapsed(prefs, 'compact')).toBe(false);
+  });
+
+  it('records a choice for one range without touching the other', () => {
+    const start = parseSidebarPreferences({ sidebarCollapsed: true });
+    const next = withSidebarCollapsed(start, 'medium', false);
+    expect(resolveSidebarCollapsed(next, 'medium')).toBe(false);
+    expect(resolveSidebarCollapsed(next, 'wide')).toBe(true); // legacy still applies
+    expect(withSidebarCollapsed(next, 'compact', true)).toBe(next);
+  });
+});
 
 describe('layoutModeForWidth (HELION_SHIP §6 responsive rules)', () => {
   it('is wide at 1200px and above', () => {

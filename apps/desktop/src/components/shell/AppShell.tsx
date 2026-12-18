@@ -25,7 +25,15 @@ import { ContextSidebar } from './ContextSidebar.js';
 import { GlobalHeader } from './GlobalHeader.js';
 import { NavigationRail } from './NavigationRail.js';
 import { UtilityPanel, useUtilityPanelState } from './UtilityPanel.js';
-import { contextPanelSizes, useLayoutMode, utilityPanelSizes } from './layout.js';
+import {
+  type SidebarPreferences,
+  contextPanelSizes,
+  parseSidebarPreferences,
+  resolveSidebarCollapsed,
+  useLayoutMode,
+  utilityPanelSizes,
+  withSidebarCollapsed,
+} from './layout.js';
 import './shell.css';
 
 const ArtifactsView = lazy(async () => {
@@ -41,8 +49,15 @@ type SidecarStatus = 'checking' | 'ready' | 'starting' | 'missing' | 'unknown';
 
 const SHELL_STORAGE_KEY = 'helion.shell.v1';
 
-function loadSidebarCollapsed(): boolean {
-  return loadJson<{ sidebarCollapsed?: unknown }>(SHELL_STORAGE_KEY, {}).sidebarCollapsed === true;
+function loadSidebarPreferences(): SidebarPreferences {
+  return parseSidebarPreferences(loadJson<unknown>(SHELL_STORAGE_KEY, {}));
+}
+
+function saveSidebarPreferences(prefs: SidebarPreferences): void {
+  saveJson(SHELL_STORAGE_KEY, {
+    sidebarCollapsedByMode: prefs.byMode,
+    ...(prefs.legacy !== undefined ? { sidebarCollapsed: prefs.legacy } : {}),
+  });
 }
 
 export function AppShell(): React.ReactElement {
@@ -50,7 +65,10 @@ export function AppShell(): React.ReactElement {
   const { mode, width } = useLayoutMode();
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [sidecar, setSidecar] = useState<SidecarStatus>('checking');
-  const [sidebarCollapsed, setSidebarCollapsedState] = useState<boolean>(loadSidebarCollapsed);
+  const [sidebarPrefs, setSidebarPrefs] = useState<SidebarPreferences>(loadSidebarPreferences);
+  // Collapse is remembered per width range (§6): wide and medium each keep
+  // their own choice; ranges without one inherit the legacy preference.
+  const sidebarCollapsed = resolveSidebarCollapsed(sidebarPrefs, mode);
   const [sheet, setSheet] = useState<'context' | 'utility' | null>(null);
   const utility = useUtilityPanelState();
   const shortcuts = useSyncExternalStore(subscribeShortcuts, getShortcutsSnapshot);
@@ -58,10 +76,16 @@ export function AppShell(): React.ReactElement {
   const panelsMode = mode === 'wide' || mode === 'medium';
   const isSettings = route.name === 'settings';
 
-  const setSidebarCollapsed = useCallback((collapsed: boolean): void => {
-    setSidebarCollapsedState(collapsed);
-    saveJson(SHELL_STORAGE_KEY, { sidebarCollapsed: collapsed });
-  }, []);
+  const setSidebarCollapsed = useCallback(
+    (collapsed: boolean): void => {
+      setSidebarPrefs((prev) => {
+        const next = withSidebarCollapsed(prev, mode, collapsed);
+        saveSidebarPreferences(next);
+        return next;
+      });
+    },
+    [mode],
+  );
 
   const toggleSessions = useCallback((): void => {
     if (panelsMode) {

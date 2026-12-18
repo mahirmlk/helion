@@ -17,7 +17,37 @@ import {
 } from '../ipc.js';
 import type { SessionFile } from '../ipc.js';
 import { useAppStore } from '../store.js';
-import { discardPendingDeltas } from './chat.js';
+import { describeToolCall, discardPendingDeltas, editLineStats } from './chat.js';
+
+describe('editLineStats / describeToolCall (HELION_SHIP context-row ± counts)', () => {
+  it('counts added and removed lines from recorded old/new text', () => {
+    expect(editLineStats({ path: 'a.ts', old: 'a\nb\nc', new: 'a\nx\ny' })).toEqual({
+      additions: 2,
+      deletions: 2,
+    });
+    expect(editLineStats({ path: 'a.ts', old: 'a\nb', new: 'a\nb\nc' })).toEqual({
+      additions: 1,
+      deletions: 0,
+    });
+    expect(editLineStats({ path: 'a.ts', old: 'a', new: '' })).toEqual({
+      additions: 0,
+      deletions: 1,
+    });
+  });
+
+  it('returns undefined without both recorded strings (whole-file writes)', () => {
+    expect(editLineStats({ path: 'a.ts', content: 'x' })).toBeUndefined();
+    expect(editLineStats(null)).toBeUndefined();
+    expect(editLineStats({ old: 1, new: 'y' })).toBeUndefined();
+  });
+
+  it('describeToolCall attaches stats only to edit/replace calls', () => {
+    const edit = describeToolCall('edit_file', { path: 'a.ts', old: 'one', new: 'two\nthree' });
+    expect(edit).toMatchObject({ target: 'a.ts', lineStats: { additions: 2, deletions: 1 } });
+    const write = describeToolCall('write_file', { path: 'a.ts', content: 'two' });
+    expect(write.lineStats).toBeUndefined();
+  });
+});
 
 function nextFrame(): Promise<void> {
   return new Promise((resolve) => {

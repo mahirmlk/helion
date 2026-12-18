@@ -128,9 +128,18 @@ export function ContextStack(): React.ReactElement | null {
   }
   if (changeRecords.length > 0) {
     const at = chips.findIndex((c) => c.key === 'chip-file' || c.key.startsWith('chip-extra-'));
+    // ± totals only when every confirmed record carries recorded line
+    // stats (edit tools); a partial sum would understate the run.
+    const allStats = changeRecords.every(
+      (r) => typeof r.additions === 'number' && typeof r.deletions === 'number',
+    );
+    const additions = changeRecords.reduce((sum, r) => sum + (r.additions ?? 0), 0);
+    const deletions = changeRecords.reduce((sum, r) => sum + (r.deletions ?? 0), 0);
     const changesChip: ContextChipModel = {
       key: 'chip-changes',
-      label: `${changeRecords.length} ${changeRecords.length === 1 ? 'file' : 'files'} changed`,
+      label: `${changeRecords.length} ${changeRecords.length === 1 ? 'file' : 'files'} changed${
+        allStats ? ` \u00b7 +${additions} \u2212${deletions}` : ''
+      }`,
       copyValue: null,
       removable: false,
     };
