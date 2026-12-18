@@ -17,7 +17,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   process.env = savedEnv;
-  await fsp.rm(tmp, { recursive: true, force: true });
+  await fsp.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 describe('validateFullConfig', () => {

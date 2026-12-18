@@ -34,12 +34,17 @@ afterEach(async () => {
     for (const entry of await fsp.readdir(tmpRoot, { withFileTypes: true })) {
       if (entry.isSymbolicLink()) {
         await fsp
-          .rm(path.join(tmpRoot, entry.name), { recursive: true, force: true })
+          .rm(path.join(tmpRoot, entry.name), {
+            recursive: true,
+            force: true,
+            maxRetries: 5,
+            retryDelay: 50,
+          })
           .catch(() => {});
       }
     }
   } catch {}
-  await fsp.rm(tmpRoot, { recursive: true, force: true });
+  await fsp.rm(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 const onWindows = process.platform === 'win32';
@@ -133,7 +138,9 @@ describe('path forms — real containment (resolveReal)', () => {
       }
       await expect(resolveReal('link/secret.txt', tmpRoot)).rejects.toBeInstanceOf(PathEscapeError);
     } finally {
-      await fsp.rm(outside, { recursive: true, force: true }).catch(() => {});
+      await fsp
+        .rm(outside, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+        .catch(() => {});
     }
   });
 
@@ -152,7 +159,9 @@ describe('path forms — real containment (resolveReal)', () => {
       await expect(resolveReal('file-link.txt', tmpRoot)).rejects.toBeInstanceOf(PathEscapeError);
       await expect(store.read('file-link.txt')).rejects.toBeInstanceOf(PathEscapeError);
     } finally {
-      await fsp.rm(outside, { recursive: true, force: true }).catch(() => {});
+      await fsp
+        .rm(outside, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+        .catch(() => {});
     }
   });
 
@@ -182,9 +191,16 @@ describe('path forms — real containment (resolveReal)', () => {
     } finally {
       // Remove the junction while its target exists (see afterEach).
       await fsp
-        .rm(path.join(tmpRoot, 'junction'), { recursive: true, force: true })
+        .rm(path.join(tmpRoot, 'junction'), {
+          recursive: true,
+          force: true,
+          maxRetries: 5,
+          retryDelay: 50,
+        })
         .catch(() => {});
-      await fsp.rm(outside, { recursive: true, force: true }).catch(() => {});
+      await fsp
+        .rm(outside, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+        .catch(() => {});
     }
   });
 });

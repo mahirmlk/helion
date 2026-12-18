@@ -14,7 +14,7 @@ beforeEach(async () => {
   tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-project-rules-'));
 });
 afterEach(async () => {
-  await fsp.rm(tmp, { recursive: true, force: true });
+  await fsp.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 async function write(rel: string, content: string): Promise<void> {

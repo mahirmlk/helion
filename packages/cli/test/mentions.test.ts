@@ -63,7 +63,7 @@ describe('resolveMentions', () => {
   });
 
   afterEach(async () => {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   it('attaches file content in a context block', async () => {
@@ -85,7 +85,11 @@ describe('resolveMentions', () => {
 
   it('refuses a symlink that points outside the workspace', async () => {
     if (process.platform === 'win32') return;
-    const outside = await mkdtemp(path.join(tmpdir(), 'helion-mentions-outside-'));
+    // The target has to be genuinely outside the workspace: the suite's
+    // temporary directory lives inside the repository, so a symlink into
+    // it would not be an escape.
+    const outsideRoot = process.env.HELION_TEST_OUTSIDE_DIR ?? tmpdir();
+    const outside = await mkdtemp(path.join(outsideRoot, 'helion-mentions-outside-'));
     try {
       await writeFile(path.join(outside, 'secret.txt'), 'private', 'utf8');
       await symlink(path.join(outside, 'secret.txt'), path.join(dir, 'link.txt'));
@@ -93,7 +97,7 @@ describe('resolveMentions', () => {
       expect(blocks[0]?.block).toContain('error="outside the workspace"');
       expect(blocks[0]?.block).not.toContain('private');
     } finally {
-      await rm(outside, { recursive: true, force: true });
+      await rm(outside, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 

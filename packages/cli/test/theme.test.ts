@@ -24,7 +24,7 @@ describe('theme', () => {
 
   afterEach(() => {
     process.env.HELION_CONFIG_DIR = originalConfigDir;
-    rmSync(tmpDir, { recursive: true, force: true });
+    rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   it('themeConfigPath uses HELION_CONFIG_DIR', () => {

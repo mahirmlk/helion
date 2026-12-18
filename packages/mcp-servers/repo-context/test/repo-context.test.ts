@@ -35,7 +35,7 @@ describe('createRepoContextServer', () => {
       const server = createRepoContextServer({ repoPath: tmp });
       expect(server).toBeTruthy();
     } finally {
-      await fsp.rm(tmp, { recursive: true, force: true });
+      await fsp.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 });

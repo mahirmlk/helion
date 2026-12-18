@@ -50,7 +50,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await store.close();
-  await fsp.rm(tmp, { recursive: true, force: true });
+  await fsp.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 describe('helion sessions --json (IMP-038)', () => {
@@ -262,7 +262,7 @@ describe('helion sessions --json (IMP-038)', () => {
       const listed = JSON.parse(out.join('')) as Array<{ id: string }>;
       expect(listed.map((s) => s.id)).toEqual(['sess_elsewhere']);
     } finally {
-      await fsp.rm(other, { recursive: true, force: true });
+      await fsp.rm(other, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 });

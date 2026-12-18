@@ -21,7 +21,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   invalidateRetrievalIndex(tmpRoot);
-  await fsp.rm(tmpRoot, { recursive: true, force: true });
+  await fsp.rm(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 describe('CLI retrieval — index invalidation on mutation (IMP-058)', () => {
@@ -46,7 +46,7 @@ describe('CLI retrieval — index invalidation on mutation (IMP-058)', () => {
       });
       await store.close();
     } finally {
-      await fsp.rm(dir, { recursive: true, force: true });
+      await fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
 
     const after = await retrieveSnippets(tmpRoot, 'signinPortal');
