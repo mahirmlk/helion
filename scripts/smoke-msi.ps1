@@ -82,19 +82,14 @@ if ($null -eq $msi) {
   throw "No MSI installer found in $bundleDirectory"
 }
 
-$installDirectory = [System.IO.Path]::GetFullPath((Join-Path $env:RUNNER_TEMP 'helion-msi-smoke'))
 $installerLog = [System.IO.Path]::GetFullPath((Join-Path $env:RUNNER_TEMP 'helion-msi-smoke-install.log'))
 $runnerTemp = [System.IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\') + '\'
-if (-not $installDirectory.StartsWith($runnerTemp, [System.StringComparison]::OrdinalIgnoreCase) -or
-    -not $installerLog.StartsWith($runnerTemp, [System.StringComparison]::OrdinalIgnoreCase)) {
-  throw 'The MSI smoke install path must remain inside RUNNER_TEMP.'
+if (-not $installerLog.StartsWith($runnerTemp, [System.StringComparison]::OrdinalIgnoreCase)) {
+  throw 'The MSI smoke installer log path must remain inside RUNNER_TEMP.'
 }
 $runnerTempDirectory = Get-Item -LiteralPath $runnerTemp.TrimEnd('\') -Force
 if (-not $runnerTempDirectory.PSIsContainer -or ($runnerTempDirectory.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
   throw 'RUNNER_TEMP must be an existing directory and must not be a reparse point.'
-}
-if (Test-Path -LiteralPath $installDirectory) {
-  throw "Refusing to overwrite existing smoke directory: $installDirectory"
 }
 
 $uninstallRoots = @(
@@ -136,12 +131,19 @@ try {
   }
 }
 
+$installDirectory = $null
+$desktopExecutable = $null
+$sidecarExecutable = $null
+$sandboxHelper = $null
 $installationMayExist = $false
 try {
   $installationMayExist = $true
-  Write-Output 'Installing MSI package into the disposable smoke directory.'
+  # Install at the default location, exactly as a user would: overriding
+  # INSTALLDIR proved unreliable for this MSI on CI (exit 0, no files), so
+  # the smoke discovers the real location from the registration instead.
+  Write-Output 'Installing MSI package at its default location.'
   $install = Invoke-SmokeProcess -FilePath 'msiexec.exe' -Arguments @(
-    '/i', $msi.FullName, '/qn', '/norestart', "INSTALLDIR=$installDirectory", '/l*v', $installerLog
+    '/i', $msi.FullName, '/qn', '/norestart', '/l*v', $installerLog
   ) -TimeoutMilliseconds 180000 -Label 'MSI installer'
   if ($install.ExitCode -notin @(0, 3010)) {
     $installLogOutput = if (Test-Path -LiteralPath $installerLog) { Get-Content -LiteralPath $installerLog -Tail 80 | Out-String } else { '' }
@@ -149,22 +151,42 @@ try {
   }
   Write-Output "MSI installer completed (exit $($install.ExitCode))."
 
+  $candidateDirectories = @()
+  foreach ($root in $uninstallRoots) {
+    $registrationPath = Join-Path $root $productCode
+    if (Test-Path -LiteralPath $registrationPath) {
+      $registered = Get-ItemProperty -LiteralPath $registrationPath -ErrorAction SilentlyContinue
+      if ($registered -and -not [string]::IsNullOrWhiteSpace($registered.InstallLocation)) {
+        $candidateDirectories += $registered.InstallLocation.TrimEnd('\')
+      }
+    }
+  }
+  $candidateDirectories += @(
+    (Join-Path $env:ProgramFiles 'Helion'),
+    (Join-Path ${env:ProgramFiles(x86)} 'Helion'),
+    (Join-Path $env:LOCALAPPDATA 'Programs\Helion')
+  )
+  foreach ($candidate in $candidateDirectories) {
+    if (Test-Path -LiteralPath (Join-Path $candidate 'helion-desktop.exe') -PathType Leaf) {
+      $installDirectory = $candidate
+      break
+    }
+  }
+  if ($null -eq $installDirectory) {
+    $installLogTail = if (Test-Path -LiteralPath $installerLog) { Get-Content -LiteralPath $installerLog -Tail 60 | Out-String } else { '(no installer log)' }
+    $candidateReport = $candidateDirectories | ForEach-Object {
+      "$_ exists=$(Test-Path -LiteralPath (Join-Path $_ 'helion-desktop.exe'))"
+    }
+    throw "Installed MSI package was not found in any candidate location (msiexec exit $($install.ExitCode)).`nCandidate locations:`n$($candidateReport -join "`n")`nInstaller log tail:`n$installLogTail"
+  }
+  Write-Output "Installed MSI found at $installDirectory."
+
   $desktopExecutable = Join-Path $installDirectory 'helion-desktop.exe'
   $sidecarExecutable = Join-Path $installDirectory 'helion.exe'
   $sandboxHelper = Join-Path $installDirectory 'helion-sandbox.exe'
   foreach ($file in @($desktopExecutable, $sidecarExecutable, $sandboxHelper)) {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
-      $installLogTail = if (Test-Path -LiteralPath $installerLog) { Get-Content -LiteralPath $installerLog -Tail 60 | Out-String } else { '(no installer log)' }
-      $candidates = @(
-        (Join-Path $env:ProgramFiles 'Helion\helion-desktop.exe'),
-        (Join-Path ${env:ProgramFiles(x86)} 'Helion\helion-desktop.exe'),
-        (Join-Path $env:LOCALAPPDATA 'Programs\Helion\helion-desktop.exe'),
-        (Join-Path $installDirectory 'Helion\helion-desktop.exe')
-      ) | ForEach-Object { "$_ exists=$(Test-Path -LiteralPath $_)" }
-      $installDirListing = if (Test-Path -LiteralPath $installDirectory) {
-        (Get-ChildItem -LiteralPath $installDirectory -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object FullName) -join "`n"
-      } else { '(install directory does not exist)' }
-      throw "Installed MSI package is missing $file (msiexec exit $($install.ExitCode)).`nCandidate locations:`n$($candidates -join "`n")`nInstall directory listing:`n$installDirListing`nInstaller log tail:`n$installLogTail"
+      throw "Installed MSI package is missing $file"
     }
   }
 
@@ -195,7 +217,9 @@ try {
 }
 
 foreach ($file in @($desktopExecutable, $sidecarExecutable, $sandboxHelper)) {
-  Assert-RemovedSoon -Path $file -Label "MSI uninstall left an installed binary behind: $file"
+  if ($file) {
+    Assert-RemovedSoon -Path $file -Label "MSI uninstall left an installed binary behind: $file"
+  }
 }
 foreach ($root in $uninstallRoots) {
   if (Test-Path $root) {
@@ -210,7 +234,7 @@ foreach ($root in $uninstallRoots) {
     }
   }
 }
-if (Test-Path -LiteralPath $installDirectory) {
+if ($installDirectory -and (Test-Path -LiteralPath $installDirectory)) {
   $deadline = [DateTime]::UtcNow.AddSeconds(15)
   $leftoverFiles = @()
   while ([DateTime]::UtcNow -lt $deadline) {

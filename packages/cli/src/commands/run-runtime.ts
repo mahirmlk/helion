@@ -114,13 +114,34 @@ export async function runRun(flags: RunFlags): Promise<void> {
     // so the model sees the previous assistant and tool messages — and the
     // transcript survives a restart.
     const sessionId = flags.sessionId ?? `sess_${Date.now().toString(36)}`;
-    const store = new SessionStore(ensureProjectSessionsDir(flags.cwd, flags.dataDir));
+    // The session store is optional for a headless run. When its directory
+    // cannot be created the run still has to work: the conversation
+    // continues, it is just not persisted. Refusing to start would take the
+    // whole Desktop app down over a directory.
+    let store: SessionStore | undefined;
     try {
-      await store.init();
+      const candidate = new SessionStore(ensureProjectSessionsDir(flags.cwd, flags.dataDir));
+      await candidate.init();
+      store = candidate;
+      if (store.usedFallbackDir) {
+        // The sessions are not where the user expects them to be. Say so:
+        // a session that lives somewhere else is a session that will not be
+        // there next time.
+        process.stderr.write(
+          `helion: the session directory is not writable, so sessions are kept in ${store.dir}\n`,
+        );
+      }
       const existing = await store.load(sessionId);
       if (!existing) {
         await store.create({ id: sessionId, cwd: flags.cwd, model: provider.model });
       }
+    } catch (err) {
+      process.stderr.write(
+        `helion: sessions cannot be persisted (${err instanceof Error ? err.message : String(err)})\n`,
+      );
+      store = undefined;
+    }
+    try {
       const code = await runHeadless({
         provider,
         providerFactory: flags.providerFactory,
@@ -132,7 +153,7 @@ export async function runRun(flags: RunFlags): Promise<void> {
         env,
         initialPrompt: prompt,
         permissions,
-        sessionStore: store,
+        ...(store ? { sessionStore: store } : {}),
         sessionId,
         ...(flags.plan !== undefined ? { plan: flags.plan } : {}),
         ...(flags.ipc ? { ipc: flags.ipc } : {}),
@@ -140,7 +161,7 @@ export async function runRun(flags: RunFlags): Promise<void> {
       process.exitCode = code;
       return;
     } finally {
-      await store.close();
+      await store?.close();
     }
   }
 

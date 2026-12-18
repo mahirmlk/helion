@@ -15,6 +15,7 @@
 // Requires the Bun runtime: the build goes through `Bun.build` so the
 // `react-devtools-core` stub plugin can be applied. See scripts/lib/build.mjs.
 
+import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, statSync, unlinkSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { platform } from 'node:process';
@@ -103,6 +104,32 @@ if (!existsSync(outPath)) {
 }
 const st = statSync(outPath);
 console.warn(`[build-sidecar] sidecar ready: ${outPath} (${st.size} bytes)`);
+verifySidecar(outPath);
+
+/**
+ * Verify the artifact before it is published.
+ *
+ * The sidecar is the process the Tauri host talks to. A binary that starts
+ * but cannot create a directory is broken on Windows, and the failure only
+ * shows up once the sidecar opens its session store — so the sidecar is
+ * started here exactly the way the host starts it.
+ *
+ * The smoke test runs under Node: Bun's `node:net` has no Named Pipe
+ * support on Windows, so a Bun-hosted client can never connect to the
+ * sidecar's Windows Named Pipe.
+ */
+function verifySidecar(binaryPath) {
+  const smoke = join(repoRoot, 'scripts', 'smoke-sidecar.mjs');
+  const r = spawnSync('node', [smoke, binaryPath], {
+    encoding: 'utf8',
+    timeout: 180_000,
+  });
+  if (r.status !== 0) {
+    console.error(r.stdout ?? '');
+    console.error(r.stderr ?? '');
+    throw new Error('the built sidecar failed its smoke test');
+  }
+}
 
 function defaultTarget() {
   // The CPU must match the host: Tauri builds for the host's architecture
