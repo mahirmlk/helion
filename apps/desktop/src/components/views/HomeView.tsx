@@ -20,6 +20,7 @@ export function HomeView(): React.ReactElement {
   const changedFiles = useAppStore((s) => s.changedFiles);
   const startSession = useAppStore((s) => s.startSession);
   const navigate = useAppStore((s) => s.navigate);
+  const setDraft = useAppStore((s) => s.setDraft);
 
   const openProject = async (): Promise<void> => {
     const path = await pickProjectFolder();
@@ -96,6 +97,24 @@ export function HomeView(): React.ReactElement {
             onClick={() => navigate({ name: 'files' })}
           >
             Review changes
+          </Button>
+        </div>
+        <div className="home-actions" aria-label="Sample prompts">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() =>
+              setDraft('Make a small, focused edit to the code above and describe the change.')
+            }
+          >
+            Try a sample edit
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setDraft('Review the plan above step by step before making changes.')}
+          >
+            Review a plan
           </Button>
         </div>
         {recent.length === 0 ? (

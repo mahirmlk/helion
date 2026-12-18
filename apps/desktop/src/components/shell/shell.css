@@ -310,6 +310,30 @@
   margin: var(--space-2) var(--space-4) 0;
 }
 
+.context-project-branch {
+  color: var(--hl-branch);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+}
+
+.context-current-toggle {
+  align-self: flex-start;
+  margin: var(--space-2) var(--space-4) 0;
+  padding: 2px var(--space-2);
+  border: 1px solid var(--hl-border);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--hl-text-tertiary);
+  font-size: var(--text-micro);
+  cursor: pointer;
+}
+
+.context-current-toggle[aria-pressed="true"] {
+  border-color: var(--hl-border-strong);
+  background: var(--hl-surface-active);
+  color: var(--hl-text);
+}
+
 .context-session-groups {
   flex: 1;
   overflow: auto;
@@ -729,6 +753,12 @@
 .utility-output-item:hover {
   background: var(--hl-surface-hover);
   color: var(--hl-text);
+}
+
+.utility-output-sub {
+  display: block;
+  color: var(--hl-text-tertiary);
+  font-size: var(--text-micro);
 }
 
 .utility-tab-bar {

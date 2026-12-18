@@ -3,6 +3,26 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAppStore } from '../../state/store.js';
 import { UtilityPanel, deriveReadSources, useUtilityPanelState } from './UtilityPanel.js';
 
+const getGitBranchMock = vi.fn(async (_cwd: string): Promise<string | null> => null);
+const getSandboxStatusMock = vi.fn(async () => ({
+  backend: 'WindowsAppContainer' as const,
+  shellAllowed: true,
+  backendName: 'AppContainer + Job Object',
+  guarantee: 'workspace-scoped',
+  allowNetwork: false,
+  policyPath: '',
+  policyLoaded: true,
+}));
+
+vi.mock('../../state/ipc.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../state/ipc.js')>();
+  return {
+    ...original,
+    getGitBranch: (cwd: string) => getGitBranchMock(cwd),
+    getSandboxStatus: () => getSandboxStatusMock(),
+  };
+});
+
 afterEach(() => cleanup());
 
 beforeEach(() => {
@@ -93,7 +113,7 @@ describe('UtilityPanel tray', () => {
     expect(screen.getByText(/Proposed edits do not count/)).toBeDefined();
   });
 
-  it('shows run facts with token provenance and cost source', () => {
+  it('shows run facts with token provenance and cost source', async () => {
     useAppStore.setState({
       model: 'test-model',
       sessionMode: 'build',
@@ -126,6 +146,14 @@ describe('UtilityPanel tray', () => {
     expect(screen.getByText(/provider: in 110 \/ out 50/)).toBeDefined();
     expect(screen.getByText(/~\$0\.0012 estimate/)).toBeDefined();
     expect(screen.getByText('01:05')).toBeDefined();
+    expect(await screen.findByText('Shell network disabled')).toBeDefined();
+  });
+
+  it('shows the workspace branch in run facts when reported', async () => {
+    getGitBranchMock.mockResolvedValue('feat/run-facts');
+    useAppStore.setState({ cwd: '/proj' });
+    render(<UtilityPanel tab="run" onTabChange={() => {}} onCollapse={() => {}} />);
+    expect(await screen.findByText('feat/run-facts')).toBeDefined();
   });
 
   it('distinguishes missing cost from zero', () => {

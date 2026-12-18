@@ -90,6 +90,29 @@ describe('AgentActivity component', () => {
     expect(container.textContent).not.toContain('toolName');
   });
 
+  it('expands per-action details with tool, duration and bounded output', () => {
+    useAppStore.setState({
+      agentActions: [
+        {
+          id: '1',
+          toolName: 'bash',
+          label: 'Run npm test',
+          target: null,
+          status: 'done',
+          output: '12 passed',
+          durationMs: 2400,
+        },
+      ],
+      running: false,
+    });
+    render(<AgentActivity />);
+    expect(screen.getByText(/1 action · 2\.4s/)).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: /action/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show details for Run npm test' }));
+    expect(screen.getByText(/bash · 2\.4s/)).toBeDefined();
+    expect(screen.getByText('12 passed')).toBeDefined();
+  });
+
   it('renders nothing without actions', () => {
     const { container } = render(<AgentActivity />);
     expect(container.firstChild).toBeNull();

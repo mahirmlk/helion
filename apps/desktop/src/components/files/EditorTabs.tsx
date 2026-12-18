@@ -184,7 +184,7 @@ export function EditorTabs(): React.ReactElement | null {
         ))}
         <span className="tab-bar-end">
           <IconButton
-            label={diffMode ? 'Exit diff' : 'Diff'}
+            label={diffMode ? 'Source' : 'Changes'}
             aria-pressed={diffMode}
             className="tab-bar-action"
             onClick={() => setDiffMode(!diffMode)}
