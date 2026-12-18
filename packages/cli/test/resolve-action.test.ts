@@ -1,5 +1,30 @@
 import { describe, expect, it } from 'vitest';
-import { enterHint, resolveDispatch, resolveSlashToken } from '../src/commands/resolve-action.js';
+import {
+  completeArgumentValue,
+  enterHint,
+  resolveDispatch,
+  resolveSlashToken,
+} from '../src/commands/resolve-action.js';
+
+describe('completeArgumentValue (slash arg Tab completion)', () => {
+  const models = ['claude-sonnet', 'gpt-5', 'gpt-5-mini'];
+
+  it('completes a partial argument case-insensitively', () => {
+    expect(completeArgumentValue('/model gp', models)).toBe('/model gpt-5');
+    expect(completeArgumentValue('/model GPT-5-M', models)).toBe('/model gpt-5-mini');
+  });
+
+  it('completes the first candidate for an empty partial', () => {
+    expect(completeArgumentValue('/model ', models)).toBe('/model claude-sonnet');
+  });
+
+  it('returns null outside argument position or without a match', () => {
+    expect(completeArgumentValue('/model', models)).toBeNull();
+    expect(completeArgumentValue('hello', models)).toBeNull();
+    expect(completeArgumentValue('/model zz', models)).toBeNull();
+    expect(completeArgumentValue('/model gpt-5', models)).toBeNull();
+  });
+});
 import { COMMANDS, findCommand, matchCommands, suggestCommand } from '../src/commands/slash.js';
 
 describe('registry completeness (HELION_TUI §6, C01–C49)', () => {

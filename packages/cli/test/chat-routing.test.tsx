@@ -387,6 +387,51 @@ describe('ChatApp slash routing (HELION_TUI §2/§4)', () => {
     view.unmount();
   });
 
+  it('Tab completes a slash argument value from configured models', async () => {
+    const cwd = await tempWorkspace('helion-argtab-');
+    const view = mount(cwd);
+    useCliStore.setState({
+      modelCycle: [
+        { model: 'gpt-5', providerId: 'openai' },
+        { model: 'claude-sonnet', providerId: 'anthropic' },
+      ],
+    });
+    await typeKeys(view.stdin, '/model gp');
+    view.stdin.write('\t');
+    await vi.waitFor(() => {
+      expect(useCliStore.getState().input).toBe('/model gpt-5');
+    });
+    view.unmount();
+  });
+
+  it('transcript search Enter jumps the stream to the match', async () => {
+    const cwd = await tempWorkspace('helion-jump-');
+    const view = mount(cwd);
+    await tick();
+    const messages = Array.from({ length: 30 }, (_, i) => ({
+      kind: 'user' as const,
+      id: `m${i}`,
+      text: i === 2 ? 'the needle message' : `filler message ${i}`,
+      at: i,
+    }));
+    useCliStore.setState({ messages });
+    view.stdin.write('\u0006'); // Ctrl+F
+    await vi.waitFor(() => {
+      expect(useCliStore.getState().overlay).toBe('transcript-search');
+    });
+    await new Promise((r) => setTimeout(r, 150));
+    await typeKeys(view.stdin, 'needle');
+    view.stdin.write('\r');
+    await vi.waitFor(() => {
+      expect(useCliStore.getState().overlay).toBe('none');
+    });
+    await vi.waitFor(() => {
+      expect(view.lastFrame()).toContain('needle message');
+      expect(useCliStore.getState().jumpToMessageId).toBeNull();
+    });
+    view.unmount();
+  });
+
   it('/git-commit previews, and Escape stages nothing', async () => {
     const cwd = await tempWorkspace('helion-git-');
     execFileSync('git', ['init', '-q'], { cwd });

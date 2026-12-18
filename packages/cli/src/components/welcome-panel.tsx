@@ -29,6 +29,9 @@ export type WelcomePanelProps = {
   width?: number;
   /** Terminal rows (test seam; defaults to stdout). */
   rows?: number;
+  /** Slash menu open on Home: substitute the compact header so the menu
+   *  and prompt keep one row budget (HELION_TUI §3 home allocation). */
+  compactHeader?: boolean;
 };
 
 /** One stable placeholder — no timed rotation (HELION_TUI.md §3). */
@@ -57,13 +60,15 @@ export function WelcomePanel({
   logoMode = 'auto',
   width,
   rows,
+  compactHeader = false,
 }: WelcomePanelProps): React.ReactElement {
   const theme = useTheme();
   const ink = theme.ink;
   const { stdout } = useStdout();
   const columns = width ?? usableCenterWidth(stdout.columns ?? 80);
   const rowCount = rows ?? stdout.rows ?? 24;
-  const tier = layoutTier(columns, rowCount);
+  const naturalTier = layoutTier(columns, rowCount);
+  const tier = compactHeader && naturalTier === 'full' ? 'compact' : naturalTier;
   const sessions = recentSessions.filter((session) => session.id !== sessionId);
   const shownSessions = sessions.slice(0, MAX_SESSIONS);
   const noProvider = model === undefined || model === 'none' || model === 'unknown';

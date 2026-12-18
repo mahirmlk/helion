@@ -59,6 +59,7 @@ import { useTheme } from '../hooks/use-theme.js';
 import type { InkKeyLike } from '../lib/keybindings.js';
 import {
   type DispatchOutcome,
+  completeArgumentValue,
   enterHint,
   resolveDispatch,
   resolveSlashToken,
@@ -909,6 +910,44 @@ export function ChatApp(opts: ChatAppOptions) {
         return;
       }
       if (key.tab) {
+        // Argument-value completion first (same resolver identity data):
+        // /model <name>, /resume <id>, /theme <id>, /workspace-load <name>.
+        const textArr = Array.from(text);
+        const beforeCursor = textArr.slice(0, cursor).join('');
+        const argMatch = /^\/(\S+)\s+(\S*)$/.exec(beforeCursor);
+        if (argMatch) {
+          const spec = findCommand(argMatch[1]!);
+          if (spec) {
+            const candidatesByName: Record<string, string[]> = {
+              model: [...new Set(useCliStore.getState().modelCycle.map((e) => e.model))].sort(),
+              resume: sessionsList.map((s) => s.id),
+              theme: themeRegistry.list().map((t) => t.id),
+            };
+            const completed = completeArgumentValue(
+              beforeCursor,
+              candidatesByName[spec.name] ?? [],
+            );
+            if (completed !== null) {
+              const rest = textArr.slice(cursor).join('');
+              st.setInput(completed + rest, Array.from(completed).length);
+              return;
+            }
+            if (spec.name === 'workspace-load') {
+              void (async () => {
+                const { loadWorkspaces } = await import('../lib/layout.js');
+                const names = (await loadWorkspaces()).map((w) => w.name).sort();
+                const done = completeArgumentValue(beforeCursor, names);
+                if (done === null) return;
+                const fresh = useCliStore.getState();
+                if (fresh.input === text) {
+                  const restNow = Array.from(text).slice(cursor).join('');
+                  fresh.setInput(done + restNow, Array.from(done).length);
+                }
+              })();
+              return;
+            }
+          }
+        }
         const expanded = autocomplete(text);
         if (expanded !== null) st.setInput(expanded);
         return;
@@ -2589,6 +2628,7 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
           providerId={liveProviderId}
           width={centerWidth}
           rows={termRows}
+          compactHeader={autocompleteMode === 'slash'}
         />
       ) : (
         <>
@@ -2729,6 +2769,7 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
         onDismiss={() => setOverlay('none')}
         onSelect={(match) => {
           setOverlay('none');
+          useCliStore.getState().requestJumpToMessage(match.messageId);
           pushInfo(`match ${match.index + 1} of ${match.total}: ${match.snippet}`);
         }}
       />,

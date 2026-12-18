@@ -154,6 +154,8 @@ export type CliState = {
   expandedToolCalls: Set<string>;
   /** Follow-up prompts queued while a run is active; auto-sent as each run settles. */
   queuedInputs: string[];
+  /** One-shot transcript jump target (message id) consumed by MessageStream. */
+  jumpToMessageId: string | null;
   /** Whether thinking blocks render inline; collapsed blocks show one marker row. */
   showThinking: boolean;
 
@@ -211,6 +213,8 @@ export type CliState = {
   enqueueInput: (text: string) => void;
   /** Remove and return the newest queued input (Esc peels it back), or null. */
   popQueuedInput: () => string | null;
+  /** Ask MessageStream to anchor on a message (transcript search); null clears. */
+  requestJumpToMessage: (id: string | null) => void;
   /** Remove and return the oldest queued input (auto-submit path), or null. */
   shiftQueuedInput: () => string | null;
   /** Drop every queued input; returns how many were dropped. */
@@ -262,6 +266,7 @@ export const useCliStore = create<CliState>((set, get) => ({
   modelCycle: [],
   expandedToolCalls: new Set<string>(),
   queuedInputs: [],
+  jumpToMessageId: null,
   showThinking: true,
 
   setInput: (s, cursor) =>
@@ -770,6 +775,7 @@ export const useCliStore = create<CliState>((set, get) => ({
       bgCount: 0,
       overlay: 'none',
       queuedInputs: [],
+      jumpToMessageId: null,
     });
   },
 
@@ -787,6 +793,7 @@ export const useCliStore = create<CliState>((set, get) => ({
     }),
 
   enqueueInput: (text) => set({ queuedInputs: [...get().queuedInputs, text] }),
+  requestJumpToMessage: (id) => set({ jumpToMessageId: id }),
   popQueuedInput: () => {
     const q = get().queuedInputs;
     if (q.length === 0) return null;

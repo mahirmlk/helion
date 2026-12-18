@@ -32,6 +32,7 @@ export function codePointWidth(cp: string): number {
     (code >= 0xfe30 && code <= 0xfe6f) || // vertical forms
     (code >= 0xff00 && code <= 0xff60) || // fullwidth forms
     (code >= 0xffe0 && code <= 0xffe6) ||
+    (code >= 0x1f1e6 && code <= 0x1f1ff) || // regional indicators (flags render 2 cells)
     (code >= 0x1f300 && code <= 0x1faff) || // emoji pictographs
     (code >= 0x20000 && code <= 0x3fffd) // plane 2 ideographs
   ) {
@@ -42,6 +43,9 @@ export function codePointWidth(cp: string): number {
 
 /** Display width of one grapheme cluster (max of its code points). */
 export function graphemeWidth(cluster: string): number {
+  // Keycap sequences (e.g. U+0031 U+FE0F U+20E3) render two cells wide even
+  // though no single code point is wide.
+  if (cluster.includes('\u20e3')) return 2;
   let width = 0;
   for (const cp of cluster) width = Math.max(width, codePointWidth(cp));
   return width;

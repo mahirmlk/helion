@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   displayWidth,
   graphemeWidth,
+  graphemes,
   shortenBranch,
   truncateToWidth,
 } from '../src/lib/display-cells.js';
@@ -71,6 +72,29 @@ describe('display cells', () => {
     expect(displayWidth(out)).toBeLessThanOrEqual(4);
     expect(out.endsWith('…')).toBe(true);
     expect(truncateToWidth('中文中文', 5)).toBe('中文…');
+  });
+
+  it('measures emoji sequences as single wide graphemes (fuzz)', () => {
+    // Flag: two regional indicators form one grapheme of width 2.
+    expect(displayWidth('🇺🇸')).toBe(2);
+    // Skin-tone modifier joins the base emoji grapheme.
+    expect(displayWidth('👋🏽')).toBe(2);
+    // Keycap sequence: digit + variation selector + combining enclosing keycap.
+    expect(displayWidth('1️⃣')).toBe(2);
+    // Mixed text: ascii + CJK + emoji.
+    expect(displayWidth('a中👋🏽b')).toBe(1 + 2 + 2 + 1);
+  });
+
+  it('truncateToWidth never splits a grapheme', () => {
+    const input = 'a👨‍👩‍👧b🇺🇸c';
+    for (const max of [2, 3, 4, 5, 6, 7]) {
+      const out = truncateToWidth(input, max);
+      expect(displayWidth(out)).toBeLessThanOrEqual(max);
+      // Every grapheme of the output (minus the ellipsis) is whole in input.
+      for (const g of graphemes(out.replace('…', ''))) {
+        expect(input).toContain(g);
+      }
+    }
   });
 
   it('shortenBranch keeps the distinctive suffix', () => {
