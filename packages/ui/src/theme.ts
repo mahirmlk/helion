@@ -15,4 +15,5 @@ export type {
   ThemeRegistry,
   ThemeRegistryOptions,
   CliTheme,
+  InkPalette,
 } from './theme/index.js';

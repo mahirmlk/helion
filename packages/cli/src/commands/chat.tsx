@@ -70,6 +70,7 @@ import { mentionSummary, resolveMentions } from '../lib/mentions.js';
 import { getContextWindow } from '../lib/model-context.js';
 import { SessionPermissionEngineCache, engineForAutonomy } from '../lib/permissions.js';
 import { createRelatedFilesProvider } from '../lib/related-files.js';
+import { menuRowsForHeight, usableCenterWidth } from '../lib/terminal-layout.js';
 import { extractCopyText, parseCopyTarget, renderTranscript } from '../lib/transcript.js';
 import type { UndoRedoState } from '../lib/undo-redo.js';
 import {
@@ -113,8 +114,6 @@ const SUBAGENTS: SubagentEntry[] = [...BUILT_IN_SUBAGENTS];
 /** Undo/redo stacks live at module level: one interactive session per process. */
 let undoState: UndoRedoState | null = null;
 let undoSessionId = '';
-
-const TERMINAL_BG = '#161616';
 
 /** Ring the terminal bell — attention without stealing focus. */
 function ringBell(): void {
@@ -315,6 +314,7 @@ export function ChatApp(opts: ChatAppOptions) {
   const executingPlan = useCliStore((s) => s.executingPlan);
   const sessionId = useCliStore((s) => s.sessionId);
   const liveModel = useCliStore((s) => s.model);
+  const liveProviderId = useCliStore((s) => s.providerId);
   const exitReason = useCliStore((s) => s.exitReason);
   const stats = useCliStore((s) => s.stats);
   const messages = useCliStore((s) => s.messages);
@@ -346,13 +346,8 @@ export function ChatApp(opts: ChatAppOptions) {
   const autocompleteMode = useCliStore((s) => s.autocompleteMode);
   const autocompleteSelectedIdx = useCliStore((s) => s.autocompleteSelectedIdx);
 
-  useEffect(() => {
-    if (!process.stdout.isTTY) return;
-    process.stdout.write(`\u001b]11;${TERMINAL_BG}\u0007`);
-    return () => {
-      process.stdout.write('\u001b]111\u0007');
-    };
-  }, []);
+  // The app never changes the user's terminal background (no OSC 11):
+  // the terminal owns its profile; Helion owns glyphs and emphasis.
 
   const controller = useAgent({
     provider: opts.provider,
@@ -2275,7 +2270,22 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
   // row budget derives from the same terminal height as every other
   // surface instead of a second estimate in the menu component.
   const termRows = termStdout.rows ?? 24;
-  const menuMaxVisible = termRows >= 26 ? 7 : termRows >= 18 ? 5 : termRows >= 12 ? 4 : 3;
+  const menuMaxVisible = menuRowsForHeight(termRows);
+  // Panel clamp computed once, before the pane: the welcome view budgets
+  // against the same usable center width as every other surface.
+  const panels = clampPanelWidths({
+    columns: termStdout.columns ?? 80,
+    sessionsWidth,
+    contextWidth,
+    showSessions: showSessions || showExplorer,
+    showContext,
+  });
+  const centerWidth = usableCenterWidth(termStdout.columns ?? 80, {
+    sessionsWidth: panels.sessions,
+    contextWidth: panels.context,
+    showSessions: showSessions || showExplorer,
+    showContext,
+  });
   const slashMenuItems =
     autocompleteMode === 'slash' ? acCandidates('slash', input, subagents, opts.cwd) : [];
   const menuHint =
@@ -2311,6 +2321,10 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
           toolsCount={opts.tools.length}
           agentsCount={subagents.length}
           disabled={running}
+          model={liveModel}
+          providerId={liveProviderId}
+          width={centerWidth}
+          rows={termRows}
         />
       ) : (
         <>
@@ -2329,10 +2343,10 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
       )}
       {doctorOutput && (
         <Box flexDirection="column" paddingX={1} marginY={1}>
-          <Text color={theme.textPrimary('')} bold>
+          <Text color={theme.ink.textPrimary} bold>
             doctor
           </Text>
-          <Text color={theme.textSecondary('')}>{doctorOutput}</Text>
+          <Text color={theme.ink.textSecondary}>{doctorOutput}</Text>
         </Box>
       )}
       <PermissionPrompt onResolved={() => undefined} />
@@ -2351,8 +2365,8 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
       />
       {pendingConfirm && (
         <Box flexDirection="column" paddingX={1} marginY={1}>
-          <Text color={theme.warn('')}>{pendingConfirm.summary}</Text>
-          <Text color={theme.textMuted('')}>Enter Confirm · Esc Cancel</Text>
+          <Text color={theme.ink.warn}>{pendingConfirm.summary}</Text>
+          <Text color={theme.ink.textMuted}>Enter Confirm · Esc Cancel</Text>
         </Box>
       )}
       {!showWelcome && autocompleteMenu}
@@ -2364,17 +2378,6 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
       )}
     </Box>
   );
-
-  const { stdout } = useStdout();
-  // Clamp side panels to the live terminal width so narrow terminals keep a
-  // usable chat column (same helper as MessageStream's height estimates).
-  const panels = clampPanelWidths({
-    columns: stdout.columns ?? 80,
-    sessionsWidth,
-    contextWidth,
-    showSessions: showSessions || showExplorer,
-    showContext,
-  });
 
   const layoutProps = {
     sessions: showSessions ? (
@@ -2475,7 +2478,7 @@ function ContextMeter({
   const contextWindow = getContextWindow(model);
   return (
     <Text>
-      <Text color={theme.textSecondary('')}>
+      <Text color={theme.ink.textSecondary}>
         {formatTokens(usedTokens)} / {formatTokens(contextWindow)} tok
       </Text>
     </Text>
@@ -2525,14 +2528,14 @@ const InlineAutocomplete = memo(function InlineAutocomplete({
   return (
     <Box flexDirection="column" paddingX={1}>
       {hiddenAbove > 0 && (
-        <Text color={theme.textMuted('')} dimColor>
+        <Text color={theme.ink.textMuted} dimColor>
           {' '}
           {'\u22EE'} {hiddenAbove} more above
         </Text>
       )}
       {[...categories.entries()].map(([cat, catItems]) => (
         <Box key={cat} flexDirection="column">
-          <Text color={theme.textMuted('')} dimColor>
+          <Text color={theme.ink.textMuted} dimColor>
             {' '}
             [{cat}]
           </Text>
@@ -2541,29 +2544,29 @@ const InlineAutocomplete = memo(function InlineAutocomplete({
             const selected = globalIdx === idx;
             return (
               <Box key={item.name} paddingLeft={1}>
-                <Text color={selected ? theme.accent('') : theme.textSecondary('')}>
+                <Text color={selected ? theme.ink.accent : theme.ink.textSecondary}>
                   {selected ? '\u25B8 ' : '  '}
                 </Text>
-                <Text color={selected ? theme.textPrimary('') : theme.textSecondary('')}>
+                <Text color={selected ? theme.ink.textPrimary : theme.ink.textSecondary}>
                   {item.kind === 'slash' ? '/' : '@'}
                   {item.name}
                 </Text>
-                <Text color={theme.textMuted('')}> {item.desc}</Text>
+                <Text color={theme.ink.textMuted}> {item.desc}</Text>
               </Box>
             );
           })}
         </Box>
       ))}
       {hiddenBelow > 0 && (
-        <Text color={theme.textMuted('')} dimColor>
+        <Text color={theme.ink.textMuted} dimColor>
           {' '}
           {'\u22EE'} {hiddenBelow} more below
         </Text>
       )}
       {hint !== undefined ? (
-        <Text color={theme.textMuted('')}>
+        <Text color={theme.ink.textMuted}>
           {' '}
-          <Text color={theme.accent('')}>{hint}</Text>
+          <Text color={theme.ink.accent}>{hint}</Text>
           {' \u00B7 \u2191\u2193 Move \u00B7 Tab Complete \u00B7 Esc Close'}
         </Text>
       ) : null}
@@ -2596,17 +2599,17 @@ function Header({
   return (
     <Box paddingX={1} flexDirection="row" justifyContent="space-between">
       <Text>
-        <Text color={theme.textPrimary('')} bold>
+        <Text color={theme.ink.textPrimary} bold>
           {project}
         </Text>
-        <Text color={theme.textMuted('')}> · {model}</Text>
+        <Text color={theme.ink.textMuted}> · {model}</Text>
         {plan && (
-          <Text color={theme.accent('')} bold>
+          <Text color={theme.ink.accent} bold>
             {' · plan'}
           </Text>
         )}
       </Text>
-      <Text color={theme.textMuted('')}>
+      <Text color={theme.ink.textMuted}>
         {columns < 60 ? (
           sessionId.slice(0, 10)
         ) : (

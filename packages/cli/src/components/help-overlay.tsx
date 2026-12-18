@@ -46,8 +46,8 @@ function ShortcutRow({
   const theme = useTheme();
   return (
     <Box>
-      <Text color={theme.textMuted('')}> {shortcut.key.padEnd(width)}</Text>
-      <Text color={theme.textSecondary('')}>{shortcut.action}</Text>
+      <Text color={theme.ink.textMuted}> {shortcut.key.padEnd(width)}</Text>
+      <Text color={theme.ink.textSecondary}>{shortcut.action}</Text>
     </Box>
   );
 }
@@ -99,31 +99,31 @@ export function HelpOverlay({ onDismiss }: HelpOverlayProps): React.ReactElement
         <Section title="Autonomy Level" marginTop={1}>
           {AUTONOMY_LEVELS.map((l) => (
             <Box key={l.level}>
-              <Text color={l.level === autonomy ? theme.accent('') : theme.textMuted('')}>
+              <Text color={l.level === autonomy ? theme.ink.accent : theme.ink.textMuted}>
                 {l.level === autonomy ? '● ' : '○ '}
               </Text>
-              <Text color={l.level === autonomy ? theme.textPrimary('') : theme.textSecondary('')}>
+              <Text color={l.level === autonomy ? theme.ink.textPrimary : theme.ink.textSecondary}>
                 {l.level.padEnd(10)}
               </Text>
-              <Text color={theme.textMuted('')}>{l.desc}</Text>
+              <Text color={theme.ink.textMuted}>{l.desc}</Text>
             </Box>
           ))}
           <Box marginTop={1}>
-            <Text color={theme.textMuted('')}> {autonomyHint}</Text>
+            <Text color={theme.ink.textMuted}> {autonomyHint}</Text>
           </Box>
         </Section>
         <Section title="Tips" marginTop={1}>
           <Box>
-            <Text color={theme.textSecondary('')}>Type </Text>
-            <Text color={theme.textPrimary('')}>/</Text>
-            <Text color={theme.textSecondary('')}> for commands, </Text>
-            <Text color={theme.textPrimary('')}>@</Text>
-            <Text color={theme.textSecondary('')}> for agents</Text>
+            <Text color={theme.ink.textSecondary}>Type </Text>
+            <Text color={theme.ink.textPrimary}>/</Text>
+            <Text color={theme.ink.textSecondary}> for commands, </Text>
+            <Text color={theme.ink.textPrimary}>@</Text>
+            <Text color={theme.ink.textSecondary}> for agents</Text>
           </Box>
           <Box>
-            <Text color={theme.textSecondary('')}>Press </Text>
-            <Text color={theme.textPrimary('')}>?</Text>
-            <Text color={theme.textSecondary('')}> to toggle this help</Text>
+            <Text color={theme.ink.textSecondary}>Press </Text>
+            <Text color={theme.ink.textPrimary}>?</Text>
+            <Text color={theme.ink.textSecondary}> to toggle this help</Text>
           </Box>
         </Section>
       </Box>
@@ -143,7 +143,7 @@ function Section({
   const theme = useTheme();
   return (
     <Box flexDirection="column" marginTop={marginTop}>
-      <Text color={theme.textPrimary('')} bold>
+      <Text color={theme.ink.textPrimary} bold>
         {title}
       </Text>
       <Box marginTop={1} flexDirection="column">

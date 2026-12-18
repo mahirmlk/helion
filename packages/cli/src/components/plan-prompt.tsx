@@ -37,17 +37,17 @@ export function PlanPrompt({ onApprove, onReject }: PlanPromptProps) {
 
   return (
     <Box flexDirection="column" paddingX={1} marginY={1}>
-      <Text color={theme.accent('')} bold>
+      <Text color={theme.ink.accent} bold>
         Plan ready — approve to execute
       </Text>
       <Box marginTop={1} flexDirection="column">
         {pendingPlan.map((step, i) => (
           <Text key={step.id}>
-            <Text color={theme.textMuted('')}>{String(i + 1).padStart(2, ' ')}</Text>{' '}
-            <Text color={theme.textPrimary('')} bold>
+            <Text color={theme.ink.textMuted}>{String(i + 1).padStart(2, ' ')}</Text>{' '}
+            <Text color={theme.ink.textPrimary} bold>
               {step.tool}
             </Text>{' '}
-            <Text color={theme.textMuted('')} dimColor>
+            <Text color={theme.ink.textMuted} dimColor>
               {step.rationale}
             </Text>
           </Text>
@@ -58,23 +58,23 @@ export function PlanPrompt({ onApprove, onReject }: PlanPromptProps) {
           <Text key={opt.label}>
             <Text
               {...(i === selected
-                ? { color: theme.accent('') as string }
-                : { color: theme.textMuted('') as string })}
+                ? { color: theme.ink.accent as string }
+                : { color: theme.ink.textMuted as string })}
               inverse={i === selected}
             >
               {' '}
               [{i === 0 ? 'y' : 'n'}]{' '}
             </Text>
             {i === selected ? (
-              <Text color={theme.textPrimary('')}> {opt.label}</Text>
+              <Text color={theme.ink.textPrimary}> {opt.label}</Text>
             ) : (
-              <Text color={theme.textSecondary('')}> {opt.label}</Text>
+              <Text color={theme.ink.textSecondary}> {opt.label}</Text>
             )}
           </Text>
         ))}
       </Box>
       <Box marginTop={1}>
-        <Text color={theme.textMuted('')} dimColor>
+        <Text color={theme.ink.textMuted} dimColor>
           keyboard: y = approve · n = reject · ↑/↓ to select · enter to confirm
         </Text>
       </Box>

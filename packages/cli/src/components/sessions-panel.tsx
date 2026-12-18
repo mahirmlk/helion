@@ -19,13 +19,13 @@ export function SessionsPanel({ width = 28, sessions }: SessionsPanelProps) {
 
   return (
     <Box width={width} flexDirection="column" paddingX={1}>
-      <Text color={theme.brand('')} bold>
+      <Text color={theme.ink.brand} bold>
         Sessions
       </Text>
       <Box marginTop={1} flexDirection="column">
         <SessionRow id={sessionId} label="current session" active />
         {others.length === 0 ? (
-          <Text color={theme.textMuted('')}>No sessions yet — saved automatically</Text>
+          <Text color={theme.ink.textMuted}>No sessions yet — saved automatically</Text>
         ) : (
           others
             .slice(0, MAX_LISTED)
@@ -35,7 +35,7 @@ export function SessionsPanel({ width = 28, sessions }: SessionsPanelProps) {
         )}
       </Box>
       <Box marginTop={1}>
-        <Text color={theme.textMuted('')} dimColor>
+        <Text color={theme.ink.textMuted} dimColor>
           {`${stats.steps} steps \u00B7 ${stats.inputTokens + stats.outputTokens} tokens`}
         </Text>
       </Box>
@@ -55,10 +55,10 @@ function SessionRow({
   const theme = useTheme();
   return (
     <Box>
-      <Text color={active ? theme.accent('') : theme.textSecondary('')} bold={active}>
+      <Text color={active ? theme.ink.accent : theme.ink.textSecondary} bold={active}>
         {active ? '\u25CF' : '\u25CB'} {label}
       </Text>
-      <Text color={theme.textMuted('')} dimColor>
+      <Text color={theme.ink.textMuted} dimColor>
         {' '}
         {id.slice(0, 12)}
       </Text>

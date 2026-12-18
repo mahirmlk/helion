@@ -101,29 +101,29 @@ export function CommandPalette({ items, onSelect, onDismiss }: Props): React.Rea
   return (
     <Box flexDirection="column" paddingX={1} marginY={1}>
       <Box marginBottom={1}>
-        <Text color={theme.textPrimary('')} bold>
+        <Text color={theme.ink.textPrimary} bold>
           {'\u256D'} Command Palette {'\u256F'}
         </Text>
-        <Text color={theme.textMuted('')}> {'\u2014'} type to filter</Text>
+        <Text color={theme.ink.textMuted}> {'\u2014'} type to filter</Text>
       </Box>
       <Box marginBottom={1}>
-        <Text color={theme.textPrimary('')}>{'\u276F '}</Text>
-        <Text color={theme.textPrimary('')}>{query}</Text>
-        <Text color={theme.accent('')}>{'\u258C'}</Text>
+        <Text color={theme.ink.textPrimary}>{'\u276F '}</Text>
+        <Text color={theme.ink.textPrimary}>{query}</Text>
+        <Text color={theme.ink.accent}>{'\u258C'}</Text>
       </Box>
       {filtered.length === 0 ? (
-        <Text color={theme.textMuted('')}> no matches</Text>
+        <Text color={theme.ink.textMuted}> no matches</Text>
       ) : (
         <Box flexDirection="column">
           {hiddenAbove > 0 && (
-            <Text color={theme.textMuted('')} dimColor>
+            <Text color={theme.ink.textMuted} dimColor>
               {' '}
               {'\u22EE'} {hiddenAbove} more above
             </Text>
           )}
           {[...categories.entries()].map(([cat, catItems]) => (
             <Box key={cat} flexDirection="column">
-              <Text color={theme.textMuted('')} dimColor>
+              <Text color={theme.ink.textMuted} dimColor>
                 {' '}
                 [{cat}]
               </Text>
@@ -133,13 +133,13 @@ export function CommandPalette({ items, onSelect, onDismiss }: Props): React.Rea
                 return (
                   <Box key={item.id} paddingLeft={2}>
                     <Text
-                      color={selected ? theme.accent('') : theme.textPrimary('')}
+                      color={selected ? theme.ink.accent : theme.ink.textPrimary}
                       bold={selected}
                     >
                       {selected ? '\u25B8 ' : '  '}
                       {item.label}
                     </Text>
-                    <Text color={theme.textMuted('')}>
+                    <Text color={theme.ink.textMuted}>
                       {' '}
                       {'\u2014'} {item.description}
                     </Text>
@@ -149,7 +149,7 @@ export function CommandPalette({ items, onSelect, onDismiss }: Props): React.Rea
             </Box>
           ))}
           {hiddenBelow > 0 && (
-            <Text color={theme.textMuted('')} dimColor>
+            <Text color={theme.ink.textMuted} dimColor>
               {' '}
               {'\u22EE'} {hiddenBelow} more below
             </Text>
@@ -157,7 +157,7 @@ export function CommandPalette({ items, onSelect, onDismiss }: Props): React.Rea
         </Box>
       )}
       <Box marginTop={1}>
-        <Text color={theme.textMuted('')} dimColor>
+        <Text color={theme.ink.textMuted} dimColor>
           {' '}
           {'\u2191\u2193 navigate \u00B7 enter select \u00B7 esc dismiss'}
         </Text>
