@@ -1,9 +1,9 @@
 # Helion 0.1.0 release acceptance — machine-readable record (see acceptance.md).
 candidate:
   version: 0.1.0
-  sha: 6a03d541333d2ccefe66e4f472d1b9c2c04688b3
+  sha: 5eb1bb67900bf35fdd00a29ddf3e5c3857f28116
   tag: null
-  workflow_run: 49812615580
+  workflow_run: 50242167155
 target:
   os: windows
   version: "11"
@@ -23,7 +23,7 @@ gates:
   - { id: typecheck-desktop, required: true, status: pass, evidence: "tsc -p apps/desktop (via bunx)" }
   - { id: build-sandbox-helper, required: true, status: pass, evidence: "bun run build:sandbox-helper" }
   - { id: test-root, required: true, status: pass, evidence: "bun run test — 2175 passed, 32 skipped (platform-gated)" }
-  - { id: test-desktop, required: true, status: pass, evidence: "bun run test:desktop — 539 passed, 69 files (final tree)" }
+  - { id: test-desktop, required: true, status: pass, evidence: "bun run test:desktop — 547 passed, 69 files (final tree)" }
   - { id: cargo-desktop, required: true, status: pass, evidence: "cargo test apps/desktop/src-tauri — 54 passed" }
   - { id: cargo-sandbox-helper, required: true, status: pass, evidence: "cargo test packages/sandbox-helper/native — 25 passed" }
   - { id: build-cli, required: true, status: pass, evidence: "bun run build:cli" }
@@ -35,13 +35,13 @@ gates:
   - { id: evals-v3, required: true, status: pass, evidence: "bun run evals:v3 — 4/4" }
   - { id: evals-v4, required: true, status: pass, evidence: "bun run evals:v4 — 2/2" }
   - { id: windows-isolation-gate, required: true, status: pass, evidence: "scripts/verify-windows-appcontainer.ps1 + require-windows-release-isolation.mjs (default TEMP)" }
-  - { id: verify-sandbox, required: true, status: pass, evidence: "CI run 49812615580 Linux + Windows Verify jobs green. Local managed-shell spawn still denies the probe (0x80070005, 0 verified / 0 failed) — superseded by CI." }
-  - { id: evals-security, required: true, status: pass, evidence: "CI Linux docker suite green in run 49812615580 (11/11 incl. cancellation). Local: 10/10 verified + 1 unverified, 0 violations/escapes." }
+  - { id: verify-sandbox, required: true, status: pass, evidence: "CI run 50242167155 Linux + Windows Verify jobs green. Local managed-shell spawn still denies the probe (0x80070005, 0 verified / 0 failed) — superseded by CI." }
+  - { id: evals-security, required: true, status: pass, evidence: "CI Linux docker suite green in run 50242167155 (11/11 incl. cancellation). Local: 10/10 verified + 1 unverified, 0 violations/escapes." }
   - { id: build-desktop-assets, required: true, status: pass, evidence: "node scripts/build-desktop.mjs — frontend + both external binaries verified (Windows leg)" }
-  - { id: ci-on-final-sha, required: true, status: pass, evidence: "GitHub Actions run 49812615580 on 6a03d54 — all 5 jobs green (macOS job needed runner-capacity re-runs; record updates after are doc-only)" }
+  - { id: ci-on-final-sha, required: true, status: pass, evidence: "GitHub Actions run 50242167155 on 5eb1bb6 — all 5 jobs green (record updates after are doc-only)" }
   - { id: linux-rust-clean-build, required: true, status: pass, evidence: "CI Rust tests job on Linux (desktop crate compiles + tests); local WSL lacks GTK/WebKit (no sudo)" }
   - { id: extracted-cli-macos-linux, required: true, status: pending, evidence: "candidate workflow archives on macOS/Linux (release workflow, tag-gated)" }
-  - { id: native-probes-macos-linux, required: true, status: pass, evidence: "CI run 49812615580: Linux verify:sandbox (bubblewrap) + macOS Verify job green on candidate" }
+  - { id: native-probes-macos-linux, required: true, status: pass, evidence: "CI run 50242167155: Linux verify:sandbox (bubblewrap) + macOS Verify job green on candidate" }
   - { id: signed-installers, required: true, status: pending, evidence: "Windows MSI/NSIS, macOS DMG notarized, Linux deb — release workflow with signing credentials" }
   - { id: clean-machine-journeys-a01-a12, required: true, status: pending, evidence: "SHIP §10 journeys on disposable ordinary-user machines" }
   - { id: attestation-verification, required: true, status: pending, evidence: "verify subjects against actual downloads" }

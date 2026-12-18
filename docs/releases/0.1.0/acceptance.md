@@ -9,10 +9,10 @@ credentials appear in this evidence.
 | Field | Value |
 |---|---|
 | Version | 0.1.0 (developer preview) |
-| Tested code SHA | `6a03d541333d2ccefe66e4f472d1b9c2c04688b3` (`update/rc-integration`, incl. the two-phase journal-flush race fix) |
-| Integration line | `update/rc-integration`; rc-01…rc-08 + rc-ci-fixes branches preserved |
+| Tested code SHA | `5eb1bb67900bf35fdd00a29ddf3e5c3857f28116` (`update/rc-integration`, incl. journal-flush race fix and Helion_Desktop.html completion) |
+| Integration line | `update/rc-integration`; rc-01…rc-08 + rc-ci-fixes + rc-desktop-prototype-finish branches preserved |
 | Tag | none (no release tag cut) |
-| Workflow run | [`49812615580`](https://github.com/mahirmlk/helion/actions/runs/49812615580) — **green** on the tested SHA (Verify Linux, Verify Windows, Verify macOS, Rust tests, Desktop lint & test; macOS job needed two re-runs to acquire a runner — capacity, not failures). This record's follow-up edits are doc-only on top. |
+| Workflow run | [`50242167155`](https://github.com/mahirmlk/helion/actions/runs/50242167155) — **green** on the tested SHA (Verify Linux, Verify Windows, Verify macOS, Rust tests, Desktop lint & test). This record's follow-up edits are doc-only on top. |
 | Test host | Windows 11, managed agent shell (see environment notes) |
 | Target of local gates | Windows x64 (native); macOS/Linux evidence pending hosted runs |
 
@@ -36,7 +36,7 @@ timings. No downloadable build is approved by this record.
 | TypeScript: root, evals, desktop (`tsc --noEmit` ×3) | pass | |
 | Sandbox helper build (`bun run build:sandbox-helper`) | pass | |
 | Root test suite (`bun run test`) | pass — 2175 passed, 32 skipped (platform-gated), 203 files | Skips are platform-gated cases; each needs its matching positive evidence on the applicable platform (§9) |
-| Desktop suite (`bun run test:desktop`) | pass — 539 passed, 69 files (final tree) | |
+| Desktop suite (`bun run test:desktop`) | pass — 547 passed, 69 files (final tree) | |
 | Rust desktop crate (`cargo test src-tauri`) | pass — 52 passed | incl. session-owner, SEC-07 scope guard, watcher coalescing |
 | Rust sandbox helper (`cargo test native`) | pass — 25 passed | |
 | CLI build (`bun run build:cli`) | pass | |
@@ -48,8 +48,8 @@ timings. No downloadable build is approved by this record.
 | Evals v3 | pass — 4/4 | |
 | Evals v4 | pass — 2/2 | |
 | Windows release isolation gate (`verify-windows-appcontainer.ps1` + `require-windows-release-isolation.mjs`, default TEMP) | pass — profile create/remove, workspace write allowed, sibling read/write denied, hard-link escape refused, loopback denied without network capability | |
-| `bun run verify:sandbox` | pass on CI (Linux + Windows jobs, run `49812615580`). Locally under the managed shell the AppContainer probe is denied (0x80070005) when spawned through bun/node — 0 verified / 18 unverified / 0 failed here — while the dedicated isolation gate above passes; superseded by CI evidence on the candidate | |
-| Security eval (`bun run evals:security`) | pass on CI (Linux docker suite in run `49812615580`, all 11 cases verified incl. cancellation). Locally 10/10 verified + 1 unverified (same probe-spawn limitation), 0 violations, 0 escapes | |
+| `bun run verify:sandbox` | pass on CI (Linux + Windows jobs, run `50242167155`). Locally under the managed shell the AppContainer probe is denied (0x80070005) when spawned through bun/node — 0 verified / 18 unverified / 0 failed here — while the dedicated isolation gate above passes; superseded by CI evidence on the candidate | |
+| Security eval (`bun run evals:security`) | pass on CI (Linux docker suite in run `50242167155`, all 11 cases verified incl. cancellation). Locally 10/10 verified + 1 unverified (same probe-spawn limitation), 0 violations, 0 escapes | |
 | Desktop build prep (`node scripts/build-desktop.mjs`) | pass — frontend build + both Tauri external binaries staged and verified (triple, executable, size) | R1 (Windows leg) |
 | `git diff --check` | pass | |
 
@@ -71,7 +71,7 @@ machines and are pending below.
 
 ## Hosted CI evidence
 
-Run [`49812615580`](https://github.com/mahirmlk/helion/actions/runs/49812615580)
+Run [`50242167155`](https://github.com/mahirmlk/helion/actions/runs/50242167155)
 on the tested SHA — all jobs green:
 
 - **Verify (Linux)**: release-asset validation, boundaries, bubblewrap
@@ -134,9 +134,10 @@ flush that rewrites only entries past the flushed max sequence.
   requirements before exposing controls.
 - Sidebar collapse persists as one preference rather than per
   width-range (panel sizes themselves persist per mode).
-- Command blocks show tool + status; per-command output excerpts and
-  durations are not recorded by the runtime, so they are not
-  fabricated in the UI.
+- Command blocks show tool + status + bounded output excerpt +
+  duration from `tool_result` (600-char ANSI-stripped cap). ± line
+  counts in the context row remain omitted: change records carry no
+  before/after line stats to compute them truthfully.
 - Repo-map warm rebuild remains above the §5 ≤1.5s target; cold
   budget holds and navigation never blocks on indexing.
 
