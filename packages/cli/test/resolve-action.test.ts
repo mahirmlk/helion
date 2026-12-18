@@ -1,6 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import { enterHint, resolveDispatch, resolveSlashToken } from '../src/commands/resolve-action.js';
-import { findCommand, matchCommands, suggestCommand } from '../src/commands/slash.js';
+import { COMMANDS, findCommand, matchCommands, suggestCommand } from '../src/commands/slash.js';
+
+describe('registry completeness (HELION_TUI §6, C01–C49)', () => {
+  it('holds 49 built-ins and 13 aliases, all resolvable by name and alias', () => {
+    expect(COMMANDS).toHaveLength(49);
+    const aliases = COMMANDS.flatMap((c) => c.aliases ?? []);
+    expect(aliases).toHaveLength(13);
+    for (const cmd of COMMANDS) {
+      expect(findCommand(cmd.name)?.name).toBe(cmd.name);
+      expect(findCommand(cmd.name.toUpperCase())?.name).toBe(cmd.name);
+      for (const alias of cmd.aliases ?? []) {
+        expect(findCommand(alias)?.name).toBe(cmd.name);
+      }
+      expect(matchCommands('').some((c) => c.name === cmd.name)).toBe(true);
+    }
+  });
+});
 
 describe('matchCommands (alias-aware ranked list)', () => {
   it('includes alias matches the old name-prefix filter missed (/ca)', () => {

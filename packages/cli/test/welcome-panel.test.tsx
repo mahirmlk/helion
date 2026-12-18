@@ -99,6 +99,26 @@ describe('WelcomePanel (HELION_TUI §3)', () => {
     view.unmount();
   });
 
+  it('plain tier (60x12) keeps brand, prompt and hints without the lion', () => {
+    const view = render(
+      React.createElement(WelcomePanel, {
+        cwd: '/tmp/ws',
+        sessionId: 'sess-current',
+        recentSessions: [],
+        model: 'm1',
+        providerId: 'p1',
+        width: 60,
+        rows: 12,
+      }),
+    );
+    const frame = view.lastFrame();
+    expect(frame).not.toContain('▄');
+    expect(frame).toContain('Helion');
+    expect(frame).toContain('/ commands · @ attach · ? help');
+    expect(frame).toContain('Ask Helion to do something…');
+    view.unmount();
+  });
+
   it('no-provider state stays editable with a recovery route', () => {
     const view = render(
       React.createElement(WelcomePanel, {

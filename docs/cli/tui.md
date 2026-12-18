@@ -17,13 +17,15 @@ Three-panel layout with a persistent footer:
 └──────────────────────────────────────────────────────┘
 ```
 
-- Sessions panel (left, collapsed by default in narrow terminals; `Ctrl+B` toggles). Search, pin, rename, archive, delete. `Enter` switches, `p` pins, `a` archives, `d` deletes.
+- Sessions panel (left, collapsed by default in narrow terminals; `Ctrl+B` toggles). The list refreshes live when opened. While the composer is empty, `↑`/`↓` (or `j`/`k`) move, `Enter` resumes, `p` pins/unpins, and `d` deletes after an inline `y`/`n` confirmation. Search sessions with `Ctrl+K`.
 - Chat pane (center): header, message stream (markdown renders inline, tool calls collapse to `⚙ name …` / `✓ name · 120ms` / `✗ name · error`), input box with history and autocomplete, permission prompts, help/doctor overlays.
 - Context panel (right, collapsed by default; `Ctrl+T` toggles): model, tokens/cost, pending tools, attached files.
 - Explorer panel (`Ctrl+E`): file tree.
 - Footer: `model │ tokens │ status (⚡ running / 📋 planner / ✓ idle) │ Ctrl+P commands │ Ctrl+K search`. `/perf` shows render-engine metrics (fps, frame latency, dirty rows, cache hit rate).
 
 Panel widths resize with `Ctrl+Shift+←/→` (sessions) and `Alt+Shift+←/→` (context), persisted to `~/.config/helion/layout.json`.
+
+The empty-session welcome adapts to the terminal: at 100+ columns and 26+ rows it shows the Helion lion mark beside the workspace and recent sessions; smaller sizes step down to a compact header, then a plain brand line, then a bare prompt. The app never changes your terminal background or font — it only draws glyphs in the colors of the active theme.
 
 ## Keybindings
 
@@ -35,7 +37,7 @@ Panel widths resize with `Ctrl+Shift+←/→` (sessions) and `Alt+Shift+←/→`
 | `Ctrl+K` | Global search |
 | `Ctrl+F` | Search conversation |
 | `Ctrl+G` | Show diff |
-| `Ctrl+W` | Switch workspace |
+| `Ctrl+W` | Layouts (saved panel widths) |
 | `Ctrl+N` | Cycle model |
 | `Ctrl+O` | Switch model |
 | `Ctrl+B` | Toggle sessions panel |
@@ -58,17 +60,20 @@ Panel widths resize with `Ctrl+Shift+←/→` (sessions) and `Alt+Shift+←/→`
 
 Text editing: `Ctrl+A` home, `Alt+B` / `Alt+F` word back/forward, `Alt+Backspace` delete word before, `Alt+D` delete word after, bracketed paste supported (ANSI stripped, newlines → space).
 
-Input behaviors: `Enter` sends (queued while running; `Esc` peels the newest queued prompt back into the input), `Tab` completes slash commands or `@`-mentions (subagents, file paths), `?` on an empty line opens help, `Ctrl+C` aborts the current turn, `/exit` (or `Ctrl+D`) quits and saves.
+Input behaviors: `Enter` sends (queued while running; `Esc` peels the newest queued prompt back into the input), `Tab` completes slash commands or `@`-mentions (subagents, file paths), `?` on an empty line opens help, `Ctrl+C` aborts the current turn, `/exit` (or `Ctrl+D`) quits and saves. Slash dispatch is identity-first: an exact name or alias in any case runs on the first `Enter` (partial input fills the highlighted row instead), `Tab` only completes, unknown commands keep the draft with a suggestion, and `/clear`, `/init`, and `/git-commit` always confirm with a preview before acting — including from the palette, search, and workflows.
 
 Autocomplete menus: `/` filters the 49 slash commands, `@` offers subagent names then file paths (top-level directory walk per path segment, hidden files skipped, capped at 10).
 
 ## Overlays
 
 - Command palette (`Ctrl+P`): all slash commands plus panel/model/workspace actions, fuzzy filtered by label + description, category headers, arrows + `Enter` / `Esc`.
-- Global search (`Ctrl+K`): sessions, files, commands, history, prompt library; 150ms debounce. `Enter` on a session resumes it, on a file inserts its path.
-- Permission prompt: modal — every tool call goes through the permission engine before execution. Decisions: allow / deny / allow session / allow always / deny always. A prompt never auto-resolves; closing the TUI denies pending requests.
+- Global search (`Ctrl+K`): sessions, files, commands, history, prompt library; 150ms debounce. `Enter` on a session resumes it, on a file inserts its path. Activating a command goes through the same argument/confirmation policy as typed input.
+- Transcript search (`Ctrl+F`): searches this conversation's messages and tool output; `↑`/`↓` move between matches, `Enter` shows the selected match, `Esc` closes.
+- Model picker (`Ctrl+O`): configured `(provider, model)` slots with the live entry marked; `Enter` switches (rolling back if the provider is unavailable).
+- Permission prompt: modal — every tool call goes through the permission engine before execution. Decisions: allow / deny / allow session / allow always / deny always. Deny is pre-selected and `Esc` denies; a prompt never auto-resolves, and closing the TUI denies pending requests.
 - Plan prompt (`--plan` or `/plan`): proposals render as an inline checklist the user approves before `PlanExecutor` runs the steps.
-- Help overlay (`/help` or `?`): grouped slash-command list.
+- Help overlay (`/help` or `?`): effective shortcuts plus a command list filterable by typing.
+- Paged results: `/doctor` and `/mcp` output pages in place (`PgUp`/`PgDn`/arrows scroll, `Esc` closes) instead of pushing the prompt off-screen.
 - Diff overlay: unified diff of the last edit or git diff.
 
 ## Features
