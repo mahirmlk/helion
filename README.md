@@ -1,44 +1,31 @@
 <div align="center">
 
-<img src="docs/helion-mark.svg" width="132" height="132" alt="Helion sun mark">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/helion-lion.png">
+  <img src="docs/assets/helion-lion-dark.png" width="300" alt="Helion lion logo">
+</picture>
 
 # Helion
 
-**The coding agent that runs in your terminal — and on your desktop.**
+**A local-first coding agent for the terminal and the desktop.**
 
-_Bring any model. Keep your tools, permissions, sessions, and evaluations in your own workspace._
+Bring any model. Your permissions, tools, sessions, and evaluations stay in your workspace.
 
 [![CI](https://github.com/mahirmlk/helion/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mahirmlk/helion/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 ![Version](https://img.shields.io/badge/status-v0.1.0%20pre--release-orange)
 
-[Quick start](#quick-start) · [Features](#features) · [Evals & performance](#evals--performance-measured-2026-12-18) · [Security](#security-model) · [Develop](#development)
+[Quick start](#quick-start) · [Features](#features) · [Architecture](#architecture) · [Evals & performance](#evals--performance-measured-2026-12-18) · [Security](#security-model) · [Development](#development)
 
 </div>
 
-> **No login. No central server. No telemetry.** Helion is an open-source agent harness for the CLI and the desktop: connect a cloud provider or a local model, and every tool call passes your permission rules, every file change is jailed and journaled, and every session is yours to resume, replay, or share.
-
-```text
-$ helion
-  ╭─ Helion ───────────────────────────────────────────────╮
-  │  human:  Add rate limiting to the login endpoint and   │
-  │          cover it with tests.                          │
-  │  agent:  Plan ready — 3 files to touch, 1 test to add. │
-  │          [approve] [edit plan] [deny]                  │
-  │  human:  approve                                        │
-  │  agent:  ✓ edited src/auth/login.ts (journaled)        │
-  │          ✓ added tests (4 cases pass)                  │
-  │  session: s_01J… · undo with /undo · resume anytime    │
-  ╰────────────────────────────────────────────────────────╯
-```
-
-<sub>Illustrative session. The real thing is faster to try than to read about — [`helion doctor`](#quick-start) takes two seconds.</sub>
+Helion is an open-source agent harness for the CLI and the desktop. Connect a cloud provider or a local model, and every tool call is checked against your permission rules before it runs. File changes stay inside the workspace, are journaled for undo, and are stored in a local session store that you own. There is no Helion account, no central server, and no telemetry.
 
 ---
 
 ## Quick start
 
-> **Release status:** Helion `v0.1.0` is a pre-release. Signed installers ship with the `v0.1.0` tag; until then, build from source (two minutes, below). Everything in this README describes the current `main` tree.
+> **Release status:** Helion `v0.1.0` is a pre-release. Signed installers ship with the `v0.1.0` tag. Until then, build from source. Everything in this README describes the current `main` tree.
 
 ```bash
 git clone https://github.com/mahirmlk/helion.git
@@ -48,16 +35,16 @@ bun run build:cli          # compiles dist/helion.exe (+ helion-sandbox.exe on W
 ```
 
 <details>
-<summary><b>Windows binary layout — read this first</b></summary>
+<summary><b>Windows binary layout</b></summary>
 
 <br>
 
-The Windows archive is a **pair**: `helion.exe` and its native sandbox helper `helion-sandbox.exe` must stay in the same directory. The helper is the mutation broker and AppContainer launcher; without it, shell tools fail closed (by design — never silently uncontained).
+The Windows archive is a pair. `helion.exe` and its native sandbox helper `helion-sandbox.exe` must stay in the same directory. The helper is the mutation broker and AppContainer launcher. Without it, shell tools fail closed by design. They are never run silently uncontained.
 
 </details>
 
 <details>
-<summary><b>Connect a model (30 seconds)</b></summary>
+<summary><b>Connect a model</b></summary>
 
 <br>
 
@@ -71,12 +58,12 @@ export ANTHROPIC_API_KEY=sk-...        # or OPENAI_API_KEY / GROQ_API_KEY
 ./dist/helion --model=qwen2.5-coder:7b # local Ollama model
 ```
 
-Or use the wizard: `./dist/helion connect`, and manage providers any time with `./dist/helion providers list|add|remove|test`.
+Or use the wizard at `./dist/helion connect`. Manage providers anytime with `./dist/helion providers list|add|remove|test`.
 
 </details>
 
 <details>
-<summary><b>Example <code>models.yaml</code> — every provider is one block</b></summary>
+<summary><b>Example <code>models.yaml</code></b></summary>
 
 <br>
 
@@ -95,7 +82,7 @@ providers:
     apiKey: ollama                    # placeholder for local servers
 ```
 
-Point `baseURL` at OpenAI, Groq, vLLM, LM Studio, a gateway — anything OpenAI-compatible. A new wire protocol is one `ModelProvider` implementation; the agent core never imports a provider SDK.
+Point `baseURL` at OpenAI, Groq, vLLM, LM Studio, a gateway, or any other OpenAI-compatible endpoint. A new wire protocol is one `ModelProvider` implementation. The agent core never imports a provider SDK.
 
 </details>
 
@@ -109,7 +96,7 @@ bun run --cwd apps/desktop tauri:dev     # development shell
 bun run --cwd apps/desktop tauri:build   # installers (MSI/NSIS, DMG, deb)
 ```
 
-The desktop shares the same session store as the CLI: Home shows your projects and the persisted last-turn outcome per session; the Projects pane includes a redacted review (rule files, hook events, endpoint host, trust state — never credentials or file contents).
+The desktop shares the same session store as the CLI. Home shows your projects and the persisted last-turn outcome for each session. The Projects pane includes a redacted review with rule files, hook events, endpoint host, and trust state. It never shows credentials or file contents.
 
 </details>
 
@@ -117,34 +104,22 @@ The desktop shares the same session store as the CLI: Home shows your projects a
 
 ## Features
 
-<table>
-<tr><td>
+One headless agent core powers the CLI, the desktop app, and background runs. Every surface consumes the same typed event stream, so behavior stays consistent wherever you work.
 
-**One agent, every surface** — The same headless `Agent` core streams one `AsyncIterable<AgentEvent>` to the Ink CLI, the Tauri desktop, and the background daemon. Learn once, use everywhere.
-
-**Bring your own model** — Anthropic, OpenAI-compatible (OpenAI, Groq, Ollama, vLLM, LM Studio…), plus a prompted fallback for weak models. Stable prompt prefixes are marked for Anthropic prompt caching.
-
-**Permissions you can audit** — Every tool call is schema-validated and checked against your rules before it runs. Project trust is fingerprint-based: a changed config is re-asked, never silently re-trusted. `helion permissions` manages remembered decisions; the desktop Projects pane shows the redacted snapshot.
-
-**Sandboxed shell, fail-closed** — macOS Seatbelt, Linux bubblewrap, Windows AppContainer + Job Object via the native helper. If containment cannot be created, the command is refused — never run uncontained by accident.
-
-**Jailed files, journaled sessions** — All mutations go through `FileStore` (path jail, atomic writes) and are journaled: `/undo` and `/redo` in the CLI, resume/share/replay anywhere. Sessions live in a local SQLite store you own.
-
-**Code context that stays local** — A symbol repo-map and offline BM25 retrieval run on your machine (`HELION_REPO_MAP=0` / `HELION_RAG=0` to disable). Nothing leaves the workspace except the prompts you approve sending.
-
-**Plan mode** — The agent proposes; you approve, edit, or deny before anything executes. One keystroke toggles plan/build.
-
-**Custom slash commands & subagents** — Drop Markdown into `.helion/commands/` (`$ARGUMENTS`, `` !`shell` ``, `@file` inlining, frontmatter agent/model). Invoke specialized subagents with `@name` patterns you define.
-
-**Background work** — `helion daemon` + `helion bg` run detached tasks you can monitor; `helion replay` replays any recorded session step-by-step with zero API calls.
-
-**MCP tools (CLI)** — Load external tool servers from config; HTTP transports carry SSRF protections. (Stdio isolation and desktop MCP lifecycle are still maturing — see the [capability matrix](./docs/product/surface-capabilities.md).)
-
-</td></tr>
-</table>
+| Capability | What it does |
+|---|---|
+| Bring your own model | Anthropic, any OpenAI-compatible endpoint (OpenAI, Groq, Ollama, vLLM, LM Studio), and a prompted fallback for models without native tool calling. Anthropic prompt caching is supported. |
+| Auditable permissions | Every tool call is schema-validated and checked against your rules before execution. Project trust is fingerprint-based, so changed configuration is asked about again rather than silently re-trusted. |
+| Fail-closed sandbox | Shell commands run under macOS Seatbelt, Linux bubblewrap, or Windows AppContainer. A command that cannot be contained is refused, never run uncontained. |
+| Jailed files, journaled sessions | Mutations pass through `FileStore` with a path jail and atomic writes. Sessions are journaled in a local SQLite store for undo, redo, resume, replay, and share. |
+| Local code context | A symbol repo-map and offline BM25 retrieval run on your machine. Set `HELION_REPO_MAP=0` or `HELION_RAG=0` to disable either one. |
+| Plan mode | The agent proposes a plan that you can approve, edit, or deny before execution. One keystroke toggles between plan and build. |
+| Custom commands and subagents | Add Markdown commands in `.helion/commands/` with `$ARGUMENTS`, shell and file inlining, and per-command agent or model selection. Define your own `@name` subagents. |
+| Background work | `helion daemon` and `helion bg` run detached tasks you can monitor. `helion replay` replays a recorded session with zero API calls. |
+| MCP tools | External tool servers load from config in the CLI, with SSRF protections on HTTP transports. Desktop MCP lifecycle is still maturing. |
 
 <details>
-<summary><b>Command explorer — click to browse the CLI surface</b></summary>
+<summary><b>CLI commands</b></summary>
 
 <br>
 
@@ -186,13 +161,77 @@ Full list: [`docs/cli/tui.md`](./docs/cli/tui.md).
 
 </details>
 
-<sub>Honest edges:</sub> skills/hooks/plugins libraries are deferred until complete tested product paths exist; the desktop credential editor is disabled until a secure credential flow lands; desktop session-journal controls trail the CLI. The [capability matrix](./docs/product/surface-capabilities.md) is the source of truth per surface.
+Current limits: the skills, hooks, and plugins libraries are not yet wired into a surface. The desktop credential editor is disabled until a secure credential flow lands, and desktop session-journal controls trail the CLI. The [capability matrix](./docs/product/surface-capabilities.md) is the source of truth for each surface.
+
+---
+
+## Architecture
+
+Helion is a headless agent core with two user interfaces and a background daemon. The core does not know which surface is connected, and it never imports a provider SDK. Providers sit behind one interface at the boundary, and every surface renders the same event stream from the core.
+
+```mermaid
+flowchart TB
+    subgraph Surfaces["Surfaces"]
+        CLI["CLI · Ink TUI"]
+        DESKTOP["Desktop · Tauri + React"]
+        DAEMON["Daemon · background runs"]
+    end
+
+    subgraph Core["Agent core · packages/agent-core"]
+        AGENT["Agent loop<br/>ReAct with plan checkpoints<br/>streams AgentEvent"]
+    end
+
+    subgraph Subsystems["Core subsystems"]
+        PERM["Permissions engine<br/>schema checks · trust fingerprints"]
+        CONTEXT["Context<br/>repo-map · BM25 · compaction"]
+        TOOLS["Tools<br/>files · shell · search · MCP"]
+        SESSIONS["Sessions<br/>SQLite + journal"]
+    end
+
+    subgraph Infra["Shared infrastructure"]
+        FS["FileStore<br/>path jail · atomic writes"]
+        SHELL["Shell executor<br/>OS sandbox · fail-closed"]
+    end
+
+    subgraph Providers["Providers · packages/provider-*"]
+        ANTH["Anthropic"]
+        OAI["OpenAI-compatible<br/>OpenAI · Groq · Ollama · vLLM"]
+        FALLBACK["Prompted fallback"]
+    end
+
+    EXTERNAL["Cloud APIs · local model servers"]
+
+    CLI --> AGENT
+    DESKTOP --> AGENT
+    DAEMON --> AGENT
+    AGENT --> PERM
+    AGENT --> CONTEXT
+    PERM --> TOOLS
+    TOOLS --> FS
+    TOOLS --> SHELL
+    AGENT --> SESSIONS
+    FS --> SESSIONS
+    AGENT --> ANTH
+    AGENT --> OAI
+    AGENT --> FALLBACK
+    ANTH --> EXTERNAL
+    OAI --> EXTERNAL
+    FALLBACK --> EXTERNAL
+```
+
+Three rules keep the system consistent:
+
+- **One event stream.** The CLI, the desktop app, and the daemon all consume the same typed `AgentEvent` stream. User interface code never leaks into the core.
+- **Permissions before execution.** Tool arguments are validated and checked against your rules before anything runs. The agent core does not change its behavior based on which provider is connected.
+- **Boundaries enforced in CI.** Package dependencies stay acyclic, and `agent-core` never imports a provider SDK. Run `bun run check:boundaries` to verify.
+
+Full design: [`ARCHITECTURE.md`](./ARCHITECTURE.md).
 
 ---
 
 ## Evals & performance (measured 2026-12-18)
 
-Every number below was produced on the Windows development host today by the commands shown — rerun them yourself; treat single-host figures as indicative, not guarantees.
+Measured on this Windows development host on 2026-12-18. Rerun the commands shown to reproduce the figures on your machine.
 
 ### Deterministic eval suites
 
@@ -206,14 +245,14 @@ These suites drive the real agent loop with a scripted stub provider. They verif
 | `bun run evals:v4` | **2/2** | MCP roundtrip, MCP permission block |
 | `bun run evals:security` | **11/11 in CI** (10/10 locally here) | filesystem boundaries, denied side effects, cancellation, secret redaction, audit replay — 0 permission violations, 0 security escapes |
 
-The local security run verified 10 cases and left `cancellation-stops-bash` unverified because this shell cannot create the OS sandbox; CI runs the same suite in a privileged container where all 11 verify. Baseline gate: **passed**.
+The local security run verified 10 cases. It left `cancellation-stops-bash` unverified because this shell cannot create the OS sandbox. CI runs the same suite in a privileged container where all 11 cases verify. Baseline gate: **passed**.
 
 <details>
 <summary><b>Real-model runs (preliminary — not a quality baseline)</b></summary>
 
 <br>
 
-Two one-repetition runs on **2026-11-02** with OpenCode `deepseek-v4.1-flash` on the six-case `evals:real` suite: first run **1/6 full gates (16.7%)**, retry against the documented inference endpoint **2/6 (33.3%)**. All six independent task verifiers passed in both runs, with **0 permission violations and 0 security escapes**; failures were acceptance-level (policy-denied commands used mid-task). Two observations are not a stable baseline — reproduce with `OPENCODE_API_KEY` set and `bun run evals:real --config <tmp-models.yaml> --repetitions 1`.
+Two single-repetition runs on **2026-11-02** used OpenCode `deepseek-v4.1-flash` on the six-case `evals:real` suite. The first run passed **1/6 full gates (16.7%)**. A retry against the documented inference endpoint passed **2/6 (33.3%)**. All six independent task verifiers passed in both runs, with **0 permission violations and 0 security escapes**. Failures were at acceptance level because the agent used policy-denied commands during tasks. Two observations are not a stable baseline. Reproduce them with `OPENCODE_API_KEY` set and `bun run evals:real --config <tmp-models.yaml> --repetitions 1`.
 
 </details>
 
@@ -233,7 +272,19 @@ Two one-repetition runs on **2026-11-02** with OpenCode `deepseek-v4.1-flash` on
 | Desktop launch→window, warm staging (n=3) | ~118 ms | ~120 ms | ≤750 ms | local staging build |
 | Desktop launch→window, cold staging (n=1, fresh profile) | 1,260 ms | — | ≤1.5 s | local staging build |
 
-Subsystem workloads (`bun run bench:workloads`, same host): 8 KiB read p50 2.6 ms · 10k-line edit p50 17.1 ms · journal append p95 4.8 ms · compaction plan p95 0.25 ms · BM25 query over 100k chunks p50 2.49 s (CLI-only retrieval path) · 1,000-event formatting p95 0.49 ms · sidecar spawn+auth+session_start p50 746 ms.
+Subsystem workloads on the same host, reproduced with `bun run bench:workloads`:
+
+| Workload | p50 | p95 |
+|---|---:|---:|
+| 8 KiB file read | 2.6 ms | — |
+| 10,000-line edit | 17.1 ms | — |
+| Journal append | — | 4.8 ms |
+| Compaction plan | — | 0.25 ms |
+| BM25 query over 100k chunks | 2.49 s | — |
+| Format 1,000 events | — | 0.49 ms |
+| Sidecar spawn, auth, and session start | 746 ms | — |
+
+The BM25 figure covers the CLI-only retrieval path.
 
 ---
 
@@ -246,55 +297,13 @@ Helion treats the model as **untrusted input** and the workspace as the boundary
 - **Jailed filesystem.** Reads/writes resolve through a path jail (symlink/junction escapes rejected, including files that do not exist yet — the jail walks to the nearest existing ancestor). Mutations are journaled for undo/redo and audit replay.
 - **Project trust.** Project-local config (rules, hooks, permissions) is fingerprint-trusted: `.helion/rules.md`, `.helion/hooks.json` (opt-in via `HELION_ALLOW_PROJECT_HOOKS=1`), and permission files take effect only when trusted — and re-ask when they change.
 - **Redaction by default.** The desktop review pane and `helion project-review` expose presence, hostnames, event names, and short fingerprint prefixes — never file contents, hook commands, or credentials. Secrets are redacted from transcripts, logs, and shared sessions.
-- **No telemetry, no account.** There is no Helion server and no phone-home. Your prompts go only to the provider endpoint you configured.
-
-<details>
-<summary><b>Architecture at a glance</b></summary>
-
-<br>
-
-```mermaid
-flowchart TB
-    CLI["CLI · Ink TUI"] --> CORE
-    DESK["Desktop · Tauri"] --> CORE
-    BG["Daemon / background"] --> CORE
-    CORE["agent-core<br/>ReAct loop · AgentEvent stream"] --> PERM["Permissions engine<br/>trust fingerprints"]
-    CORE --> TOOLS["Tools · schema-validated"]
-    TOOLS --> FS["FileStore · path jail · journal"]
-    TOOLS --> SHELL["Shell · OS sandbox (fail-closed)"]
-    CORE --> CTX["Context · repo-map · BM25 RAG"]
-    FS --> STORE["Sessions · SQLite + journal"]
-    CORE --> PROV["Providers<br/>Anthropic · OpenAI-compatible · local"]
-    PROV --> MODELS["Cloud APIs / local servers"]
-```
-
-Non-negotiables (enforced in CI): `agent-core` never imports a provider SDK · every mutation is journaled · every UI consumes the same event stream · package boundaries are acyclic. Full design: [`ARCHITECTURE.md`](./ARCHITECTURE.md).
-
-</details>
-
-<div align="center">
-<img src="docs/assets/helion-lion.png" width="150" alt="Helion lion brand artwork">
-<br>
-<sub><i>Helion — from ἥλιος, the sun. The lion also renders in your terminal:</i></sub>
-
-```text
-         ▄████▄▄
-        █▀  ▄▄█████▄▄
-    ▄▄███▄████████  ▀██▄▄
-  ▄██████████▀█████████▀
- ██████████▀ ▄███████████
-█████████▀ ▄█████████████
-███████▀ ▄███████▀▀▀▀▀▀▀
-██████▀ ▄██████▀
-```
-
-</div>
+- **No telemetry, no account.** There is no Helion server. Your prompts go only to the provider endpoint you configured.
 
 ---
 
 ## Programmatic use
 
-The same core the CLIs run on — embed it anywhere:
+Embed the same core that powers the CLI and the desktop:
 
 ```ts
 import { Agent } from '@helion/agent-core';
@@ -334,28 +343,22 @@ CI runs the full battery on Linux, Windows, and macOS — tests, typechecks, bou
 
 <br>
 
-```text
-packages/
-  agent-core·provider-*·tools·fs·shell·permissions·context   the harness
-  repo-map·rag·native·sessions·mcp·subagents·security·ui    subsystems
-  cli·server                                                  surfaces (server planned)
-apps/desktop/          Tauri desktop (React + Rust shell)
-evals/                 deterministic · security · real-model · benchmarks
-docs/                  guides, capability matrix, release acceptance
-```
+| Path | Contents |
+|---|---|
+| `packages/` | Agent loop, providers, tools, filesystem, shell, permissions, context, sessions, MCP, and shared UI components. |
+| `apps/desktop/` | Tauri desktop app with a React frontend and a Rust shell. |
+| `evals/` | Deterministic suites, security cases, real-model runner, and benchmarks. |
+| `docs/` | Guides, the capability matrix, and release acceptance records. |
+| `scripts/` | Release and CI helpers. |
 
 </details>
 
 ## Status
 
-Helion `v0.1.0` is **pre-release**: the full local + CI battery passes on `main`, staging packaging is proven on all platforms, and the release decision stays **HOLD** on the remaining external gates — signing secrets for the tag run, clean-machine journeys, and human sign-offs. Evidence and current gates: [`docs/releases/0.1.0/acceptance.md`](./docs/releases/0.1.0/acceptance.md). Capability truth per surface: [`docs/product/surface-capabilities.md`](./docs/product/surface-capabilities.md).
+Helion `v0.1.0` is **pre-release**. The full local and CI battery passes on `main`, and staging packaging is proven on all platforms. The release decision remains **HOLD** until the signing secrets for the tag run are configured, clean-machine checks are complete, and human sign-offs are recorded. Evidence and current gates: [`docs/releases/0.1.0/acceptance.md`](./docs/releases/0.1.0/acceptance.md). Capability truth per surface: [`docs/product/surface-capabilities.md`](./docs/product/surface-capabilities.md).
 
-Contributions welcome — bug reports, eval cases, tools, providers, docs. Start with [`CONTRIBUTING.md`](./CONTRIBUTING.md).
+Contributions are welcome. Start with a bug report, an eval case, a tool, a provider, or documentation. See [`CONTRIBUTING.md`](./CONTRIBUTING.md).
 
 ## License
 
 [MIT](./LICENSE)
-
-
-
-
