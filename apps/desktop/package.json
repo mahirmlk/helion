@@ -10,9 +10,9 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "tauri": "tauri",
-    "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build",
+    "tauri": "bun ../../scripts/tauri.mjs",
+    "tauri:dev": "bun ../../scripts/tauri.mjs dev",
+    "tauri:build": "bun ../../scripts/tauri.mjs build",
     "build:sidecar": "bun ../../scripts/build-sidecar.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run"

@@ -183,7 +183,7 @@ pub async fn start_session(
         session_id: Some(session_id.clone()),
     };
     let candidate_generation = state.committed_generation.load(Ordering::Relaxed) + 1;
-    let mut handle = sidecar::spawn(
+    let handle = sidecar::spawn(
         &app,
         cfg,
         candidate_generation,

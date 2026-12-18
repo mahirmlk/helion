@@ -1,3 +1,5 @@
+import { LION_PATH } from './lion-path.js';
+
 export type IconProps = {
   size?: 16 | 18 | 20 | 24 | 32;
 };
@@ -25,14 +27,11 @@ function IconBase({ size = 16, children }: IconBaseProps): React.ReactElement {
 }
 
 export function IconLogoMark(props: IconProps): React.ReactElement {
+  const size = props.size ?? 16;
   return (
-    <IconBase {...props}>
-      <path d="M7 20V4" />
-      <path d="M17 20V4" />
-      <path d="M7 12h10" />
-      <path d="M5.5 8.2a7 7 0 0 1 3-2.6" />
-      <path d="M18.5 15.8a7 7 0 0 1-3 2.6" />
-    </IconBase>
+    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 764 804" fill="currentColor">
+      <path d={LION_PATH} fillRule="evenodd" />
+    </svg>
   );
 }
 

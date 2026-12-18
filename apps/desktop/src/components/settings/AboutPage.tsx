@@ -1,5 +1,5 @@
 import type React from 'react';
-import { Badge } from '../../ui/index.js';
+import { Badge, IconLogoMark } from '../../ui/index.js';
 import { SettingsPage, SettingsSection } from './fields.js';
 import { useAppInfo } from './useAppInfo.js';
 
@@ -11,6 +11,7 @@ export function AboutPage(): React.ReactElement {
   return (
     <SettingsPage title="About">
       <SettingsSection title="Helion">
+        <IconLogoMark size={32} />
         <p className="settings-prose">
           A dual-interface AI agent harness for cloud and local models.
         </p>
