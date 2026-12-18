@@ -176,6 +176,28 @@ describe('ChatApp slash routing (HELION_TUI §2/§4)', () => {
     view.unmount();
   });
 
+  it('context files do not leak across /new (HELION_TUI §5)', async () => {
+    const cwd = await tempWorkspace('helion-ctx-');
+    await fsp.writeFile(path.join(cwd, 'a.txt'), 'hello\n', 'utf8');
+    const view = mount(cwd);
+    await typeKeys(view.stdin, '/context-add a.txt');
+    view.stdin.write('\r');
+    await vi.waitFor(() => {
+      expect(view.lastFrame()).toContain('added to context');
+    });
+    await typeKeys(view.stdin, '/new');
+    view.stdin.write('\r');
+    await vi.waitFor(() => {
+      expect(useCliStore.getState().sessionId).not.toBe('sess-initial');
+    });
+    await typeKeys(view.stdin, '/context-inspect');
+    view.stdin.write('\r');
+    await vi.waitFor(() => {
+      expect(view.lastFrame()).toContain('no context files');
+    });
+    view.unmount();
+  });
+
   it('/git-commit previews, and Escape stages nothing', async () => {
     const cwd = await tempWorkspace('helion-git-');
     execFileSync('git', ['init', '-q'], { cwd });

@@ -285,7 +285,12 @@ export const useCliStore = create<CliState>((set, get) => ({
   cycleModel: () => {
     const cycle = get().modelCycle;
     if (cycle.length < 2) return null;
-    const idx = cycle.findIndex((e) => e.model === get().model);
+    // Identity is (providerId, model): the same model name on two providers
+    // must not collapse to the first position match.
+    const exactIdx = cycle.findIndex(
+      (e) => e.model === get().model && e.providerId === get().providerId,
+    );
+    const idx = exactIdx === -1 ? cycle.findIndex((e) => e.model === get().model) : exactIdx;
     const next = cycle[(idx + 1 + cycle.length) % cycle.length]!;
     set({ model: next.model, providerId: next.providerId });
     return next;

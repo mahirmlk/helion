@@ -496,7 +496,9 @@ export function ChatApp(opts: ChatAppOptions) {
     }
     pushInfo(`model: ${entry.model} (${entry.providerId})`);
     if (!opts.providerFactory) return;
-    const next = await opts.providerFactory(entry.model);
+    // Provider-qualified hint: the factory's pickSlot parses provider:model,
+    // so same-named models on two providers reach the intended provider.
+    const next = await opts.providerFactory(`${entry.providerId}:${entry.model}`);
     if (next) {
       controller.switchProvider(next);
       useCliStore.getState().setModel(next.model, next.id);
@@ -1752,6 +1754,9 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             pushError(`no session found: ${id}`);
             break;
           }
+          // Attachments belong to the session that collected them: never
+          // carry context files across a switch.
+          setContextFiles([]);
           st.reset({
             sessionId: rec.metadata.id,
             model: st.model,
@@ -1775,6 +1780,7 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             break;
           }
           const fresh = `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+          setContextFiles([]);
           undoState = null;
           undoSessionId = '';
           st.reset({ sessionId: fresh, model: st.model, providerId: st.providerId, cwd: opts.cwd });
@@ -1853,7 +1859,10 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             pushInfo(`no models configured (${loaded.source})`);
             break;
           }
-          const lines = cycle.map((e, i) => `  ${i === 0 ? '*' : ' '} ${e.model}`);
+          const lines = cycle.map((e) => {
+            const live = e.model === st.model && e.providerId === st.providerId;
+            return `  ${live ? '*' : ' '} ${e.model} (${e.providerId})`;
+          });
           pushInfo(
             `models (${loaded.source}${loaded.path ? `: ${loaded.path}` : ''}):\n${lines.join('\n')}`,
           );
