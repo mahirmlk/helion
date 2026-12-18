@@ -10,10 +10,18 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: {
+      '@helion/agent-core/verification': path.resolve(
+        repoRoot,
+        'packages/agent-core/src/verification.ts',
+      ),
       '@helion/agent-core': path.resolve(repoRoot, 'packages/agent-core/src/index.ts'),
       '@helion/ui': path.resolve(repoRoot, 'packages/ui/src/index.ts'),
       '@helion/agent-core/*': path.resolve(repoRoot, 'packages/agent-core/src/*'),
       '@helion/ui/*': path.resolve(repoRoot, 'packages/ui/src/*'),
+      'monaco-editor': path.resolve(
+        repoRoot,
+        'node_modules/monaco-editor/esm/vs/editor/editor.main.js',
+      ),
     },
   },
   clearScreen: false,

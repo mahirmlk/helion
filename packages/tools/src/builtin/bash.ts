@@ -1,16 +1,17 @@
 import path from 'node:path';
 import type { JSONSchema, Tool } from '@helion/agent-core';
-import { errorResult, textResult } from '@helion/agent-core';
+import { errorResult } from '@helion/agent-core';
 import { redactSecrets } from '@helion/security';
 import { type Policy, evaluateBinary, evaluatePath, policyFromEnv } from '@helion/security/policy';
 import {
   type SandboxPlan,
-  type ShellResult,
+  detectSandboxBackend,
   exec,
   pathDirectories,
   planSandbox,
 } from '@helion/shell';
-import { extractDiagnostics, formatDiagnosticsBlock } from './bash-diagnostics.js';
+import { authorizeEffect } from '../grounding.js';
+import { bashResult } from './bash-result.js';
 
 export const BashToolParameters: JSONSchema = {
   type: 'object',
@@ -107,6 +108,7 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
       'Run a shell command. Returns stdout, stderr, and exit code. Output is truncated at 1MB.',
     parameters: BashToolParameters,
     tags: ['shell', 'destructive'],
+    authorizeEffectAtExecution: true,
     execute: async (args, ctx) => {
       const { command, timeout_ms, max_output_bytes } = args as {
         command: string;
@@ -119,10 +121,13 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
       try {
         policy = options.policy ?? policyFromEnv();
       } catch (err) {
-        return errorResult(`Denied by policy: ${err instanceof Error ? err.message : String(err)}`);
+        return errorResult(
+          `Denied by policy: ${err instanceof Error ? err.message : String(err)}`,
+          'E_POLICY_LOAD',
+        );
       }
       const denial = checkSandboxPolicy(policy, command);
-      if (denial) return errorResult(denial);
+      if (denial) return errorResult(denial, 'E_POLICY_DENIED');
       // The OS sandbox is the second, independent boundary. It is planned
       // per call (so a policy change takes effect immediately), and a failure
       // to plan it fails closed — the command does not run unrestricted.
@@ -134,16 +139,31 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
           command,
           // The command has to be able to find the programs it runs.
           toolPaths: pathDirectories(ctx.env as NodeJS.ProcessEnv),
+          ...(ctx.env.HOME !== undefined ? { homeDir: ctx.env.HOME } : {}),
           ...(options.sandboxHelperPath !== undefined
             ? { helperPath: options.sandboxHelperPath }
             : {}),
         });
       } catch (err) {
-        return errorResult(
+        const message = redactSecrets(
           `Denied by sandbox: ${err instanceof Error ? err.message : String(err)}`,
-        );
+        ).text;
+        return errorResult(message, 'E_SANDBOX_SETUP', {
+          backend: detectSandboxBackend(policy, process.platform) ?? 'auto',
+          phase: 'spawn_failed',
+        });
       }
-      const result: ShellResult = await exec(command, {
+      const authorized = await authorizeEffect(
+        ctx,
+        (action) => action.kind === 'shell' && action.command === command && action.cwd === ctx.cwd,
+        args,
+      );
+      if (!authorized)
+        return errorResult(
+          'authorization expired or was revoked before the command started',
+          'E_PERMISSION_REVOKED',
+        );
+      const result = await exec(command, {
         cwd: ctx.cwd,
         env: ctx.env,
         // Clamp defensively in case the schema is bypassed; `0`/negative values
@@ -153,25 +173,14 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
         signal: ctx.abortSignal,
         sandbox,
       });
-      const parts: string[] = [];
-      if (result.stdout) parts.push(`[stdout]\n${result.stdout}`);
-      if (result.stderr) parts.push(`[stderr]\n${result.stderr}`);
-      parts.push(`[exit_code] ${result.exitCode}${result.timedOut ? ' (timed out)' : ''}`);
-      parts.push(`[duration_ms] ${result.durationMs}`);
-      // Say so when the command ran without OS-level containment. The
-      // transcript is the place a reader looks for what actually happened.
-      if (!sandbox.contained) {
-        parts.push(`[sandbox] ${sandbox.description}`);
+      if (result.spawnError !== undefined) {
+        const message = redactSecrets(`Could not start sandbox: ${result.spawnError}`).text;
+        return errorResult(message, 'E_SANDBOX_SETUP', {
+          backend: sandbox.backend,
+          phase: 'spawn_failed',
+        });
       }
-      const base = parts.join('\n');
-      const diags = extractDiagnostics(base);
-      const block = formatDiagnosticsBlock(diags);
-      // Redact well-known credential shapes from the command output. The
-      // output goes to the model, to the terminal, and into the session
-      // transcript, so a credential printed by a command would otherwise be
-      // persisted in all three.
-      const redacted = redactSecrets(block ? `${base}${block}` : base);
-      return textResult(redacted.text);
+      return bashResult(result, sandbox);
     },
   };
 }

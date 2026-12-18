@@ -12,8 +12,8 @@ export type FileMutationRecord = {
   path: string;
   /** Content observed before the mutation; `null` when the file does not exist. */
   prevContent: string | null;
-  /** Content the mutation will write (already computed, not yet on disk). */
-  nextContent: string;
+  /** Content the mutation will leave on disk; `null` means the target is removed. */
+  nextContent: string | null;
 };
 
 export interface FileMutationJournal {

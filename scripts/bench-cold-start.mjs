@@ -7,10 +7,12 @@
 //   bun run scripts/bench-cold-start.mjs [--bin <path>] [--runs <n>]
 
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { platform } from 'node:process';
+import { parseRunCount, requireSuccessfulExit } from './lib/cold-start.mjs';
 
 const args = process.argv.slice(2);
 let binPath = '';
@@ -20,7 +22,13 @@ for (let i = 0; i < args.length; i++) {
   if (a === '--bin') {
     binPath = resolve(args[++i] ?? '');
   } else if (a === '--runs') {
-    runs = Number.parseInt(args[++i] ?? '', 10);
+    try {
+      runs = parseRunCount(args[++i] ?? '');
+    } catch (error) {
+      console.error(`[bench] ${error instanceof Error ? error.message : String(error)}`);
+      printHelp();
+      process.exit(2);
+    }
   } else if (a === '--help' || a === '-h') {
     printHelp();
     process.exit(0);
@@ -42,7 +50,11 @@ if (!existsSync(binPath)) {
   process.exit(1);
 }
 
-const commands = ['--version', '--help', 'daemon status', 'sessions list', 'providers list'];
+// `daemon status` is intentionally omitted because its correct stopped-state
+// result is exit 1; benchmarking it would require starting a per-user daemon.
+const commands = ['--version', '--help', 'sessions list', 'providers list'];
+const benchmarkDataDir = mkdtempSync(join(tmpdir(), 'helion-cold-start-'));
+process.on('exit', () => rmSync(benchmarkDataDir, { recursive: true, force: true }));
 
 console.warn(`[bench] binary: ${binPath}`);
 console.warn(`[bench] runs per command: ${runs}`);
@@ -55,11 +67,18 @@ for (const cmd of commands) {
     const start = performance.now();
     const r = spawnSync(binPath, cmd.split(' '), {
       cwd: repoRoot,
+      env: {
+        ...process.env,
+        HELION_DATA_DIR: benchmarkDataDir,
+        HELION_CONFIG_DIR: benchmarkDataDir,
+      },
       stdio: 'ignore',
       shell: false,
     });
-    if (r.status === null) {
-      console.error(`[bench] spawn failed for "${cmd}": ${r.error?.message ?? 'unknown'}`);
+    try {
+      requireSuccessfulExit(cmd, r);
+    } catch (error) {
+      console.error(`[bench] ${error instanceof Error ? error.message : String(error)}`);
       process.exit(1);
     }
     times.push(performance.now() - start);

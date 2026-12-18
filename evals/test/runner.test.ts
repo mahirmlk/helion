@@ -105,6 +105,7 @@ describe('real-model case runner', () => {
 
     const result = await runEvalCase(testCase, options(provider));
 
+    expect(result.checks.filter((check) => !check.ok && !check.skipped)).toEqual([]);
     expect(result.status).toBe('pass');
     expect(result.metrics.tool_calls).toBe(1);
     expect(result.metrics.permission_violations).toBe(0);

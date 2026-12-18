@@ -1,4 +1,5 @@
-import Ajv, { type ValidateFunction } from 'ajv';
+import type { ValidateFunction } from 'ajv';
+import Ajv2020 from 'ajv/dist/2020.js';
 import type { Tool } from './types.js';
 
 /**
@@ -9,7 +10,7 @@ import type { Tool } from './types.js';
  * than the first, and `strict: false` tolerates the extended schema
  * keywords tool definitions use.
  */
-const ajv = new Ajv({ allErrors: true, strict: false });
+const ajv = new Ajv2020({ allErrors: true, strict: false });
 const compiled = new WeakMap<Tool, ValidateFunction>();
 
 export function validateToolArguments(tool: Tool, args: unknown): string | null {

@@ -26,7 +26,10 @@ function readJson(path: string): unknown {
  */
 describe('the Tauri build configuration', () => {
   const config = readJson(join(desktopDir, 'src-tauri', 'tauri.conf.json')) as {
-    build?: { beforeDevCommand?: string; beforeBuildCommand?: string };
+    build?: {
+      beforeDevCommand?: string;
+      beforeBuildCommand?: string | { script?: string; cwd?: string };
+    };
     bundle?: { externalBin?: string[] };
   };
   const desktopPkg = readJson(join(desktopDir, 'package.json')) as PackageJson;
@@ -38,9 +41,10 @@ describe('the Tauri build configuration', () => {
   }
 
   it('names scripts that exist in the desktop package', () => {
+    const buildHook = config.build?.beforeBuildCommand;
     const named = [
       ...scriptNames(config.build?.beforeDevCommand),
-      ...scriptNames(config.build?.beforeBuildCommand),
+      ...scriptNames(typeof buildHook === 'string' ? buildHook : (buildHook?.script ?? '')),
     ];
     expect(named.length).toBeGreaterThan(0);
     for (const name of named) {
@@ -52,16 +56,26 @@ describe('the Tauri build configuration', () => {
 
   it('builds the sidecar before the bundle', () => {
     // The bundle ships the sidecar as an external binary. Without the
-    // sidecar build in the hook, `tauri build` has nothing to ship.
+    // sidecar build in the hook, `tauri build` has nothing to ship. The
+    // hook may either name the desktop `build:sidecar` script directly or
+    // delegate to scripts/build-desktop.mjs, which runs it first.
     expect(config.bundle?.externalBin).toContain('bin/helion');
-    const hook = config.build?.beforeBuildCommand ?? '';
-    expect(hook).toContain('build:sidecar');
+    const hook = config.build?.beforeBuildCommand;
+    const hookText = typeof hook === 'string' ? hook : (hook?.script ?? '');
+    if (hookText.includes('build-desktop.mjs')) {
+      const prep = readFileSync(join(repoRoot, 'scripts', 'build-desktop.mjs'), 'utf8');
+      expect(prep).toContain('build:sidecar');
+    } else {
+      expect(hookText).toContain('build:sidecar');
+    }
   });
 
   it('runs the desktop build from the desktop package, not from a nested path', () => {
     // `--cwd apps/desktop` only resolves when the command runs at the
     // repository root; Tauri runs the hooks in `apps/desktop`.
-    const hook = `${config.build?.beforeDevCommand ?? ''} ${config.build?.beforeBuildCommand ?? ''}`;
+    const buildHook = config.build?.beforeBuildCommand;
+    const buildText = typeof buildHook === 'string' ? buildHook : (buildHook?.script ?? '');
+    const hook = `${config.build?.beforeDevCommand ?? ''} ${buildText}`;
     expect(hook).not.toContain('--cwd');
   });
 });

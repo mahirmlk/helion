@@ -6,6 +6,7 @@ describe('isSensitivePath', () => {
   it('recognises environment files', () => {
     expect(isSensitivePath('.env')).toBe(true);
     expect(isSensitivePath('.env.local')).toBe(true);
+    expect(isSensitivePath('.ENV.LOCAL')).toBe(true);
     expect(isSensitivePath('config/.env.production')).toBe(true);
   });
 
@@ -17,6 +18,7 @@ describe('isSensitivePath', () => {
 
   it('recognises keys and certificates', () => {
     expect(isSensitivePath('server.pem')).toBe(true);
+    expect(isSensitivePath('server.PEM')).toBe(true);
     expect(isSensitivePath('certs/private.key')).toBe(true);
     expect(isSensitivePath('id_rsa')).toBe(true);
     expect(isSensitivePath('keystore.jks')).toBe(true);
@@ -24,6 +26,7 @@ describe('isSensitivePath', () => {
 
   it('recognises credential files', () => {
     expect(isSensitivePath('.npmrc')).toBe(true);
+    expect(isSensitivePath('.NPMRC')).toBe(true);
     expect(isSensitivePath('credentials.json')).toBe(true);
     expect(isSensitivePath('config/secrets.yaml')).toBe(true);
     expect(isSensitivePath('.netrc')).toBe(true);

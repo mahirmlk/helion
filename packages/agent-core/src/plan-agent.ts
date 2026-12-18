@@ -142,7 +142,12 @@ export class PlanExecutor extends Agent {
   private async *runStepsInner(planId: string, steps: PlanStep[]): AsyncIterable<AgentEvent> {
     yield { type: 'session_start', session_id: this.sessionId, model: this.provider.model };
     let failed = 0;
+    let aborted = this.abortSignal.aborted;
     for (let i = 0; i < steps.length; i++) {
+      if (aborted || this.abortSignal.aborted) {
+        aborted = true;
+        break;
+      }
       const step = steps[i]!;
       yield {
         type: 'plan_step_status',
@@ -159,6 +164,7 @@ export class PlanExecutor extends Agent {
         if (event.type === 'tool_result') isError = event.is_error;
         yield event;
       }
+      if (this.abortSignal.aborted) aborted = true;
       if (isError) failed += 1;
       yield {
         type: 'plan_step_status',
@@ -167,13 +173,14 @@ export class PlanExecutor extends Agent {
         stepIndex: i,
         status: isError ? 'error' : 'done',
       };
+      if (aborted) break;
     }
     // A run has exactly one terminal event. The plan execution ends with
     // one: the run is over whether the steps succeeded or not.
     yield {
       type: 'session_end',
-      reason: failed > 0 ? 'error' : 'completed',
-      ...(failed > 0
+      reason: aborted ? 'aborted' : failed > 0 ? 'error' : 'completed',
+      ...(!aborted && failed > 0
         ? {
             message: `${failed} of ${steps.length} plan step(s) failed`,
             error: {

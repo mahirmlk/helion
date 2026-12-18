@@ -2,6 +2,8 @@ import type { PermissionDecision, PermissionEngine } from '@helion/agent-core';
 import {
   AutoApproveWithDeniesEngine,
   type PermissionConfigSource,
+  type PermissionLocalStore,
+  PersistentPermissionEngine,
   StaticPermissionEngine,
   type StaticRuleConfig,
   loadPermissionConfigs,
@@ -13,9 +15,27 @@ export type RuntimePermissions = {
   rules: StaticRuleConfig;
   /** The effective default decision. */
   defaultDecision: PermissionDecision;
+  hasConfiguredDefault: boolean;
   /** Per-source diagnostics, for `helion doctor` and error messages. */
   sources: PermissionConfigSource[];
 };
+
+export class SessionPermissionEngineCache {
+  private sessionId: string | undefined;
+  private readonly engines = new Map<string, PermissionEngine>();
+
+  get(sessionId: string, policyKey: string, create: () => PermissionEngine): PermissionEngine {
+    if (this.sessionId !== sessionId) {
+      this.sessionId = sessionId;
+      this.engines.clear();
+    }
+    const cached = this.engines.get(policyKey);
+    if (cached) return cached;
+    const engine = create();
+    this.engines.set(policyKey, engine);
+    return engine;
+  }
+}
 
 export type LoadRuntimePermissionsOptions = {
   /** The project directory. */
@@ -44,6 +64,7 @@ export async function loadRuntimePermissions(
   return {
     rules: loaded.rules,
     defaultDecision: loaded.defaultDecision,
+    hasConfiguredDefault: loaded.hasConfiguredDefault,
     sources: loaded.sources,
   };
 }
@@ -78,9 +99,14 @@ export function engineForAutonomy(
   level: 'off' | 'low' | 'medium' | 'high',
   rules: StaticRuleConfig,
   autoApprove: boolean,
+  defaultDecision?: PermissionDecision,
+  localStore?: PermissionLocalStore,
 ): PermissionEngine {
   if (autoApprove || level === 'high') {
     return new AutoApproveWithDeniesEngine(rules.deny ?? []);
   }
-  return new StaticPermissionEngine(mergeAutonomyRules(level, rules));
+  const mergedRules = mergeAutonomyRules(level, rules);
+  return localStore
+    ? new PersistentPermissionEngine(mergedRules, localStore, defaultDecision)
+    : new StaticPermissionEngine(mergedRules, defaultDecision);
 }

@@ -12,12 +12,25 @@ import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 
 export type AuditCategory = 'permission' | 'sandbox' | 'extension' | 'file' | 'session' | 'system';
-export type AuditOutcome = 'allow' | 'deny' | 'ask' | 'success' | 'failure' | 'observed';
+export type AuditOutcome =
+  | 'allow'
+  | 'deny'
+  | 'ask'
+  | 'success'
+  | 'failure'
+  | 'observed'
+  | 'planned';
 
 export type SecurityAuditEvent = {
   category: AuditCategory;
   action: string;
   outcome: AuditOutcome;
+  run_id?: string;
+  trace_id?: string;
+  event_id?: string;
+  step_id?: string;
+  step_index?: number;
+  model_call_id?: string;
   /** Small, redacted, machine-readable details. Never raw tool output. */
   subject?: Record<string, string | number | boolean | null>;
   /** Redacted, human-readable context. */

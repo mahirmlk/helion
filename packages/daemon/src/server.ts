@@ -1,4 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { realpath } from 'node:fs/promises';
 import { type Server, type Socket, createServer } from 'node:net';
 import path from 'node:path';
 import type { Message, ModelProvider, Tool } from '@helion/agent-core';
@@ -12,8 +13,12 @@ import {
   asStringParams,
   encodeLine,
   messageOf,
+  parseDaemonRequest,
 } from './protocol.js';
 import { SessionRunner } from './session-runner.js';
+
+const MAX_DAEMON_CLIENTS = 32;
+const MAX_DAEMON_CLIENT_BUFFER_BYTES = 16 * 1024 * 1024;
 
 export type DaemonOptions = {
   host?: string;
@@ -92,11 +97,19 @@ export class HelionDaemon {
   }
 
   private handleSocket(socket: Socket): void {
+    if (this.sockets.size >= MAX_DAEMON_CLIENTS) {
+      socket.destroy();
+      return;
+    }
     this.sockets.add(socket);
     socket.setEncoding('utf8');
     const decoder = new LineDecoder();
     socket.on('data', (chunk: string) => {
-      for (const line of decoder.push(chunk)) this.handleLine(socket, line);
+      try {
+        for (const line of decoder.push(chunk)) this.handleLine(socket, line);
+      } catch {
+        socket.destroy();
+      }
     });
     socket.on('close', () => {
       this.sockets.delete(socket);
@@ -108,9 +121,9 @@ export class HelionDaemon {
   }
 
   private handleLine(socket: Socket, line: string): void {
-    let req: DaemonRequest;
+    let raw: unknown;
     try {
-      req = JSON.parse(line) as DaemonRequest;
+      raw = JSON.parse(line) as unknown;
     } catch {
       this.reply(socket, {
         type: 'error',
@@ -119,11 +132,28 @@ export class HelionDaemon {
       });
       return;
     }
-    if (!tokenMatches(req.token, this.authToken)) {
+    const token =
+      typeof raw === 'object' && raw !== null && !Array.isArray(raw)
+        ? Reflect.get(raw, 'token')
+        : undefined;
+    if (!tokenMatches(token, this.authToken)) {
+      const id =
+        typeof raw === 'object' && raw !== null && !Array.isArray(raw)
+          ? Reflect.get(raw, 'id')
+          : undefined;
       this.reply(socket, {
         type: 'error',
-        id: req.id ?? '0',
+        id: typeof id === 'string' && id.length <= 128 ? id : '0',
         error: { message: 'unauthorized', code: 'unauthorized' },
+      });
+      return;
+    }
+    const req: DaemonRequest | null = parseDaemonRequest(raw);
+    if (!req) {
+      this.reply(socket, {
+        type: 'error',
+        id: '0',
+        error: { message: 'invalid request schema', code: 'bad_request' },
       });
       return;
     }
@@ -179,7 +209,8 @@ export class HelionDaemon {
         const { session_id, cwd } = asStringParams(req.params, ['session_id', 'cwd']);
         assertValidCwd(cwd);
         const messages = asMessages(req.params?.messages);
-        const runner = this.runnerFor(session_id, cwd);
+        const canonicalCwd = await canonicalWorkspace(cwd);
+        const runner = this.runnerFor(session_id, canonicalCwd);
         this.addSubscription(socket, session_id);
         for (const m of messages) {
           if (m.role === 'user' && typeof m.content === 'string') {
@@ -221,7 +252,12 @@ export class HelionDaemon {
 
   private runnerFor(sessionId: string, cwd: string): SessionRunner {
     const existing = this.runners.get(sessionId);
-    if (existing) return existing;
+    if (existing) {
+      if (canonicalPathKey(existing.cwd) !== canonicalPathKey(cwd)) {
+        throw new Error(`session "${sessionId}" is already bound to a different workspace`);
+      }
+      return existing;
+    }
     const runner = new SessionRunner({
       provider: this.opts.provider,
       tools: this.opts.tools,
@@ -230,6 +266,7 @@ export class HelionDaemon {
       env: this.opts.env ?? {},
       sessionId,
       sessionDir: this.opts.sessionDirFor(cwd),
+      leaseDirectory: path.join(this.opts.dataDir, 'workspace-leases'),
       ...(this.opts.fileStore !== undefined ? { fileStore: this.opts.fileStore } : {}),
       onEvent: (event) => this.fanOut(sessionId, event),
     });
@@ -255,12 +292,24 @@ export class HelionDaemon {
     if (!subs) return;
     const payload = encodeLine({ type: 'event', session_id: sessionId, event });
     for (const socket of subs) {
-      if (!socket.destroyed) socket.write(payload);
+      this.writeToSocket(socket, payload);
     }
   }
 
   private reply(socket: Socket, response: DaemonResponse): void {
-    if (!socket.destroyed) socket.write(encodeLine(response));
+    this.writeToSocket(socket, encodeLine(response));
+  }
+
+  private writeToSocket(socket: Socket, payload: string): void {
+    if (socket.destroyed) return;
+    if (
+      socket.writableLength + Buffer.byteLength(payload, 'utf8') >
+      MAX_DAEMON_CLIENT_BUFFER_BYTES
+    ) {
+      socket.destroy();
+      return;
+    }
+    socket.write(payload);
   }
 }
 
@@ -278,6 +327,19 @@ function assertValidCwd(cwd: string): void {
   if (!path.isAbsolute(cwd)) {
     throw new Error(`invalid cwd: "${cwd}"`);
   }
+}
+
+async function canonicalWorkspace(cwd: string): Promise<string> {
+  try {
+    return await realpath(cwd);
+  } catch {
+    throw new Error('workspace path does not exist or cannot be resolved');
+  }
+}
+
+function canonicalPathKey(cwd: string): string {
+  const normalized = path.normalize(cwd);
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
 }
 
 /** Constant-time token comparison; length mismatch fails fast. */

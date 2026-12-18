@@ -1,29 +1,53 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type React from 'react';
+import { statFile } from '../../state/ipc.js';
 import { useAppStore } from '../../state/store.js';
-import { Button, Input, Select, Toggle } from '../../ui/index.js';
+import { Button, Input } from '../../ui/index.js';
 import { SettingsPage, SettingsRow, SettingsSection } from './fields.js';
-import { prefBool, prefString } from './prefs.js';
 
-const FILE_VISIBILITY_OPTIONS = [
-  { value: 'all', label: 'Show all files' },
-  { value: 'hideHidden', label: 'Hide hidden files' },
-];
+function basename(p: string): string {
+  const norm = p.replace(/\\/g, '/').replace(/\/+$/, '');
+  const slash = norm.lastIndexOf('/');
+  return slash === -1 ? norm : norm.slice(slash + 1);
+}
 
-const SHELL_OPTIONS = [
-  { value: 'powershell', label: 'PowerShell' },
-  { value: 'cmd', label: 'Command Prompt' },
-  { value: 'bash', label: 'Bash' },
-];
-
+/**
+ * Workspace scope as it actually behaves: the current project plus the
+ * file-tree exclusions below. Exclusions hide entries in the Desktop
+ * file tree only — they never grant or deny agent access, which follows
+ * permission rules. There is no default-project, terminal-shell, or
+ * Git-integration preference in this build.
+ */
 export function WorkspacePage(): React.ReactElement {
-  const projects = useAppStore((s) => s.projects);
-  const prefs = useAppStore((s) => s.prefs);
-  const setPref = useAppStore((s) => s.setPref);
+  const cwd = useAppStore((s) => s.cwd);
   const ignoredPaths = useAppStore((s) => s.ignoredPaths);
   const setIgnoredPaths = useAppStore((s) => s.setIgnoredPaths);
 
   const [draft, setDraft] = useState('');
+  const [instructions, setInstructions] = useState<string[] | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (cwd.length === 0) {
+      setInstructions(null);
+      return;
+    }
+    void Promise.all(
+      ['AGENTS.md', 'rules.md'].map(async (name) => {
+        try {
+          const stat = await statFile(cwd, name);
+          return stat.isFile ? name : null;
+        } catch {
+          return null;
+        }
+      }),
+    ).then((found) => {
+      if (!cancelled) setInstructions(found.filter((name): name is string => name !== null));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [cwd]);
 
   const addIgnoredPath = (): void => {
     const trimmed = draft.trim();
@@ -36,27 +60,41 @@ export function WorkspacePage(): React.ReactElement {
     setIgnoredPaths(ignoredPaths.filter((entry) => entry !== path));
   };
 
-  const projectOptions = [
-    { value: '', label: 'None' },
-    ...projects.map((project) => ({ value: project.path, label: project.name })),
-  ];
-
   return (
     <SettingsPage title="Workspace">
       <SettingsSection title="Project">
-        <SettingsRow title="Default project" description="Preselected when Helion launches.">
-          <Select
-            aria-label="Default project"
-            options={projectOptions}
-            value={prefString(prefs, 'defaultProject', '')}
-            onChange={(event) => setPref('defaultProject', event.target.value)}
-          />
+        <SettingsRow
+          title="Current project"
+          description={
+            cwd.length > 0 ? 'The workspace the active session is scoped to.' : 'No project open.'
+          }
+        >
+          <span title={cwd || undefined}>{cwd.length > 0 ? basename(cwd) : 'None'}</span>
+        </SettingsRow>
+        <SettingsRow
+          title="Project instructions"
+          description={
+            instructions !== null && instructions.length > 0
+              ? 'Present in this workspace. Untrusted · Read as context only, after the operator instructions.'
+              : 'AGENTS.md / rules.md at the project root are included as untrusted context when present.'
+          }
+        >
+          <span>
+            {cwd.length === 0
+              ? 'None'
+              : instructions === null
+                ? 'Checking…'
+                : instructions.length > 0
+                  ? instructions.join(', ')
+                  : 'None found'}
+          </span>
         </SettingsRow>
       </SettingsSection>
 
       <SettingsSection title="Ignored paths">
         <p className="settings-hint">
-          Paths the file tree and agent skip. One entry per line, relative to the project root.
+          Hides entries in Files only. Agent access still follows the configured permission rules.
+          One entry per line, relative to the project root.
         </p>
         {ignoredPaths.map((path) => (
           <div className="settings-ignore-row" key={path}>
@@ -82,40 +120,6 @@ export function WorkspacePage(): React.ReactElement {
             Add
           </Button>
         </div>
-      </SettingsSection>
-
-      <SettingsSection title="Files & terminal">
-        <SettingsRow title="File visibility" description="Which files appear in the file tree.">
-          <Select
-            aria-label="File visibility"
-            options={FILE_VISIBILITY_OPTIONS}
-            value={prefString(prefs, 'fileVisibility', 'all')}
-            onChange={(event) => setPref('fileVisibility', event.target.value)}
-          />
-        </SettingsRow>
-        <SettingsRow title="Terminal shell" description="Applies when the terminal panel lands.">
-          <Select
-            aria-label="Terminal shell"
-            options={SHELL_OPTIONS}
-            value={prefString(prefs, 'terminalShell', 'powershell')}
-            onChange={(event) => setPref('terminalShell', event.target.value)}
-          />
-        </SettingsRow>
-        <SettingsRow title="Git integration" description="Show file status and enable Git actions.">
-          <Toggle
-            checked={prefBool(prefs, 'gitIntegration', true)}
-            onChange={(checked) => setPref('gitIntegration', checked)}
-          />
-        </SettingsRow>
-        <SettingsRow
-          title="Automatic file refresh"
-          description="Refresh the file tree when files change on disk."
-        >
-          <Toggle
-            checked={prefBool(prefs, 'autoRefresh', true)}
-            onChange={(checked) => setPref('autoRefresh', checked)}
-          />
-        </SettingsRow>
       </SettingsSection>
     </SettingsPage>
   );

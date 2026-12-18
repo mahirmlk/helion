@@ -4,12 +4,7 @@ import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
-import {
-  AutoApprovePermissionEngine,
-  type ToolContext,
-  isErrorToolResult,
-  stringifyToolResult,
-} from '@helion/agent-core';
+import { type ToolContext, isErrorToolResult, stringifyToolResult } from '@helion/agent-core';
 import type {
   CompletionChunk,
   CompletionRequest,
@@ -21,6 +16,7 @@ import { StaticPermissionEngine } from '@helion/permissions';
 import { PromptedProvider } from '@helion/provider-prompted';
 import { createBuiltinTools } from '@helion/tools';
 import { load } from 'js-yaml';
+import { executeAuthorizedTool } from '../shared/authorized-tool.js';
 import { runLegacyVerifier } from '../shared/shell.js';
 
 type SetupFile = { path: string; content: string };
@@ -199,17 +195,8 @@ async function runCase(
           lastToolError = `tool not found: ${tc.name}`;
           break;
         }
-        const action = {
-          kind: 'file_read' as const,
-          path: String((tc.arguments as Record<string, unknown>).path ?? '.'),
-        };
-        const decision = await permissions.check(action);
-        if (decision === 'deny') {
-          lastToolError = `denied: ${tc.name}`;
-          break;
-        }
         try {
-          const out = await tool.execute(tc.arguments, ctx);
+          const out = await executeAuthorizedTool(tool, tc.arguments, ctx, `${c.id}:${tc.id}`);
           outputs.push(stringifyToolResult(out));
           if (isErrorToolResult(out)) lastToolError = stringifyToolResult(out);
         } catch (err) {
@@ -264,7 +251,6 @@ async function runCase(
   }
 }
 
-void AutoApprovePermissionEngine;
 void spawn;
 
 await main();

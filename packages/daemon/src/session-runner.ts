@@ -6,7 +6,7 @@ import {
   type Tool,
 } from '@helion/agent-core';
 import { buildAgent } from '@helion/context';
-import type { FileStore } from '@helion/fs';
+import { type FileStore, type WorkspaceLease, acquireWorkspaceLease } from '@helion/fs';
 import { SessionMutationJournal, SessionStore } from '@helion/sessions';
 import type { DaemonStdinLine } from './protocol.js';
 import { messageOf } from './protocol.js';
@@ -19,6 +19,7 @@ export type RunnerDeps = {
   env: Readonly<Record<string, string>>;
   sessionId: string;
   sessionDir: string;
+  leaseDirectory: string;
   /**
    * The FileStore the built-in tools capture. The runner attaches its own
    * session's mutation journal around each run, so daemon sessions journal
@@ -125,60 +126,76 @@ export class SessionRunner {
         continue;
       }
 
-      this.abort = new AbortController();
-      // Journal this session's mutations while the run is live. The slot is
-      // per-process; the single-writer rule keeps two runs from interleaving
-      // their mutations, and with it their journal records.
-      if (this.deps.fileStore) {
-        this.deps.fileStore.setMutationJournal(
-          new SessionMutationJournal(this.store, this.deps.sessionId),
-        );
-      }
-      const agent = buildAgent({
-        provider: this.deps.provider,
-        tools: this.deps.tools,
-        systemPrompt: this.deps.systemPrompt,
-        cwd: this.deps.cwd,
-        env: this.deps.env,
-        sessionStore: this.store,
-        sessionId: this.deps.sessionId,
-        abortSignal: this.abort.signal,
-        permissions: new AskAllPermissionEngine(),
-        onPermissionRequest: (request, requestId) => {
-          void request;
-          return new Promise<'allow' | 'deny'>((resolve) => {
-            this.pendingPermissions.set(requestId, resolve);
-          });
-        },
-      });
-
-      // Every run ends with exactly one terminal event. The agent provides
-      // it; if the run fails or ends without one, it is provided here — a
-      // consumer waiting for the end of a run must never be left waiting.
-      let terminalSeen = false;
+      let lease: WorkspaceLease;
       try {
-        for await (const ev of agent.run(batch)) {
-          if (ev.type === 'session_end') terminalSeen = true;
-          this.deps.onEvent(ev);
-        }
+        lease = await acquireWorkspaceLease(this.deps.cwd, this.deps.leaseDirectory);
       } catch (err) {
         const message = messageOf(err);
         this.deps.onEvent({ type: 'error', error: { message } });
-        // Only if the run did not already end. A throw can land after the
-        // agent's terminal event, and a second one would break the
-        // one-terminal-event contract.
-        if (!terminalSeen) {
-          this.deps.onEvent({ type: 'session_end', reason: 'error', message });
-          terminalSeen = true;
-        }
-      }
-      if (!terminalSeen) {
-        this.deps.onEvent({ type: 'session_end', reason: 'completed' });
+        this.deps.onEvent({ type: 'session_end', reason: 'error', message });
+        continue;
       }
 
-      for (const resolve of [...this.pendingPermissions.values()]) resolve('deny');
-      this.pendingPermissions.clear();
-      this.abort = null;
+      try {
+        this.abort = new AbortController();
+        // Journal this session's mutations while the run is live. The slot is
+        // per-process; the single-writer rule keeps two runs from interleaving
+        // their mutations, and with it their journal records.
+        if (this.deps.fileStore) {
+          this.deps.fileStore.setMutationJournal(
+            new SessionMutationJournal(this.store, this.deps.sessionId),
+          );
+        }
+        const agent = buildAgent({
+          provider: this.deps.provider,
+          tools: this.deps.tools,
+          systemPrompt: this.deps.systemPrompt,
+          cwd: this.deps.cwd,
+          env: this.deps.env,
+          sessionStore: this.store,
+          sessionId: this.deps.sessionId,
+          abortSignal: this.abort.signal,
+          permissions: new AskAllPermissionEngine(),
+          onPermissionRequest: (request, requestId) => {
+            void request;
+            return new Promise<'allow' | 'deny'>((resolve) => {
+              this.pendingPermissions.set(requestId, resolve);
+            });
+          },
+        });
+
+        // Every run ends with exactly one terminal event. The agent provides
+        // it; if the run fails or ends without one, it is provided here — a
+        // consumer waiting for the end of a run must never be left waiting.
+        let terminalSeen = false;
+        try {
+          for await (const ev of agent.run(batch)) {
+            if (ev.type === 'session_end') terminalSeen = true;
+            this.deps.onEvent(ev);
+          }
+        } catch (err) {
+          const message = messageOf(err);
+          this.deps.onEvent({ type: 'error', error: { message } });
+          // Only if the run did not already end. A throw can land after the
+          // agent's terminal event, and a second one would break the
+          // one-terminal-event contract.
+          if (!terminalSeen) {
+            this.deps.onEvent({ type: 'session_end', reason: 'error', message });
+            terminalSeen = true;
+          }
+        }
+        if (!terminalSeen) {
+          this.deps.onEvent({ type: 'session_end', reason: 'completed' });
+        }
+
+        for (const resolve of [...this.pendingPermissions.values()]) resolve('deny');
+        this.pendingPermissions.clear();
+        this.abort = null;
+      } finally {
+        this.abort?.abort();
+        this.abort = null;
+        await lease.release();
+      }
     }
   }
 }

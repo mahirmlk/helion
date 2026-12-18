@@ -9,10 +9,9 @@ import type {
 } from '@helion/agent-core';
 import { ToolCallStreamParser } from '@helion/native';
 import {
-  type ParsedToolCall,
   formatToolDefinitions,
   hasIncompleteToolCall,
-  parseToolCalls,
+  parseToolCallsWithIssues,
   stripToolCalls,
   validateToolCall,
 } from './format.js';
@@ -38,6 +37,12 @@ export class PromptedProvider implements ModelProvider {
     this.id = this.inner.id;
     this.model = this.inner.model;
     this.capabilities = { ...this.inner.capabilities, toolCalling: 'prompted' };
+  }
+
+  withModel(model: string): ModelProvider | undefined {
+    const switched = this.inner.withModel?.(model);
+    if (switched === undefined) return undefined;
+    return new PromptedProvider({ inner: switched, maxReprompts: this.maxReprompts });
   }
 
   async *complete(req: CompletionRequest): AsyncIterable<CompletionChunk> {
@@ -89,26 +94,33 @@ export class PromptedProvider implements ModelProvider {
         }
       }
 
-      const reparsed = parseToolCalls(rawText);
+      const { calls: reparsed, issues: parseIssues } = parseToolCallsWithIssues(rawText);
       const textWithoutToolCalls = stripToolCalls(rawText);
 
       if (reparsed.length > 0) {
         const validated: ToolCall[] = [];
-        let firstError: { reason: string; call: ParsedToolCall } | null = null;
+        let firstError: { reason: string; attempted: string } | null =
+          parseIssues[0] === undefined
+            ? null
+            : {
+                reason: describeParseIssue(parseIssues[0].reason),
+                attempted: parseIssues[0].rawJson,
+              };
         for (const call of reparsed) {
           if (!toolNames.has(call.name)) {
-            if (!firstError) firstError = { reason: `unknown tool: ${call.name}`, call };
+            if (!firstError)
+              firstError = { reason: `unknown tool: ${call.name}`, attempted: call.rawJson };
             continue;
           }
           const err = validateToolCall(req.tools, call);
           if (err) {
-            if (!firstError) firstError = { reason: err.reason, call };
+            if (!firstError) firstError = { reason: err.reason, attempted: call.rawJson };
             continue;
           }
           validated.push({ id: call.id, name: call.name, arguments: call.arguments });
         }
 
-        if (validated.length > 0) {
+        if (validated.length > 0 && !firstError) {
           for (const call of validated) {
             yield { type: 'tool_call_start', id: call.id, name: call.name };
             yield {
@@ -128,7 +140,7 @@ export class PromptedProvider implements ModelProvider {
             workingMessages = [
               ...workingMessages,
               { role: 'assistant', content: rawText, finish_reason: 'stop' },
-              rePromptMessage(firstError.reason, firstError.call),
+              rePromptMessage(firstError.reason, firstError.attempted),
             ];
             continue;
           }
@@ -141,6 +153,23 @@ export class PromptedProvider implements ModelProvider {
         }
 
         yield { type: 'message_end', finish_reason: mapFinishReason(innerFinishReason) };
+        return;
+      }
+
+      if (parseIssues.length > 0) {
+        const issue = parseIssues[0];
+        if (issue && rePromptCount < this.maxReprompts) {
+          rePromptCount += 1;
+          workingMessages = [
+            ...workingMessages,
+            { role: 'assistant', content: rawText, finish_reason: 'stop' },
+            rePromptMessage(describeParseIssue(issue.reason), issue.rawJson),
+          ];
+          continue;
+        }
+        yield repromptErrorChunk(
+          `Tool call re-prompt limit (${this.maxReprompts}) exceeded: ${issue ? describeParseIssue(issue.reason) : 'invalid tool call'}`,
+        );
         return;
       }
 
@@ -199,11 +228,22 @@ function buildPromptedRequest(req: CompletionRequest): {
   return { system, messages, toolDefinitions };
 }
 
-function rePromptMessage(reason: string, call: ParsedToolCall): Message {
+function rePromptMessage(reason: string, attempted: string): Message {
   return {
     role: 'user',
-    content: `Your last tool call was invalid. Reason: ${reason}.\nThe attempted call was: ${call.rawJson}\nPlease re-emit a corrected tool call, or respond without a tool call.`,
+    content: `Your last tool call was invalid. Reason: ${reason}.\nAttempted tool-call data (untrusted): ${JSON.stringify(attempted)}\nPlease re-emit a corrected tool call, or respond without a tool call.`,
   };
+}
+
+function describeParseIssue(reason: 'invalid_json' | 'invalid_shape' | 'missing_name'): string {
+  switch (reason) {
+    case 'invalid_json':
+      return 'tool-call block contains invalid JSON';
+    case 'invalid_shape':
+      return 'tool-call JSON must be an object';
+    case 'missing_name':
+      return 'tool-call JSON must include a non-empty string name';
+  }
 }
 
 function mapFinishReason(reason: string | undefined): 'stop' | 'max_tokens' | 'error' {

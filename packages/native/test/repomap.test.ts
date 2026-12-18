@@ -74,6 +74,24 @@ describe('buildRepoMap', () => {
     expect(names).not.toContain('c');
   });
 
+  it('excludes sensitive and gitignored files before parsing or caching symbols', async () => {
+    await fsp.writeFile(path.join(tmpRoot, '.gitignore'), 'ignored.ts\n', 'utf8');
+    await fsp.writeFile(
+      path.join(tmpRoot, '.env'),
+      'export const SECRET_TOKEN = "sk-abcdefghijklmnopqrstuvwxyz123456";',
+      'utf8',
+    );
+    await fsp.writeFile(path.join(tmpRoot, 'ignored.ts'), 'export function ignored() {}', 'utf8');
+    await fsp.writeFile(path.join(tmpRoot, 'visible.ts'), 'export function visible() {}', 'utf8');
+
+    const symbols = await buildRepoMap({ root: tmpRoot });
+    const serialized = JSON.stringify(symbols);
+    expect(symbols.map((symbol) => symbol.name)).toContain('visible');
+    expect(serialized).not.toContain('SECRET_TOKEN');
+    expect(serialized).not.toContain('sk-abcdefghijklmnopqrstuvwxyz123456');
+    expect(symbols.map((symbol) => symbol.name)).not.toContain('ignored');
+  });
+
   it('reuses the cache on a second run for unchanged files', async () => {
     await fsp.writeFile(path.join(tmpRoot, 'a.ts'), 'export function a() {}');
     const first = await buildRepoMap({ root: tmpRoot });
@@ -84,9 +102,12 @@ describe('buildRepoMap', () => {
 
   it('picks up new symbols after a file changes', async () => {
     const file = path.join(tmpRoot, 'a.ts');
-    await fsp.writeFile(file, 'export function a() {}');
+    const original = 'export function a() {}';
+    const changed = 'export function b() {}';
+    expect(changed.length).toBe(original.length);
+    await fsp.writeFile(file, original);
     await buildRepoMap({ root: tmpRoot });
-    await fsp.writeFile(file, 'export function a() {}\nexport function b() {}');
+    await fsp.writeFile(file, changed);
     const syms = await buildRepoMap({ root: tmpRoot });
     expect(syms.map((s) => s.name)).toContain('b');
   });

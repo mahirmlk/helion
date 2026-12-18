@@ -14,6 +14,7 @@ type RecordedResponse = {
   status: number;
   contentType: string;
   body: string;
+  headers?: Record<string, string>;
 };
 
 let server: ReturnType<typeof createServer>;
@@ -42,7 +43,10 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
   req.on('end', () => {
     recorded.push({ url: req.url ?? '', method: req.method ?? '', body });
     const response = nextResponse ?? { status: 200, contentType: 'text/plain', body: 'ok' };
-    res.writeHead(response.status, { 'content-type': response.contentType });
+    res.writeHead(response.status, {
+      'content-type': response.contentType,
+      ...response.headers,
+    });
     res.end(response.body);
   });
 }
@@ -155,6 +159,7 @@ describe('OpenAICompatProvider — streaming', () => {
       status: 500,
       contentType: 'application/json',
       body: JSON.stringify({ error: { message: 'boom', type: 'server_error' } }),
+      headers: { 'retry-after': '0.25' },
     };
     const provider = new OpenAICompatProvider({
       apiKey: 'test',
@@ -173,6 +178,7 @@ describe('OpenAICompatProvider — streaming', () => {
     expect(err).toBeTruthy();
     if (err?.type === 'error') {
       expect(err.error.message).toContain('500');
+      expect(err.error.retryAfterMs).toBe(250);
     }
   });
 });

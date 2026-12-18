@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { useAppStore } from '../../state/store.js';
 import type { ChatMessage } from '../../state/types.js';
 import { AssistantMessage } from './AssistantMessage.js';
@@ -10,10 +11,19 @@ export function MessageList(): React.ReactElement {
   const search = useChatSearch();
   const query = search?.query ?? '';
   const activeMessageId = search?.activeMessageId ?? null;
-  const visible = messages.filter(
-    (m) => !(m.role === 'info' && m.toolName !== undefined) && m.role !== 'permission',
+  // Derived once per messages array; row components are memoized on
+  // message identity, so a streaming flush only re-renders the live tail.
+  const visible = useMemo(
+    () =>
+      messages.filter(
+        (m) => !(m.role === 'info' && m.toolName !== undefined) && m.role !== 'permission',
+      ),
+    [messages],
   );
-  const lastUserText = messages.findLast((m) => m.role === 'user')?.text ?? '';
+  const lastUserText = useMemo(
+    () => messages.findLast((m) => m.role === 'user')?.text ?? '',
+    [messages],
+  );
   return (
     <div className="message-list">
       {visible.map((m) => (

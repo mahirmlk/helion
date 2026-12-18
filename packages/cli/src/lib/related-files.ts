@@ -9,8 +9,11 @@ import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import type { Message } from '@helion/agent-core';
 import { ApproxTokenizer, type RelatedFile, RelatedFileResolver } from '@helion/context';
+import { isWithin, resolveReal } from '@helion/fs';
+import { walkFiles } from '@helion/rag';
+import { isSensitivePath } from '@helion/security';
 
-const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', '.next', '.helion', '.turbo', 'target']);
+const MAX_RELATED_FILES = 5_000;
 const SKIP_EXTS = new Set([
   '.png',
   '.jpg',
@@ -38,29 +41,13 @@ function buildFileLister(): (cwd: string) => Promise<string[]> {
 }
 
 async function walkRepo(cwd: string): Promise<string[]> {
-  const out: string[] = [];
-  async function walk(dir: string, rel: string): Promise<void> {
-    let entries: import('node:fs').Dirent[];
-    try {
-      entries = await fsp.readdir(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    entries.sort((a, b) => a.name.localeCompare(b.name));
-    for (const e of entries) {
-      const childRel = rel ? `${rel}/${e.name}` : e.name;
-      if (e.isDirectory()) {
-        if (SKIP_DIRS.has(e.name)) continue;
-        await walk(path.join(dir, e.name), childRel);
-      } else if (e.isFile()) {
-        const ext = path.extname(e.name).toLowerCase();
-        if (SKIP_EXTS.has(ext)) continue;
-        out.push(childRel);
-      }
-    }
-  }
-  await walk(cwd, '');
-  return out;
+  const fullPaths = await walkFiles(cwd, {
+    excludeDirs: ['.helion'],
+    maxFiles: MAX_RELATED_FILES,
+  });
+  return fullPaths
+    .filter((file) => !SKIP_EXTS.has(path.extname(file).toLowerCase()))
+    .map((file) => path.relative(cwd, file).replaceAll('\\', '/'));
 }
 
 /**
@@ -129,11 +116,46 @@ export function createRelatedFilesProvider(
       files,
       sessionMemory: [...memory],
       readFile: async (p: string) => {
-        const abs = path.resolve(cwd, p);
+        if (isSensitivePath(p)) return null;
+        let abs: string;
         try {
-          const st = await fsp.stat(abs);
-          if (!st.isFile() || st.size > 100_000) return null;
-          return await fsp.readFile(abs, 'utf8');
+          abs = await resolveReal(p, cwd, { followSymlinks: true });
+          const [rootReal, fileReal] = await Promise.all([fsp.realpath(cwd), fsp.realpath(abs)]);
+          const realRelative = path.relative(rootReal, fileReal).replaceAll('\\', '/');
+          if (
+            realRelative.length === 0 ||
+            realRelative === '..' ||
+            realRelative.startsWith('../') ||
+            path.isAbsolute(realRelative) ||
+            isSensitivePath(realRelative)
+          ) {
+            return null;
+          }
+          const handle = await fsp.open(fileReal, 'r');
+          try {
+            const st = await handle.stat();
+            if (!st.isFile() || st.nlink > 1 || st.size > 100_000) return null;
+            const openedReal = await fsp.realpath(fileReal);
+            if (!isWithin(openedReal, rootReal)) return null;
+            const currentPath = await resolveReal(p, cwd, { followSymlinks: true });
+            const currentStat = await fsp.stat(currentPath);
+            if (st.dev !== currentStat.dev || st.ino !== currentStat.ino) return null;
+            const bytes = await handle.readFile();
+            const afterRead = await handle.stat();
+            if (
+              st.dev !== afterRead.dev ||
+              st.ino !== afterRead.ino ||
+              st.size !== afterRead.size ||
+              st.mtimeMs !== afterRead.mtimeMs ||
+              st.ctimeMs !== afterRead.ctimeMs ||
+              bytes.byteLength > 100_000
+            ) {
+              return null;
+            }
+            return bytes.toString('utf8');
+          } finally {
+            await handle.close();
+          }
         } catch {
           return null;
         }

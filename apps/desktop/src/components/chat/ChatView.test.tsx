@@ -21,7 +21,7 @@ beforeEach(() => {
     projects: [],
     openFile: null,
     contextChips: [],
-    sendUserMessage: vi.fn(async () => undefined),
+    sendUserMessage: vi.fn(async () => true),
   });
 });
 

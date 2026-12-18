@@ -1,6 +1,12 @@
 import type { JSONSchema, Tool } from '@helion/agent-core';
 import { errorResult, textResult } from '@helion/agent-core';
-import { runArray, validateUrl } from './run.js';
+import {
+  type FetchLike,
+  type PinnedFetchOptions,
+  guardedFetch,
+  pinnedFetch,
+} from '@helion/security';
+import { validateUrl } from './run.js';
 
 export const WebReadParameters: JSONSchema = {
   type: 'object',
@@ -46,14 +52,24 @@ export function buildWebReadArgs(
   return args;
 }
 
-export function createWebReadTool(): Tool {
+export function createWebReadTool(
+  deps: { fetchImpl?: FetchLike; resolve?: PinnedFetchOptions['resolve'] } = {},
+): Tool {
+  const fetchPage = guardedFetch({
+    fetchImpl:
+      deps.fetchImpl ??
+      pinnedFetch({
+        maxResponseBytes: 500_000,
+        ...(deps.resolve ? { resolve: deps.resolve } : {}),
+      }),
+  });
   return {
     name: 'web_read',
     description:
       'Read any web page and extract its content as clean text or markdown. Uses Jina Reader for clean extraction. Works on articles, documentation, blogs, and any public URL. Set "selector" to target a specific region of the page (CSS selector).',
     parameters: WebReadParameters,
     tags: ['network', 'read-only'],
-    execute: async (args) => {
+    execute: async (args, toolCtx) => {
       const {
         url,
         format = 'markdown',
@@ -63,20 +79,48 @@ export function createWebReadTool(): Tool {
         format?: string;
         selector?: string;
       };
-      validateUrl(url);
-      const curlArgs = buildWebReadArgs(
-        url,
-        selector === undefined ? { format } : { format, selector },
-      );
-      const result = await runArray('curl', curlArgs, {
-        cwd: process.cwd(),
-        timeoutMs: 30_000,
-        maxOutputBytes: 500_000,
-      });
-      if (result.exitCode !== 0) {
-        return errorResult(`[error] Failed to read URL: ${result.stderr}`);
+      try {
+        validateUrl(url);
+      } catch (error) {
+        return errorResult(
+          `[error] Invalid URL: ${error instanceof Error ? error.message : String(error)}`,
+          'E_INVALID_ARGUMENTS',
+        );
       }
-      return textResult(result.stdout || '[empty response]');
+      const headers = new Headers();
+      if (format === 'text') headers.set('X-Return-Format', 'text');
+      if (selector !== undefined) {
+        if (selector.length > 200 || hasControlChar(selector)) {
+          return errorResult(
+            `invalid selector: ${JSON.stringify(selector)}`,
+            'E_INVALID_ARGUMENTS',
+          );
+        }
+        headers.set('X-Target-Selector', selector);
+      }
+      try {
+        const signal = AbortSignal.any([toolCtx.abortSignal, AbortSignal.timeout(30_000)]);
+        const response = await fetchPage(`https://r.jina.ai/${url}`, {
+          headers,
+          signal,
+        });
+        if (!response.ok) {
+          return errorResult(
+            `[error] Failed to read URL: HTTP ${response.status}`,
+            'E_NETWORK_FETCH',
+          );
+        }
+        const body = await response.text();
+        return textResult(body || '[empty response]');
+      } catch (error) {
+        if (toolCtx.abortSignal.aborted) {
+          throw new Error('aborted: web_read was cancelled');
+        }
+        return errorResult(
+          `[error] Failed to read URL: ${error instanceof Error ? error.message : String(error)}`,
+          'E_NETWORK_FETCH',
+        );
+      }
     },
   };
 }

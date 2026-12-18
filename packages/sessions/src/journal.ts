@@ -19,7 +19,9 @@ export type JournalEntry = {
   seq: number;
   path: string;
   content: string;
+  previousExists?: boolean;
   nextContent?: string;
+  nextExists?: boolean;
   recordedAt: number;
 };
 
@@ -44,6 +46,8 @@ export function serializeJournalEntry(e: JournalEntry): string {
     seq: e.seq,
     path: e.path,
     content: e.content,
+    ...(e.previousExists !== undefined ? { previousExists: e.previousExists } : {}),
+    ...(e.nextExists !== undefined ? { nextExists: e.nextExists } : {}),
     ...(e.nextContent !== undefined ? { nextContent: e.nextContent } : {}),
     recordedAt: e.recordedAt,
   });
@@ -58,6 +62,8 @@ export function parseJournalLine(line: string): JournalEntry | null {
       seq?: unknown;
       path?: unknown;
       content?: unknown;
+      previousExists?: unknown;
+      nextExists?: unknown;
       nextContent?: unknown;
       recordedAt?: unknown;
     };
@@ -73,6 +79,8 @@ export function parseJournalLine(line: string): JournalEntry | null {
       seq: obj.seq,
       path: obj.path,
       content: obj.content,
+      ...(typeof obj.previousExists === 'boolean' ? { previousExists: obj.previousExists } : {}),
+      ...(typeof obj.nextExists === 'boolean' ? { nextExists: obj.nextExists } : {}),
       ...(typeof obj.nextContent === 'string' ? { nextContent: obj.nextContent } : {}),
       recordedAt: typeof obj.recordedAt === 'number' ? obj.recordedAt : Date.now(),
     };
@@ -129,9 +137,25 @@ export async function readJournalEntries(dir: string, sessionId: string): Promis
  * committed its rows.
  */
 export async function truncateJournal(dir: string, sessionId: string): Promise<void> {
+  await rewriteJournal(dir, sessionId, []);
+}
+
+/**
+ * Atomically replaces the log with exactly `entries` (write-tmp-then-
+ * rename). Used by the flush's second phase to drop only the entries it
+ * just committed, preserving any a concurrent process appended in the
+ * meantime — a blind truncate-to-empty would erase those. A failed
+ * rename leaves the original log in place (replay is idempotent).
+ */
+export async function rewriteJournal(
+  dir: string,
+  sessionId: string,
+  entries: readonly JournalEntry[],
+): Promise<void> {
   const p = journalPath(dir, sessionId);
   const tmp = `${p}${JOURNAL_TMP_SUFFIX}${process.pid}-${Date.now()}`;
-  await fsp.writeFile(tmp, '', 'utf8');
+  const content = entries.map((e) => `${serializeJournalEntry(e)}\n`).join('');
+  await fsp.writeFile(tmp, content, 'utf8');
   try {
     await fsp.rename(tmp, p);
   } catch {

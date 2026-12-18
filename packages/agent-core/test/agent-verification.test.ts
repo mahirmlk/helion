@@ -10,16 +10,25 @@ import {
 import { NullProvider } from './fixtures/null-provider.js';
 
 function result(status: VerificationStatus): VerificationResult {
+  const checkStatus =
+    status === 'tests_failed'
+      ? 'failed'
+      : status === 'environment_blocked'
+        ? 'blocked'
+        : status === 'tests_not_run'
+          ? 'skipped'
+          : 'passed';
   return {
     status,
     checks: [
       {
         name: 'typecheck',
         command: 'bun run typecheck',
-        status: status === 'tests_failed' ? 'failed' : 'passed',
-        exitCode: status === 'tests_failed' ? 1 : 0,
+        status: checkStatus,
+        ...(status === 'tests_failed' ? { exitCode: 1 } : {}),
+        ...(status === 'verified_success' ? { exitCode: 0 } : {}),
         durationMs: 5,
-        summary: status === 'tests_failed' ? 'one error' : 'ok',
+        summary: status === 'tests_failed' ? 'one error' : checkStatus,
       },
     ],
     startedAt: 1,
@@ -95,6 +104,22 @@ describe('Agent — verification is part of the run outcome', () => {
       permissions: new AutoApprovePermissionEngine(),
     });
     expect(terminal(await run(agent)).verification).toBe('tests_failed');
+  });
+
+  it('preserves an environment-blocked verification on the terminal event', async () => {
+    const provider = new NullProvider({
+      scripts: [
+        { toolCalls: [{ id: 'tc_1', name: 'verify', arguments: {} }], finishReason: 'tool_use' },
+        { textDeltas: ['done'] },
+      ],
+    });
+    const agent = new Agent({
+      provider,
+      tools: [verifyTool('environment_blocked')],
+      systemPrompt: 'x',
+      permissions: new AutoApprovePermissionEngine(),
+    });
+    expect(terminal(await run(agent)).verification).toBe('environment_blocked');
   });
 
   it('omits verification when nothing was checked', async () => {

@@ -1,6 +1,8 @@
-import type { Message, ModelProvider, Tool } from '@helion/agent-core';
+import path from 'node:path';
+import type { Message, ModelProvider, PermissionDecision, Tool } from '@helion/agent-core';
+import { acquireWorkspaceLease } from '@helion/fs';
 import { type McpEvent, McpRegistry, loadMcpConfig } from '@helion/mcp';
-import type { StaticRuleConfig } from '@helion/permissions';
+import { PermissionLocalStore, type StaticRuleConfig } from '@helion/permissions';
 import { type SessionMetadata, SessionStore } from '@helion/sessions';
 import { render } from 'ink';
 import React from 'react';
@@ -11,8 +13,9 @@ import {
   isGitRepo,
   sessionBranchName,
 } from '../lib/git.js';
-import { shouldStartMcp, stripUntrustedLocalhostOptIn } from '../lib/mcp-guard.js';
-import { projectSessionsDir } from '../lib/paths.js';
+import { wrapToolsWithHooks } from '../lib/hooks.js';
+import { splitMcpConfigByTrust } from '../lib/mcp-guard.js';
+import { defaultConfigDir, ensureProjectSessionsDir, workspaceLeaseDir } from '../lib/paths.js';
 import { loadRuntimePermissions } from '../lib/permissions.js';
 import { attachSessionJournal } from '../lib/session-journal.js';
 import { useCliStore } from '../state/store.js';
@@ -22,6 +25,7 @@ import { summarizeRegistry } from './mcp.js';
 
 export type ChatFlags = {
   cwd: string;
+  dataDir?: string;
   model?: string;
   resume?: string;
   system?: string;
@@ -39,6 +43,15 @@ export type ChatFlags = {
 };
 
 export async function runChat(flags: ChatFlags): Promise<void> {
+  const lease = await acquireWorkspaceLease(flags.cwd, workspaceLeaseDir(flags.dataDir));
+  try {
+    await runChatWithLease(flags);
+  } finally {
+    await lease.release();
+  }
+}
+
+async function runChatWithLease(flags: ChatFlags): Promise<void> {
   await loadTheme();
   useCliStore.getState().setThemeId(themeRegistry.currentId());
 
@@ -51,7 +64,7 @@ export async function runChat(flags: ChatFlags): Promise<void> {
 
   // One store for the whole interactive session: resume loads, record
   // creation, journaling, and the live ChatApp all share it.
-  const store = new SessionStore(projectSessionsDir(flags.cwd));
+  const store = new SessionStore(ensureProjectSessionsDir(flags.cwd, flags.dataDir));
   await store.init();
 
   if (flags.resume || flags.fork) {
@@ -107,7 +120,7 @@ export async function runChat(flags: ChatFlags): Promise<void> {
           id: sessionId,
           cwd: flags.cwd,
           model: provider?.model ?? 'none',
-          title: 'Untitled session',
+          // No title: the store assigns defaultSessionTitle (date + short id).
           ...(originalBranch ? { originalBranch } : {}),
           ...(currentBranch ? { currentBranch } : {}),
         });
@@ -120,7 +133,14 @@ export async function runChat(flags: ChatFlags): Promise<void> {
   // The mutation journal makes every file mutation durably recorded before
   // it commits — write, edit, and rules updates all restore from it — and
   // drops the stale retrieval index when the tree changes.
-  attachSessionJournal(builtInFileStore(), store, sessionId, flags.cwd);
+  // Getter, not the launch ID: in-app resume/new must journal under the
+  // active session, never the session the process started with.
+  attachSessionJournal(
+    builtInFileStore(),
+    store,
+    () => useCliStore.getState().sessionId,
+    flags.cwd,
+  );
 
   let recentSessions: SessionMetadata[] = [];
   try {
@@ -136,6 +156,17 @@ export async function runChat(flags: ChatFlags): Promise<void> {
     cwd: flags.cwd,
   });
 
+  // Populate the Ctrl+N model cycle at boot (it was never set, so cycling
+  // always reported "only one model configured"). Best-effort: a malformed
+  // config already failed fast in the entry point's provider resolution.
+  try {
+    const { buildModelCycle, loadModelsConfig } = await import('../lib/models-config.js');
+    const loaded = await loadModelsConfig();
+    useCliStore.getState().setModelCycle(buildModelCycle(loaded.config));
+  } catch {
+    useCliStore.getState().setModelCycle([]);
+  }
+
   const events: McpEvent[] = [];
   const registry = new McpRegistry({
     onEvent: (ev) => {
@@ -143,35 +174,31 @@ export async function runChat(flags: ChatFlags): Promise<void> {
     },
   });
   try {
-    const {
-      config,
-      path: cfgPath,
-      explicit,
-    } = await loadMcpConfig({
+    const { config, explicit, projectTrustFingerprint, serverOrigins } = await loadMcpConfig({
       ...(flags.mcpConfigPath ? { explicitPath: flags.mcpConfigPath } : {}),
       cwd: flags.cwd,
+      userConfigPath: path.join(defaultConfigDir(), 'mcp.json'),
     });
     if (Object.keys(config.servers).length > 0) {
-      const ALLOW = process.env.HELION_ALLOW_PROJECT_MCP === '1';
-      const decision = shouldStartMcp({
-        configPath: cfgPath,
-        explicit,
-        cwd: flags.cwd,
-        allowProjectMcp: ALLOW,
+      const approved = process.env.HELION_TRUST_PROJECT_MCP_SHA256;
+      const hasProjectServers = Object.values(serverOrigins).includes('project');
+      const projectTrusted =
+        explicit ||
+        !hasProjectServers ||
+        (projectTrustFingerprint !== undefined && approved === projectTrustFingerprint);
+      const { trusted, skippedProject } = splitMcpConfigByTrust(config, serverOrigins, {
+        projectTrusted,
       });
-      if (decision.action === 'start') {
-        // A project config may not opt into loopback MCP servers.
-        const trusted = stripUntrustedLocalhostOptIn(config, {
-          configPath: cfgPath,
-          explicit,
-          cwd: flags.cwd,
-        });
+      if (skippedProject.length > 0) {
+        process.stderr.write(
+          `helion: project MCP servers (${skippedProject.join(', ')}) are untrusted or changed; review the config and resolved server settings, then set HELION_TRUST_PROJECT_MCP_SHA256=${projectTrustFingerprint ?? '<fingerprint unavailable>'} to approve them for this workspace. Other MCP servers still start.\n`,
+        );
+      }
+      if (Object.keys(trusted.servers).length > 0) {
         await registry.startAll(trusted);
-      } else {
-        process.stderr.write(`helion: ${decision.reason}\n`);
       }
     }
-    const mcpTools = registry.tools();
+    const mcpTools = await wrapToolsWithHooks(registry.tools(), flags.cwd);
     const allTools = mergeTools(flags.tools, mcpTools);
     const env = process.env as Record<string, string>;
     const rules = await loadProjectRules(flags.cwd);
@@ -181,12 +208,14 @@ export async function runChat(flags: ChatFlags): Promise<void> {
     // a hard error: the operator would otherwise believe their rules are in
     // force when they are not.
     let permissionRules: StaticRuleConfig = {};
+    let permissionDefaultDecision: PermissionDecision | undefined;
     try {
       const loaded = await loadRuntimePermissions({
         cwd: flags.cwd,
         ...(flags.permissionsPath !== undefined ? { explicitPath: flags.permissionsPath } : {}),
       });
       permissionRules = loaded.rules;
+      if (loaded.hasConfiguredDefault) permissionDefaultDecision = loaded.defaultDecision;
     } catch (err) {
       process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
       process.exitCode = 1;
@@ -202,11 +231,14 @@ export async function runChat(flags: ChatFlags): Promise<void> {
         ...(rules ? { rules } : {}),
         cwd: flags.cwd,
         env,
+        gitBranches,
         ...(currentBranch ? { branch: currentBranch } : {}),
         recentSessions,
         ...(flags.plan !== undefined ? { plan: flags.plan } : {}),
         ...(flags.yolo ? { yolo: true } : {}),
         permissionRules,
+        permissionLocalStore: PermissionLocalStore.forProject(flags.cwd, defaultConfigDir()),
+        ...(permissionDefaultDecision !== undefined ? { permissionDefaultDecision } : {}),
         providerFactory: flags.providerFactory,
         sessionStore: store,
         ...(repoMap ? { repoMap } : {}),

@@ -2,7 +2,7 @@
 //
 // Animations are driven by a shared monotonic clock and advanced with
 // delta-times, never frame counts, so they run at identical speed across the
-// CLI, tests and (eventually) the Rust addon.
+// CLI and tests.
 
 export type SpinnerFrames = {
   dots: readonly string[];

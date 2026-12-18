@@ -2,7 +2,7 @@
 
 ---
 
-> **DELIVERY STATUS: ✅ DELIVERED** — Phase 8 was completed as planned. The native render engine (`@helion/native`) provides high-performance terminal rendering with double-buffered `Screen`, incremental `CellPatch` diffs, ANSI/SGR styling, unicode width/wrap/truncate, `FrameScheduler`, `PerformanceMonitor`, and a Rust napi-rs addon with TypeScript fallback. The `StreamPainter` CLI hot path bypasses React/Ink entirely for ~60fps streaming. Animation system (`Tween`, `Spring`, `Spinner`, `Blink`, `Pulse`, `Typewriter`) is operational. See `packages/native/src/render/` and `packages/cli/src/render/` for the current implementations.
+> **HISTORICAL PLAN STATUS:** The renderer and stream-painting work was delivered, but the Rust napi-rs addon is deferred under Q-012 in [`UPDATE.md`](../../UPDATE.md). Product loaders use the TypeScript implementation only; the archived plan's Rust-backend wording is not a statement about the current shipping runtime. The `StreamPainter` CLI path bypasses React/Ink for terminal updates. See `packages/native/src/render/` and `packages/cli/src/render/` for current implementations.
 
 ---
 

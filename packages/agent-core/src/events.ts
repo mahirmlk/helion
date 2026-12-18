@@ -121,6 +121,12 @@ type AgentEventPayload =
       total_duration_ms?: number;
       /** Machine-readable error category, when the tool returned one. */
       error_code?: string;
+      /**
+       * Tool-reported execution metadata (e.g. sandbox backend and
+       * lifecycle phase for shell tools). Copied from the tool result;
+       * consumers that ignore unknown fields are unaffected.
+       */
+      meta?: Record<string, string>;
       origin?: ToolOrigin;
       source?: string;
       /** Structured form of the result when the tool returned one; lets a UI
@@ -167,11 +173,16 @@ type AgentEventPayload =
     }
   | {
       type: 'usage';
+      /** Provider-reported uncached input tokens; cache buckets are separate. */
       input_tokens: number;
       output_tokens: number;
       cache_read_input_tokens?: number;
       cache_creation_input_tokens?: number;
       cost_usd: number;
+      /** Provider counts when supplied, otherwise the provider's local estimator. */
+      token_source: 'provider' | 'estimated' | 'mixed';
+      /** Helion's model catalog estimate; no provider-reported billing is available. */
+      cost_source: 'catalog_estimate' | 'unavailable';
     }
   | ({
       type: 'compaction';

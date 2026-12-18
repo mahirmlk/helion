@@ -5,7 +5,7 @@ export type ScriptedResponse = {
   textDeltas?: string[];
   toolCalls?: Array<{ id: string; name: string; arguments: unknown }>;
   finishReason?: string;
-  usage?: { input_tokens: number; output_tokens: number };
+  usage?: { input_tokens?: number; output_tokens?: number };
 };
 
 export class NullProvider implements ModelProvider {
@@ -22,6 +22,13 @@ export class NullProvider implements ModelProvider {
   private readonly scripts: ScriptedResponse[];
   public callCount = 0;
   public lastRequest: CompletionRequest | null = null;
+  public lastSwitched: NullProvider | null = null;
+
+  withModel(model: string): NullProvider {
+    const next = new NullProvider({ model, scripts: this.scripts });
+    this.lastSwitched = next;
+    return next;
+  }
 
   constructor(options: { model?: string; scripts: ScriptedResponse[] }) {
     this.model = options.model ?? 'null/test-model';

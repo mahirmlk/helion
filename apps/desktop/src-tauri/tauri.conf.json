@@ -7,7 +7,10 @@
   "build": {
     "beforeDevCommand": "bun run dev",
     "devUrl": "http://127.0.0.1:1420",
-    "beforeBuildCommand": "bun run build:sidecar && bun run build",
+    "beforeBuildCommand": {
+      "script": "node ../../scripts/build-desktop.mjs",
+      "cwd": ".."
+    },
     "frontendDist": "../dist"
   },
   "app": {
@@ -26,7 +29,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data: https:; connect-src 'self' ipc: http://ipc.localhost; worker-src 'self' blob:; font-src 'self' data:"
+      "csp": "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; worker-src 'self' blob:; font-src 'self' data:"
     }
   },
   "bundle": {
@@ -43,7 +46,8 @@
     "shortDescription": "Helion: dual-interface AI agent harness",
     "longDescription": "Helion Desktop is a Tauri-2 shell over the Helion headless agent core. Three-pane UI: file tree / Monaco editor on the left, chat in the middle, and a status bar at the bottom.",
     "externalBin": [
-      "bin/helion"
+      "bin/helion",
+      "bin/helion-sandbox"
     ]
   },
   "plugins": {

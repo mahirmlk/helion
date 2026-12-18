@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { AgentRules, Tool, ToolContext } from '@helion/agent-core';
 import { createReviewTool, createSubagentTool } from '@helion/agent-core';
 import { FileStore, GroundingTracker, IgnoreMatcher, defaultIgnoreRules } from '@helion/fs';
+import { HookRunner } from '@helion/hooks';
 import {
   DefaultServerRegistry,
   type Diagnostic,
@@ -10,11 +11,15 @@ import {
   createLspTools,
   formatDiagnostic,
 } from '@helion/lsp';
+import { createReachTools } from '@helion/reach';
+import { loadSubagents } from '@helion/subagents';
 import {
   type EditDiagnosticsProvider,
   createBuiltinTools,
   createUpdateRulesTool,
 } from '@helion/tools';
+import { loadExtensionContext } from './extensions.js';
+import { withHooks } from './hooks.js';
 import { loadProjectRules as loadProjectRuleSourceRules } from './project-rules.js';
 
 export type ToolSource =
@@ -23,6 +28,7 @@ export type ToolSource =
   | 'shell'
   | 'search'
   | 'edit'
+  | 'network'
   | 'subagent'
   | 'lsp';
 
@@ -57,6 +63,7 @@ const TOOL_SPECS: ReadonlyArray<{
   },
   { name: 'glob', description: 'List files matching a glob', source: 'search' },
   { name: 'grep', description: 'Search file contents', source: 'search' },
+  { name: 'web_read', description: 'Read a public web page', source: 'network' },
   {
     name: 'subagent',
     description: 'Spawn an isolated subagent with a fresh context for a focused task',
@@ -127,13 +134,27 @@ export async function listBuiltInTools(opts: ListBuiltInToolsOptions): Promise<T
   const reviewTools = ['read', 'glob', 'grep']
     .map((n) => byName.get(n))
     .filter((t): t is Tool => t !== undefined);
-  return [
+  // Named subagent definitions (.helion/agents/*.json + plugin agents) are
+  // enforced by the subagent tool: tool allow/denylists, prompt additions,
+  // and model pins apply when the model spawns by that name.
+  const extensions = await loadExtensionContext({ cwd: cwdRoot });
+  const subagentRegistry = await loadSubagents(cwdRoot, extensions.pluginSubagentDirs);
+  const definitions = new Map(
+    subagentRegistry
+      .names()
+      .map((name) => subagentRegistry.get(name))
+      .filter((def): def is NonNullable<typeof def> => def !== undefined)
+      .map((def) => [def.name, def] as const),
+  );
+  const assembled: Tool[] = [
     ...tools,
+    ...createReachTools(),
     createUpdateRulesTool(fs, { grounding }),
-    createSubagentTool({ tools: subagentTools }),
+    createSubagentTool({ tools: subagentTools, definitions }),
     createReviewTool({ tools: reviewTools }),
     ...(lspEnabled ? createLspTools({ manager: lspManager }) : []),
   ];
+  return withHooks(assembled, new HookRunner(extensions.hookConfig), cwdRoot);
 }
 
 /**
@@ -159,7 +180,7 @@ async function buildFileStore(cwd: string): Promise<FileStore> {
   await fsp.access(root).catch(() => {
     // cwd missing is non-fatal; tools will report errors when invoked.
   });
-  const store = new FileStore(root, matcher);
+  const store = new FileStore(root, matcher, { requireMutationJournal: true });
   activeFileStore = store;
   return store;
 }
@@ -167,7 +188,7 @@ async function buildFileStore(cwd: string): Promise<FileStore> {
 /**
  * The FileStore the built-in tools were built around, if they were. Surfaces
  * attach the session's mutation journal to it (`setMutationJournal`) once the
- * session exists, so every file mutation is journaled before it commits.
+ * session exists. Mutations fail closed until that journal is attached.
  */
 let activeFileStore: FileStore | undefined;
 

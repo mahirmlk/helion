@@ -1,28 +1,38 @@
-import { useCallback, useState } from 'react';
+import { formatTokens } from '@helion/ui';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import type React from 'react';
 import { loadJson, saveJson } from '../../lib/persist.js';
+import { getGitBranch, getSandboxStatus } from '../../state/ipc.js';
+import type { AgentAction } from '../../state/slices/chat.js';
+import { useAppStore } from '../../state/store.js';
 import { IconPanelRight } from '../../ui/icons.js';
 import { EmptyState, IconButton } from '../../ui/index.js';
-import { DiffView } from '../files/DiffView.js';
 import { FilesView } from '../files/FilesView.js';
-import { TerminalPanel } from '../terminal/TerminalPanel.js';
 
-export type UtilityTabId = 'files' | 'preview' | 'diff' | 'terminal' | 'inspector';
+export type UtilityTabId = 'outputs' | 'run' | 'sources' | 'files' | 'diff';
 
-export const UTILITY_TABS: UtilityTabId[] = ['files', 'preview', 'diff', 'terminal', 'inspector'];
+export const UTILITY_TABS: UtilityTabId[] = ['outputs', 'run', 'sources', 'files', 'diff'];
+
+const UTILITY_TAB_LABEL: Record<UtilityTabId, string> = {
+  outputs: 'Outputs',
+  run: 'Run',
+  sources: 'Sources',
+  files: 'Files',
+  diff: 'Diff',
+};
 
 const UTILITY_STORAGE_KEY = 'helion.utility.v1';
-
-export const UTILITY_DEFAULT_PCT = 32;
-export const UTILITY_MIN_PCT = 22;
-export const UTILITY_MAX_PCT = 55;
 
 type UtilityPersisted = {
   collapsed: boolean;
   tab: UtilityTabId;
 };
 
-const UTILITY_DEFAULTS: UtilityPersisted = { collapsed: false, tab: 'files' };
+const UTILITY_DEFAULTS: UtilityPersisted = { collapsed: false, tab: 'outputs' };
+const DiffView = lazy(async () => {
+  const module = await import('../files/DiffView.js');
+  return { default: module.DiffView };
+});
 
 function isUtilityTab(value: unknown): value is UtilityTabId {
   return typeof value === 'string' && (UTILITY_TABS as string[]).includes(value);
@@ -82,6 +92,208 @@ export type UtilityPanelProps = {
   onCollapse: () => void;
 };
 
+/** Files the run actually read, from recorded read-tool actions (deduped). */
+export function deriveReadSources(actions: readonly AgentAction[]): string[] {
+  const seen = new Set<string>();
+  const sources: string[] = [];
+  for (const action of actions) {
+    if (!action.toolName.toLowerCase().includes('read') || action.target === null) continue;
+    if (!seen.has(action.target)) {
+      seen.add(action.target);
+      sources.push(action.target);
+    }
+  }
+  return sources;
+}
+
+function openConfirmedFile(path: string): void {
+  const state = useAppStore.getState();
+  state.setOpenFile({ path, content: '', dirty: false, loadedAt: Date.now() });
+  state.navigate({ name: 'files' });
+}
+
+function OutputsTab(): React.ReactElement {
+  const changeRecords = useAppStore((s) => s.changeRecords);
+  if (changeRecords.length === 0) {
+    return (
+      <EmptyState
+        title="No confirmed outputs yet"
+        description="Files Helion actually writes during this run will appear here. Proposed edits do not count."
+      />
+    );
+  }
+  return (
+    <ul className="utility-output-list" aria-label="Confirmed outputs">
+      {changeRecords.map((record) => (
+        <li key={record.toolCallId}>
+          <button
+            type="button"
+            className="utility-output-item"
+            title={`Open ${record.path}`}
+            onClick={() => openConfirmedFile(record.path)}
+          >
+            <span>
+              {record.path}
+              <span className="utility-output-sub">{`${record.toolName} · Confirmed change`}</span>
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function SourcesTab(): React.ReactElement {
+  const agentActions = useAppStore((s) => s.agentActions);
+  const sources = deriveReadSources(agentActions);
+  if (sources.length === 0) {
+    return (
+      <EmptyState
+        title="No read sources recorded"
+        description="Files the run reads during this session will be listed here."
+      />
+    );
+  }
+  return (
+    <ul className="utility-output-list" aria-label="Sources read this run">
+      {sources.map((path) => (
+        <li key={path}>
+          <button
+            type="button"
+            className="utility-output-item"
+            title={`Open ${path}`}
+            onClick={() => openConfirmedFile(path)}
+          >
+            <span>{path}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function outcomeLabel(outcome: ReturnType<typeof useAppStore.getState>['turnOutcome']): string {
+  if (outcome === null) return 'Idle';
+  switch (outcome.kind) {
+    case 'completed':
+      return outcome.checks === 'passed'
+        ? 'Completed · checks passed'
+        : outcome.checks === 'failed'
+          ? 'Completed · check failed'
+          : outcome.checks === 'blocked'
+            ? 'Completed · could not verify'
+            : 'Completed · no checks ran';
+    case 'plan':
+      return 'Plan ready';
+    case 'aborted':
+      return 'Stopped';
+    case 'limit':
+      return 'Limit reached';
+    case 'error':
+      return 'Failed';
+  }
+}
+
+function elapsedLabel(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const mm = String(Math.floor(total / 60)).padStart(2, '0');
+  const ss = String(total % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
+
+function RunTab(): React.ReactElement {
+  const cwd = useAppStore((s) => s.cwd);
+  const [branch, setBranch] = useState<string | null>(null);
+  const [allowNetwork, setAllowNetwork] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (cwd.length === 0) {
+      setBranch(null);
+      return;
+    }
+    void getGitBranch(cwd)
+      .then((value) => {
+        if (!cancelled) setBranch(value);
+      })
+      .catch(() => {
+        if (!cancelled) setBranch(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [cwd]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getSandboxStatus()
+      .then((status) => {
+        if (!cancelled) setAllowNetwork(status.allowNetwork);
+      })
+      .catch(() => {
+        if (!cancelled) setAllowNetwork(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const running = useAppStore((s) => s.running);
+  const error = useAppStore((s) => s.error);
+  const turnOutcome = useAppStore((s) => s.turnOutcome);
+  const sessionMode = useAppStore((s) => s.sessionMode);
+  const model = useAppStore((s) => s.model);
+  const runStartedAt = useAppStore((s) => s.runStartedAt);
+  const runEndedAt = useAppStore((s) => s.runEndedAt);
+  const lastUsage = useAppStore((s) => s.lastUsage);
+  const agentActions = useAppStore((s) => s.agentActions);
+  const changeRecords = useAppStore((s) => s.changeRecords);
+
+  const status = running ? 'Working' : error !== null ? 'Error' : outcomeLabel(turnOutcome);
+  const duration =
+    runStartedAt !== null && runEndedAt !== null
+      ? elapsedLabel(Math.max(0, runEndedAt - runStartedAt))
+      : running && runStartedAt !== null
+        ? 'in progress'
+        : '—';
+  const tokens = lastUsage
+    ? `${lastUsage.tokenSource}: in ${formatTokens(lastUsage.inputTokens + lastUsage.cacheReadTokens + lastUsage.cacheCreationTokens)} / out ${formatTokens(lastUsage.outputTokens)}`
+    : '—';
+  const cost = lastUsage
+    ? lastUsage.costSource === 'catalog_estimate'
+      ? `~$${lastUsage.costUsd.toFixed(4)} estimate`
+      : 'Unavailable'
+    : '—';
+
+  const facts: Array<[string, string]> = [
+    ['Status', status],
+    ['Mode', sessionMode ?? '—'],
+    ...(branch !== null ? ([['Branch', branch]] as Array<[string, string]>) : []),
+    ['Model', model ?? '—'],
+    [
+      'Network',
+      allowNetwork === null ? '—' : allowNetwork ? 'Allowed by policy' : 'Shell network disabled',
+    ],
+    ['Started', runStartedAt !== null ? new Date(runStartedAt).toLocaleTimeString() : '—'],
+    ['Duration', duration],
+    ['Tokens', tokens],
+    ['Cost', cost],
+    ['Actions', String(agentActions.length)],
+    ['Files changed', String(changeRecords.length)],
+  ];
+
+  return (
+    <div className="utility-facts">
+      {facts.map(([label, value]) => (
+        <div className="utility-fact" key={label}>
+          <span className="utility-fact-label">{label}</span>
+          <span className="utility-fact-value">{value}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function UtilityPanel({
   tab,
   onTabChange,
@@ -101,15 +313,7 @@ export function UtilityPanel({
             data-testid={`utility-tab-${id}`}
             onClick={() => onTabChange(id)}
           >
-            {id === 'files'
-              ? 'Files'
-              : id === 'preview'
-                ? 'Preview'
-                : id === 'diff'
-                  ? 'Diff'
-                  : id === 'terminal'
-                    ? 'Terminal'
-                    : 'Inspector'}
+            {UTILITY_TAB_LABEL[id]}
           </button>
         ))}
         <span className="utility-tab-end">
@@ -119,20 +323,20 @@ export function UtilityPanel({
         </span>
       </div>
       <div className="utility-body" data-testid="utility-body">
+        {tab === 'outputs' ? <OutputsTab /> : null}
+        {tab === 'run' ? <RunTab /> : null}
+        {tab === 'sources' ? <SourcesTab /> : null}
         {tab === 'files' ? <FilesView /> : null}
-        {tab === 'diff' ? <DiffView /> : null}
-        {tab === 'terminal' ? <TerminalPanel /> : null}
-        {tab === 'preview' ? (
-          <EmptyState
-            title="Preview is not yet available"
-            description="Live file and run previews need sidecar support that has not landed yet."
-          />
-        ) : null}
-        {tab === 'inspector' ? (
-          <EmptyState
-            title="Inspector is not yet available"
-            description="The context stack inspector arrives with a later update."
-          />
+        {tab === 'diff' ? (
+          <Suspense
+            fallback={
+              <div className="workspace-loading" role="status">
+                Loading diff…
+              </div>
+            }
+          >
+            <DiffView />
+          </Suspense>
         ) : null}
       </div>
     </div>
