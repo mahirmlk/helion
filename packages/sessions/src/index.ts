@@ -42,10 +42,18 @@ import type {
   CreateOptions,
   FileJournalEntry,
   SessionMetadata,
+  SessionOutcomeInput,
   SessionRecord,
 } from './types.js';
 
-export type { CompactionEvent, CreateOptions, FileJournalEntry, SessionMetadata, SessionRecord };
+export type {
+  CompactionEvent,
+  CreateOptions,
+  FileJournalEntry,
+  SessionMetadata,
+  SessionOutcomeInput,
+  SessionRecord,
+};
 export { SessionMutationJournal } from './file-journal.js';
 export type {
   AuditCategory,
@@ -89,7 +97,11 @@ const CREATE_SQL = `
     summary TEXT,
     original_branch TEXT,
     current_branch TEXT,
-    pinned INTEGER NOT NULL DEFAULT 0
+    pinned INTEGER NOT NULL DEFAULT 0,
+    last_outcome TEXT,
+    last_outcome_reason TEXT,
+    last_checks TEXT,
+    last_outcome_at INTEGER
   );
 
   CREATE TABLE IF NOT EXISTS messages (
@@ -242,6 +254,28 @@ export class SessionStore {
         }
       } catch {
         // best-effort: fresh DBs already have the column via CREATE_SQL
+      }
+      // v4 migration: last-turn outcome columns for Home/recents labels.
+      try {
+        const tableInfo = db.prepare('PRAGMA table_info(sessions)');
+        try {
+          const cols = tableInfo.all() as Array<{ name: string }>;
+          const additions: Array<[string, string]> = [
+            ['last_outcome', 'TEXT'],
+            ['last_outcome_reason', 'TEXT'],
+            ['last_checks', 'TEXT'],
+            ['last_outcome_at', 'INTEGER'],
+          ];
+          for (const [name, ddl] of additions) {
+            if (!cols.some((c) => c.name === name)) {
+              db.exec(`ALTER TABLE sessions ADD COLUMN ${name} ${ddl}`);
+            }
+          }
+        } finally {
+          tableInfo.finalize?.();
+        }
+      } catch {
+        // best-effort: fresh DBs already have the columns via CREATE_SQL
       }
       // New snapshots distinguish a known absent post-image from legacy rows
       // that predate post-image recording and therefore cannot be verified.
@@ -458,7 +492,7 @@ export class SessionStore {
     const id = opts.id ?? generateId();
     const metadata: SessionMetadata = {
       id,
-      title: opts.title ?? 'Untitled session',
+      title: opts.title ?? defaultSessionTitle(id, new Date(now)),
       cwd: opts.cwd ?? process.cwd(),
       model: opts.model ?? 'unknown',
       createdAt: now,
@@ -579,6 +613,32 @@ export class SessionStore {
         'UPDATE sessions SET pinned = ?, updated_at = ? WHERE id = ?',
         pinned ? 1 : 0,
         Date.now(),
+        id,
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Record the last finished turn's outcome (kind/reason/checks) without
+   * rewriting messages/journal. Written by the CLI entry points at
+   * session_end so Home/recents can label sessions from persisted facts.
+   */
+  async recordOutcome(id: string, outcome: SessionOutcomeInput): Promise<boolean> {
+    await this.init();
+    const { db } = this.requireDb();
+    try {
+      const at = outcome.at ?? Date.now();
+      queryRun(
+        db,
+        'UPDATE sessions SET last_outcome = ?, last_outcome_reason = ?, last_checks = ?, last_outcome_at = ?, updated_at = ? WHERE id = ?',
+        outcome.kind,
+        outcome.reason,
+        outcome.checks,
+        at,
+        at,
         id,
       );
       return true;
@@ -1331,6 +1391,10 @@ function rowToMetadata(row: SqliteRow): SessionMetadata {
   if (row.original_branch != null) metadata.originalBranch = String(row.original_branch);
   if (row.current_branch != null) metadata.currentBranch = String(row.current_branch);
   if (row.pinned != null) metadata.pinned = Number(row.pinned) === 1;
+  if (row.last_outcome != null) metadata.lastOutcome = String(row.last_outcome);
+  if (row.last_outcome_reason != null) metadata.lastOutcomeReason = String(row.last_outcome_reason);
+  if (row.last_checks != null) metadata.lastChecks = String(row.last_checks);
+  if (row.last_outcome_at != null) metadata.lastOutcomeAt = Number(row.last_outcome_at);
   return metadata;
 }
 
@@ -1340,6 +1404,16 @@ function countChanges(result: number): number {
 
 function generateId(): string {
   return `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/**
+ * Meaningful placeholder title for a session with no user title yet:
+ * `Session · <Mon D> · <short id>` from local metadata only — never a
+ * fabricated topic, and stable for a given id/date pair.
+ */
+export function defaultSessionTitle(id: string, at: Date = new Date()): string {
+  const date = at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return `Session · ${date} · ${id.slice(-6)}`;
 }
 
 function isNotFound(err: unknown): boolean {

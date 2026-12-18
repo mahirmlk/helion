@@ -7,7 +7,7 @@ import type { DisplayMessage } from '../state/store.js';
 export type TranscriptSearchProps = {
   messages: readonly DisplayMessage[];
   onDismiss: () => void;
-  onSelect: (match: { index: number; total: number; snippet: string }) => void;
+  onSelect: (match: { index: number; total: number; snippet: string; messageId: string }) => void;
 };
 
 /** Plain searchable text for one display message (transcript scope only). */
@@ -82,6 +82,7 @@ export function TranscriptSearch({ messages, onDismiss, onSelect }: TranscriptSe
           index: matches.indexOf(selected),
           total: matches.length,
           snippet: selected.snippet,
+          messageId: selected.message.id,
         });
       }
       return;

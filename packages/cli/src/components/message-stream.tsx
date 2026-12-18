@@ -56,6 +56,17 @@ export function MessageStream({ maxVisible = 200 }: MessageStreamProps) {
   // detached so streaming never pushes the reading position out of view.
   const [position, setPosition] = useState<ScrollPosition>({ mode: 'tail' });
 
+  // One-shot jump (transcript search): anchor on the matched message, then
+  // clear the request so ordinary scrolling owns the position again.
+  const jumpToMessageId = useCliStore((s) => s.jumpToMessageId);
+  useEffect(() => {
+    if (jumpToMessageId === null) return;
+    if (messages.some((m) => m.id === jumpToMessageId)) {
+      setPosition({ mode: 'anchor', anchorId: jumpToMessageId, offsetWithin: 0 });
+    }
+    useCliStore.getState().requestJumpToMessage(null);
+  }, [jumpToMessageId, messages]);
+
   const columns = stdout.columns ?? 80;
   const rows = stdout.rows ?? 40;
   // Mirror the clamped panel widths from the layout so height estimates use

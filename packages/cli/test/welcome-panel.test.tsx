@@ -99,6 +99,26 @@ describe('WelcomePanel (HELION_TUI §3)', () => {
     view.unmount();
   });
 
+  it('slash menu on Home substitutes the compact header (no lion)', () => {
+    const view = render(
+      React.createElement(WelcomePanel, {
+        cwd: '/home/user/Projects/Helion',
+        sessionId: 'sess-current',
+        recentSessions: [{ id: 'sess-old-1', title: 'Profile startup', updatedAt: Date.now() }],
+        model: 'GPT-5.5',
+        providerId: 'openai',
+        width: 108,
+        rows: 28,
+        compactHeader: true,
+      }),
+    );
+    const frame = view.lastFrame();
+    expect(frame).not.toContain('▄');
+    expect(frame).toContain('Helion');
+    expect(frame).toContain('Profile startup');
+    view.unmount();
+  });
+
   it('plain tier (60x12) keeps brand, prompt and hints without the lion', () => {
     const view = render(
       React.createElement(WelcomePanel, {

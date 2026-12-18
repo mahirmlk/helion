@@ -1,13 +1,18 @@
 import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import type { Message, ModelProvider } from '@helion/agent-core';
 import { render } from 'ink-testing-library';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatApp } from '../src/commands/chat.js';
 import { useCliStore } from '../src/state/store.js';
+import { themeRegistry } from '../src/theme.js';
+
+const execFileAsync = promisify(execFile);
 
 let providerCalls = 0;
 
@@ -62,7 +67,7 @@ function resetStore(cwd: string): void {
   });
 }
 
-function mount(cwd: string) {
+function mount(cwd: string, extraProps: Record<string, unknown> = {}) {
   resetStore(cwd);
   return render(
     React.createElement(ChatApp, {
@@ -72,6 +77,7 @@ function mount(cwd: string) {
       systemPrompt: 'sys',
       cwd,
       env: {},
+      ...extraProps,
     }),
   );
 }
@@ -204,7 +210,7 @@ describe('ChatApp slash routing (HELION_TUI §2/§4)', () => {
     await typeKeys(view.stdin, '/clear');
     view.stdin.write('\r');
     await vi.waitFor(() => {
-      expect(view.lastFrame()).toContain('Run /clear?');
+      expect(view.lastFrame()).toContain('Start a fresh session?');
     });
     view.stdin.write('\u001b');
     await tick();
@@ -256,6 +262,173 @@ describe('ChatApp slash routing (HELION_TUI §2/§4)', () => {
     });
     expect(providerCalls).toBe(0);
     expect(useCliStore.getState().exitReason).toBeNull();
+    view.unmount();
+  });
+
+  it('/export asks before overwriting an existing file (C12)', async () => {
+    const cwd = await tempWorkspace('helion-export-');
+    const target = path.join(cwd, 'helion-sess-initial.md');
+    await fsp.writeFile(target, 'ORIGINAL\n', 'utf8');
+    const view = mount(cwd);
+    await typeKeys(view.stdin, '/export');
+    view.stdin.write('\r');
+    await vi.waitFor(() => {
+      expect(view.lastFrame()).toContain('Overwrite existing file');
+    });
+    await new Promise((r) => setTimeout(r, 120));
+    view.stdin.write('\u001b');
+    await tick();
+    expect(await fsp.readFile(target, 'utf8')).toBe('ORIGINAL\n');
+    await typeKeys(view.stdin, '/export');
+    view.stdin.write('\r');
+    await vi.waitFor(() => {
+      expect(view.lastFrame()).toContain('Overwrite existing file');
+    });
+    await new Promise((r) => setTimeout(r, 120));
+    view.stdin.write('\r');
+    await vi.waitFor(async () => {
+      expect(await fsp.readFile(target, 'utf8')).not.toBe('ORIGINAL\n');
+    });
+    view.unmount();
+  });
+
+  it('/theme previews and Escape rolls back without saving (C46)', async () => {
+    const cwd = await tempWorkspace('helion-theme-');
+    const view = mount(cwd);
+    const previous = themeRegistry.currentId();
+    const targetId = previous === 'dracula' ? 'nord' : 'dracula';
+    await typeKeys(view.stdin, `/theme ${targetId}`);
+    view.stdin.write('\r');
+    await vi.waitFor(() => {
+      expect(view.lastFrame()).toContain('Keep theme');
+    });
+    expect(themeRegistry.currentId()).toBe(targetId);
+    await new Promise((r) => setTimeout(r, 120));
+    view.stdin.write('\u001b');
+    await vi.waitFor(() => {
+      expect(themeRegistry.currentId()).toBe(previous);
+    });
+    view.unmount();
+  });
+
+  it('Ctrl+D with an unsent draft asks first (C49)', async () => {
+    const cwd = await tempWorkspace('helion-exit-');
+    const view = mount(cwd);
+    await typeKeys(view.stdin, 'unsent draft text');
+    view.stdin.write('\u0004'); // Ctrl+D
+    await vi.waitFor(() => {
+      expect(view.lastFrame()).toContain('unsent draft');
+    });
+    await new Promise((r) => setTimeout(r, 120));
+    view.stdin.write('\u001b');
+    await tick();
+    expect(useCliStore.getState().input).toContain('unsent draft');
+    view.unmount();
+  });
+
+  it('/git-status opens a paged result with the tree state (C28)', async () => {
+    const cwd = await tempWorkspace('helion-gitstatus-');
+    await execFileAsync('git', ['init', '-q'], { cwd });
+    await fsp.writeFile(path.join(cwd, 'untracked.txt'), 'x\n', 'utf8');
+    const view = mount(cwd);
+    await typeKeys(view.stdin, '/git-status');
+    view.stdin.write('\r');
+    await vi.waitFor(() => {
+      expect(view.lastFrame()).toContain('git-status');
+      expect(view.lastFrame()).toContain('untracked.txt');
+    });
+    view.unmount();
+  });
+
+  it('resume previews the session branch checkout and switches atomically (C04)', async () => {
+    const { SessionStore } = await import('@helion/sessions');
+    const { ensureProjectSessionsDir } = await import('../src/lib/paths.js');
+    const { sessionBranchName } = await import('../src/lib/git.js');
+    const cwd = await tempWorkspace('helion-switch-');
+    const git = (args: string[]) => execFileAsync('git', args, { cwd });
+    await git(['init', '-q']);
+    await git(['config', 'user.email', 't@example.com']);
+    await git(['config', 'user.name', 't']);
+    await fsp.writeFile(path.join(cwd, 'a.txt'), 'one\n', 'utf8');
+    await git(['add', 'a.txt']);
+    await git(['commit', '-qm', 'init']);
+    const targetId = 'sess_branchy01';
+    const branch = sessionBranchName(targetId);
+    await git(['branch', branch]);
+    // Detached-safe: stay on the initial branch, session branch exists.
+    const store = new SessionStore(ensureProjectSessionsDir(cwd));
+    try {
+      await store.create({ id: targetId, cwd, model: 'echo-1', title: 'Branchy' });
+    } finally {
+      await store.close();
+    }
+    const view = mount(cwd, { gitBranches: true });
+    await typeKeys(view.stdin, `/resume ${targetId}`);
+    view.stdin.write('\r');
+    await vi.waitFor(() => {
+      expect(view.lastFrame()).toContain(`Switch git branch to ${branch}`);
+    });
+    await new Promise((r) => setTimeout(r, 120));
+    view.stdin.write('\u001b'); // cancel: session + branch unchanged
+    await tick();
+    expect(useCliStore.getState().sessionId).toBe('sess-initial');
+    await typeKeys(view.stdin, `/resume ${targetId}`);
+    view.stdin.write('\r');
+    await vi.waitFor(() => {
+      expect(view.lastFrame()).toContain(`Switch git branch to ${branch}`);
+    });
+    await new Promise((r) => setTimeout(r, 120));
+    view.stdin.write('\r');
+    await vi.waitFor(() => {
+      expect(useCliStore.getState().sessionId).toBe(targetId);
+    });
+    const { stdout } = await git(['branch', '--show-current']);
+    expect(stdout.trim()).toBe(branch);
+    view.unmount();
+  });
+
+  it('Tab completes a slash argument value from configured models', async () => {
+    const cwd = await tempWorkspace('helion-argtab-');
+    const view = mount(cwd);
+    useCliStore.setState({
+      modelCycle: [
+        { model: 'gpt-5', providerId: 'openai' },
+        { model: 'claude-sonnet', providerId: 'anthropic' },
+      ],
+    });
+    await typeKeys(view.stdin, '/model gp');
+    view.stdin.write('\t');
+    await vi.waitFor(() => {
+      expect(useCliStore.getState().input).toBe('/model gpt-5');
+    });
+    view.unmount();
+  });
+
+  it('transcript search Enter jumps the stream to the match', async () => {
+    const cwd = await tempWorkspace('helion-jump-');
+    const view = mount(cwd);
+    await tick();
+    const messages = Array.from({ length: 30 }, (_, i) => ({
+      kind: 'user' as const,
+      id: `m${i}`,
+      text: i === 2 ? 'the needle message' : `filler message ${i}`,
+      at: i,
+    }));
+    useCliStore.setState({ messages });
+    view.stdin.write('\u0006'); // Ctrl+F
+    await vi.waitFor(() => {
+      expect(useCliStore.getState().overlay).toBe('transcript-search');
+    });
+    await new Promise((r) => setTimeout(r, 150));
+    await typeKeys(view.stdin, 'needle');
+    view.stdin.write('\r');
+    await vi.waitFor(() => {
+      expect(useCliStore.getState().overlay).toBe('none');
+    });
+    await vi.waitFor(() => {
+      expect(view.lastFrame()).toContain('needle message');
+      expect(useCliStore.getState().jumpToMessageId).toBeNull();
+    });
     view.unmount();
   });
 

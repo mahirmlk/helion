@@ -1,3 +1,4 @@
+import { defaultSessionTitle } from '@helion/sessions';
 import { Box, Text, useStdout } from 'ink';
 import { useTheme } from '../hooks/use-theme.js';
 import { padToWidth, shortenBranch, truncateToWidth } from '../lib/display-cells.js';
@@ -28,6 +29,9 @@ export type WelcomePanelProps = {
   width?: number;
   /** Terminal rows (test seam; defaults to stdout). */
   rows?: number;
+  /** Slash menu open on Home: substitute the compact header so the menu
+   *  and prompt keep one row budget (HELION_TUI §3 home allocation). */
+  compactHeader?: boolean;
 };
 
 /** One stable placeholder — no timed rotation (HELION_TUI.md §3). */
@@ -39,12 +43,7 @@ const MAX_SESSIONS = 3;
 function sessionLabel(session: WelcomeSession, maxWidth: number): string {
   const title = session.title.trim();
   if (title.length > 0 && title !== 'Untitled session') return truncateToWidth(title, maxWidth);
-  const date = new Date(session.updatedAt).toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-  });
-  const shortId = session.id.slice(-6);
-  return truncateToWidth(`Session · ${date} · ${shortId}`, maxWidth);
+  return truncateToWidth(defaultSessionTitle(session.id, new Date(session.updatedAt)), maxWidth);
 }
 
 export function WelcomePanel({
@@ -61,13 +60,15 @@ export function WelcomePanel({
   logoMode = 'auto',
   width,
   rows,
+  compactHeader = false,
 }: WelcomePanelProps): React.ReactElement {
   const theme = useTheme();
   const ink = theme.ink;
   const { stdout } = useStdout();
   const columns = width ?? usableCenterWidth(stdout.columns ?? 80);
   const rowCount = rows ?? stdout.rows ?? 24;
-  const tier = layoutTier(columns, rowCount);
+  const naturalTier = layoutTier(columns, rowCount);
+  const tier = compactHeader && naturalTier === 'full' ? 'compact' : naturalTier;
   const sessions = recentSessions.filter((session) => session.id !== sessionId);
   const shownSessions = sessions.slice(0, MAX_SESSIONS);
   const noProvider = model === undefined || model === 'none' || model === 'unknown';

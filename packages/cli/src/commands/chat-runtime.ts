@@ -120,7 +120,7 @@ async function runChatWithLease(flags: ChatFlags): Promise<void> {
           id: sessionId,
           cwd: flags.cwd,
           model: provider?.model ?? 'none',
-          title: 'Untitled session',
+          // No title: the store assigns defaultSessionTitle (date + short id).
           ...(originalBranch ? { originalBranch } : {}),
           ...(currentBranch ? { currentBranch } : {}),
         });
@@ -231,6 +231,7 @@ async function runChatWithLease(flags: ChatFlags): Promise<void> {
         ...(rules ? { rules } : {}),
         cwd: flags.cwd,
         env,
+        gitBranches,
         ...(currentBranch ? { branch: currentBranch } : {}),
         recentSessions,
         ...(flags.plan !== undefined ? { plan: flags.plan } : {}),

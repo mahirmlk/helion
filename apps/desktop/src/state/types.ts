@@ -52,6 +52,10 @@ export type SessionMetadata = {
   createdAt: number;
   updatedAt: number;
   summary: string | null;
+  /** Persisted last-turn outcome (completed|plan|aborted|limit|error). */
+  lastOutcome?: string | null;
+  /** Persisted verification summary for a completed turn. */
+  lastChecks?: string | null;
 };
 
 export type ChatMessageRecord = {

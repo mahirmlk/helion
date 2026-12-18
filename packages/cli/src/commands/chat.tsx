@@ -59,6 +59,7 @@ import { useTheme } from '../hooks/use-theme.js';
 import type { InkKeyLike } from '../lib/keybindings.js';
 import {
   type DispatchOutcome,
+  completeArgumentValue,
   enterHint,
   resolveDispatch,
   resolveSlashToken,
@@ -72,8 +73,10 @@ import { mentionSummary, resolveMentions } from '../lib/mentions.js';
 import { getContextWindow } from '../lib/model-context.js';
 import { SessionPermissionEngineCache, engineForAutonomy } from '../lib/permissions.js';
 import { createRelatedFilesProvider } from '../lib/related-files.js';
+import { planNewSwitch, planResumeSwitch } from '../lib/session-switch.js';
 import { menuRowsForHeight, usableCenterWidth } from '../lib/terminal-layout.js';
 import { extractCopyText, parseCopyTarget, renderTranscript } from '../lib/transcript.js';
+import { outcomeForTerminal } from '../lib/turn-outcome.js';
 import type { UndoRedoState } from '../lib/undo-redo.js';
 import {
   escapeContextFileAttribute,
@@ -278,6 +281,10 @@ export type ChatAppOptions = {
   cwd: string;
   env: Readonly<Record<string, string>>;
   branch?: string;
+  /** Per-session git branches (default true at the entry point): in-app
+   *  resume/new preview + perform the branch switch instead of silently
+   *  staying on the launch branch. */
+  gitBranches?: boolean;
   recentSessions?: WelcomePanelProps['recentSessions'];
   plan?: boolean;
   /** When true, permission prompts are auto-approved (matches --yolo). */
@@ -315,6 +322,7 @@ export function ChatApp(opts: ChatAppOptions) {
   const pendingPlan = useCliStore((s) => s.pendingPlan);
   const executingPlan = useCliStore((s) => s.executingPlan);
   const sessionId = useCliStore((s) => s.sessionId);
+  const [liveBranch, setLiveBranch] = useState<string | undefined>(opts.branch);
   const liveModel = useCliStore((s) => s.model);
   const liveProviderId = useCliStore((s) => s.providerId);
   const exitReason = useCliStore((s) => s.exitReason);
@@ -352,6 +360,7 @@ export function ChatApp(opts: ChatAppOptions) {
   const [pendingConfirm, setPendingConfirm] = useState<{
     summary: string;
     execute: () => Promise<void>;
+    onCancel?: (() => void) | undefined;
   } | null>(null);
   const [contextFiles, setContextFiles] = useState<string[]>([]);
   const [subagents, setSubagents] = useState<SubagentEntry[]>([...SUBAGENTS]);
@@ -473,6 +482,31 @@ export function ChatApp(opts: ChatAppOptions) {
     useCliStore.getState().denyAllPermissions();
     if (opts.onExit) opts.onExit(exitReason ?? 'completed');
     exit();
+  };
+
+  /** Exit guard (COMMAND_QA C49): running work or an unsent draft gets an
+   *  explicit choice instead of a silent loss. */
+  const requestExit = (): void => {
+    const stNow = useCliStore.getState();
+    if (stNow.running || abortRef.current) {
+      setPendingConfirm({
+        summary: 'A run is in progress. Stop it and exit Helion?',
+        execute: async () => exitApp(),
+      });
+      return;
+    }
+    const draft = stNow.input.trim();
+    // The '/exit' command text itself is not an unsent draft.
+    const draftLower = draft.toLowerCase();
+    const isExitCommand = draftLower === '/exit' || draftLower === '/quit';
+    if (draft.length > 0 && !isExitCommand) {
+      setPendingConfirm({
+        summary: 'Exit with an unsent draft? The draft will be lost.',
+        execute: async () => exitApp(),
+      });
+      return;
+    }
+    exitApp();
   };
 
   /** Switch the live provider via the factory; false when unavailable. */
@@ -655,10 +689,10 @@ export function ChatApp(opts: ChatAppOptions) {
         break;
       case 'interrupt':
         if (running) abortRef.current?.abort();
-        else exitApp();
+        else requestExit();
         break;
       case 'exit':
-        exitApp();
+        requestExit();
         break;
     }
   };
@@ -716,7 +750,10 @@ export function ChatApp(opts: ChatAppOptions) {
       if (pendingPermission) return;
       if (pendingConfirm) {
         if (key.escape) {
+          const pending = pendingConfirm;
           setPendingConfirm(null);
+          if (pending.onCancel) pending.onCancel();
+          else pushInfo('cancelled — nothing changed');
           return;
         }
         if (key.return) {
@@ -874,6 +911,44 @@ export function ChatApp(opts: ChatAppOptions) {
         return;
       }
       if (key.tab) {
+        // Argument-value completion first (same resolver identity data):
+        // /model <name>, /resume <id>, /theme <id>, /workspace-load <name>.
+        const textArr = Array.from(text);
+        const beforeCursor = textArr.slice(0, cursor).join('');
+        const argMatch = /^\/(\S+)\s+(\S*)$/.exec(beforeCursor);
+        if (argMatch) {
+          const spec = findCommand(argMatch[1]!);
+          if (spec) {
+            const candidatesByName: Record<string, string[]> = {
+              model: [...new Set(useCliStore.getState().modelCycle.map((e) => e.model))].sort(),
+              resume: sessionsList.map((s) => s.id),
+              theme: themeRegistry.list().map((t) => t.id),
+            };
+            const completed = completeArgumentValue(
+              beforeCursor,
+              candidatesByName[spec.name] ?? [],
+            );
+            if (completed !== null) {
+              const rest = textArr.slice(cursor).join('');
+              st.setInput(completed + rest, Array.from(completed).length);
+              return;
+            }
+            if (spec.name === 'workspace-load') {
+              void (async () => {
+                const { loadWorkspaces } = await import('../lib/layout.js');
+                const names = (await loadWorkspaces()).map((w) => w.name).sort();
+                const done = completeArgumentValue(beforeCursor, names);
+                if (done === null) return;
+                const fresh = useCliStore.getState();
+                if (fresh.input === text) {
+                  const restNow = Array.from(text).slice(cursor).join('');
+                  fresh.setInput(done + restNow, Array.from(done).length);
+                }
+              })();
+              return;
+            }
+          }
+        }
         const expanded = autocomplete(text);
         if (expanded !== null) st.setInput(expanded);
         return;
@@ -992,8 +1067,14 @@ export function ChatApp(opts: ChatAppOptions) {
       if (spec.name === 'git-commit') {
         return requestGitCommit(outcome.args, submittedText);
       }
+      const confirmSummaries: Record<string, string> = {
+        clear: 'Start a fresh session? The current session stays saved and resumable.',
+        init: `Initialize ${opts.cwd}/.helion? Creates AGENTS.md only if missing; existing files are preserved.`,
+      };
       setPendingConfirm({
-        summary: `Run /${spec.name}${outcome.args ? ` ${outcome.args}` : ''}?`,
+        summary:
+          confirmSummaries[spec.name] ??
+          `Run /${spec.name}${outcome.args ? ` ${outcome.args}` : ''}?`,
         execute: async () => {
           clearInputIfUnchanged(submittedText);
           try {
@@ -1104,12 +1185,17 @@ export function ChatApp(opts: ChatAppOptions) {
     }
   };
 
+  const [sessionsError, setSessionsError] = useState(false);
+
   /** Reload the session list (panel open, pin/delete, resume landing). */
   const refreshSessions = async (): Promise<void> => {
     try {
       setSessionsList(await withStore((s) => s.list()));
+      setSessionsError(false);
     } catch {
-      // Keep the last known list; /sessions surfaces real read errors.
+      // Keep the last known list, but say the read failed (COMMAND_QA C05:
+      // empty and read-error states must differ).
+      setSessionsError(true);
     }
   };
 
@@ -1117,6 +1203,21 @@ export function ChatApp(opts: ChatAppOptions) {
   useEffect(() => {
     if (showSessions) void refreshSessions();
   }, [showSessions]);
+
+  // Persist the finished turn's outcome on session metadata (SHIP §7.1)
+  // so Home/recents label sessions from facts, not guesses. Best-effort:
+  // a failed write leaves the label absent rather than wrong.
+  const lastRecordedOutcomeRef = useRef<string | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: turn-end edge is the intentional trigger (reads live store state inside)
+  useEffect(() => {
+    if (!exitReason) return;
+    const stNow = useCliStore.getState();
+    const key = `${stNow.sessionId}:${exitReason}:${stNow.lastVerificationStatus ?? ''}`;
+    if (lastRecordedOutcomeRef.current === key) return;
+    lastRecordedOutcomeRef.current = key;
+    const outcome = outcomeForTerminal(exitReason, stNow.lastVerificationStatus);
+    void withStore((s) => s.recordOutcome(stNow.sessionId, outcome)).catch(() => {});
+  }, [exitReason]);
 
   const resumeSessionById = (id: string): void => {
     void runSlashCommand('resume', id);
@@ -1451,8 +1552,30 @@ export function ChatApp(opts: ChatAppOptions) {
         const raw = args.trim() || `helion-${est.sessionId}.md`;
         const joined = path.isAbsolute(raw) ? raw : path.join(opts.cwd, raw);
         const outPath = joined.endsWith('.md') ? joined : `${joined}.md`;
-        await fsp.writeFile(outPath, md, 'utf8');
-        pushInfo(`transcript exported to ${outPath}`);
+        const writeExport = async (): Promise<void> => {
+          try {
+            await fsp.writeFile(outPath, md, 'utf8');
+            pushInfo(`transcript exported to ${outPath}`);
+          } catch (err) {
+            pushError(`export failed: ${messageOf(err)}`);
+          }
+        };
+        // Never clobber silently (COMMAND_QA C12): an existing target
+        // needs an explicit overwrite confirmation.
+        let exists = true;
+        try {
+          await fsp.access(outPath);
+        } catch {
+          exists = false;
+        }
+        if (exists) {
+          setPendingConfirm({
+            summary: `Overwrite existing file ${outPath} with this transcript?`,
+            execute: writeExport,
+          });
+        } else {
+          await writeExport();
+        }
         break;
       }
       case 'doctor': {
@@ -1499,7 +1622,7 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
           const current = themeRegistry.currentId();
           const list = themeRegistry
             .list()
-            .map((t) => (t.id === current ? `* ${t.name}` : `  ${t.name}`))
+            .map((t) => `${t.id === current ? '*' : ' '} ${t.id} (${t.name})`)
             .join('\n');
           pushMessage({
             kind: 'info',
@@ -1523,14 +1646,28 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
           });
           break;
         }
+        // Preview first (COMMAND_QA C46): the theme paints immediately,
+        // Enter persists it, Escape rolls back without saving.
+        const previousId = themeRegistry.currentId();
         applyTheme(target.id);
         useCliStore.getState().setThemeId(target.id);
-        await saveTheme();
-        pushMessage({
-          kind: 'info',
-          id: useCliStore.getState().newId(),
-          text: `theme switched to ${target.name}`,
-          at: Date.now(),
+        setPendingConfirm({
+          summary: `Keep theme "${target.name}" (${target.id})? Enter keeps it, Esc reverts.`,
+          execute: async () => {
+            try {
+              await saveTheme();
+              pushInfo(`theme switched to ${target.name}`);
+            } catch (err) {
+              applyTheme(previousId);
+              useCliStore.getState().setThemeId(previousId);
+              pushError(`theme save failed: ${messageOf(err)} — reverted`);
+            }
+          },
+          onCancel: () => {
+            applyTheme(previousId);
+            useCliStore.getState().setThemeId(previousId);
+            pushInfo(`theme reverted to ${themeRegistry.get(previousId)?.name ?? previousId}`);
+          },
         });
         break;
       }
@@ -1544,12 +1681,7 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             at: Date.now(),
           });
         } else {
-          pushMessage({
-            kind: 'info',
-            id: useCliStore.getState().newId(),
-            text: res.stdout.trim() || '(working tree clean)',
-            at: Date.now(),
-          });
+          showResult('git-status', res.stdout.trim() || '(working tree clean)');
         }
         break;
       }
@@ -1564,12 +1696,7 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             at: Date.now(),
           });
         } else {
-          pushMessage({
-            kind: 'info',
-            id: useCliStore.getState().newId(),
-            text: res.stdout.trim() || '(no changes)',
-            at: Date.now(),
-          });
+          showResult('git-diff', res.stdout.trim() || '(no changes)');
         }
         break;
       }
@@ -1583,12 +1710,7 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             at: Date.now(),
           });
         } else {
-          pushMessage({
-            kind: 'info',
-            id: useCliStore.getState().newId(),
-            text: res.stdout.trim() || '(no commits)',
-            at: Date.now(),
-          });
+          showResult('git-log', res.stdout.trim() || '(no commits)');
         }
         break;
       }
@@ -1761,7 +1883,7 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
       }
       case 'exit':
       case 'quit':
-        exitApp();
+        requestExit();
         return;
       case 'resume':
       case 'sessions':
@@ -1835,22 +1957,58 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             pushError(`no session found: ${id}`);
             break;
           }
-          // Attachments belong to the session that collected them: never
-          // carry context files across a switch.
-          setContextFiles([]);
-          st.reset({
-            sessionId: rec.metadata.id,
-            model: st.model,
-            providerId: st.providerId,
-            cwd: opts.cwd,
-          });
-          for (const m of rec.messages) {
-            if (m.role === 'system') continue;
-            st.appendHistory(m);
-            const display = displayFromHistory(m, () => st.newId());
-            if (display) st.pushMessage(display);
+          const doResume = (): void => {
+            // Attachments belong to the session that collected them: never
+            // carry context files across a switch.
+            setContextFiles([]);
+            st.reset({
+              sessionId: rec.metadata.id,
+              model: st.model,
+              providerId: st.providerId,
+              cwd: opts.cwd,
+            });
+            for (const m of rec.messages) {
+              if (m.role === 'system') continue;
+              st.appendHistory(m);
+              const display = displayFromHistory(m, () => st.newId());
+              if (display) st.pushMessage(display);
+            }
+            pushInfo(`resumed ${rec.metadata.id} (${rec.messages.length} messages)`);
+          };
+          // Branch half of the switch (HELION_TUI §5): preview a required
+          // checkout, refuse the whole switch when git refuses (e.g. a
+          // dirty tree), and never leave the session half-moved.
+          if (opts.gitBranches) {
+            const { checkoutSessionBranch, currentBranch, isGitRepo, sessionBranchExists } =
+              await import('../lib/git.js');
+            if (await isGitRepo(opts.cwd)) {
+              const plan = planResumeSwitch({
+                gitBranches: true,
+                isRepo: true,
+                currentBranch: await currentBranch(opts.cwd),
+                branchExists: await sessionBranchExists(opts.cwd, id),
+                sessionId: id,
+              });
+              if (plan.kind === 'checkout') {
+                setPendingConfirm({
+                  summary: `Switch git branch to ${plan.branch} and resume this session?`,
+                  execute: async () => {
+                    const ok = await checkoutSessionBranch(opts.cwd, id);
+                    if (!ok) {
+                      pushError(
+                        `could not switch to ${plan.branch} (dirty tree or missing branch) — staying in ${sessionId}`,
+                      );
+                      return;
+                    }
+                    setLiveBranch(plan.branch);
+                    doResume();
+                  },
+                });
+                break;
+              }
+            }
           }
-          pushInfo(`resumed ${rec.metadata.id} (${rec.messages.length} messages)`);
+          doResume();
           break;
         }
         case 'new': {
@@ -1861,11 +2019,40 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             break;
           }
           const fresh = `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-          setContextFiles([]);
-          undoState = null;
-          undoSessionId = '';
-          st.reset({ sessionId: fresh, model: st.model, providerId: st.providerId, cwd: opts.cwd });
-          pushInfo(`started new session ${fresh}`);
+          const doNew = (): void => {
+            setContextFiles([]);
+            undoState = null;
+            undoSessionId = '';
+            st.reset({
+              sessionId: fresh,
+              model: st.model,
+              providerId: st.providerId,
+              cwd: opts.cwd,
+            });
+            pushInfo(`started new session ${fresh}`);
+          };
+          if (opts.gitBranches) {
+            const { createSessionBranch, isGitRepo } = await import('../lib/git.js');
+            if (await isGitRepo(opts.cwd)) {
+              const plan = planNewSwitch({ gitBranches: true, isRepo: true, sessionId: fresh });
+              if (plan.kind === 'create') {
+                setPendingConfirm({
+                  summary: `Create git branch ${plan.branch} for the new session?`,
+                  execute: async () => {
+                    const created = await createSessionBranch(opts.cwd, fresh);
+                    if (!created) {
+                      pushError(`could not create branch ${plan.branch} — new session cancelled`);
+                      return;
+                    }
+                    setLiveBranch(created);
+                    doNew();
+                  },
+                });
+                break;
+              }
+            }
+          }
+          doNew();
           break;
         }
         case 'rename': {
@@ -1924,12 +2111,35 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             break;
           }
           const { buildShareFile, packShareTarGz } = await import('../lib/session-share.js');
+          const { promises: fsp } = await import('node:fs');
           const { default: path } = await import('node:path');
           const { version } = await import('../version.js');
           const share = buildShareFile(rec, version);
           const outPath = path.join(opts.cwd, `${sessionId}.tar.gz`);
-          await packShareTarGz(share, outPath);
-          pushInfo(`exported session to ${outPath}`);
+          const writeShare = async (): Promise<void> => {
+            try {
+              await packShareTarGz(share, outPath);
+              pushInfo(`exported session to ${outPath} (local file only — nothing uploaded)`);
+            } catch (err) {
+              pushError(`share failed: ${messageOf(err)}`);
+            }
+          };
+          // No implicit overwrite (COMMAND_QA C11); the archive carries
+          // the transcript, so the preview names that before writing.
+          let exists = true;
+          try {
+            await fsp.access(outPath);
+          } catch {
+            exists = false;
+          }
+          if (exists) {
+            setPendingConfirm({
+              summary: `Overwrite ${outPath}? The archive contains this session's transcript and messages (local file only, no upload).`,
+              execute: writeShare,
+            });
+          } else {
+            await writeShare();
+          }
           break;
         }
         case 'models': {
@@ -2068,11 +2278,15 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             const last = entries[entries.length - 1];
             const res = last ? await gitDiff(opts.cwd, last.path) : await gitDiff(opts.cwd);
             if (!res.ok) pushError(`git-diff failed: ${res.stderr.trim() || 'not a git repo'}`);
-            else pushInfo(res.stdout.trim() || '(no changes)');
+            else
+              showResult(
+                last ? `diff (${last.path}, last journaled edit)` : 'diff (git working tree)',
+                res.stdout.trim() || '(no changes)',
+              );
           } else {
             const res = await gitDiff(opts.cwd, target);
             if (!res.ok) pushError(`git-diff failed: ${res.stderr.trim() || 'not a git repo'}`);
-            else pushInfo(res.stdout.trim() || '(no changes)');
+            else showResult(`diff (${target})`, res.stdout.trim() || '(no changes)');
           }
           break;
         }
@@ -2091,13 +2305,28 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
           }
           if (cmdName === 'workspace-save') {
             const wsName = cmdArgs.trim() || 'default';
-            const entry = await saveWorkspace(wsName, {
-              sessionsWidth: st.sessionsWidth,
-              contextWidth: st.contextWidth,
-            });
-            pushInfo(
-              `saved workspace "${entry.name}" (${entry.sessionsWidth}x${entry.contextWidth})`,
-            );
+            const doSave = async (): Promise<void> => {
+              try {
+                const entry = await saveWorkspace(wsName, {
+                  sessionsWidth: st.sessionsWidth,
+                  contextWidth: st.contextWidth,
+                });
+                pushInfo(
+                  `saved workspace "${entry.name}" (${entry.sessionsWidth}x${entry.contextWidth})`,
+                );
+              } catch (err) {
+                pushError(`workspace save failed: ${messageOf(err)} — current layout unchanged`);
+              }
+            };
+            const existing = (await loadWorkspaces()).some((w) => w.name === wsName);
+            if (existing) {
+              setPendingConfirm({
+                summary: `Overwrite saved workspace "${wsName}" with the current panel widths?`,
+                execute: doSave,
+              });
+            } else {
+              await doSave();
+            }
             break;
           }
           const key = cmdArgs.trim();
@@ -2406,7 +2635,7 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
         <WelcomePanel
           cwd={opts.cwd}
           sessionId={sessionId}
-          {...(opts.branch ? { branch: opts.branch } : {})}
+          {...(liveBranch ? { branch: liveBranch } : {})}
           recentSessions={sessionsList}
           toolsCount={opts.tools.length}
           agentsCount={subagents.length}
@@ -2415,6 +2644,7 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
           providerId={liveProviderId}
           width={centerWidth}
           rows={termRows}
+          compactHeader={autocompleteMode === 'slash'}
         />
       ) : (
         <>
@@ -2423,7 +2653,7 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             cwd={opts.cwd}
             sessionId={sessionId}
             model={liveModel}
-            {...(opts.branch ? { branch: opts.branch } : {})}
+            {...(liveBranch ? { branch: liveBranch } : {})}
             contextTokens={stats.inputTokens + stats.outputTokens}
             agentCount={running ? 1 : 0}
             plan={opts.plan ?? false}
@@ -2482,6 +2712,7 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
       <SessionsPanel
         width={panels.sessions}
         sessions={sessionsList}
+        sessionsError={sessionsError}
         focused={overlay === 'none'}
         onResume={resumeSessionById}
         onTogglePin={(id, pinned) => void toggleSessionPin(id, pinned)}
@@ -2554,6 +2785,7 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
         onDismiss={() => setOverlay('none')}
         onSelect={(match) => {
           setOverlay('none');
+          useCliStore.getState().requestJumpToMessage(match.messageId);
           pushInfo(`match ${match.index + 1} of ${match.total}: ${match.snippet}`);
         }}
       />,

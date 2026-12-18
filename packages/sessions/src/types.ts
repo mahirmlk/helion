@@ -14,6 +14,22 @@ export type SessionMetadata = {
   currentBranch?: string;
   /** Pinned sessions sort first in `/sessions` and survive pruning. */
   pinned?: boolean;
+  /** Last recorded turn outcome kind (completed|plan|aborted|limit|error). */
+  lastOutcome?: string;
+  /** Terminal reason behind lastOutcome, verbatim from session_end. */
+  lastOutcomeReason?: string;
+  /** Verification summary for a completed turn (passed|failed|blocked|none). */
+  lastChecks?: string;
+  /** When the last outcome was recorded (epoch ms). */
+  lastOutcomeAt?: number;
+};
+
+/** Input for SessionStore.recordOutcome (written once per finished turn). */
+export type SessionOutcomeInput = {
+  kind: string;
+  reason: string;
+  checks: string;
+  at?: number;
 };
 
 export type SessionRecord = {

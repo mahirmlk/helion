@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startSession as startSessionIpc } from '../../state/ipc.js';
 import { useAppStore } from '../../state/store.js';
-import { HomeView } from './HomeView.js';
+import { HomeView, outcomeLabel } from './HomeView.js';
 
 vi.mock('../../state/ipc.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../state/ipc.js')>();
@@ -32,6 +32,49 @@ beforeEach(() => {
     sessions: [],
     sessionOverrides: {},
     changedFiles: [],
+  });
+});
+
+describe('outcomeLabel (persisted last-turn outcome)', () => {
+  it('labels recorded outcomes and stays silent when unrecorded', () => {
+    expect(outcomeLabel({ lastOutcome: 'completed', lastChecks: 'passed' })).toBe(
+      'Completed · checks passed',
+    );
+    expect(outcomeLabel({ lastOutcome: 'completed', lastChecks: 'failed' })).toBe(
+      'Completed · checks failed',
+    );
+    expect(outcomeLabel({ lastOutcome: 'completed', lastChecks: 'none' })).toBe('Completed');
+    expect(outcomeLabel({ lastOutcome: 'aborted', lastChecks: 'none' })).toBe('Stopped');
+    expect(outcomeLabel({ lastOutcome: 'error', lastChecks: 'none' })).toBe('Error');
+    expect(outcomeLabel({ lastOutcome: null, lastChecks: null })).toBeNull();
+    expect(outcomeLabel({})).toBeNull();
+  });
+
+  it('shows the recorded outcome on recent-work rows only', () => {
+    useAppStore.setState({
+      cwd: '/work/helion',
+      sessions: [
+        {
+          id: 's-done',
+          title: 'Outcome session',
+          model: 'm',
+          createdAt: 1,
+          updatedAt: Date.now(),
+          lastOutcome: 'completed',
+          lastChecks: 'passed',
+        },
+        {
+          id: 's-legacy',
+          title: 'Legacy session',
+          model: 'm',
+          createdAt: 1,
+          updatedAt: Date.now() - 1000,
+        },
+      ],
+    });
+    render(<HomeView />);
+    expect(screen.getByText('Completed · checks passed')).toBeDefined();
+    expect(screen.queryByText('Completed')).toBeNull();
   });
 });
 

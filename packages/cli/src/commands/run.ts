@@ -15,6 +15,7 @@ import { createEditGhostCallbacks } from '../lib/edit-ghost.js';
 import { HistoryBuilder } from '../lib/history-builder.js';
 import { ensureProjectSessionsDir, workspaceLeaseDir } from '../lib/paths.js';
 import { attachSessionJournal } from '../lib/session-journal.js';
+import { outcomeForTerminal } from '../lib/turn-outcome.js';
 
 export type RunOptions = {
   prompt: string;
@@ -124,6 +125,7 @@ async function runOnceWithLease(opts: RunOptions): Promise<RunResult> {
   const builder = new HistoryBuilder();
   const prompt: Message = { role: 'user', content: opts.prompt };
   let reason: RunResult['reason'] = 'completed';
+  let lastVerificationStatus: string | null = null;
   let finalText = '';
   const aborted = false;
   const planSteps: RunResult['planSteps'] = [];
@@ -141,6 +143,9 @@ async function runOnceWithLease(opts: RunOptions): Promise<RunResult> {
       opts.onEvent?.(ev);
       builder.push(ev);
       if (ev.type === 'text_delta') finalText += ev.delta;
+      if (ev.type === 'verification') {
+        lastVerificationStatus = ev.result.status;
+      }
       if (ev.type === 'error') {
         reason = 'error';
       }
@@ -161,6 +166,17 @@ async function runOnceWithLease(opts: RunOptions): Promise<RunResult> {
       store = new SessionStore(ensureProjectSessionsDir(opts.cwd, opts.dataDir));
       await store.init();
       await store.appendReplayLines(opts.sessionId, replayLines);
+    }
+
+    if (store && opts.sessionId) {
+      try {
+        await store.recordOutcome(
+          opts.sessionId,
+          outcomeForTerminal(reason, lastVerificationStatus),
+        );
+      } catch {
+        // best-effort: the outcome label stays absent rather than wrong
+      }
     }
 
     return { messages, finalText, planSteps, reason };

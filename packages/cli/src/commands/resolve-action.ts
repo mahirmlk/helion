@@ -29,6 +29,31 @@ export type SlashOutcome =
   /** Lone `/` with Enter pressed: inert by design (never a model call). */
   | { kind: 'none' };
 
+/**
+ * Tab completion for a slash command argument value (HELION_TUI §4):
+ * `/model gp<Tab>` completes from the same identity data dispatch uses
+ * (configured models, session ids, theme ids). `beforeCursor` is the
+ * draft up to the cursor; returns the completed prefix or null when the
+ * input is not an argument position or nothing matches. An empty partial
+ * completes to the first candidate (deterministic caller order).
+ */
+export function completeArgumentValue(
+  beforeCursor: string,
+  candidates: readonly string[],
+): string | null {
+  const match = /^(\/\S+\s+)(\S*)$/.exec(beforeCursor);
+  if (!match) return null;
+  const partial = match[2]!;
+  const lower = partial.toLowerCase();
+  // Already an exact candidate: Tab is a no-op (never extend to a longer name).
+  if (candidates.some((c) => c.toLowerCase() === lower)) return null;
+  const found =
+    candidates.find((c) => c.toLowerCase().startsWith(lower)) ??
+    (partial.length === 0 ? candidates[0] : undefined);
+  if (found === undefined) return null;
+  return `${match[1]!}${found}`;
+}
+
 export function resolveSlashToken(
   token: string,
   selectedId: string | undefined,
