@@ -3,6 +3,7 @@ import {
   ToolCallStreamParser,
   hasIncompleteToolCall,
   parseToolCalls,
+  parseToolCallsWithIssues,
   stripToolCalls,
 } from '../src/index.js';
 
@@ -45,6 +46,18 @@ describe('parseToolCalls', () => {
 
   it('returns empty for malformed JSON', () => {
     expect(parseToolCalls(`${CALL_OPEN}not json${CALL_CLOSE}`)).toEqual([]);
+  });
+
+  it('returns issues for malformed and nameless complete blocks', () => {
+    const parsed = parseToolCallsWithIssues(
+      `${CALL_OPEN}{not json}${CALL_CLOSE}${CALL_OPEN}[]${CALL_CLOSE}${CALL_OPEN}{"arguments":{}}${CALL_CLOSE}`,
+    );
+    expect(parsed.calls).toEqual([]);
+    expect(parsed.issues).toEqual([
+      { rawJson: '{not json}', reason: 'invalid_json' },
+      { rawJson: '[]', reason: 'invalid_shape' },
+      { rawJson: '{"arguments":{}}', reason: 'missing_name' },
+    ]);
   });
 
   it('handles whitespace around the JSON', () => {

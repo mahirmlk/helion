@@ -40,6 +40,12 @@ describe('classifyVerification', () => {
     expect(classifyVerification([check('test', 'skipped')])).toBe('tests_not_run');
   });
 
+  it('never reports verified success when a planned check was blocked', () => {
+    expect(classifyVerification([check('typecheck', 'passed'), check('test', 'blocked')])).toBe(
+      'environment_blocked',
+    );
+  });
+
   it('does not let a skipped check make a passing run partial', () => {
     // The check was not applicable; it says nothing about the change.
     expect(classifyVerification([check('typecheck', 'passed'), check('test', 'skipped')])).toBe(
@@ -51,6 +57,13 @@ describe('classifyVerification', () => {
     expect(classifyVerification([check('test', 'failed'), check('lint', 'blocked')])).toBe(
       'tests_failed',
     );
+    expect(
+      classifyVerification([
+        check('typecheck', 'passed'),
+        check('test', 'failed'),
+        check('lint', 'blocked'),
+      ]),
+    ).toBe('partial');
   });
 });
 
@@ -83,11 +96,22 @@ describe('isVerificationResult', () => {
     expect(
       isVerificationResult({
         status: 'verified_success',
-        checks: [],
+        checks: [check('typecheck', 'passed')],
         startedAt: 0,
         finishedAt: 1,
       }),
     ).toBe(true);
+  });
+
+  it('rejects a success status that contradicts a blocked check', () => {
+    expect(
+      isVerificationResult({
+        status: 'verified_success',
+        checks: [check('typecheck', 'passed'), check('test', 'blocked')],
+        startedAt: 0,
+        finishedAt: 1,
+      }),
+    ).toBe(false);
   });
 
   it('does not recognise anything else', () => {

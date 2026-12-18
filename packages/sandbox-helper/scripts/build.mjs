@@ -1,9 +1,8 @@
 #!/usr/bin/env node
-// Build the Windows sandbox helper (`helion-sandbox.exe`).
+// Build the native sandbox and FileStore mutation broker.
 //
-// The helper creates the Job Object that contains a sandboxed command's
-// process tree. It is only needed on Windows; on other platforms the script
-// prints a note and exits successfully.
+// On Windows the helper applies AppContainer isolation and contains shell
+// process trees. On every platform it brokers jailed FileStore mutations.
 //
 // Output:
 //   packages/sandbox-helper/bin/helion-sandbox.exe   (Windows)
@@ -25,16 +24,11 @@ const outDir = join(pkgRoot, 'bin');
 const isWindows = process.platform === 'win32';
 const outName = isWindows ? 'helion-sandbox.exe' : 'helion-sandbox';
 
-if (!isWindows) {
-  console.warn(`[build-sandbox-helper] not needed on ${process.platform}; skipping`);
-  process.exit(0);
-}
-
 const args = ['build', '--release'];
 if (process.env.HELION_SANDBOX_HELPER_PROFILE === 'debug') args.push('--profile', 'dev');
 
 console.warn(`[build-sandbox-helper] cargo ${args.join(' ')}`);
-const r = spawnSync('cargo', args, { cwd: nativeDir, stdio: 'inherit', shell: true });
+const r = spawnSync('cargo', args, { cwd: nativeDir, stdio: 'inherit' });
 if (r.status !== 0) {
   const message = `[build-sandbox-helper] cargo build failed (status ${r.status})`;
   if (process.env.HELION_SANDBOX_HELPER_STRICT === '1') {
@@ -64,5 +58,10 @@ if (isWindows) {
   } catch {
     /* best effort */
   }
+}
+try {
+  chmodSync(target, 0o755);
+} catch {
+  /* best effort */
 }
 console.warn(`[build-sandbox-helper] ready: ${target}`);

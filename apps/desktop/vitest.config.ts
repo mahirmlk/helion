@@ -12,10 +12,15 @@ export default defineConfig({
   root: here,
   resolve: {
     alias: {
+      '@helion/agent-core/verification': path.resolve(
+        repoRoot,
+        'packages/agent-core/src/verification.ts',
+      ),
       '@helion/agent-core': path.resolve(repoRoot, 'packages/agent-core/src/index.ts'),
       '@helion/ui': path.resolve(repoRoot, 'packages/ui/src/index.ts'),
       '@helion/agent-core/': path.resolve(repoRoot, 'packages/agent-core/src/'),
       '@helion/ui/': path.resolve(repoRoot, 'packages/ui/src/'),
+      'monaco-editor': path.resolve(here, 'test/mocks/monaco-editor.ts'),
     },
   },
   test: {

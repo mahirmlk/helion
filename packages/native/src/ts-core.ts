@@ -1,8 +1,4 @@
-// TypeScript fallback implementation of NativeCore.
-//
-// Used when the Rust napi-rs addon is not built (e.g. before `bun run
-// build:native`). It is functionally equivalent and optimized enough to be a
-// big improvement over the legacy regex/sequential code.
+// TypeScript implementation of NativeCore, the supported product backend.
 
 import type { NativeCore } from './core.js';
 import {

@@ -12,6 +12,7 @@
 import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { parsePositiveSafeInteger } from '../../../scripts/lib/numeric-args.mjs';
 import { buildRepoMap, formatRepoMap, rankSymbols } from '../src/index.ts';
 
 const args = process.argv.slice(2);
@@ -19,9 +20,17 @@ let files = 10_000;
 let runs = 5;
 for (let i = 0; i < args.length; i++) {
   const arg = args[i];
-  if (arg === '--files') files = Number.parseInt(args[++i] ?? '', 10);
-  else if (arg === '--runs') runs = Number.parseInt(args[++i] ?? '', 10);
-  else if (arg === '--help' || arg === '-h') {
+  if (arg === '--files' || arg === '--runs') {
+    const label = arg;
+    try {
+      const value = parsePositiveSafeInteger(args[++i] ?? '', label);
+      if (label === '--files') files = value;
+      else runs = value;
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error));
+      process.exit(2);
+    }
+  } else if (arg === '--help' || arg === '-h') {
     console.warn('Usage: bun run bench:repomap-10k [--files 10000] [--runs 5]');
     process.exit(0);
   } else {
@@ -29,11 +38,6 @@ for (let i = 0; i < args.length; i++) {
     process.exit(2);
   }
 }
-if (!Number.isFinite(files) || files <= 0 || !Number.isFinite(runs) || runs <= 0) {
-  console.error('--files and --runs must be positive integers');
-  process.exit(2);
-}
-
 const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-repomap-bench-'));
 const cacheDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-repomap-bench-cache-'));
 const dirs = 100;

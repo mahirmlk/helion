@@ -1,7 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { loadJson, saveJson } from '../../lib/persist.js';
+import { loadJson, loadString, saveJson } from '../../lib/persist.js';
 import { useAppStore } from '../store.js';
-import { COMPOSER_MAX_LENGTH, HISTORY_LIMIT, HISTORY_STORAGE_KEY } from './composer.js';
+import {
+  COMPOSER_MAX_LENGTH,
+  HISTORY_LIMIT,
+  HISTORY_STORAGE_KEY,
+  exceedsComposerLimit,
+  historyStorageKeyFor,
+} from './composer.js';
 
 beforeEach(() => {
   useAppStore.setState({
@@ -11,15 +17,18 @@ beforeEach(() => {
     history: [],
     findInChatOpen: false,
     contextChips: [],
+    cwd: '/proj-a',
   });
   window.localStorage.clear();
-  saveJson(HISTORY_STORAGE_KEY, []);
+  useAppStore.getState().clearAllHistory();
+  useAppStore.getState().syncHistoryProject('/proj-a');
 });
 
 describe('composer slice', () => {
-  it('clamps the draft to the max length', () => {
+  it('preserves oversize drafts verbatim (limit is validated at send, not clamped)', () => {
     useAppStore.getState().setDraft('x'.repeat(COMPOSER_MAX_LENGTH + 10));
-    expect(useAppStore.getState().draft).toHaveLength(COMPOSER_MAX_LENGTH);
+    expect(useAppStore.getState().draft).toHaveLength(COMPOSER_MAX_LENGTH + 10);
+    expect(exceedsComposerLimit(useAppStore.getState().draft)).toBe(true);
   });
 
   it('inserts into draft with a space separator', () => {
@@ -92,14 +101,42 @@ describe('composer slice', () => {
     expect(useAppStore.getState().history).toEqual(['same']);
   });
 
-  it('persists history to localStorage and reloads it', () => {
+  it('persists history scoped to the project and reloads it', () => {
     useAppStore.getState().pushHistory('remembered');
-    expect(loadJson<string[]>(HISTORY_STORAGE_KEY, [])).toContain('remembered');
+    expect(loadJson<string[]>(historyStorageKeyFor('/proj-a'), [])).toContain('remembered');
     useAppStore.setState({ history: [] });
-    useAppStore.setState({
-      history: loadJson<string[]>(HISTORY_STORAGE_KEY, []),
-    });
+    useAppStore.getState().syncHistoryProject('/proj-a');
     expect(useAppStore.getState().history).toContain('remembered');
+  });
+
+  it('never recalls another project\u2019s prompts', () => {
+    useAppStore.getState().pushHistory('proj-a prompt');
+    useAppStore.setState({ cwd: '/proj-b' });
+    useAppStore.getState().syncHistoryProject('/proj-b');
+    expect(useAppStore.getState().history).toEqual([]);
+    useAppStore.getState().pushHistory('proj-b prompt');
+    useAppStore.setState({ cwd: '/proj-a' });
+    useAppStore.getState().syncHistoryProject('/proj-a');
+    expect(useAppStore.getState().history).toEqual(['proj-a prompt']);
+  });
+
+  it('clearHistory forgets only the current project', () => {
+    useAppStore.getState().pushHistory('a1');
+    useAppStore.setState({ cwd: '/proj-b' });
+    useAppStore.getState().syncHistoryProject('/proj-b');
+    useAppStore.getState().pushHistory('b1');
+    useAppStore.getState().clearHistory();
+    expect(useAppStore.getState().history).toEqual([]);
+    useAppStore.setState({ cwd: '/proj-a' });
+    useAppStore.getState().syncHistoryProject('/proj-a');
+    expect(useAppStore.getState().history).toEqual(['a1']);
+  });
+
+  it('discards the legacy unattributed global history on first scoped load', () => {
+    saveJson(HISTORY_STORAGE_KEY, ['legacy prompt']);
+    useAppStore.getState().syncHistoryProject('/proj-a');
+    expect(useAppStore.getState().history).toEqual([]);
+    expect(loadString(HISTORY_STORAGE_KEY)).toBeNull();
   });
 
   it('toggles find-in-chat flag', () => {

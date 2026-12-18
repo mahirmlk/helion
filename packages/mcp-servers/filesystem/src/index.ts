@@ -1,5 +1,6 @@
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
+import { FileStore, isWithin, resolveReal } from '@helion/fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
@@ -11,7 +12,8 @@ export type FilesystemServerOptions = {
 };
 
 export function createFilesystemServer(options: FilesystemServerOptions): McpServer {
-  const root = path.resolve(options.root);
+  const root = fsp.realpath(path.resolve(options.root));
+  const fileStore = root.then((canonicalRoot) => FileStore.create(canonicalRoot));
   const server = new McpServer(
     {
       name: options.name ?? 'helion-mcp-filesystem',
@@ -20,12 +22,11 @@ export function createFilesystemServer(options: FilesystemServerOptions): McpSer
     { capabilities: { tools: {} } },
   );
 
-  const jail = (input: string): string => {
-    const resolved = path.resolve(root, input);
-    if (resolved !== root && !resolved.startsWith(root + path.sep)) {
-      throw new Error(`path "${input}" escapes the jail (${root})`);
-    }
-    return resolved;
+  const jail = async (input: string): Promise<{ absolute: string; relative: string }> => {
+    const canonicalRoot = await root;
+    const absolute = await resolveReal(input, canonicalRoot);
+    const relative = path.relative(canonicalRoot, absolute);
+    return { absolute, relative: relative || '.' };
   };
 
   server.tool(
@@ -35,8 +36,8 @@ export function createFilesystemServer(options: FilesystemServerOptions): McpSer
       path: z.string().describe('Path relative to the server root'),
     },
     async ({ path: rel }) => {
-      const abs = jail(rel);
-      const text = await fsp.readFile(abs, 'utf8');
+      const { relative } = await jail(rel);
+      const text = await (await fileStore).read(relative);
       return { content: [{ type: 'text' as const, text }] };
     },
   );
@@ -49,9 +50,8 @@ export function createFilesystemServer(options: FilesystemServerOptions): McpSer
       content: z.string().describe('Text to write'),
     },
     async ({ path: rel, content }) => {
-      const abs = jail(rel);
-      await fsp.mkdir(path.dirname(abs), { recursive: true });
-      await fsp.writeFile(abs, content, 'utf8');
+      const { relative } = await jail(rel);
+      await (await fileStore).write(relative, content);
       return {
         content: [{ type: 'text' as const, text: `wrote ${content.length} bytes to ${rel}` }],
       };
@@ -65,7 +65,7 @@ export function createFilesystemServer(options: FilesystemServerOptions): McpSer
       path: z.string().default('.').describe('Path relative to the server root (default ".")'),
     },
     async ({ path: rel }) => {
-      const abs = jail(rel);
+      const { absolute: abs } = await jail(rel);
       const entries = await fsp.readdir(abs, { withFileTypes: true });
       const lines = entries.map((e) => (e.isDirectory() ? `${e.name}/` : e.name)).sort();
       return { content: [{ type: 'text' as const, text: lines.join('\n') }] };
@@ -79,7 +79,7 @@ export function createFilesystemServer(options: FilesystemServerOptions): McpSer
       path: z.string().describe('Path relative to the server root'),
     },
     async ({ path: rel }) => {
-      const abs = jail(rel);
+      const { absolute: abs } = await jail(rel);
       const st = await fsp.stat(abs);
       const text = [
         `path: ${rel}`,
@@ -99,7 +99,8 @@ export function createFilesystemServer(options: FilesystemServerOptions): McpSer
       substring: z.string().describe('Substring to look for in file names'),
     },
     async ({ path: rel, substring }) => {
-      const abs = jail(rel);
+      const { absolute: abs } = await jail(rel);
+      const canonicalRoot = await root;
       const matches: string[] = [];
       const stack = [abs];
       while (stack.length > 0) {
@@ -114,14 +115,14 @@ export function createFilesystemServer(options: FilesystemServerOptions): McpSer
           const child = path.join(dir, e.name);
           if (e.isDirectory()) {
             if (
-              child.startsWith(root) &&
+              isWithin(child, canonicalRoot) &&
               !child.includes(`${path.sep}node_modules${path.sep}`) &&
               !child.includes(`${path.sep}.git${path.sep}`)
             ) {
               stack.push(child);
             }
           } else if (e.name.includes(substring)) {
-            matches.push(path.relative(root, child));
+            matches.push(path.relative(canonicalRoot, child));
           }
         }
       }
@@ -140,7 +141,7 @@ export function createFilesystemServer(options: FilesystemServerOptions): McpSer
       path: z.string().describe('Path relative to the server root'),
     },
     async ({ path: rel }) => {
-      const abs = jail(rel);
+      const { absolute: abs } = await jail(rel);
       const st = await fsp.stat(abs);
       if (st.isDirectory()) {
         throw new Error(

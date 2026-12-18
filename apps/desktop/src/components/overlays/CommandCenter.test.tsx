@@ -27,13 +27,13 @@ beforeEach(() => {
 });
 
 describe('CommandCenter', () => {
-  it('opens via the store through OverlayHost', () => {
+  it('opens via the store through OverlayHost', async () => {
     render(<OverlayHost />);
     expect(screen.queryByLabelText('Search Helion')).toBeNull();
     act(() => {
       useAppStore.setState({ activeOverlay: 'commandCenter' });
     });
-    expect(screen.getByLabelText('Search Helion')).toBeDefined();
+    expect(await screen.findByLabelText('Search Helion')).toBeDefined();
   });
 
   it('renders nothing when closed', () => {
@@ -48,7 +48,7 @@ describe('CommandCenter', () => {
     expect(screen.getByText('Open settings: general')).toBeDefined();
   });
 
-  it('opens the new session sheet from the New session command', () => {
+  it('opens the new session sheet from the New session command', async () => {
     render(
       <>
         <CommandCenter open />
@@ -57,7 +57,7 @@ describe('CommandCenter', () => {
     );
     fireEvent.click(screen.getByText('New session'));
     expect(useAppStore.getState().activeOverlay).toBe('newSession');
-    expect(screen.getByRole('dialog', { name: 'New session' })).toBeDefined();
+    expect(await screen.findByRole('dialog', { name: 'New session' })).toBeDefined();
   });
 
   it('fuzzy-filters results as you type', () => {
@@ -87,10 +87,10 @@ describe('CommandCenter', () => {
     expect(useAppStore.getState().navigate).toHaveBeenCalledWith({ name: 'activity' });
   });
 
-  it('closes on Escape', () => {
+  it('closes on Escape', async () => {
     useAppStore.setState({ activeOverlay: 'commandCenter' });
     render(<OverlayHost />);
-    const input = screen.getByLabelText('Search Helion');
+    const input = await screen.findByLabelText('Search Helion');
     fireEvent.keyDown(input, { key: 'Escape' });
     expect(useAppStore.getState().activeOverlay).toBeNull();
   });

@@ -2,7 +2,15 @@ import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadPermissionConfigs } from '@helion/permissions';
+import { policyFromEnv } from '@helion/security/policy';
+import { getSandboxCapabilityReport } from '@helion/shell';
 import pc from 'picocolors';
+import {
+  ensureProjectSessionsDir,
+  legacyProjectSessionsDir,
+  pathExists,
+  projectSessionsDir,
+} from '../lib/paths.js';
 
 export type CheckResult = {
   name: string;
@@ -35,6 +43,7 @@ export async function runDoctor(opts: DoctorOptions = {}): Promise<DoctorReport>
   results.push(await checkHelionConfigDir(opts.configDir));
   results.push(await checkModelsConfig(opts.modelsConfigPath));
   results.push(await checkPermissions(cwd, opts.configDir));
+  results.push(checkSandbox());
   results.push(await checkSessions(opts.dataDir, cwd));
   results.push(await checkMcpConfig(cwd));
 
@@ -46,6 +55,38 @@ export async function runDoctor(opts: DoctorOptions = {}): Promise<DoctorReport>
 
   const ok = results.every((r) => r.status !== 'fail');
   return { results, ok };
+}
+
+function checkSandbox(): CheckResult {
+  let report: ReturnType<typeof getSandboxCapabilityReport>;
+  try {
+    report = getSandboxCapabilityReport(policyFromEnv());
+  } catch (err) {
+    return {
+      name: 'sandbox',
+      status: 'fail',
+      message: 'sandbox policy could not be loaded; shell execution will be refused',
+      details: [err instanceof Error ? err.message : String(err)],
+    };
+  }
+  const details = [
+    `filesystem reads outside workspace: ${report.filesystemReadOutside}`,
+    `filesystem writes outside workspace: ${report.filesystemWriteOutside}`,
+    `network: ${report.network}`,
+    `process tree: ${report.processTree}`,
+    `process count: ${report.processCount}`,
+    `memory: ${report.memory}`,
+    `CPU: ${report.cpu}`,
+    `disk: ${report.disk}`,
+    report.reason,
+  ];
+  const shellAllowed = report.shellAllowed && (report.available || report.backend === 'none');
+  return {
+    name: 'sandbox',
+    status: shellAllowed && report.backend !== 'none' ? 'pass' : 'warn',
+    message: `${report.backend ?? 'no backend'}: ${shellAllowed ? 'shell allowed' : 'shell unavailable or disabled'}`,
+    details,
+  };
 }
 
 async function checkNode(): Promise<CheckResult> {
@@ -155,16 +196,29 @@ async function checkPermissions(cwd: string, configDir?: string): Promise<CheckR
     message:
       ruleCount === 0
         ? 'no permission rules configured — using built-in defaults'
-        : `${ruleCount} rule(s) active (default: ${loaded.defaultDecision})`,
+        : `${ruleCount} rule(s) active (${loaded.hasConfiguredDefault ? `default: ${loaded.defaultDecision}` : 'built-in per-action defaults'})`,
     details,
   };
 }
 
 async function checkSessions(dataDir: string | undefined, cwd: string): Promise<CheckResult> {
-  const dir = path.join(dataDir ?? defaultDataDir(), 'sessions', projectHash(cwd));
+  const resolvedDataDir = dataDir ?? defaultDataDir();
+  const dir = ensureProjectSessionsDir(cwd, resolvedDataDir);
   try {
     await fsp.mkdir(dir, { recursive: true });
-    return { name: 'sessions', status: 'pass', message: dir };
+    const details: string[] = [];
+    const legacyDir = legacyProjectSessionsDir(cwd, resolvedDataDir);
+    if (legacyDir !== dir && (await pathExists(legacyDir))) {
+      details.push(
+        `legacy sessions directory retained at ${legacyDir} (superseded by ${projectSessionsDir(cwd, resolvedDataDir)})`,
+      );
+    }
+    return {
+      name: 'sessions',
+      status: details.length > 0 ? 'warn' : 'pass',
+      message: dir,
+      ...(details.length > 0 ? { details } : {}),
+    };
   } catch (err) {
     return {
       name: 'sessions',
@@ -283,15 +337,6 @@ function defaultConfigDir(): string {
   }
   if (process.env.XDG_CONFIG_HOME) return path.join(process.env.XDG_CONFIG_HOME, 'helion');
   return path.join(fileURLToPath(new URL('..', import.meta.url)), '..', '..', 'config');
-}
-
-function projectHash(cwd: string): string {
-  let h = 0;
-  const norm = path.resolve(cwd);
-  for (let i = 0; i < norm.length; i++) {
-    h = (h * 31 + norm.charCodeAt(i)) | 0;
-  }
-  return Math.abs(h).toString(36);
 }
 
 export function formatReport(report: DoctorReport): string {

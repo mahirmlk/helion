@@ -1,0 +1,221 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Helion · Terminal design</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0c0d0f;color:#f2f1ed;font:15px system-ui,sans-serif}
+main{max-width:1300px;margin:0 auto;padding:32px 36px}header,nav,footer{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+header{justify-content:space-between;margin-bottom:26px}h1{font-size:20px;font-weight:630;letter-spacing:-.6px;margin:0}h1 span{font-weight:400;color:#a3a7b1}
+select,button{font:inherit;font-size:14px;background:none;border:1px solid transparent;color:#b9bfc8;padding:8px 11px;border-radius:7px;cursor:pointer}
+button[aria-pressed=true]{background:#34261e;color:#ffc491;border-color:#604531}button:hover{background:#25262a;color:#fff}button:focus-visible,select:focus-visible{outline:2px solid #ffb175}
+select{background:#16181b;border-color:#33363c}#mat{margin:20px 0 18px;overflow:auto;border:1px solid #33363c;border-radius:12px;background:#111316}
+#term{margin:0 auto}#term svg{width:100%;height:auto;display:block}footer{justify-content:space-between;color:#aeb5c1;line-height:1.6}#details{font:13px monospace}small{display:block;margin-top:24px;color:#99a4b4}
+body[data-mode="warm"] #mat{background:linear-gradient(115deg,#70433c,#531306 50%,#180404)}
+body[data-mode="mono"] #mat{background:#141414}
+@media(max-width:720px){main{padding:16px}nav{gap:2px}button{font-size:13px;padding:6px}header{margin-bottom:16px}}
+</style><main><header><h1>Helion <span> / Terminal design</span></h1>
+<select id="mode" aria-label="Terminal appearance"><option value="dark">Dark terminal</option><option value="warm">Warm background</option><option value="mono">Monochrome</option></select></header>
+<nav aria-label="View"></nav><div id="mat" tabindex="0" aria-label="Terminal fixture"><section id="term"></section></div>
+<footer><span id="note" aria-live="polite"></span><span id="details"></span></footer>
+<small>Design reference only. Sessions, models, tool calls and results are examples. Use the left and right arrow keys to change views.</small></main>
+<script>
+// Foreground-only 26 x 13 terminal mask derived from Helion-Transparent.png.
+// Each pair of raster rows becomes one cell. Empty cells inherit the terminal.
+// A few pixels of the eye, nose and mane are optically corrected at this size.
+const lion = [
+'         ▄████▄▄',
+'        █▀  ▄▄█████▄▄',
+'    ▄▄███▄████████  ▀██▄▄',
+'  ▄██████████▀█████████▀',
+' ██████████▀ ▄███████████',
+'█████████▀ ▄█████████████',
+'███████▀ ▄███████▀▀▀▀▀▀▀',
+'██████▀ ▄██████▀',
+' █████  ██████',
+'  ▀███  █████',
+'    ▀▀▄ ▀███▀',
+'          ▀█',
+'            ▀'
+].map(row => row.padEnd(26,' '));
+const tints = ['#FFE2AD','#FFDB9D','#FFD18E','#FFC584','#FFBA7A','#FFAE70','#FFA46A','#FF9866','#FA8E61','#F5835D','#EF7859','#E97056','#E56953'];
+function brandRows(cols,rows,unicode=true){
+  return unicode && cols>=100 && rows>=26 ? lion : ['Helion'];
+}
+
+
+const colors={ink:'#f2f1ed',soft:'#b8bec9',muted:'#99a4b4',line:'#505865',gold:'#ffb175',green:'#89d6b7',bad:'#ff9387',blue:'#9acbf8',pick:'#322820',bg:'#111316'}
+const scenes=[
+ ['home','Welcome','Start with a prompt or pick up a session. The lion disappears as soon as you need the rows.'],
+ ['slash','Commands','The exact match wins. Tab completes without running anything. The prompt stays in place.'],
+ ['args','Arguments','A command with missing arguments opens an editor. Escape restores the original draft.'],
+ ['sessions','Sessions','Browse by name, project and recency. Preview the branch before switching.'],
+ ['run','Working','Tool output folds into the conversation. Keep typing to queue a follow-up.'],
+ ['allow','Permission','One decision owns the keyboard. Deny is selected on entry.'],
+ ['offline','No provider','Local actions stay available. Keep the unsent draft while the user configures a provider.'],
+ ['compact','Compact','At 80 by 18 the wordmark replaces the graphic. Preserve the prompt and recent sessions.'],
+ ['plain','Plain text','ASCII, no color and a short viewport. State and selection are explicit in text.']
+]
+function frame(id){
+ const small=id==='compact'||id==='plain',plain=id==='plain'
+ const w=plain?60:small?80:112,h=plain?12:small?18:28
+ const grid=Array.from({length:h},()=>Array.from({length:w},()=>({s:' ',c:'ink'})))
+ function put(x,y,s,c='ink',b=false,bg=''){
+  if(x<0||y<0||y>=h||x+[...s].length>w-1)throw Error(JSON.stringify({id,x,y,s}))
+  for(const ch of s){if(grid[y][x].s!==' '&&ch!==' ')throw Error('overlap '+s+' '+y+' '+x);grid[y][x++]={s:ch,c,b,bg}}
+ }
+ function right(y,s,c='muted',pad=4){put(w-pad-s.length,y,s,c)}
+ function rule(y,x=2,end=w-2){put(x,y,(plain?'-':'─').repeat(end-x),'line')}
+ function info(y,label,value){put(40,y,label,'muted');put(53,y,value,'ink')}
+ function center(y,s,c,b){put(Math.floor((38-s.length)/2),y,s,c,b)}
+ function entry(y,a,b,t){put(40,y,a,'ink');right(y,t,'muted',6);if(b)put(40,y+1,b,'muted')}
+ function select(y,label,desc,from=3,end=w-3){
+  put(from,y,' '.repeat(end-from),'ink',false,'pick')
+  put(from+1,y,plain?'>':'›','gold',true,'pick')
+  put(from+3,y,label,'gold',true,'pick')
+  if(desc)put(from+26,y,desc,'ink',false,'pick')
+ }
+ function title(state,role='soft'){
+  put(3,1,'Helion','gold',true);put(12,1,'~/Projects/Helion','ink');put(32,1,'·  feat/command-menu','muted');right(1,state,role,3);rule(2)
+ }
+ function compose(text='',hint='Ask Helion to do something…',footer='Ctrl+P  Palette    ?  Help',left='Ready',tone='green'){
+  const y=h-5
+  rule(y-1);put(3,y,'❯','gold',true);put(5,y,text)
+  put(5+text.length,y,'▌','gold');if(!text)put(6,y,hint,'soft')
+  rule(y+1);put(3,y+3,left,tone,true);right(y+3,footer,'soft',3)
+ }
+ function recents(){
+  put(40,10,'Recent sessions','ink',true);right(10,'Ctrl+B  Browse','gold',6)
+  entry(12,'Fix command routing','feat/command-menu','8 min')
+  entry(15,'Review session recovery','fix/session-switch','2 hr')
+  entry(18,'Profile CLI startup','main','Yesterday')
+ }
+ if(id==='home'){
+  put(2,1,'╭──','line');put(6,1,'Helion','ink',true);put(14,1,'v0.1.0','muted');rule(1,21,36);rule(1,37,w-3);put(w-3,1,'╮','line')
+  for(let y=2;y<21;y++){for(const x of [2,36,w-3])put(x,y,'│','line')}
+  put(36,1,'┬','line')
+  lion.forEach((s,i)=>center(3+i,s,tints[i]))
+  center(17,'GPT-5.5','ink',true);center(18,'OpenAI','muted')
+  put(40,3,'Welcome back','gold',true)
+  info(5,'Workspace','~/Projects/Helion')
+  info(6,'Branch','feat/command-menu')
+  info(7,'Available','9 agents  ·  14 tools')
+  rule(9,40,w-6);recents()
+  put(2,21,'╰'+'─'.repeat(33)+'┴'+'─'.repeat(w-40)+'╯','line')
+  put(3,23,'❯','gold',true);put(5,23,'▌','gold');put(6,23,'Ask Helion to do something…','soft')
+  rule(24)
+  put(3,26,'Ready','green',true);put(11,26,'·  0 tokens','muted');right(26,'/  Commands     @  Files & agents     Ctrl+P  Palette     ?  Help','soft',3)
+ }else if(id==='plain'){
+  put(2,0,'Helion    ~/Projects/Helion');rule(1)
+  put(2,2,'Commands   1 of 4');put(2,4,'> /context-add <path>     Add a file')
+  put(4,5,'/context-clear          Clear attachments');put(4,6,'/context-inspect        Inspect context')
+  rule(7);put(2,8,'> /con_');rule(9);put(2,10,'Up/Down  Move   Tab  Fill   Esc  Close')
+ }else if(id==='compact'){
+  put(3,1,'Helion','gold',true);put(12,1,'v0.1.0','muted');right(1,'OpenAI  /  GPT-5.5','soft',3);rule(2)
+  put(3,4,'~/Projects/Helion','ink',true);put(23,4,'·  helion/session-…kq64l6uy','soft')
+  put(3,6,'Recent sessions','gold',true);right(6,'Ctrl+B  Browse')
+  for(const [i,t] of ['Fix command routing','Review session recovery','Profile CLI startup'].entries()){
+   put(3,i+8,t);right(i+8,['8 min','2 hr','Yesterday'][i])
+  }
+  compose('','Ask Helion to do something…','/  Commands    @  Attach    ?  Help')
+ }else if(id==='offline'){
+  title('No provider','bad')
+  put(4,5,'Connect a model to send this prompt','ink',true)
+  put(4,7,'Your draft is still here. Local commands are available.','soft')
+  put(4,10,'/models','gold',true);put(23,10,'Check configured models')
+  put(4,12,'/doctor','gold',true);put(23,12,'Inspect configuration and runtime health')
+  put(4,14,'helion connect','gold',true);put(23,14,'Run in another shell, then reload configuration')
+  rule(17,4,w-4);put(4,19,'Project settings','gold',true);put(23,19,'Remote endpoint and key ignored for safety.','soft')
+  compose('Review the latest changes.','','Ctrl+P  Palette    ?  Help','Draft kept','gold')
+ }else if(id==='slash'){
+  title('GPT-5.5   ·   Ready','green')
+  put(4,5,'You','soft',true);put(4,6,'How does the CLI handle slash commands?')
+  put(4,8,'Helion','gold',true);put(4,9,'The registry lives in packages/cli/src/commands/slash.ts.')
+  put(4,10,'I can trace the input handler next.','soft')
+  rule(13);put(4,14,'Commands','ink',true);right(14,'1 of 5')
+  select(16,'/redo','Reapply the last undone edit')
+  ;[['/refactor [target]','Refactor code'],['/rename <title>','Rename this session'],['/resume <id>','Resume a session'],['/review [target]','Review a diff']].forEach(([a,b],i)=>{put(6,17+i,a,'soft');put(29,17+i,b,'muted')})
+  compose('/re','','↑↓  Move    Tab  Complete    Enter  Fill    Esc  Close','5 matches','gold')
+ }else if(id==='args'){
+  title('GPT-5.5   ·   Ready')
+  put(4,5,'You','soft',true);put(4,6,'Trace the session picker.')
+  put(4,8,'Helion','gold',true);put(4,9,'Session selection is handled in chat.tsx.')
+  rule(14);put(4,16,'Rename session','gold',true);put(4,18,'Current title','muted');put(23,18,'Untitled session')
+  put(4,19,'New title','muted');put(23,19,'Fix command routing','ink',true)
+  compose('/rename Fix command routing','','Enter  Rename    Esc  Restore draft','Session title','gold')
+ }else if(id==='sessions'){
+  title('Sessions')
+  put(4,4,'Resume a session','ink',true);right(4,'3 results')
+  put(4,6,'Search  ▌','gold');rule(7)
+  select(9,'Fix command routing','feat/command-menu');put(w-10,9,'8 min','gold',false,'pick')
+  put(6,11,'Review session recovery');put(29,11,'fix/session-switch','muted');right(11,'2 hr','muted',5)
+  put(6,13,'Profile CLI startup');put(29,13,'main','muted');right(13,'Yesterday','muted',5)
+  rule(16);put(4,18,'Selected session','gold',true);put(4,20,'Workspace','muted');put(23,20,'~/Projects/Helion')
+  put(4,21,'Branch','muted');put(23,21,'feat/command-menu');put(4,22,'Model at last run','muted');put(23,22,'GPT-5.5')
+  rule(24);put(3,26,'1 of 3','soft');right(26,'↑↓  Move    Enter  Resume    Esc  Back','soft',3)
+ }else if(id==='run'||id==='allow'){
+  const ask=id==='allow'
+  title(ask?'Permission required':'GPT-5.5   ·   Working','gold')
+  put(4,4,'You','soft',true);put(4,5,'Fix the slash menu so I can reach every command.')
+  put(4,7,'Helion','gold',true);put(4,8,'I found a limit of 14 results. I’ll keep the full list and scroll the visible rows.')
+  put(4,10,'✓  Read','green');put(16,10,'packages/cli/src/commands/chat.tsx','soft');right(10,'12 ms')
+  put(4,11,'✓  Read','green');put(16,11,'packages/cli/src/commands/slash.ts','soft');right(11,'8 ms')
+  if(ask){
+   rule(13);put(4,14,'Allow this edit?','gold',true);put(4,16,'File','muted');put(18,16,'packages/cli/src/commands/chat.tsx')
+   put(4,17,'Workspace','muted');put(18,17,'~/Projects/Helion')
+   select(19,'N   Deny','Keep the file unchanged')
+   put(6,20,'Y   Allow once');put(6,21,'S   Allow for this session');put(6,22,'A   Always allow this exact action in this project')
+   rule(24);put(3,26,'Waiting for you','gold',true);right(26,'↑↓  Move    Enter  Confirm    Esc  Deny','soft',3)
+  }else{
+   put(4,13,'✓  Edited','green');put(16,13,'packages/cli/src/commands/chat.tsx');right(13,'+8  -3','green')
+   put(6,15,'-  .slice(0, MAX_AC_ITEMS)','bad');put(6,16,'+  .sort(compareCommands)','green')
+   put(4,19,'Running','gold',true);put(16,19,'bunx vitest run packages/cli/test','soft');right(19,'2.4 s')
+   compose('','Queue a follow-up…','Enter  Queue    Ctrl+C  Stop','Working  ·  1 queued','gold')
+  }
+ }else throw Error(id)
+ return grid
+}
+
+function screenSvg(matrix,mode,id){
+ const w=matrix[0].length*12,h=matrix.length*24,mono=mode==='mono'||id==='plain',warm=mode==='warm'
+ let svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+w+' '+h+'" width="'+w+'" height="'+h+'" font-family="DejaVu Sans Mono, Cascadia Mono, Consolas, monospace" font-size="19" role="img" aria-label="Helion terminal '+id+'">'
+ svg+='<defs><linearGradient id="red"><stop stop-color="#70433c"/><stop offset=".45" stop-color="#531306"/><stop offset="1" stop-color="#180404"/></linearGradient></defs>'
+ const rect=(x,y,width,height,fill)=>{svg+='<rect x="'+x+'" y="'+y+'" width="'+width+'" height="'+height+'" fill="'+fill+'"/>'}
+ rect(0,0,w,h,warm?'url(#red)':colors.bg)
+ matrix.forEach((row,j)=>row.forEach(({s,c,b,bg},i)=>{
+  const color=mono?'#eeeeee':warm&&c==='line'?'#b59d94':warm&&['muted','soft'].includes(c)?'#f4e6df':warm&&c.startsWith('#')?'#ffe1b5':colors[c]||c
+  let x=i*12,y=j*24
+  if(bg&&!mono)rect(x,y,12,24,colors[bg])
+  if(s===' ')return
+  if('▀▄█▌'.includes(s)){rect(x,y+(s==='▄'?12:0),s==='▌'?4:12,'█▌'.includes(s)?24:12,color);return}
+  if('│─┴┬╭╮╰╯'.includes(s)){
+   if('─┴┬╮╯'.includes(s))rect(x,y+11,7,2,color)
+   if('─┴┬╭╰'.includes(s))rect(x+5,y+11,7,2,color)
+   if('│┴╰╯'.includes(s))rect(x+5,y,2,13,color)
+   if('│┬╭╮'.includes(s))rect(x+5,y+11,2,13,color)
+   return
+  }
+  const escape={'&':'&amp;','<':'&lt;','>':'&gt;'}
+  svg+='<text x="'+(x+6)+'" y="'+(y+19)+'" text-anchor="middle" fill="'+color+'"'+(b&&!mono?' font-weight="bold"':'')+'>'+(escape[s]||s)+'</text>'
+ }))
+ return svg+'</svg>'
+}
+
+const el=id=>document.getElementById(id),term=el('term'),mode=el('mode')
+let current=0
+const buttons=scenes.map(([id,title],index)=>{const btn=document.createElement('button');btn.textContent=title;btn.onclick=()=>draw(index);document.querySelector('nav').append(btn);return btn})
+function draw(index){
+ current=index
+ const [id,title,note]=scenes[index],matrix=frame(id),w=matrix[0].length
+ buttons.forEach((b,j)=>b.setAttribute('aria-pressed',j===index))
+ el('note').textContent=note;el('details').textContent=w+' × '+matrix.length+' cells'
+ document.body.dataset.mode=mode.value
+ term.style.maxWidth=(w*12)+'px'
+ term.style.minWidth=(w*8)+'px'
+ term.innerHTML=screenSvg(matrix,mode.value,id)
+}
+mode.onchange=()=>draw(current)
+window.onresize=()=>draw(current)
+document.addEventListener('keydown',e=>{
+ if(e.target===mode||e.target===el('mat'))return
+ if(['ArrowRight','ArrowLeft'].includes(e.key)){e.preventDefault();draw((current+(e.key==='ArrowRight'?1:-1)+scenes.length)%scenes.length);buttons[current].focus()}
+})
+draw(0)
+</script></html>

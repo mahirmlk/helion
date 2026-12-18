@@ -87,7 +87,7 @@ const EXCEPTIONS = SENSITIVE_EXCEPTIONS.map((p) => globToRegExp(p));
  */
 export function isSensitivePath(relPath: string): boolean {
   if (relPath.length === 0) return false;
-  const normalized = relPath.replaceAll('\\', '/').replace(/^\.\//, '');
+  const normalized = relPath.replaceAll('\\', '/').replace(/^\.\//, '').toLowerCase();
   const base = normalized.split('/').pop() ?? normalized;
   if (EXCEPTIONS.some((re) => re.test(base))) return false;
   return MATCHERS.some(({ re }) => re.test(base));

@@ -8,7 +8,7 @@ import {
   setThemeSetting,
   subscribeToTheme,
 } from '../../state/theme.js';
-import { SegmentedControl, Slider, Toggle } from '../../ui/index.js';
+import { SegmentedControl, Slider } from '../../ui/index.js';
 import {
   ACCENT_PRESETS,
   DEFAULT_ACCENT,
@@ -19,7 +19,7 @@ import {
   getAccentPreset,
 } from './apply-appearance.js';
 import { SettingsPage, SettingsRow, SettingsSection } from './fields.js';
-import { prefBool, prefNumber, prefString } from './prefs.js';
+import { prefNumber, prefString } from './prefs.js';
 import './settings.css';
 
 const THEME_OPTIONS: { value: ThemeSetting; label: string }[] = [
@@ -76,7 +76,7 @@ export function AppearancePage(): React.ReactElement {
   return (
     <SettingsPage title="Appearance">
       <SettingsSection title="Theme">
-        <SettingsRow title="Theme" description="Default is Light. System follows your OS.">
+        <SettingsRow title="Theme" description="Default is Dark. System follows your OS.">
           <SegmentedControl
             aria-label="Theme"
             options={THEME_OPTIONS}
@@ -162,32 +162,11 @@ export function AppearancePage(): React.ReactElement {
 
       <SettingsSection title="Layout">
         <SettingsRow
-          title="Remember pane sizes"
-          description="Sidebar and utility panel widths are restored on launch."
+          title="Panel sizes"
+          description="Sidebar and utility panel widths are restored automatically on launch. There is no layout toggle in this build."
         >
-          <Toggle
-            checked={prefBool(prefs, 'rememberPanes', true)}
-            onChange={(checked) => setPref('rememberPanes', checked)}
-          />
+          <span>Automatic</span>
         </SettingsRow>
-        <SettingsRow title="Remember open tabs" description="Editor tabs are restored on launch.">
-          <Toggle
-            checked={prefBool(prefs, 'rememberTabs', true)}
-            onChange={(checked) => setPref('rememberTabs', checked)}
-          />
-        </SettingsRow>
-        <SettingsRow
-          title="Remember utility panel"
-          description="Reopens the utility panel if it was open last session."
-        >
-          <Toggle
-            checked={prefBool(prefs, 'rememberUtility', true)}
-            onChange={(checked) => setPref('rememberUtility', checked)}
-          />
-        </SettingsRow>
-        <p className="settings-hint">
-          Layout consumers restore these values as panel persistence lands.
-        </p>
       </SettingsSection>
     </SettingsPage>
   );

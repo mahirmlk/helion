@@ -2,7 +2,7 @@
   "name": "@helion/reach",
   "version": "0.1.0",
   "private": true,
-  "description": "Internet access tools for Helion agents: web reading, social media, YouTube, RSS, search",
+  "description": "Guarded public web page reading tool for Helion agents",
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",

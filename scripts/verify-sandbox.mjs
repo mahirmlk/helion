@@ -17,15 +17,14 @@ import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
-import { defaultPolicy } from '@helion/security/policy';
+import { policyFromEnv } from '@helion/security/policy';
 import { detectSandboxBackend, runEscapeProbes } from '@helion/shell';
 
 const allowUnavailable = process.argv.includes('--allow-unavailable');
 
 const projectDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-sandbox-verify-'));
 const policy = {
-  ...defaultPolicy(),
-  backend: process.env.HELION_SANDBOX ?? 'auto',
+  ...policyFromEnv(),
   // The network probe needs the network to be denied to be meaningful; the
   // "allowed" probe is run separately with it enabled.
   allowNetwork: false,

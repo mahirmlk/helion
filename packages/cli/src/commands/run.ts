@@ -7,13 +7,15 @@ import {
   recordReplay,
 } from '@helion/agent-core';
 import { buildAgent } from '@helion/context';
+import { acquireWorkspaceLease } from '@helion/fs';
 import { StaticPermissionEngine } from '@helion/permissions';
 import { SessionStore } from '@helion/sessions';
 import { builtInFileStore } from '../lib/built-in-tools.js';
 import { createEditGhostCallbacks } from '../lib/edit-ghost.js';
 import { HistoryBuilder } from '../lib/history-builder.js';
-import { projectSessionsDir } from '../lib/paths.js';
+import { ensureProjectSessionsDir, workspaceLeaseDir } from '../lib/paths.js';
 import { attachSessionJournal } from '../lib/session-journal.js';
+import { outcomeForTerminal } from '../lib/turn-outcome.js';
 
 export type RunOptions = {
   prompt: string;
@@ -42,32 +44,42 @@ export type RunResult = {
 };
 
 export async function runOnce(opts: RunOptions): Promise<RunResult> {
+  const lease = await acquireWorkspaceLease(opts.cwd, workspaceLeaseDir(opts.dataDir));
+  try {
+    return await runOnceWithLease(opts);
+  } finally {
+    await lease.release();
+  }
+}
+
+async function runOnceWithLease(opts: RunOptions): Promise<RunResult> {
   // Ctrl-C aborts the run: the signal reaches the agent, so a tool in
   // flight is cancelled rather than the run finishing anyway.
   const ac = new AbortController();
   const onSigint = (): void => {
     ac.abort();
   };
-  // A durable trace and security audit need a session directory. `--record`
-  // and `--persist` both opt into that; ordinary one-shot runs stay in memory.
+  // Every identified run gets a durable session row so its file-mutation
+  // journal remains available even when transcript persistence is disabled.
   let store: SessionStore | undefined;
-  if (opts.sessionId && (opts.record || opts.persist)) {
-    store = new SessionStore(projectSessionsDir(opts.cwd, opts.dataDir));
-    await store.init();
-  }
-  // The runner knows the real model and cwd; create the row before the agent's
-  // first append so those values are not replaced by store defaults. The agent
-  // owns the transcript writes for `--persist`, including plan results that the
-  // event-stream HistoryBuilder cannot reconstruct.
-  if (store && opts.persist && opts.sessionId) {
-    const existing = await store.load(opts.sessionId);
-    if (!existing) {
-      await store.create({ id: opts.sessionId, cwd: opts.cwd, model: opts.provider.model });
+  if (opts.sessionId) {
+    store = new SessionStore(ensureProjectSessionsDir(opts.cwd, opts.dataDir));
+    try {
+      await store.init();
+      // Create the row before the agent's first audit/journal append so metadata
+      // reflects the model and workspace known to this runner. Only `--persist`
+      // opts the transcript into the session store.
+      const existing = await store.load(opts.sessionId);
+      if (!existing) {
+        await store.create({ id: opts.sessionId, cwd: opts.cwd, model: opts.provider.model });
+      }
+    } catch (error) {
+      await store.close().catch(() => {});
+      throw error;
     }
   }
-  // A durable journal needs a session to live in: with --persist/--record the
-  // mutations are journaled before they commit; a plain one-shot run has no
-  // store and its default engine denies writes anyway.
+  // The product FileStore refuses mutation without this journal. This also
+  // covers explicitly allowed writes in a non-persistent one-shot run.
   if (store && opts.sessionId) {
     attachSessionJournal(builtInFileStore(), store, opts.sessionId, opts.cwd);
   }
@@ -75,38 +87,45 @@ export async function runOnce(opts: RunOptions): Promise<RunResult> {
     opts.plan === true
       ? undefined
       : createEditGhostCallbacks(builtInFileStore(), (event) => opts.onEvent?.(event));
+  let agent: ReturnType<typeof buildAgent>;
+  try {
+    agent = buildAgent({
+      provider: opts.provider,
+      tools: opts.tools,
+      systemPrompt: opts.systemPrompt,
+      cwd: opts.cwd,
+      env: opts.env,
+      permissions: opts.permissions ?? new StaticPermissionEngine({}),
+      abortSignal: ac.signal,
+      onPermissionRequest: () => Promise.resolve('deny' as const),
+      ...(ghost
+        ? {
+            onToolCallDelta: ghost.onToolCallDelta,
+            onToolCallEnd: ghost.onToolCallEnd,
+          }
+        : {}),
+      ...(opts.plan !== undefined ? { plan: opts.plan } : {}),
+      ...(store && opts.sessionId
+        ? {
+            sessionId: opts.sessionId,
+            traceStore: store,
+            auditStore: store,
+            ...(opts.persist ? { sessionStore: store } : {}),
+          }
+        : {}),
+    });
+  } catch (error) {
+    await store?.close();
+    throw error;
+  }
   process.on('SIGINT', onSigint);
-  const agent = buildAgent({
-    provider: opts.provider,
-    tools: opts.tools,
-    systemPrompt: opts.systemPrompt,
-    cwd: opts.cwd,
-    env: opts.env,
-    permissions: opts.permissions ?? new StaticPermissionEngine({}),
-    abortSignal: ac.signal,
-    onPermissionRequest: () => Promise.resolve('deny' as const),
-    ...(ghost
-      ? {
-          onToolCallDelta: ghost.onToolCallDelta,
-          onToolCallEnd: ghost.onToolCallEnd,
-        }
-      : {}),
-    ...(opts.plan !== undefined ? { plan: opts.plan } : {}),
-    ...(store && opts.sessionId
-      ? {
-          sessionId: opts.sessionId,
-          traceStore: store,
-          auditStore: store,
-          ...(opts.persist ? { sessionStore: store } : {}),
-        }
-      : {}),
-  });
   // The transcript is rebuilt from the event stream: the agent's events
   // carry the assistant's text, its tool calls and the tool results, which
   // together are what a provider expects to see next turn.
   const builder = new HistoryBuilder();
   const prompt: Message = { role: 'user', content: opts.prompt };
   let reason: RunResult['reason'] = 'completed';
+  let lastVerificationStatus: string | null = null;
   let finalText = '';
   const aborted = false;
   const planSteps: RunResult['planSteps'] = [];
@@ -124,6 +143,9 @@ export async function runOnce(opts: RunOptions): Promise<RunResult> {
       opts.onEvent?.(ev);
       builder.push(ev);
       if (ev.type === 'text_delta') finalText += ev.delta;
+      if (ev.type === 'verification') {
+        lastVerificationStatus = ev.result.status;
+      }
       if (ev.type === 'error') {
         reason = 'error';
       }
@@ -141,9 +163,20 @@ export async function runOnce(opts: RunOptions): Promise<RunResult> {
     const messages: Message[] = [prompt, ...builder.drain()];
 
     if (opts.record && opts.sessionId && !store) {
-      store = new SessionStore(projectSessionsDir(opts.cwd, opts.dataDir));
+      store = new SessionStore(ensureProjectSessionsDir(opts.cwd, opts.dataDir));
       await store.init();
       await store.appendReplayLines(opts.sessionId, replayLines);
+    }
+
+    if (store && opts.sessionId) {
+      try {
+        await store.recordOutcome(
+          opts.sessionId,
+          outcomeForTerminal(reason, lastVerificationStatus),
+        );
+      } catch {
+        // best-effort: the outcome label stays absent rather than wrong
+      }
     }
 
     return { messages, finalText, planSteps, reason };

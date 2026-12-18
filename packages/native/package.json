@@ -2,7 +2,7 @@
   "name": "@helion/native",
   "version": "0.1.0",
   "private": true,
-  "description": "Native-ready core: tokenizer, streaming tool-call parser, parallel repo map. TS fallback now; Rust napi-rs addon later",
+  "description": "TypeScript core: tokenizer, streaming tool-call parser, repo map, and terminal rendering; Rust napi addon deferred",
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -12,10 +12,10 @@
   "scripts": {
     "test": "vitest run",
     "bench": "node --import tsx scripts/bench.ts",
-    "bench:repomap-10k": "node --import tsx scripts/bench-repomap-10k.ts",
-    "build:native": "node scripts/build-native.mjs"
+    "bench:repomap-10k": "node --import tsx scripts/bench-repomap-10k.ts"
   },
   "dependencies": {
+    "@helion/security": "0.1.0",
     "fdir": "^6.5.0",
     "gpt-tokenizer": "^3.4.0"
   },

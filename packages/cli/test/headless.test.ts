@@ -1,3 +1,4 @@
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -36,6 +37,7 @@ function echoProvider(): ModelProvider {
 }
 
 const NO_TOOLS: Tool[] = [];
+const TEST_LEASE_DIRECTORY = path.join(tmpdir(), 'helion-headless-test-leases');
 
 /** A provider that asks for one slow tool call, then finishes. */
 function slowToolProvider(): ModelProvider {
@@ -109,6 +111,15 @@ function sink(stream: PassThrough): { read(): string } {
   };
 }
 
+async function waitForOutput(output: { read(): string }, expected: string): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    if (output.read().includes(expected)) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error(`timed out waiting for output: ${expected}`);
+}
+
 describe('runHeadless', () => {
   it('emits session_start and an assistant turn for the initial prompt', async () => {
     const stdin = new PassThrough();
@@ -117,6 +128,7 @@ describe('runHeadless', () => {
     const out = sink(stdout);
 
     const done = runHeadless({
+      leaseDirectory: TEST_LEASE_DIRECTORY,
       provider: echoProvider(),
       tools: NO_TOOLS,
       systemPrompt: 'sys',
@@ -147,6 +159,70 @@ describe('runHeadless', () => {
     expect(types.filter((t) => t === 'session_end')).toHaveLength(1);
   }, 15_000);
 
+  it('plan mode proposes without executing any tool (R5 terminus)', async () => {
+    let executions = 0;
+    const countingTool: Tool = {
+      ...NOOP_TOOL,
+      execute: async () => {
+        executions += 1;
+        return 'tool output';
+      },
+    };
+    const provider = slowToolProvider();
+    // slowToolProvider asks for a `slow` tool; rename target to `read`
+    // by using a provider variant keyed on the read tool instead.
+    let called = false;
+    const planProvider: ModelProvider = {
+      ...provider,
+      async *complete() {
+        if (!called) {
+          called = true;
+          yield { type: 'tool_call_start', id: 'tc_read', name: 'read' } as never;
+          yield {
+            type: 'tool_call_end',
+            id: 'tc_read',
+            name: 'read',
+            arguments: { path: 'a.txt' },
+          } as never;
+          return;
+        }
+        yield { type: 'text_delta', text: 'done' };
+        yield { type: 'message_end', finish_reason: 'stop' };
+      },
+    };
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    const out = sink(stdout);
+    const done = runHeadless({
+      leaseDirectory: TEST_LEASE_DIRECTORY,
+      provider: planProvider,
+      tools: [countingTool],
+      systemPrompt: 'sys',
+      cwd: process.cwd(),
+      env: {},
+      initialPrompt: 'inspect the file',
+      plan: true,
+      stdin: stdin as unknown as NodeJS.ReadableStream,
+      stdout: stdout as unknown as NodeJS.WritableStream,
+      stderr: stderr as unknown as NodeJS.WritableStream,
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    stdin.end();
+    stdin.destroy();
+    const code = await done;
+    expect(code).toBe(0);
+    expect(executions).toBe(0);
+    const events = out
+      .read()
+      .split('\n')
+      .filter((l) => l.length > 0)
+      .map((l) => JSON.parse(l) as { type: string; reason?: string });
+    const ends = events.filter((e) => e.type === 'session_end');
+    expect(ends).toHaveLength(1);
+    expect(ends[0]?.reason).toBe('plan');
+  }, 15_000);
+
   it('handles subsequent user_message JSON-lines from stdin', async () => {
     const stdin = new PassThrough();
     const stdout = new PassThrough();
@@ -154,6 +230,7 @@ describe('runHeadless', () => {
     const out = sink(stdout);
 
     const done = runHeadless({
+      leaseDirectory: TEST_LEASE_DIRECTORY,
       provider: echoProvider(),
       tools: NO_TOOLS,
       systemPrompt: 'sys',
@@ -164,11 +241,8 @@ describe('runHeadless', () => {
       stderr: stderr as unknown as NodeJS.WritableStream,
     });
 
-    await new Promise((r) => setTimeout(r, 50));
     stdin.write('{"type":"user_message","content":"second turn"}\n');
-    await new Promise((r) => setTimeout(r, 100));
     stdin.end();
-    stdin.destroy();
 
     const code = await done;
     expect(code).toBe(0);
@@ -189,6 +263,67 @@ describe('runHeadless', () => {
     expect(deltas.join('')).toContain('echo: second turn');
   }, 15_000);
 
+  it('lets idle sidecars share a workspace while serializing their active turns', async () => {
+    const cwd = await mkdtemp(path.join(tmpdir(), 'helion-headless-workspace-'));
+    const leaseDirectory = await mkdtemp(path.join(tmpdir(), 'helion-headless-leases-'));
+    const firstStdin = new PassThrough();
+    const secondStdin = new PassThrough();
+    const firstStdout = new PassThrough();
+    const secondStdout = new PassThrough();
+    const firstOut = sink(firstStdout);
+    const secondOut = sink(secondStdout);
+    const firstStderr = new PassThrough();
+    const secondStderr = new PassThrough();
+    const firstDone = runHeadless({
+      leaseDirectory,
+      provider: echoProvider(),
+      tools: NO_TOOLS,
+      systemPrompt: 'sys',
+      cwd,
+      env: {},
+      stdin: firstStdin as unknown as NodeJS.ReadableStream,
+      stdout: firstStdout as unknown as NodeJS.WritableStream,
+      stderr: firstStderr as unknown as NodeJS.WritableStream,
+    });
+    const secondDone = runHeadless({
+      leaseDirectory,
+      provider: echoProvider(),
+      tools: NO_TOOLS,
+      systemPrompt: 'sys',
+      cwd,
+      env: {},
+      stdin: secondStdin as unknown as NodeJS.ReadableStream,
+      stdout: secondStdout as unknown as NodeJS.WritableStream,
+      stderr: secondStderr as unknown as NodeJS.WritableStream,
+    });
+
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      firstStdin.write('{"type":"user_message","content":"first sidecar"}\n');
+      secondStdin.write('{"type":"user_message","content":"second sidecar"}\n');
+      await Promise.all([
+        waitForOutput(firstOut, 'echo: first sidecar'),
+        waitForOutput(secondOut, 'echo: second sidecar'),
+      ]);
+      firstStdin.end();
+      secondStdin.end();
+      expect(await Promise.all([firstDone, secondDone])).toEqual([0, 0]);
+      expect(firstOut.read()).not.toContain('workspace is leased');
+      expect(secondOut.read()).not.toContain('workspace is leased');
+    } finally {
+      firstStdin.destroy();
+      secondStdin.destroy();
+      await Promise.allSettled([firstDone, secondDone]);
+      await Promise.all([
+        rm(leaseDirectory, { recursive: true, force: true }),
+        rm(cwd, { recursive: true, force: true }),
+      ]);
+    }
+    // Two real sessions serialize on the workspace lease (50ms poll);
+    // loaded Windows runners can exceed 30s end-to-end (observed once
+    // on CI with both echoes delivered but exits still pending).
+  }, 60_000);
+
   it('rejects malformed JSON on stdin without crashing', async () => {
     const stdin = new PassThrough();
     const stdout = new PassThrough();
@@ -196,6 +331,7 @@ describe('runHeadless', () => {
     const out = sink(stdout);
 
     const done = runHeadless({
+      leaseDirectory: TEST_LEASE_DIRECTORY,
       provider: echoProvider(),
       tools: NO_TOOLS,
       systemPrompt: 'sys',
@@ -235,6 +371,7 @@ describe('runHeadless', () => {
     const token = 'b'.repeat(64);
 
     const done = runHeadless({
+      leaseDirectory: TEST_LEASE_DIRECTORY,
       provider: echoProvider(),
       tools: NO_TOOLS,
       systemPrompt: 'sys',
@@ -248,22 +385,57 @@ describe('runHeadless', () => {
     });
 
     const received: Array<{ type: string; [k: string]: unknown }> = [];
+    const textDeltaWaiters = new Set<{
+      fragment: string;
+      resolve: () => void;
+      timer: ReturnType<typeof setTimeout>;
+    }>();
+    const waitForTextDelta = (fragment: string) => {
+      if (
+        received.some(
+          (event) => event.type === 'text_delta' && String(event.delta).includes(fragment),
+        )
+      ) {
+        return Promise.resolve();
+      }
+
+      return new Promise<void>((resolve, reject) => {
+        const waiter = {
+          fragment,
+          resolve,
+          timer: setTimeout(() => {
+            textDeltaWaiters.delete(waiter);
+            reject(new Error(`timed out waiting for text_delta containing ${fragment}`));
+          }, 5_000),
+        };
+        textDeltaWaiters.add(waiter);
+      });
+    };
     const client = new IpcClient(ipcPath, {
       onMessage: (value) => {
         if (typeof value === 'object' && value !== null) {
-          received.push(value as { type: string });
+          const event = value as { type: string; [k: string]: unknown };
+          received.push(event);
+          if (event.type === 'text_delta') {
+            for (const waiter of textDeltaWaiters) {
+              if (String(event.delta).includes(waiter.fragment)) {
+                clearTimeout(waiter.timer);
+                textDeltaWaiters.delete(waiter);
+                waiter.resolve();
+              }
+            }
+          }
         }
       },
       onError: () => {},
       authToken: token,
     });
-    await new Promise((r) => setTimeout(r, 100));
     await client.connect();
 
     // Exercise a round trip: send a follow-up turn over the socket.
-    await new Promise((r) => setTimeout(r, 100));
+    await waitForTextDelta('over ipc');
     client.send({ type: 'user_message', content: 'turn two' });
-    await new Promise((r) => setTimeout(r, 100));
+    await waitForTextDelta('turn two');
     client.send({ type: 'abort' });
 
     const code = await done;
@@ -293,6 +465,13 @@ describe('validateStdinMessage (IMP-009 / IMP-010)', () => {
     expect(
       validateStdinMessage({ type: 'permission_decision', request_id: 'r1', decision: 'deny' }).ok,
     ).toBe(true);
+    expect(
+      validateStdinMessage({
+        type: 'permission_decision',
+        request_id: 'r1',
+        decision: 'allow_always',
+      }).ok,
+    ).toBe(true);
   });
 
   it('rejects messages that are not protocol frames', () => {
@@ -304,6 +483,43 @@ describe('validateStdinMessage (IMP-009 / IMP-010)', () => {
     expect(validateStdinMessage({ type: 'user_message', content: 42 }).ok).toBe(false);
     expect(validateStdinMessage({ type: 'switch_model' }).ok).toBe(false);
     expect(validateStdinMessage({ type: 'switch_model', model: '' }).ok).toBe(false);
+  });
+
+  it('rejects unknown fields and enforces per-command UTF-8 byte limits', () => {
+    expect(validateStdinMessage({ type: 'abort', session_id: 'ignored' }).ok).toBe(false);
+    expect(validateStdinMessage({ type: 'user_message', content: 'hi', cwd: '/tmp' }).ok).toBe(
+      false,
+    );
+    expect(
+      validateStdinMessage({ type: 'user_message', content: '😀'.repeat(64 * 1024 + 1) }).ok,
+    ).toBe(false);
+    expect(validateStdinMessage({ type: 'switch_model', model: 'm'.repeat(257) }).ok).toBe(false);
+    expect(
+      validateStdinMessage({
+        type: 'permission_decision',
+        request_id: 'r1',
+        decision: 'allow',
+        scope: 'always',
+      }).ok,
+    ).toBe(false);
+    expect(
+      validateStdinMessage({
+        type: 'permission_decision',
+        request_id: '😀'.repeat(33),
+        decision: 'allow',
+      }).ok,
+    ).toBe(false);
+  });
+
+  it('downgrades permission decisions with extra fields to denial', () => {
+    const result = validateStdinMessage({
+      type: 'permission_decision',
+      request_id: 'r1',
+      decision: 'allow',
+      scope: 'always',
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.denyRequestId).toBe('r1');
   });
 
   it('downgrades a malformed permission decision to a denial of that request', () => {
@@ -330,6 +546,67 @@ describe('validateStdinMessage (IMP-009 / IMP-010)', () => {
 });
 
 describe('runHeadless — abort cancels the run (IMP-012)', () => {
+  it('reports an idle transport abort as aborted, not completed', async () => {
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    const out = sink(stdout);
+    const controller = new AbortController();
+
+    const done = runHeadless({
+      leaseDirectory: TEST_LEASE_DIRECTORY,
+      provider: echoProvider(),
+      tools: NO_TOOLS,
+      systemPrompt: 'sys',
+      cwd: process.cwd(),
+      env: {},
+      signal: controller.signal,
+      stdin: stdin as unknown as NodeJS.ReadableStream,
+      stdout: stdout as unknown as NodeJS.WritableStream,
+      stderr: stderr as unknown as NodeJS.WritableStream,
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    controller.abort();
+    expect(await done).toBe(0);
+    const events = out
+      .read()
+      .split('\n')
+      .filter((line) => line.length > 0)
+      .map((line) => JSON.parse(line) as { type: string; reason?: string });
+    expect(events.at(-1)).toEqual({ type: 'session_end', reason: 'aborted' });
+  }, 15_000);
+
+  it('bounds queued user messages while a tool is blocked', async () => {
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    sink(stdout);
+    const stderrText = sink(stderr);
+
+    const done = runHeadless({
+      leaseDirectory: TEST_LEASE_DIRECTORY,
+      provider: slowToolProvider(),
+      tools: [SLOW_TOOL],
+      systemPrompt: 'sys',
+      cwd: process.cwd(),
+      env: {},
+      initialPrompt: 'start',
+      stdin: stdin as unknown as NodeJS.ReadableStream,
+      stdout: stdout as unknown as NodeJS.WritableStream,
+      stderr: stderr as unknown as NodeJS.WritableStream,
+    });
+
+    await new Promise((r) => setTimeout(r, 100));
+    for (let i = 0; i < 20; i += 1) {
+      stdin.write(`${JSON.stringify({ type: 'user_message', content: `message ${i}` })}\n`);
+    }
+    stdin.write('{"type":"abort"}\n');
+    await done;
+
+    expect(stderrText.read()).toContain('pending user-message queue is full');
+  }, 20_000);
+
   it('cancels an in-flight tool and ends with a single terminal event', async () => {
     const stdin = new PassThrough();
     const stdout = new PassThrough();
@@ -337,6 +614,7 @@ describe('runHeadless — abort cancels the run (IMP-012)', () => {
     const out = sink(stdout);
 
     const done = runHeadless({
+      leaseDirectory: TEST_LEASE_DIRECTORY,
       provider: slowToolProvider(),
       tools: [SLOW_TOOL],
       systemPrompt: 'sys',
@@ -413,6 +691,7 @@ describe('runHeadless — multi-turn history (IMP-011)', () => {
     };
 
     const done = runHeadless({
+      leaseDirectory: TEST_LEASE_DIRECTORY,
       provider,
       tools: [NOOP_TOOL],
       systemPrompt: 'sys',
@@ -473,6 +752,7 @@ describe('runHeadless — malformed permission decisions deny (IMP-010)', () => 
     const out = sink(stdout);
 
     const done = runHeadless({
+      leaseDirectory: TEST_LEASE_DIRECTORY,
       provider: echoProvider(),
       tools: NO_TOOLS,
       systemPrompt: 'sys',
@@ -533,6 +813,7 @@ describe('runHeadless — project rules and repo map reach the model (IMP-062)',
     const stdout = new PassThrough();
     const stderr = new PassThrough();
     const done = runHeadless({
+      leaseDirectory: TEST_LEASE_DIRECTORY,
       provider: capture(),
       tools: NO_TOOLS,
       systemPrompt: 'operator instructions',

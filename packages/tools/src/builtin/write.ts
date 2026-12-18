@@ -4,6 +4,7 @@ import type { FileStore } from '@helion/fs';
 import {
   type GroundingTracker,
   assertNotAborted,
+  authorizeEffect,
   recordWrite,
   requiresRead,
 } from '../grounding.js';
@@ -47,23 +48,37 @@ export function createWriteTool(fs: FileStore, options: WriteToolOptions = {}): 
       'to project root. Overwriting an existing file requires having read it first.',
     parameters: WriteToolParameters,
     tags: ['write', 'destructive'],
+    authorizeEffectAtExecution: true,
     execute: async (args, ctx: ToolContext | undefined) => {
       assertNotAborted(ctx);
       const { path, content } = args as { path: string; content: string };
+      const authorized = await authorizeEffect(
+        ctx,
+        (action) => action.kind === 'file_write' && action.tool === 'write' && action.path === path,
+        args,
+      );
+      if (!authorized)
+        return errorResult(
+          'authorization expired or was revoked before the write',
+          'E_PERMISSION_REVOKED',
+        );
       const diff = await requiresRead(grounding, fs, path);
       if (diff && grounding) {
-        return errorResult(grounding.reason(diff));
+        return errorResult(grounding.reason(diff), 'E_STALE_GROUNDING');
       }
+      const expectedFingerprint = grounding?.tracked(path)?.fingerprint ?? null;
       const prevContent = await fs.read(path).catch(() => null);
+      assertNotAborted(ctx);
       // The controlled mutation path: same jail, guards, grounding, and
       // journal as the edit tool — `write` is not a second way to move bytes.
       const result = await fs.applyEdit(
         prevContent !== null
           ? { kind: 'overwrite', path, content }
           : { kind: 'create', path, content },
+        grounding ? { expectedFingerprint } : {},
       );
       if (!result.ok) {
-        return errorResult(`error: ${result.error} — ${result.details}`);
+        return errorResult(`error: ${result.error} — ${result.details}`, 'E_FILE_MUTATION');
       }
       await recordWrite(grounding, fs, path);
       if (onWrite) {

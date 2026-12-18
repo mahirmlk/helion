@@ -36,6 +36,7 @@ function run(input: {
   changedFiles?: string[];
   pendingPermission?: {
     requestId: string;
+    actionKey: string;
     tool: string;
     detail: string;
     reason: string;
@@ -92,6 +93,7 @@ describe('deriveActivityEvents', () => {
     const events = run({
       pendingPermission: {
         requestId: 'r1',
+        actionKey: 'shell:git-status',
         tool: 'shell',
         detail: 'd',
         reason: 'needs approval',

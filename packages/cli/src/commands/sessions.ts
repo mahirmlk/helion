@@ -1,6 +1,8 @@
+import { redactSecrets } from '@helion/security';
 import { type SessionMetadata, SessionStore } from '@helion/sessions';
 import { formatRelativeTime } from '../lib/format.js';
-import { projectSessionsDir } from '../lib/paths.js';
+import { ensureProjectSessionsDir } from '../lib/paths.js';
+import { redactSessionMessages } from '../lib/session-redaction.js';
 
 export type SessionsListOptions = {
   cwd: string;
@@ -10,7 +12,7 @@ export type SessionsListOptions = {
 };
 
 export async function listSessions(opts: SessionsListOptions): Promise<SessionMetadata[]> {
-  const store = new SessionStore(projectSessionsDir(opts.cwd, opts.dataDir));
+  const store = new SessionStore(ensureProjectSessionsDir(opts.cwd, opts.dataDir));
   try {
     await store.init();
     const all = await store.list();
@@ -25,7 +27,8 @@ export function formatSessionsList(sessions: SessionMetadata[]): string {
   const lines: string[] = [
     'ID                              TITLE                  UPDATED     MODEL',
   ];
-  for (const s of sessions) {
+  for (const item of sessions) {
+    const s = redactMetadata(item);
     const id = s.id.padEnd(32);
     const title = (s.title || 'Untitled').slice(0, 22).padEnd(22);
     const updated = formatRelativeTime(s.updatedAt).padEnd(11);
@@ -38,30 +41,32 @@ export function formatSessionsList(sessions: SessionMetadata[]): string {
 export function formatSessionsJson(sessions: SessionMetadata[]): string {
   // Compact: the output is read by a machine, and a consumer that reads it
   // line by line pays for every line.
-  return JSON.stringify(sessions);
+  return JSON.stringify(sessions.map(redactMetadata));
 }
 
 export async function showSession(id: string, cwd: string, dataDir?: string): Promise<string> {
-  const store = new SessionStore(projectSessionsDir(cwd, dataDir));
+  const store = new SessionStore(ensureProjectSessionsDir(cwd, dataDir));
   try {
     const rec = await store.load(id);
     if (!rec) {
       throw new Error(`session not found: ${id}`);
     }
+    const metadata = redactMetadata(rec.metadata);
+    const messages = redactSessionMessages(rec.messages);
     const lines: string[] = [];
-    lines.push(`Session: ${rec.metadata.id}`);
-    lines.push(`Title:   ${rec.metadata.title}`);
-    lines.push(`Cwd:     ${rec.metadata.cwd}`);
-    lines.push(`Model:   ${rec.metadata.model}`);
-    lines.push(`Created: ${new Date(rec.metadata.createdAt).toISOString()}`);
-    lines.push(`Updated: ${new Date(rec.metadata.updatedAt).toISOString()}`);
-    lines.push(`Messages: ${rec.messages.length}`);
-    if (rec.metadata.summary) {
-      lines.push(`Summary: ${rec.metadata.summary.slice(0, 200)}`);
+    lines.push(`Session: ${metadata.id}`);
+    lines.push(`Title:   ${metadata.title}`);
+    lines.push(`Cwd:     ${metadata.cwd}`);
+    lines.push(`Model:   ${metadata.model}`);
+    lines.push(`Created: ${new Date(metadata.createdAt).toISOString()}`);
+    lines.push(`Updated: ${new Date(metadata.updatedAt).toISOString()}`);
+    lines.push(`Messages: ${messages.length}`);
+    if (metadata.summary) {
+      lines.push(`Summary: ${metadata.summary.slice(0, 200)}`);
     }
     lines.push('');
     lines.push('---');
-    for (const m of rec.messages) {
+    for (const m of messages) {
       if (m.role === 'system') continue;
       if (m.role === 'user') {
         lines.push(
@@ -95,6 +100,7 @@ export type SessionAudit = {
     action: string;
     outcome: string;
     message?: string;
+    subject?: Record<string, string | number | boolean | null>;
   }>;
 };
 
@@ -103,14 +109,26 @@ export async function auditSession(
   cwd: string,
   dataDir?: string,
 ): Promise<SessionAudit> {
-  const store = new SessionStore(projectSessionsDir(cwd, dataDir));
+  const store = new SessionStore(ensureProjectSessionsDir(cwd, dataDir));
   try {
     await store.init();
     const verification = await store.verifyAuditLog(id);
     // A corrupt line is reported by `verification`; the remaining readable
     // records are still useful, so a broken log must not hide all of them.
     const records = await store.loadAuditEvents(id).catch(() => []);
-    return { id, verification, records };
+    return {
+      id,
+      verification: {
+        ...verification,
+        errors: verification.errors.map((error) => redactSecrets(error).text),
+      },
+      records: records.map((record) => ({
+        ...record,
+        action: redactSecrets(record.action).text,
+        ...(record.message !== undefined ? { message: redactSecrets(record.message).text } : {}),
+        ...(record.subject !== undefined ? { subject: redactAuditSubject(record.subject) } : {}),
+      })),
+    };
   } finally {
     await store.close();
   }
@@ -134,12 +152,91 @@ export function formatSessionAudit(audit: SessionAudit): string {
 }
 
 export async function deleteSession(id: string, cwd: string, dataDir?: string): Promise<boolean> {
-  const store = new SessionStore(projectSessionsDir(cwd, dataDir));
+  const store = new SessionStore(ensureProjectSessionsDir(cwd, dataDir));
   try {
     return await store.delete(id);
   } finally {
     await store.close();
   }
+}
+
+export async function setSessionPinned(
+  id: string,
+  cwd: string,
+  dataDir: string | undefined,
+  pinned: boolean,
+): Promise<boolean> {
+  const store = new SessionStore(ensureProjectSessionsDir(cwd, dataDir));
+  try {
+    return await store.setPinned(id, pinned);
+  } finally {
+    await store.close();
+  }
+}
+
+export type PruneSessionsOptions = {
+  cwd: string;
+  dataDir?: string;
+  olderThanDays: number;
+  dryRun?: boolean;
+  now?: number;
+};
+
+export type PruneSessionsResult = {
+  cutoff: number;
+  dryRun: boolean;
+  candidates: SessionMetadata[];
+  deleted: number;
+};
+
+/**
+ * Retention sweep: delete unpinned sessions not updated within the
+ * window. Deleting a session removes its transcript, file journal,
+ * replay, and security audit log (the store owns all four). Pinned
+ * sessions always survive. `--dry-run` reports candidates without
+ * deleting.
+ */
+export async function pruneSessions(opts: PruneSessionsOptions): Promise<PruneSessionsResult> {
+  const days = opts.olderThanDays;
+  if (!Number.isFinite(days) || days <= 0 || days > 3650) {
+    throw new Error(`--older-than-days must be a number between 1 and 3650, got ${days}`);
+  }
+  const now = opts.now ?? Date.now();
+  const cutoff = now - Math.floor(days) * 86_400_000;
+  const store = new SessionStore(ensureProjectSessionsDir(opts.cwd, opts.dataDir));
+  try {
+    await store.init();
+    const all = await store.list();
+    const candidates = all.filter((s) => !s.pinned && s.updatedAt < cutoff);
+    let deleted = 0;
+    if (!opts.dryRun) {
+      for (const candidate of candidates) {
+        if (await store.delete(candidate.id)) deleted += 1;
+      }
+    }
+    return { cutoff, dryRun: opts.dryRun === true, candidates, deleted };
+  } finally {
+    await store.close();
+  }
+}
+
+export function formatPruneResult(result: PruneSessionsResult): string {
+  const lines = [
+    `Prune cutoff: ${new Date(result.cutoff).toISOString()} (${result.dryRun ? 'dry run' : 'deleting'})`,
+  ];
+  if (result.candidates.length === 0) {
+    lines.push('(no sessions older than the cutoff)');
+    return lines.join('\n');
+  }
+  for (const s of result.candidates) {
+    lines.push(`  ${s.id}  updated ${new Date(s.updatedAt).toISOString()}  ${s.title}`);
+  }
+  lines.push(
+    result.dryRun
+      ? `${result.candidates.length} candidate(s); nothing deleted (dry run)`
+      : `deleted ${result.deleted} session(s)`,
+  );
+  return lines.join('\n');
 }
 
 /**
@@ -163,13 +260,44 @@ export async function sessionRecordJson(
   cwd: string,
   dataDir?: string,
 ): Promise<string | null> {
-  const store = new SessionStore(projectSessionsDir(cwd, dataDir));
+  const store = new SessionStore(ensureProjectSessionsDir(cwd, dataDir));
   try {
     const rec = await store.load(id);
     if (!rec) return null;
     // Compact, for the same reason as the session list.
-    return JSON.stringify({ metadata: rec.metadata, messages: rec.messages });
+    return JSON.stringify({
+      metadata: redactMetadata(rec.metadata),
+      messages: redactSessionMessages(rec.messages, { includeSystem: true }),
+    });
   } finally {
     await store.close();
   }
+}
+
+function redactMetadata(metadata: SessionMetadata): SessionMetadata {
+  return {
+    ...metadata,
+    id: redactSecrets(metadata.id).text,
+    title: redactSecrets(metadata.title).text,
+    cwd: redactSecrets(metadata.cwd).text,
+    model: redactSecrets(metadata.model).text,
+    ...(metadata.summary !== undefined ? { summary: redactSecrets(metadata.summary).text } : {}),
+    ...(metadata.originalBranch !== undefined
+      ? { originalBranch: redactSecrets(metadata.originalBranch).text }
+      : {}),
+    ...(metadata.currentBranch !== undefined
+      ? { currentBranch: redactSecrets(metadata.currentBranch).text }
+      : {}),
+  };
+}
+
+function redactAuditSubject(
+  subject: Record<string, string | number | boolean | null>,
+): Record<string, string | number | boolean | null> {
+  return Object.fromEntries(
+    Object.entries(subject).map(([key, value]) => [
+      key,
+      typeof value === 'string' ? redactSecrets(value).text : value,
+    ]),
+  );
 }

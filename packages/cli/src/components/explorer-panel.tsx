@@ -52,24 +52,24 @@ export function ExplorerPanel({
       paddingX={1}
       paddingY={1}
       borderStyle="round"
-      borderColor={theme.border('')}
+      borderColor={theme.ink.border}
     >
       <Box justifyContent="space-between">
-        <Text color={theme.brand('')} bold>
+        <Text color={theme.ink.brand} bold>
           Explorer
         </Text>
-        <Text color={theme.dim('')}>•••</Text>
+        <Text color={theme.ink.dim}>•••</Text>
       </Box>
       <Box marginTop={1}>
-        <Text color={theme.accent('')}>⌄ </Text>
+        <Text color={theme.ink.accent}>⌄ </Text>
         <Text>{project}</Text>
-        <Text color={theme.dim('')}> ＋ ⟳</Text>
+        <Text color={theme.ink.dim}> ＋ ⟳</Text>
       </Box>
       <Box flexDirection="column" marginTop={1}>
         {entries.length > 0 ? (
           <>
             {winStart > 0 && (
-              <Text color={theme.dim('')} dimColor>
+              <Text color={theme.ink.dim} dimColor>
                 {'\u22EE'} {winStart} more above
               </Text>
             )}
@@ -82,16 +82,16 @@ export function ExplorerPanel({
               />
             ))}
             {winStart + visible.length < entries.length && (
-              <Text color={theme.dim('')} dimColor>
+              <Text color={theme.ink.dim} dimColor>
                 {'\u22EE'} {entries.length - winStart - visible.length} more below
               </Text>
             )}
           </>
         ) : (
-          <Text color={theme.dim('')}>No files found</Text>
+          <Text color={theme.ink.dim}>No files found</Text>
         )}
       </Box>
-      <Text color={theme.dim('')} dimColor>
+      <Text color={theme.ink.dim} dimColor>
         {interactive
           ? '↑↓ navigate · enter expand · typing returns to input'
           : 'clear the input to browse · Ctrl+E toggles'}
@@ -110,7 +110,7 @@ function ExplorerRow({
   return (
     <Text inverse={selected}>
       {' '.repeat(entry.depth * 2)}
-      <Text color={theme.dim('')}>{entry.isDirectory ? (expanded ? '⌄ ' : '› ') : '  '}</Text>
+      <Text color={theme.ink.dim}>{entry.isDirectory ? (expanded ? '⌄ ' : '› ') : '  '}</Text>
       <Text color={icon.color}>{icon.glyph} </Text>
       {entry.name}
     </Text>

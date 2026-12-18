@@ -6,6 +6,8 @@ import {
   type Message,
   type ModelProvider,
   type PermissionAction,
+  type PermissionAnswer,
+  type PermissionDecision,
   type PermissionEngine,
   PlanExecutor,
   type PlanStep,
@@ -13,14 +15,21 @@ import {
   messageOf,
 } from '@helion/agent-core';
 import { buildAgent } from '@helion/context';
-import type { StaticRuleConfig } from '@helion/permissions';
+import type { PermissionLocalStore, StaticRuleConfig } from '@helion/permissions';
 import type { SessionStore } from '@helion/sessions';
 import { loadSubagents } from '@helion/subagents';
 import { Box, Text, useApp, useInput, useStdout } from 'ink';
 import { memo, useEffect, useRef, useState } from 'react';
 import { type DoctorReport, formatReport, runDoctor } from '../commands/doctor.js';
 import { type McpSummary, formatMcpList } from '../commands/mcp.js';
-import { COMMANDS, autocomplete, findCommand, parseCommand } from '../commands/slash.js';
+import {
+  COMMANDS,
+  autocomplete,
+  findCommand,
+  matchCommands,
+  parseCommand,
+  suggestCommand,
+} from '../commands/slash.js';
 import { AgentBadge, type AgentStatus } from '../components/agent-badge.jsx';
 import { CommandPalette, type PaletteItem } from '../components/command-palette.jsx';
 import { ContextPanel } from '../components/context-panel.jsx';
@@ -33,16 +42,28 @@ import { HelpOverlay } from '../components/help-overlay.jsx';
 import { InputBox } from '../components/input-box.jsx';
 import { ThreePanelLayout } from '../components/layout.jsx';
 import { MessageStream } from '../components/message-stream.jsx';
-import { describePermission } from '../components/permission-bridge.js';
+import { ModelPicker } from '../components/model-picker.jsx';
+import {
+  describePermission,
+  describePermissionArguments,
+} from '../components/permission-bridge.js';
 import { PermissionPrompt } from '../components/permission-prompt.jsx';
 import { PlanPrompt } from '../components/plan-prompt.jsx';
 import { SessionsPanel } from '../components/sessions-panel.jsx';
+import { TranscriptSearch } from '../components/transcript-search.jsx';
 import { WelcomePanel, type WelcomePanelProps } from '../components/welcome-panel.jsx';
 import { WorkspacePanel } from '../components/workspace-panel.jsx';
 import { useAgent } from '../hooks/use-agent.js';
 import { initKeyBindings, useKeyBindings } from '../hooks/use-keybindings.js';
 import { useTheme } from '../hooks/use-theme.js';
 import type { InkKeyLike } from '../lib/keybindings.js';
+import {
+  type DispatchOutcome,
+  completeArgumentValue,
+  enterHint,
+  resolveDispatch,
+  resolveSlashToken,
+} from './resolve-action.js';
 
 import { copyToClipboard } from '../lib/clipboard.js';
 import { formatTokens } from '../lib/format.js';
@@ -50,10 +71,17 @@ import { gitCommit, gitDiff, gitLog, gitStatus } from '../lib/git.js';
 import { clampPanelWidths, loadLayout, saveLayout } from '../lib/layout.js';
 import { mentionSummary, resolveMentions } from '../lib/mentions.js';
 import { getContextWindow } from '../lib/model-context.js';
-import { engineForAutonomy } from '../lib/permissions.js';
+import { SessionPermissionEngineCache, engineForAutonomy } from '../lib/permissions.js';
 import { createRelatedFilesProvider } from '../lib/related-files.js';
+import { planNewSwitch, planResumeSwitch } from '../lib/session-switch.js';
+import { menuRowsForHeight, usableCenterWidth } from '../lib/terminal-layout.js';
 import { extractCopyText, parseCopyTarget, renderTranscript } from '../lib/transcript.js';
+import { outcomeForTerminal } from '../lib/turn-outcome.js';
 import type { UndoRedoState } from '../lib/undo-redo.js';
+import {
+  escapeContextFileAttribute,
+  readWorkspaceContextFile,
+} from '../lib/workspace-context-file.js';
 import { animationLoop, renderCore } from '../render/runtime.js';
 import {
   type DisplayMessage,
@@ -92,8 +120,6 @@ const SUBAGENTS: SubagentEntry[] = [...BUILT_IN_SUBAGENTS];
 let undoState: UndoRedoState | null = null;
 let undoSessionId = '';
 
-const TERMINAL_BG = '#161616';
-
 /** Ring the terminal bell — attention without stealing focus. */
 function ringBell(): void {
   if (!process.stdout.isTTY) return;
@@ -119,7 +145,14 @@ const BELL_AFTER_MS = 8000;
 // results capped) so `@src/` or `@README` complete real paths.
 // ---------------------------------------------------------------------------
 
-type AcItem = { name: string; desc: string; cat: string; kind: 'slash' | 'agent' | 'file' };
+type AcItem = {
+  /** Canonical identity (command name for slash items; display name otherwise). */
+  id: string;
+  name: string;
+  desc: string;
+  cat: string;
+  kind: 'slash' | 'agent' | 'file';
+};
 
 const MAX_AC_ITEMS = 14;
 const MAX_AGENT_ITEMS = 10;
@@ -171,21 +204,26 @@ function acCandidates(
   if (cacheKey === acCacheKey) return acCacheItems;
   let items: AcItem[];
   if (mode === 'slash') {
-    const prefix = query.toLowerCase();
-    items = COMMANDS.filter((c) => c.name.startsWith(prefix))
-      .slice(0, MAX_AC_ITEMS)
-      .map((c) => ({ name: c.name, desc: c.description, cat: 'Commands', kind: 'slash' as const }));
+    // Full alias-aware ranked list; only painting slices it (selection
+    // identity is by canonical name, surviving list refreshes).
+    items = matchCommands(query).map((c) => ({
+      id: c.name,
+      name: c.name,
+      desc: c.description,
+      cat: 'Commands',
+      kind: 'slash' as const,
+    }));
   } else {
     items = [];
     for (const a of agents) {
       if (items.length >= MAX_AGENT_ITEMS) break;
       if (a.name.startsWith(query)) {
-        items.push({ name: a.name, desc: a.desc, cat: a.role, kind: 'agent' });
+        items.push({ id: a.name, name: a.name, desc: a.desc, cat: a.role, kind: 'agent' });
       }
     }
     for (const f of fileCandidates(query, cwd)) {
       if (items.length >= MAX_AC_ITEMS) break;
-      items.push({ name: f, desc: 'file path', cat: 'Files', kind: 'file' });
+      items.push({ id: f, name: f, desc: 'file path', cat: 'Files', kind: 'file' });
     }
   }
   acCacheKey = cacheKey;
@@ -243,6 +281,10 @@ export type ChatAppOptions = {
   cwd: string;
   env: Readonly<Record<string, string>>;
   branch?: string;
+  /** Per-session git branches (default true at the entry point): in-app
+   *  resume/new preview + perform the branch switch instead of silently
+   *  staying on the launch branch. */
+  gitBranches?: boolean;
   recentSessions?: WelcomePanelProps['recentSessions'];
   plan?: boolean;
   /** When true, permission prompts are auto-approved (matches --yolo). */
@@ -252,6 +294,9 @@ export type ChatAppOptions = {
    * config sources. Combined with the autonomy level for each turn.
    */
   permissionRules?: StaticRuleConfig;
+  permissionDefaultDecision?: PermissionDecision;
+  /** Project-local exact-action approvals, trust-recorded outside the project. */
+  permissionLocalStore?: PermissionLocalStore;
   /** Builds a live provider for /model switching and model cycling. */
   providerFactory?: (modelHint?: string) => Promise<ModelProvider | null>;
   onExit?: (
@@ -277,7 +322,9 @@ export function ChatApp(opts: ChatAppOptions) {
   const pendingPlan = useCliStore((s) => s.pendingPlan);
   const executingPlan = useCliStore((s) => s.executingPlan);
   const sessionId = useCliStore((s) => s.sessionId);
+  const [liveBranch, setLiveBranch] = useState<string | undefined>(opts.branch);
   const liveModel = useCliStore((s) => s.model);
+  const liveProviderId = useCliStore((s) => s.providerId);
   const exitReason = useCliStore((s) => s.exitReason);
   const stats = useCliStore((s) => s.stats);
   const messages = useCliStore((s) => s.messages);
@@ -299,18 +346,30 @@ export function ChatApp(opts: ChatAppOptions) {
   const clearDiffs = useCliStore((s) => s.clearDiffs);
   const [historyNav, setHistoryNav] = useState<HistoryNav>({ list: [], idx: null, draft: '' });
   const [doctorOutput, setDoctorOutput] = useState<string | null>(null);
+  const [resultTitle, setResultTitle] = useState('result');
+  const [resultOffset, setResultOffset] = useState(0);
+  const [sessionsList, setSessionsList] = useState<
+    readonly { id: string; title: string; updatedAt: number; pinned?: boolean | undefined }[]
+  >(opts.recentSessions ?? []);
+  const modelCycle = useCliStore((s) => s.modelCycle);
+  const showResult = (title: string, text: string): void => {
+    setResultTitle(title);
+    setResultOffset(0);
+    setDoctorOutput(text);
+  };
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    summary: string;
+    execute: () => Promise<void>;
+    onCancel?: (() => void) | undefined;
+  } | null>(null);
   const [contextFiles, setContextFiles] = useState<string[]>([]);
   const [subagents, setSubagents] = useState<SubagentEntry[]>([...SUBAGENTS]);
+  const { stdout: termStdout } = useStdout();
   const autocompleteMode = useCliStore((s) => s.autocompleteMode);
   const autocompleteSelectedIdx = useCliStore((s) => s.autocompleteSelectedIdx);
 
-  useEffect(() => {
-    if (!process.stdout.isTTY) return;
-    process.stdout.write(`\u001b]11;${TERMINAL_BG}\u0007`);
-    return () => {
-      process.stdout.write('\u001b]111\u0007');
-    };
-  }, []);
+  // The app never changes the user's terminal background (no OSC 11):
+  // the terminal owns its profile; Helion owns glyphs and emphasis.
 
   const controller = useAgent({
     provider: opts.provider,
@@ -325,6 +384,9 @@ export function ChatApp(opts: ChatAppOptions) {
   const abortRef = useRef<AbortController | null>(null);
   /** Synchronous double-submit guard (see handleSubmit). */
   const submitRef = useRef(false);
+  /** True once the user arrows within the autocomplete list (selection no
+   *  longer follows the typed token). Reset on every draft edit. */
+  const acNavigatedRef = useRef(false);
   /** Set once exitApp runs: queued prompts must not start new provider calls. */
   const exitingRef = useRef(false);
 
@@ -332,9 +394,18 @@ export function ChatApp(opts: ChatAppOptions) {
    *  rules loaded from `permissions.json`. High autonomy and --yolo
    *  auto-approve, but an explicit deny rule still wins — `--yolo` means
    *  "do not ask me", not "ignore the policy". */
+  const permissionEnginesRef = useRef(new SessionPermissionEngineCache());
   const engineForTurn = (): PermissionEngine => {
     const level = useCliStore.getState().autonomy;
-    return engineForAutonomy(level, opts.permissionRules ?? {}, opts.yolo === true);
+    return permissionEnginesRef.current.get(sessionId, level, () =>
+      engineForAutonomy(
+        level,
+        opts.permissionRules ?? {},
+        opts.yolo === true,
+        opts.permissionDefaultDecision,
+        opts.permissionLocalStore,
+      ),
+    );
   };
 
   const hydratedRef = useRef(false);
@@ -359,7 +430,11 @@ export function ChatApp(opts: ChatAppOptions) {
       useCliStore.getState().setContextWidth(cfg.contextWidth);
     });
     // Merge project-defined subagents (.helion/agents/*.json) into @-completion.
-    void loadSubagents(opts.cwd)
+    void (async () => {
+      const { loadExtensionContext } = await import('../lib/extensions.js');
+      const ext = await loadExtensionContext({ cwd: opts.cwd });
+      return loadSubagents(opts.cwd, ext.pluginSubagentDirs);
+    })()
       .then((reg) => {
         const known = new Set(SUBAGENTS.map((a) => a.name));
         const extra: SubagentEntry[] = [];
@@ -409,6 +484,31 @@ export function ChatApp(opts: ChatAppOptions) {
     exit();
   };
 
+  /** Exit guard (COMMAND_QA C49): running work or an unsent draft gets an
+   *  explicit choice instead of a silent loss. */
+  const requestExit = (): void => {
+    const stNow = useCliStore.getState();
+    if (stNow.running || abortRef.current) {
+      setPendingConfirm({
+        summary: 'A run is in progress. Stop it and exit Helion?',
+        execute: async () => exitApp(),
+      });
+      return;
+    }
+    const draft = stNow.input.trim();
+    // The '/exit' command text itself is not an unsent draft.
+    const draftLower = draft.toLowerCase();
+    const isExitCommand = draftLower === '/exit' || draftLower === '/quit';
+    if (draft.length > 0 && !isExitCommand) {
+      setPendingConfirm({
+        summary: 'Exit with an unsent draft? The draft will be lost.',
+        execute: async () => exitApp(),
+      });
+      return;
+    }
+    exitApp();
+  };
+
   /** Switch the live provider via the factory; false when unavailable. */
   const applyModel = async (modelHint: string): Promise<boolean> => {
     if (!opts.providerFactory) {
@@ -438,7 +538,9 @@ export function ChatApp(opts: ChatAppOptions) {
     }
     pushInfo(`model: ${entry.model} (${entry.providerId})`);
     if (!opts.providerFactory) return;
-    const next = await opts.providerFactory(entry.model);
+    // Provider-qualified hint: the factory's pickSlot parses provider:model,
+    // so same-named models on two providers reach the intended provider.
+    const next = await opts.providerFactory(`${entry.providerId}:${entry.model}`);
     if (next) {
       controller.switchProvider(next);
       useCliStore.getState().setModel(next.model, next.id);
@@ -459,6 +561,7 @@ export function ChatApp(opts: ChatAppOptions) {
       'searchConversation',
       'showDiff',
       'switchWorkspace',
+      'switchModel',
       'interrupt',
       'exit',
     ]);
@@ -472,12 +575,19 @@ export function ChatApp(opts: ChatAppOptions) {
         setOverlay('command-palette');
         break;
       case 'globalSearch':
-      case 'searchConversation':
         if (overlay !== 'none') {
           setOverlay('none');
           break;
         }
         setOverlay('search');
+        break;
+      case 'searchConversation':
+        // Ctrl+F scopes to this transcript; Ctrl+K above stays global.
+        if (overlay !== 'none') {
+          setOverlay('none');
+          break;
+        }
+        setOverlay('transcript-search');
         break;
       case 'showDiff':
         if (overlay !== 'none') {
@@ -544,7 +654,7 @@ export function ChatApp(opts: ChatAppOptions) {
           pushInfo('cannot switch sessions while a run is in progress');
           break;
         }
-        const list = opts.recentSessions ?? [];
+        const list = sessionsList;
         if (list.length === 0) {
           pushInfo('no recent sessions to switch to');
           break;
@@ -568,11 +678,9 @@ export function ChatApp(opts: ChatAppOptions) {
         // Clear the transcript view; session history and context are kept.
         useCliStore.getState().returnHome();
         break;
-      case 'switchModel': {
-        const st = useCliStore.getState();
-        pushInfo(`model: ${st.model} (${st.providerId}) — use /model <name> or /models to switch`);
+      case 'switchModel':
+        setOverlay(overlay === 'model-picker' ? 'none' : 'model-picker');
         break;
-      }
       case 'newSession':
         void runSlashCommand('new', '');
         break;
@@ -581,10 +689,10 @@ export function ChatApp(opts: ChatAppOptions) {
         break;
       case 'interrupt':
         if (running) abortRef.current?.abort();
-        else exitApp();
+        else requestExit();
         break;
       case 'exit':
-        exitApp();
+        requestExit();
         break;
     }
   };
@@ -601,6 +709,7 @@ export function ChatApp(opts: ChatAppOptions) {
    *  a leading `/` or `@` token (position 0 only, mid-text is out of scope),
    *  close when the trigger is deleted or the token ends with whitespace. */
   const syncAutocomplete = (text: string): void => {
+    acNavigatedRef.current = false;
     const st = useCliStore.getState();
     const want: 'slash' | 'agent' | null =
       text.startsWith('/') && !/\s/.test(text)
@@ -639,9 +748,52 @@ export function ChatApp(opts: ChatAppOptions) {
   useInput(
     (chunk, key) => {
       if (pendingPermission) return;
+      if (pendingConfirm) {
+        if (key.escape) {
+          const pending = pendingConfirm;
+          setPendingConfirm(null);
+          if (pending.onCancel) pending.onCancel();
+          else pushInfo('cancelled — nothing changed');
+          return;
+        }
+        if (key.return) {
+          const pending = pendingConfirm;
+          setPendingConfirm(null);
+          void pending.execute();
+          return;
+        }
+        return;
+      }
       const st = useCliStore.getState();
       const text = st.input;
       const cursor = st.cursorPos;
+      // A paged result (doctor/mcp) owns scrolling keys while visible.
+      if (doctorOutput && (key.pageUp || key.pageDown || key.upArrow || key.downArrow)) {
+        const total = doctorOutput.split('\n').length;
+        const page = Math.max(3, (termStdout.rows ?? 24) - 14);
+        const delta = key.pageUp ? -page : key.pageDown ? page : key.upArrow ? -1 : 1;
+        setResultOffset((prev) => Math.min(Math.max(0, total - page), Math.max(0, prev + delta)));
+        return;
+      }
+      // The sessions panel owns navigation keys while the composer is empty.
+      if (
+        st.showSessions &&
+        st.overlay === 'none' &&
+        text.length === 0 &&
+        (key.upArrow ||
+          key.downArrow ||
+          key.return ||
+          chunk === 'j' ||
+          chunk === 'k' ||
+          chunk === 'p' ||
+          chunk === 'd' ||
+          chunk === 'J' ||
+          chunk === 'K' ||
+          chunk === 'P' ||
+          chunk === 'D')
+      ) {
+        return;
+      }
       const acMode = st.autocompleteMode;
       // Ink's exported Key type omits home/end; the keybinding layer's
       // InkKeyLike covers them.
@@ -678,6 +830,7 @@ export function ChatApp(opts: ChatAppOptions) {
       const items = acMode ? acCandidates(acMode, text, subagents, opts.cwd) : [];
 
       if (acMode && items.length > 0 && (key.upArrow || key.downArrow)) {
+        acNavigatedRef.current = true;
         const delta = key.upArrow ? -1 : 1;
         st.setAutocompleteSelectedIdx(
           (st.autocompleteSelectedIdx + delta + items.length) % items.length,
@@ -710,11 +863,38 @@ export function ChatApp(opts: ChatAppOptions) {
         acceptAutocomplete(items[Math.min(st.autocompleteSelectedIdx, items.length - 1)]!);
         return;
       }
-      if (acMode && items.length > 0 && key.return) {
-        // Enter submits when the typed token already matches the highlighted
-        // item exactly; otherwise it accepts the completion in place.
+      if (acMode === 'slash' && items.length > 0 && key.return) {
+        // Unified resolver (HELION_TUI.md §4): exact name/alias identity
+        // dispatches, partial input fills the selected row, Tab below
+        // always completes without executing.
         const item = items[Math.min(st.autocompleteSelectedIdx, items.length - 1)]!;
-        const token = acMode === 'slash' ? text.slice(1) : (/^@(\S*)/.exec(text)?.[1] ?? '');
+        const token = text.slice(1);
+        const outcome = resolveSlashToken(token, item.id, acNavigatedRef.current);
+        if (outcome.kind === 'run') {
+          const value = peekInput();
+          void handleSubmit(value).then((accepted) => {
+            if (accepted) clearInputIfUnchanged(value);
+          });
+          return;
+        }
+        if (outcome.kind === 'fill') {
+          acceptAutocomplete(item);
+          return;
+        }
+        if (outcome.kind === 'confirm') {
+          const spec = findCommand(outcome.id);
+          if (spec) void requestCommand(spec, outcome.args, text);
+          return;
+        }
+        if (outcome.kind === 'unknown') {
+          pushError(`Unknown command /${outcome.token}. Try /${outcome.suggestion}.`);
+          return;
+        }
+        return; // lone slash: Enter is inert, never a model call
+      }
+      if (acMode === 'agent' && items.length > 0 && key.return) {
+        const item = items[Math.min(st.autocompleteSelectedIdx, items.length - 1)]!;
+        const token = /^@(\S*)/.exec(text)?.[1] ?? '';
         if (item.name !== token) {
           acceptAutocomplete(item);
           return;
@@ -723,12 +903,52 @@ export function ChatApp(opts: ChatAppOptions) {
       if (acMode && key.tab) return;
 
       if (key.return) {
-        const value = readInput();
+        const value = peekInput();
         if (value.trim().length === 0) return;
-        handleSubmit(value);
+        void handleSubmit(value).then((accepted) => {
+          if (accepted) clearInputIfUnchanged(value);
+        });
         return;
       }
       if (key.tab) {
+        // Argument-value completion first (same resolver identity data):
+        // /model <name>, /resume <id>, /theme <id>, /workspace-load <name>.
+        const textArr = Array.from(text);
+        const beforeCursor = textArr.slice(0, cursor).join('');
+        const argMatch = /^\/(\S+)\s+(\S*)$/.exec(beforeCursor);
+        if (argMatch) {
+          const spec = findCommand(argMatch[1]!);
+          if (spec) {
+            const candidatesByName: Record<string, string[]> = {
+              model: [...new Set(useCliStore.getState().modelCycle.map((e) => e.model))].sort(),
+              resume: sessionsList.map((s) => s.id),
+              theme: themeRegistry.list().map((t) => t.id),
+            };
+            const completed = completeArgumentValue(
+              beforeCursor,
+              candidatesByName[spec.name] ?? [],
+            );
+            if (completed !== null) {
+              const rest = textArr.slice(cursor).join('');
+              st.setInput(completed + rest, Array.from(completed).length);
+              return;
+            }
+            if (spec.name === 'workspace-load') {
+              void (async () => {
+                const { loadWorkspaces } = await import('../lib/layout.js');
+                const names = (await loadWorkspaces()).map((w) => w.name).sort();
+                const done = completeArgumentValue(beforeCursor, names);
+                if (done === null) return;
+                const fresh = useCliStore.getState();
+                if (fresh.input === text) {
+                  const restNow = Array.from(text).slice(cursor).join('');
+                  fresh.setInput(done + restNow, Array.from(done).length);
+                }
+              })();
+              return;
+            }
+          }
+        }
         const expanded = autocomplete(text);
         if (expanded !== null) st.setInput(expanded);
         return;
@@ -766,6 +986,7 @@ export function ChatApp(opts: ChatAppOptions) {
         if (explorerNavActive()) return;
         const next = historyUp(historyNav, text);
         setHistoryNav({ list: next.list, idx: next.idx, draft: next.draft });
+        syncAutocomplete(next.value);
         st.setInput(next.value);
         return;
       }
@@ -773,6 +994,7 @@ export function ChatApp(opts: ChatAppOptions) {
         if (explorerNavActive()) return;
         const next = historyDown(historyNav);
         setHistoryNav({ list: next.list, idx: next.idx, draft: next.draft });
+        syncAutocomplete(next.value);
         st.setInput(next.value);
         return;
       }
@@ -816,10 +1038,97 @@ export function ChatApp(opts: ChatAppOptions) {
     { isActive: overlay !== 'none' },
   );
 
-  function readInput(): string {
-    const v = useCliStore.getState().input;
-    useCliStore.getState().setInput('');
-    return v;
+  /** Peek at the draft without clearing it; clearing happens only after
+   *  acceptance (and only if the draft is still the submitted text). */
+  function peekInput(): string {
+    return useCliStore.getState().input;
+  }
+
+  function clearInputIfUnchanged(submitted: string): void {
+    const st = useCliStore.getState();
+    if (st.input === submitted) st.setInput('');
+  }
+
+  /** Route a resolved command through the shared dispatch policy:
+   *  missing required args fill the editor, confirmation-gated commands
+   *  preview first, everything else runs exactly once. Returns true only
+   *  when the command executed (draft may then be cleared). */
+  async function requestCommand(
+    spec: NonNullable<ReturnType<typeof findCommand>>,
+    args: string,
+    submittedText: string,
+  ): Promise<boolean> {
+    const outcome: DispatchOutcome = resolveDispatch(spec, args.trim());
+    if (outcome.kind === 'fill') {
+      useCliStore.getState().setInput(outcome.draft);
+      return false;
+    }
+    if (outcome.kind === 'confirm') {
+      if (spec.name === 'git-commit') {
+        return requestGitCommit(outcome.args, submittedText);
+      }
+      const confirmSummaries: Record<string, string> = {
+        clear: 'Start a fresh session? The current session stays saved and resumable.',
+        init: `Initialize ${opts.cwd}/.helion? Creates AGENTS.md only if missing; existing files are preserved.`,
+      };
+      setPendingConfirm({
+        summary:
+          confirmSummaries[spec.name] ??
+          `Run /${spec.name}${outcome.args ? ` ${outcome.args}` : ''}?`,
+        execute: async () => {
+          clearInputIfUnchanged(submittedText);
+          try {
+            await runSlashCommand(spec.name, outcome.args);
+          } catch (err) {
+            pushError(messageOf(err));
+          }
+        },
+      });
+      return false;
+    }
+    try {
+      await runSlashCommand(spec.name, outcome.args);
+      return true;
+    } catch (err) {
+      pushError(messageOf(err));
+      return false;
+    }
+  }
+
+  /** git-commit: preview the full stage-all scope (incl. untracked) and
+   *  require explicit confirmation before touching the index. */
+  async function requestGitCommit(message: string, submittedText: string): Promise<boolean> {
+    if (message.trim().length === 0) {
+      pushError('/git-commit requires a message, e.g. /git-commit "fix parser"');
+      return false;
+    }
+    const res = await gitStatus(opts.cwd);
+    if (!res.ok) {
+      pushError(`git-commit failed: ${res.stderr.trim() || 'not a git repository'}`);
+      return false;
+    }
+    const files = res.stdout
+      .split('\n')
+      .map((l) => l.trimEnd())
+      .filter((l) => l.length > 0 && !l.startsWith('##'));
+    const summary =
+      files.length === 0
+        ? 'Nothing to stage — working tree is clean.'
+        : `Stage all changes (${files.length} ${files.length === 1 ? 'file' : 'files'}, including untracked) and commit:\n${files.map((f) => `  ${f}`).join('\n')}\n"${message}"`;
+    setPendingConfirm({
+      summary,
+      execute: async () => {
+        if (files.length === 0) return;
+        clearInputIfUnchanged(submittedText);
+        const commit = await gitCommit(opts.cwd, message);
+        if (!commit.ok) {
+          pushError(`git-commit failed: ${commit.stderr.trim() || 'not a git repository'}`);
+        } else {
+          pushInfo(commit.stdout.trim() || `committed: ${message}`);
+        }
+      },
+    });
+    return false;
   }
 
   const pushInfo = (text: string): void => {
@@ -834,14 +1143,13 @@ export function ChatApp(opts: ChatAppOptions) {
   const withContextFiles = async (text: string): Promise<string> => {
     const blocks: string[] = [];
     if (contextFiles.length > 0) {
-      const { promises: fsp } = await import('node:fs');
-      const { default: path } = await import('node:path');
       for (const rel of contextFiles) {
-        try {
-          const content = await fsp.readFile(path.resolve(opts.cwd, rel), 'utf8');
-          blocks.push(`<context_file path="${rel}">\n${content}\n</context_file>`);
-        } catch {
-          blocks.push(`<context_file path="${rel}" error="unreadable"/>`);
+        const safePath = escapeContextFileAttribute(rel);
+        const result = await readWorkspaceContextFile(rel, opts.cwd);
+        if (result.kind === 'file') {
+          blocks.push(`<context_file path="${safePath}">\n${result.content}\n</context_file>`);
+        } else {
+          blocks.push(`<context_file path="${safePath}" error="${result.reason}"/>`);
         }
       }
     }
@@ -867,8 +1175,8 @@ export function ChatApp(opts: ChatAppOptions) {
   const withStore = async <T,>(fn: (store: SessionStore) => Promise<T>): Promise<T> => {
     if (opts.sessionStore) return fn(opts.sessionStore);
     const sessions = await import('@helion/sessions');
-    const { projectSessionsDir } = await import('../lib/paths.js');
-    const store = new sessions.SessionStore(projectSessionsDir(opts.cwd));
+    const { ensureProjectSessionsDir } = await import('../lib/paths.js');
+    const store = new sessions.SessionStore(ensureProjectSessionsDir(opts.cwd));
     try {
       await store.init();
       return await fn(store);
@@ -877,15 +1185,83 @@ export function ChatApp(opts: ChatAppOptions) {
     }
   };
 
-  async function handleSubmit(text: string): Promise<void> {
-    if (exitingRef.current) return;
+  const [sessionsError, setSessionsError] = useState(false);
+
+  /** Reload the session list (panel open, pin/delete, resume landing). */
+  const refreshSessions = async (): Promise<void> => {
+    try {
+      setSessionsList(await withStore((s) => s.list()));
+      setSessionsError(false);
+    } catch {
+      // Keep the last known list, but say the read failed (COMMAND_QA C05:
+      // empty and read-error states must differ).
+      setSessionsError(true);
+    }
+  };
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: panel-open edge is the intentional trigger
+  useEffect(() => {
+    if (showSessions) void refreshSessions();
+  }, [showSessions]);
+
+  // Persist the finished turn's outcome on session metadata (SHIP §7.1)
+  // so Home/recents label sessions from facts, not guesses. Best-effort:
+  // a failed write leaves the label absent rather than wrong.
+  const lastRecordedOutcomeRef = useRef<string | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: turn-end edge is the intentional trigger (reads live store state inside)
+  useEffect(() => {
+    if (!exitReason) return;
+    const stNow = useCliStore.getState();
+    const key = `${stNow.sessionId}:${exitReason}:${stNow.lastVerificationStatus ?? ''}`;
+    if (lastRecordedOutcomeRef.current === key) return;
+    lastRecordedOutcomeRef.current = key;
+    const outcome = outcomeForTerminal(exitReason, stNow.lastVerificationStatus);
+    void withStore((s) => s.recordOutcome(stNow.sessionId, outcome)).catch(() => {});
+  }, [exitReason]);
+
+  const resumeSessionById = (id: string): void => {
+    void runSlashCommand('resume', id);
+  };
+
+  const toggleSessionPin = async (id: string, pinned: boolean): Promise<void> => {
+    try {
+      await withStore((s) => s.setPinned(id, pinned));
+      pushInfo(pinned ? 'session pinned' : 'session unpinned');
+      await refreshSessions();
+    } catch (err) {
+      pushError(messageOf(err));
+    }
+  };
+
+  const deleteSessionById = async (id: string): Promise<void> => {
+    if (id === sessionId) return;
+    try {
+      const removed = await withStore((s) => s.delete(id));
+      if (removed) pushInfo(`deleted session ${id}`);
+      else pushError(`no session found: ${id}`);
+      await refreshSessions();
+    } catch (err) {
+      pushError(messageOf(err));
+    }
+  };
+
+  async function handleSubmit(text: string): Promise<boolean> {
+    if (exitingRef.current) return false;
     setHistoryNav({ list: [text, ...historyNav.list], idx: null, draft: '' });
-    const parsed = parseCommand(text);
+    // `//` is the documented literal escape: a prompt beginning with a
+    // slash is sent to the model with one slash removed, never dispatched.
+    const promptText = text.startsWith('//') ? text.slice(1) : text;
+    const parsed = text.startsWith('//') ? null : parseCommand(text);
     if (parsed) {
       // Commands run immediately, even mid-run: /stop, /model, panel toggles
-      // and the rest check the running state themselves.
-      await runSlashCommand(parsed.name, parsed.args);
-      return;
+      // and the rest check the running state themselves. Unknown slash
+      // attempts are never submitted as model prompts.
+      const spec = findCommand(parsed.name);
+      if (!spec) {
+        pushError(`Unknown command /${parsed.name}. Try /${suggestCommand(parsed.name)}.`);
+        return false;
+      }
+      return requestCommand(spec, parsed.args, text);
     }
     // A prompt typed while the agent works is queued, not dropped; it is sent
     // automatically when the current turn settles (see the finally below).
@@ -894,72 +1270,84 @@ export function ChatApp(opts: ChatAppOptions) {
       useCliStore.getState().enqueueInput(text);
       const n = useCliStore.getState().queuedInputs.length;
       pushInfo(`queued (${n} in line) — sent when the current turn finishes; Esc to peel back`);
-      return;
+      return true;
     }
     if (!controller.currentProvider) {
       pushMessage({
         kind: 'error',
         id: useCliStore.getState().newId(),
         message:
-          'No provider configured. Run `helion connect` or set ANTHROPIC_API_KEY environment variable.',
+          'No provider configured. Local commands still work — run `helion connect`, set ANTHROPIC_API_KEY, or check /models and /doctor.',
         at: Date.now(),
       });
-      return;
+      return false;
     }
+    // Lock synchronously BEFORE any awaited preparation, and enclose
+    // preparation + streaming + cleanup in one boundary: a rejected
+    // context read must neither wedge the lock nor lose the draft
+    // (accepted stays false, so the caller keeps the text).
     submitRef.current = true;
-    const userMsg: Message = { role: 'user', content: await withContextFiles(text) };
-    pushMessage({ kind: 'user', id: useCliStore.getState().newId(), text, at: Date.now() });
-    useCliStore.getState().appendHistory(userMsg);
-    setRunning(true);
-    setTerminalTitle('Helion — working…');
     const startedAt = Date.now();
-    const ac = new AbortController();
-    abortRef.current = ac;
-    const agent = buildAgent({
-      provider: controller.currentProvider,
-      tools: opts.tools,
-      systemPrompt: opts.systemPrompt,
-      ...(opts.rules ? { rules: opts.rules } : {}),
-      cwd: opts.cwd,
-      env: opts.env,
-      abortSignal: ac.signal,
-      sessionId,
-      ...(opts.sessionStore ? { sessionStore: opts.sessionStore } : {}),
-      ...(opts.repoMap ? { repoMap: opts.repoMap } : {}),
-      ...(opts.plan !== undefined ? { plan: opts.plan } : {}),
-      permissions: engineForTurn(),
-      relatedFilesProvider: createRelatedFilesProvider(() => ({
-        history: [...history],
+    let accepted = false;
+    let errored = false;
+    let ac: AbortController | undefined;
+    try {
+      const userMsg: Message = { role: 'user', content: await withContextFiles(promptText) };
+      pushMessage({ kind: 'user', id: useCliStore.getState().newId(), text, at: Date.now() });
+      useCliStore.getState().appendHistory(userMsg);
+      accepted = true;
+      setRunning(true);
+      setTerminalTitle('Helion — working…');
+      ac = new AbortController();
+      abortRef.current = ac;
+      const agent = buildAgent({
+        provider: controller.currentProvider,
+        tools: opts.tools,
+        systemPrompt: opts.systemPrompt,
+        ...(opts.rules ? { rules: opts.rules } : {}),
         cwd: opts.cwd,
-      })),
-      onPermissionRequest: (request: PermissionAction) =>
-        new Promise<'allow' | 'deny' | 'allow_session' | 'allow_always' | 'deny_always'>(
-          (resolve) => {
+        env: opts.env,
+        abortSignal: ac.signal,
+        sessionId,
+        ...(opts.sessionStore ? { sessionStore: opts.sessionStore } : {}),
+        ...(opts.repoMap ? { repoMap: opts.repoMap } : {}),
+        ...(opts.plan !== undefined ? { plan: opts.plan } : {}),
+        permissions: engineForTurn(),
+        relatedFilesProvider: createRelatedFilesProvider(() => ({
+          history: [...history],
+          cwd: opts.cwd,
+        })),
+        onPermissionRequest: (request: PermissionAction) =>
+          new Promise<PermissionAnswer>((resolve) => {
             ringBell();
             const id = useCliStore.getState().newId();
+            const argsJson = describePermissionArguments(request);
             useCliStore.getState().enqueuePermission({
               id,
               tool: request.kind,
               detail: describePermission(request),
+              workspace: opts.cwd,
+              ...(argsJson !== undefined ? { argsJson } : {}),
               resolve: (decision) => resolve(decision),
             });
-          },
-        ),
-    });
-    // With a session store the run loop rebuilds history from persisted
-    // messages AND appends initialMessages to the store — so pass only the
-    // new turn. Without a store, pass the full in-memory history.
-    const initial = opts.sessionStore ? [userMsg] : [...history, userMsg];
-    let errored = false;
-    try {
-      for await (const ev of agent.run(initial)) {
-        applyEvent(ev);
+          }),
+      });
+      // With a session store the run loop rebuilds history from persisted
+      // messages AND appends initialMessages to the store — so pass only the
+      // new turn. Without a store, pass the full in-memory history.
+      const initial = opts.sessionStore ? [userMsg] : [...history, userMsg];
+      try {
+        for await (const ev of agent.run(initial)) {
+          applyEvent(ev);
+        }
+      } catch (err) {
+        errored = true;
+        pushError(messageOf(err));
       }
     } catch (err) {
-      errored = true;
       pushError(messageOf(err));
     } finally {
-      if (abortRef.current === ac) abortRef.current = null;
+      if (ac && abortRef.current === ac) abortRef.current = null;
       submitRef.current = false;
       setRunning(false);
       setTerminalTitle('Helion');
@@ -967,11 +1355,12 @@ export function ChatApp(opts: ChatAppOptions) {
       // Send the oldest queued follow-up once the turn has settled. An
       // interrupt keeps the queue (Esc peels entries back) — auto-sending
       // right after the user stopped the agent would take them by surprise.
-      if (!exitingRef.current && !ac.signal.aborted) {
+      if (accepted && !exitingRef.current && !(ac?.signal.aborted ?? false)) {
         const queued = useCliStore.getState().shiftQueuedInput();
         if (queued !== null) void handleSubmit(queued);
       }
     }
+    return accepted;
   }
 
   async function executePlan(steps: PlanStep[]): Promise<void> {
@@ -1009,18 +1398,16 @@ export function ChatApp(opts: ChatAppOptions) {
       ...(opts.sessionStore ? { sessionStore: opts.sessionStore } : {}),
       permissions: engineForTurn(),
       onPermissionRequest: (request: PermissionAction) =>
-        new Promise<'allow' | 'deny' | 'allow_session' | 'allow_always' | 'deny_always'>(
-          (resolve) => {
-            ringBell();
-            const id = useCliStore.getState().newId();
-            useCliStore.getState().enqueuePermission({
-              id,
-              tool: request.kind,
-              detail: describePermission(request),
-              resolve: (decision) => resolve(decision),
-            });
-          },
-        ),
+        new Promise<PermissionAnswer>((resolve) => {
+          ringBell();
+          const id = useCliStore.getState().newId();
+          useCliStore.getState().enqueuePermission({
+            id,
+            tool: request.kind,
+            detail: describePermission(request),
+            resolve: (decision) => resolve(decision),
+          });
+        }),
     });
     try {
       for await (const ev of executor.runSteps('pending', steps)) {
@@ -1165,19 +1552,41 @@ export function ChatApp(opts: ChatAppOptions) {
         const raw = args.trim() || `helion-${est.sessionId}.md`;
         const joined = path.isAbsolute(raw) ? raw : path.join(opts.cwd, raw);
         const outPath = joined.endsWith('.md') ? joined : `${joined}.md`;
-        await fsp.writeFile(outPath, md, 'utf8');
-        pushInfo(`transcript exported to ${outPath}`);
+        const writeExport = async (): Promise<void> => {
+          try {
+            await fsp.writeFile(outPath, md, 'utf8');
+            pushInfo(`transcript exported to ${outPath}`);
+          } catch (err) {
+            pushError(`export failed: ${messageOf(err)}`);
+          }
+        };
+        // Never clobber silently (COMMAND_QA C12): an existing target
+        // needs an explicit overwrite confirmation.
+        let exists = true;
+        try {
+          await fsp.access(outPath);
+        } catch {
+          exists = false;
+        }
+        if (exists) {
+          setPendingConfirm({
+            summary: `Overwrite existing file ${outPath} with this transcript?`,
+            execute: writeExport,
+          });
+        } else {
+          await writeExport();
+        }
         break;
       }
       case 'doctor': {
         const fn = opts.doctorFn ?? (() => runDoctor({ cwd: opts.cwd }));
         const r = await fn();
-        setDoctorOutput(formatReport(r));
+        showResult('doctor', formatReport(r));
         break;
       }
       case 'mcp': {
         const summaries = opts.mcpSummariesProvider ? opts.mcpSummariesProvider() : [];
-        setDoctorOutput(formatMcpList(summaries));
+        showResult('mcp', formatMcpList(summaries));
         break;
       }
       case 'perf': {
@@ -1213,7 +1622,7 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
           const current = themeRegistry.currentId();
           const list = themeRegistry
             .list()
-            .map((t) => (t.id === current ? `* ${t.name}` : `  ${t.name}`))
+            .map((t) => `${t.id === current ? '*' : ' '} ${t.id} (${t.name})`)
             .join('\n');
           pushMessage({
             kind: 'info',
@@ -1237,14 +1646,28 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
           });
           break;
         }
+        // Preview first (COMMAND_QA C46): the theme paints immediately,
+        // Enter persists it, Escape rolls back without saving.
+        const previousId = themeRegistry.currentId();
         applyTheme(target.id);
         useCliStore.getState().setThemeId(target.id);
-        await saveTheme();
-        pushMessage({
-          kind: 'info',
-          id: useCliStore.getState().newId(),
-          text: `theme switched to ${target.name}`,
-          at: Date.now(),
+        setPendingConfirm({
+          summary: `Keep theme "${target.name}" (${target.id})? Enter keeps it, Esc reverts.`,
+          execute: async () => {
+            try {
+              await saveTheme();
+              pushInfo(`theme switched to ${target.name}`);
+            } catch (err) {
+              applyTheme(previousId);
+              useCliStore.getState().setThemeId(previousId);
+              pushError(`theme save failed: ${messageOf(err)} — reverted`);
+            }
+          },
+          onCancel: () => {
+            applyTheme(previousId);
+            useCliStore.getState().setThemeId(previousId);
+            pushInfo(`theme reverted to ${themeRegistry.get(previousId)?.name ?? previousId}`);
+          },
         });
         break;
       }
@@ -1258,12 +1681,7 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             at: Date.now(),
           });
         } else {
-          pushMessage({
-            kind: 'info',
-            id: useCliStore.getState().newId(),
-            text: res.stdout.trim() || '(working tree clean)',
-            at: Date.now(),
-          });
+          showResult('git-status', res.stdout.trim() || '(working tree clean)');
         }
         break;
       }
@@ -1278,12 +1696,7 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             at: Date.now(),
           });
         } else {
-          pushMessage({
-            kind: 'info',
-            id: useCliStore.getState().newId(),
-            text: res.stdout.trim() || '(no changes)',
-            at: Date.now(),
-          });
+          showResult('git-diff', res.stdout.trim() || '(no changes)');
         }
         break;
       }
@@ -1297,17 +1710,20 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             at: Date.now(),
           });
         } else {
-          pushMessage({
-            kind: 'info',
-            id: useCliStore.getState().newId(),
-            text: res.stdout.trim() || '(no commits)',
-            at: Date.now(),
-          });
+          showResult('git-log', res.stdout.trim() || '(no commits)');
         }
         break;
       }
       case 'git-commit': {
-        const message = args.trim() || 'helion checkpoint';
+        // Confirmation/preview happens in requestGitCommit before this
+        // case is reachable via typed, palette, search, or workflow
+        // dispatch. No fallback message: staging without an explicit
+        // user message must never happen.
+        const message = args.trim();
+        if (message.length === 0) {
+          pushError('/git-commit requires a message, e.g. /git-commit "fix parser"');
+          break;
+        }
         const res = await gitCommit(opts.cwd, message);
         if (!res.ok) {
           pushMessage({
@@ -1467,7 +1883,7 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
       }
       case 'exit':
       case 'quit':
-        exitApp();
+        requestExit();
         return;
       case 'resume':
       case 'sessions':
@@ -1541,19 +1957,58 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             pushError(`no session found: ${id}`);
             break;
           }
-          st.reset({
-            sessionId: rec.metadata.id,
-            model: st.model,
-            providerId: st.providerId,
-            cwd: opts.cwd,
-          });
-          for (const m of rec.messages) {
-            if (m.role === 'system') continue;
-            st.appendHistory(m);
-            const display = displayFromHistory(m, () => st.newId());
-            if (display) st.pushMessage(display);
+          const doResume = (): void => {
+            // Attachments belong to the session that collected them: never
+            // carry context files across a switch.
+            setContextFiles([]);
+            st.reset({
+              sessionId: rec.metadata.id,
+              model: st.model,
+              providerId: st.providerId,
+              cwd: opts.cwd,
+            });
+            for (const m of rec.messages) {
+              if (m.role === 'system') continue;
+              st.appendHistory(m);
+              const display = displayFromHistory(m, () => st.newId());
+              if (display) st.pushMessage(display);
+            }
+            pushInfo(`resumed ${rec.metadata.id} (${rec.messages.length} messages)`);
+          };
+          // Branch half of the switch (HELION_TUI §5): preview a required
+          // checkout, refuse the whole switch when git refuses (e.g. a
+          // dirty tree), and never leave the session half-moved.
+          if (opts.gitBranches) {
+            const { checkoutSessionBranch, currentBranch, isGitRepo, sessionBranchExists } =
+              await import('../lib/git.js');
+            if (await isGitRepo(opts.cwd)) {
+              const plan = planResumeSwitch({
+                gitBranches: true,
+                isRepo: true,
+                currentBranch: await currentBranch(opts.cwd),
+                branchExists: await sessionBranchExists(opts.cwd, id),
+                sessionId: id,
+              });
+              if (plan.kind === 'checkout') {
+                setPendingConfirm({
+                  summary: `Switch git branch to ${plan.branch} and resume this session?`,
+                  execute: async () => {
+                    const ok = await checkoutSessionBranch(opts.cwd, id);
+                    if (!ok) {
+                      pushError(
+                        `could not switch to ${plan.branch} (dirty tree or missing branch) — staying in ${sessionId}`,
+                      );
+                      return;
+                    }
+                    setLiveBranch(plan.branch);
+                    doResume();
+                  },
+                });
+                break;
+              }
+            }
           }
-          pushInfo(`resumed ${rec.metadata.id} (${rec.messages.length} messages)`);
+          doResume();
           break;
         }
         case 'new': {
@@ -1564,10 +2019,40 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             break;
           }
           const fresh = `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-          undoState = null;
-          undoSessionId = '';
-          st.reset({ sessionId: fresh, model: st.model, providerId: st.providerId, cwd: opts.cwd });
-          pushInfo(`started new session ${fresh}`);
+          const doNew = (): void => {
+            setContextFiles([]);
+            undoState = null;
+            undoSessionId = '';
+            st.reset({
+              sessionId: fresh,
+              model: st.model,
+              providerId: st.providerId,
+              cwd: opts.cwd,
+            });
+            pushInfo(`started new session ${fresh}`);
+          };
+          if (opts.gitBranches) {
+            const { createSessionBranch, isGitRepo } = await import('../lib/git.js');
+            if (await isGitRepo(opts.cwd)) {
+              const plan = planNewSwitch({ gitBranches: true, isRepo: true, sessionId: fresh });
+              if (plan.kind === 'create') {
+                setPendingConfirm({
+                  summary: `Create git branch ${plan.branch} for the new session?`,
+                  execute: async () => {
+                    const created = await createSessionBranch(opts.cwd, fresh);
+                    if (!created) {
+                      pushError(`could not create branch ${plan.branch} — new session cancelled`);
+                      return;
+                    }
+                    setLiveBranch(created);
+                    doNew();
+                  },
+                });
+                break;
+              }
+            }
+          }
+          doNew();
           break;
         }
         case 'rename': {
@@ -1626,12 +2111,35 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             break;
           }
           const { buildShareFile, packShareTarGz } = await import('../lib/session-share.js');
+          const { promises: fsp } = await import('node:fs');
           const { default: path } = await import('node:path');
           const { version } = await import('../version.js');
           const share = buildShareFile(rec, version);
           const outPath = path.join(opts.cwd, `${sessionId}.tar.gz`);
-          await packShareTarGz(share, outPath);
-          pushInfo(`exported session to ${outPath}`);
+          const writeShare = async (): Promise<void> => {
+            try {
+              await packShareTarGz(share, outPath);
+              pushInfo(`exported session to ${outPath} (local file only — nothing uploaded)`);
+            } catch (err) {
+              pushError(`share failed: ${messageOf(err)}`);
+            }
+          };
+          // No implicit overwrite (COMMAND_QA C11); the archive carries
+          // the transcript, so the preview names that before writing.
+          let exists = true;
+          try {
+            await fsp.access(outPath);
+          } catch {
+            exists = false;
+          }
+          if (exists) {
+            setPendingConfirm({
+              summary: `Overwrite ${outPath}? The archive contains this session's transcript and messages (local file only, no upload).`,
+              execute: writeShare,
+            });
+          } else {
+            await writeShare();
+          }
           break;
         }
         case 'models': {
@@ -1642,7 +2150,10 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             pushInfo(`no models configured (${loaded.source})`);
             break;
           }
-          const lines = cycle.map((e, i) => `  ${i === 0 ? '*' : ' '} ${e.model}`);
+          const lines = cycle.map((e) => {
+            const live = e.model === st.model && e.providerId === st.providerId;
+            return `  ${live ? '*' : ' '} ${e.model} (${e.providerId})`;
+          });
           pushInfo(
             `models (${loaded.source}${loaded.path ? `: ${loaded.path}` : ''}):\n${lines.join('\n')}`,
           );
@@ -1767,11 +2278,15 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             const last = entries[entries.length - 1];
             const res = last ? await gitDiff(opts.cwd, last.path) : await gitDiff(opts.cwd);
             if (!res.ok) pushError(`git-diff failed: ${res.stderr.trim() || 'not a git repo'}`);
-            else pushInfo(res.stdout.trim() || '(no changes)');
+            else
+              showResult(
+                last ? `diff (${last.path}, last journaled edit)` : 'diff (git working tree)',
+                res.stdout.trim() || '(no changes)',
+              );
           } else {
             const res = await gitDiff(opts.cwd, target);
             if (!res.ok) pushError(`git-diff failed: ${res.stderr.trim() || 'not a git repo'}`);
-            else pushInfo(res.stdout.trim() || '(no changes)');
+            else showResult(`diff (${target})`, res.stdout.trim() || '(no changes)');
           }
           break;
         }
@@ -1790,13 +2305,28 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
           }
           if (cmdName === 'workspace-save') {
             const wsName = cmdArgs.trim() || 'default';
-            const entry = await saveWorkspace(wsName, {
-              sessionsWidth: st.sessionsWidth,
-              contextWidth: st.contextWidth,
-            });
-            pushInfo(
-              `saved workspace "${entry.name}" (${entry.sessionsWidth}x${entry.contextWidth})`,
-            );
+            const doSave = async (): Promise<void> => {
+              try {
+                const entry = await saveWorkspace(wsName, {
+                  sessionsWidth: st.sessionsWidth,
+                  contextWidth: st.contextWidth,
+                });
+                pushInfo(
+                  `saved workspace "${entry.name}" (${entry.sessionsWidth}x${entry.contextWidth})`,
+                );
+              } catch (err) {
+                pushError(`workspace save failed: ${messageOf(err)} — current layout unchanged`);
+              }
+            };
+            const existing = (await loadWorkspaces()).some((w) => w.name === wsName);
+            if (existing) {
+              setPendingConfirm({
+                summary: `Overwrite saved workspace "${wsName}" with the current panel widths?`,
+                execute: doSave,
+              });
+            } else {
+              await doSave();
+            }
             break;
           }
           const key = cmdArgs.trim();
@@ -1976,7 +2506,11 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             pushError(`workflow step references unknown command: /${stepName} — skipping`);
             continue;
           }
-          await runSlashCommand(found.name, stepArgs);
+          // Declared workflow steps dispatch through the same resolver as
+          // typed input: missing arguments fill the editor and
+          // confirmation-gated commands (e.g. /git-commit) never stage
+          // silently from a workflow.
+          await requestCommand(found, stepArgs, peekInput());
         } else {
           await handleSubmit(value);
         }
@@ -2009,22 +2543,19 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
         description: cmd.description,
         category: cmd.category.charAt(0).toUpperCase() + cmd.category.slice(1),
         action: () => {
+          // Same resolver as typed input: never dispatch on highlight with
+          // empty arguments — required args fill the editor, gated
+          // commands confirm. (The duplicate palette "New Session" that
+          // called exitApp() is gone; cmd:new is the single entry.)
           setOverlay('none');
-          void runSlashCommand(cmd.name, '');
+          const draftAtActivation = peekInput();
+          void requestCommand(cmd, '', draftAtActivation).then((accepted) => {
+            if (accepted) clearInputIfUnchanged(draftAtActivation);
+          });
         },
       });
     }
     items.push(
-      {
-        id: 'new-session',
-        label: 'New Session',
-        description: 'Start a new session',
-        category: 'Sessions',
-        action: () => {
-          setOverlay('none');
-          exitApp();
-        },
-      },
       {
         id: 'toggle-sessions',
         label: 'Toggle Sessions Panel',
@@ -2049,17 +2580,71 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
     return items;
   })();
 
+  // One row allocation for the whole shell (HELION_TUI.md §2): the menu
+  // mounts inside the layout directly above the composer, and its visible
+  // row budget derives from the same terminal height as every other
+  // surface instead of a second estimate in the menu component.
+  const termRows = termStdout.rows ?? 24;
+  const menuMaxVisible = menuRowsForHeight(termRows);
+  // Panel clamp computed once, before the pane: the welcome view budgets
+  // against the same usable center width as every other surface.
+  const panels = clampPanelWidths({
+    columns: termStdout.columns ?? 80,
+    sessionsWidth,
+    contextWidth,
+    showSessions: showSessions || showExplorer,
+    showContext,
+  });
+  const centerWidth = usableCenterWidth(termStdout.columns ?? 80, {
+    sessionsWidth: panels.sessions,
+    contextWidth: panels.context,
+    showSessions: showSessions || showExplorer,
+    showContext,
+  });
+  const resultLines = doctorOutput ? doctorOutput.split('\n') : [];
+  const resultPageSize = Math.max(3, termRows - 14);
+  const resultStart = Math.min(resultOffset, Math.max(0, resultLines.length - resultPageSize));
+  const visibleResultLines = resultLines.slice(resultStart, resultStart + resultPageSize);
+  const slashMenuItems =
+    autocompleteMode === 'slash' ? acCandidates('slash', input, subagents, opts.cwd) : [];
+  const menuHint =
+    autocompleteMode === 'slash' && slashMenuItems.length > 0
+      ? enterHint(
+          resolveSlashToken(
+            input.slice(1),
+            slashMenuItems[Math.min(autocompleteSelectedIdx, slashMenuItems.length - 1)]?.id,
+            acNavigatedRef.current,
+          ),
+        )
+      : undefined;
+  const autocompleteMenu = autocompleteMode ? (
+    <InlineAutocomplete
+      items={acCandidates(autocompleteMode, input, subagents, opts.cwd)}
+      selectedIdx={autocompleteSelectedIdx}
+      maxVisible={menuMaxVisible}
+      {...(menuHint !== undefined ? { hint: menuHint } : {})}
+    />
+  ) : null;
+
   const chatPane = (
     <Box flexDirection="column" flexGrow={1}>
+      {/* Home: the menu sits above the welcome frame (whose prompt is its
+          composer). In chat it mounts directly above the one composer. */}
+      {showWelcome && autocompleteMenu}
       {showWelcome && overlay === 'none' ? (
         <WelcomePanel
           cwd={opts.cwd}
           sessionId={sessionId}
-          {...(opts.branch ? { branch: opts.branch } : {})}
-          {...(opts.recentSessions ? { recentSessions: opts.recentSessions } : {})}
+          {...(liveBranch ? { branch: liveBranch } : {})}
+          recentSessions={sessionsList}
           toolsCount={opts.tools.length}
           agentsCount={subagents.length}
           disabled={running}
+          model={liveModel}
+          providerId={liveProviderId}
+          width={centerWidth}
+          rows={termRows}
+          compactHeader={autocompleteMode === 'slash'}
         />
       ) : (
         <>
@@ -2068,7 +2653,7 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             cwd={opts.cwd}
             sessionId={sessionId}
             model={liveModel}
-            {...(opts.branch ? { branch: opts.branch } : {})}
+            {...(liveBranch ? { branch: liveBranch } : {})}
             contextTokens={stats.inputTokens + stats.outputTokens}
             agentCount={running ? 1 : 0}
             plan={opts.plan ?? false}
@@ -2078,10 +2663,18 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
       )}
       {doctorOutput && (
         <Box flexDirection="column" paddingX={1} marginY={1}>
-          <Text color={theme.textPrimary('')} bold>
-            doctor
+          <Text color={theme.ink.textPrimary} bold>
+            {resultTitle}
           </Text>
-          <Text color={theme.textSecondary('')}>{doctorOutput}</Text>
+          {visibleResultLines.map((line, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: paged static lines; index is stable within the page
+            <Text key={i} color={theme.ink.textSecondary}>
+              {line || ' '}
+            </Text>
+          ))}
+          <Text color={theme.ink.textMuted} dimColor>
+            {`PgUp/PgDn scroll · Esc close · ${resultStart + 1}–${resultStart + visibleResultLines.length} of ${resultLines.length}`}
+          </Text>
         </Box>
       )}
       <PermissionPrompt onResolved={() => undefined} />
@@ -2098,31 +2691,32 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
           });
         }}
       />
+      {pendingConfirm && (
+        <Box flexDirection="column" paddingX={1} marginY={1}>
+          <Text color={theme.ink.warn}>{pendingConfirm.summary}</Text>
+          <Text color={theme.ink.textMuted}>Enter Confirm · Esc Cancel</Text>
+        </Box>
+      )}
+      {!showWelcome && autocompleteMenu}
       {!showWelcome && (
         <InputBox
-          disabled={running || pendingPermission !== null || pendingPlan !== null || executingPlan}
-          placeholder="Describe the next step…"
+          disabled={pendingPermission !== null || pendingPlan !== null || executingPlan}
+          placeholder={running ? 'Queue a follow-up…' : 'Describe the next step…'}
         />
       )}
     </Box>
   );
 
-  const { stdout } = useStdout();
-  // Clamp side panels to the live terminal width so narrow terminals keep a
-  // usable chat column (same helper as MessageStream's height estimates).
-  const panels = clampPanelWidths({
-    columns: stdout.columns ?? 80,
-    sessionsWidth,
-    contextWidth,
-    showSessions: showSessions || showExplorer,
-    showContext,
-  });
-
   const layoutProps = {
     sessions: showSessions ? (
       <SessionsPanel
         width={panels.sessions}
-        {...(opts.recentSessions ? { sessions: opts.recentSessions } : {})}
+        sessions={sessionsList}
+        sessionsError={sessionsError}
+        focused={overlay === 'none'}
+        onResume={resumeSessionById}
+        onTogglePin={(id, pinned) => void toggleSessionPin(id, pinned)}
+        onDelete={(id) => void deleteSessionById(id)}
       />
     ) : (
       <ExplorerPanel cwd={opts.cwd} width={panels.sessions} interactive={explorerNavActive()} />
@@ -2161,13 +2755,53 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
         commands={COMMANDS.map((c) => ({ name: c.name, description: c.description }))}
         onSelectSession={(id) => {
           setOverlay('none');
-          void runSlashCommand('resume', id);
+          const spec = findCommand('resume');
+          const draftAtActivation = peekInput();
+          if (spec) {
+            void requestCommand(spec, id, draftAtActivation).then((accepted) => {
+              if (accepted) clearInputIfUnchanged(draftAtActivation);
+            });
+          }
         }}
         onSelectCommand={(name) => {
           setOverlay('none');
-          void runSlashCommand(name, '');
+          const spec = findCommand(name);
+          const draftAtActivation = peekInput();
+          if (spec) {
+            void requestCommand(spec, '', draftAtActivation).then((accepted) => {
+              if (accepted) clearInputIfUnchanged(draftAtActivation);
+            });
+          }
         }}
         onDismiss={() => setOverlay('none')}
+      />,
+    );
+  }
+
+  if (overlay === 'transcript-search') {
+    return renderLayout(
+      <TranscriptSearch
+        messages={messages}
+        onDismiss={() => setOverlay('none')}
+        onSelect={(match) => {
+          setOverlay('none');
+          useCliStore.getState().requestJumpToMessage(match.messageId);
+          pushInfo(`match ${match.index + 1} of ${match.total}: ${match.snippet}`);
+        }}
+      />,
+    );
+  }
+
+  if (overlay === 'model-picker') {
+    return renderLayout(
+      <ModelPicker
+        entries={modelCycle}
+        current={{ model: liveModel, providerId: liveProviderId }}
+        onDismiss={() => setOverlay('none')}
+        onSelect={(entry) => {
+          setOverlay('none');
+          void applyModel(`${entry.providerId}:${entry.model}`);
+        }}
       />,
     );
   }
@@ -2191,17 +2825,7 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
     return renderLayout(<WorkspacePanel onDismiss={() => setOverlay('none')} />);
   }
 
-  return (
-    <Box flexDirection="column" flexGrow={1}>
-      {renderLayout()}
-      {autocompleteMode && (
-        <InlineAutocomplete
-          items={acCandidates(autocompleteMode, input, subagents, opts.cwd)}
-          selectedIdx={autocompleteSelectedIdx}
-        />
-      )}
-    </Box>
-  );
+  return renderLayout();
 }
 
 function ContextMeter({
@@ -2215,7 +2839,7 @@ function ContextMeter({
   const contextWindow = getContextWindow(model);
   return (
     <Text>
-      <Text color={theme.textSecondary('')}>
+      <Text color={theme.ink.textSecondary}>
         {formatTokens(usedTokens)} / {formatTokens(contextWindow)} tok
       </Text>
     </Text>
@@ -2238,17 +2862,18 @@ function autonomyDescription(level: 'off' | 'low' | 'medium' | 'high'): string {
 const InlineAutocomplete = memo(function InlineAutocomplete({
   items,
   selectedIdx,
+  maxVisible,
+  hint,
 }: {
   items: AcItem[];
   selectedIdx: number;
+  /** Visible row budget from the single shared layout allocation. */
+  maxVisible: number;
+  hint?: string | undefined;
 }): React.ReactElement | null {
   const theme = useTheme();
-  const { stdout } = useStdout();
   if (items.length === 0) return null;
   const idx = Math.min(Math.max(selectedIdx, 0), items.length - 1);
-
-  // Cap rows to the terminal height; the window follows the selection.
-  const maxVisible = Math.max(4, (stdout.rows ?? 40) - 10);
   const winStart = Math.max(0, Math.min(idx - 2, Math.max(0, items.length - maxVisible)));
   const visible = items.slice(winStart, winStart + maxVisible);
   const hiddenAbove = winStart;
@@ -2264,14 +2889,14 @@ const InlineAutocomplete = memo(function InlineAutocomplete({
   return (
     <Box flexDirection="column" paddingX={1}>
       {hiddenAbove > 0 && (
-        <Text color={theme.textMuted('')} dimColor>
+        <Text color={theme.ink.textMuted} dimColor>
           {' '}
           {'\u22EE'} {hiddenAbove} more above
         </Text>
       )}
       {[...categories.entries()].map(([cat, catItems]) => (
         <Box key={cat} flexDirection="column">
-          <Text color={theme.textMuted('')} dimColor>
+          <Text color={theme.ink.textMuted} dimColor>
             {' '}
             [{cat}]
           </Text>
@@ -2280,25 +2905,32 @@ const InlineAutocomplete = memo(function InlineAutocomplete({
             const selected = globalIdx === idx;
             return (
               <Box key={item.name} paddingLeft={1}>
-                <Text color={selected ? theme.accent('') : theme.textSecondary('')}>
+                <Text color={selected ? theme.ink.accent : theme.ink.textSecondary}>
                   {selected ? '\u25B8 ' : '  '}
                 </Text>
-                <Text color={selected ? theme.textPrimary('') : theme.textSecondary('')}>
+                <Text color={selected ? theme.ink.textPrimary : theme.ink.textSecondary}>
                   {item.kind === 'slash' ? '/' : '@'}
                   {item.name}
                 </Text>
-                <Text color={theme.textMuted('')}> {item.desc}</Text>
+                <Text color={theme.ink.textMuted}> {item.desc}</Text>
               </Box>
             );
           })}
         </Box>
       ))}
       {hiddenBelow > 0 && (
-        <Text color={theme.textMuted('')} dimColor>
+        <Text color={theme.ink.textMuted} dimColor>
           {' '}
           {'\u22EE'} {hiddenBelow} more below
         </Text>
       )}
+      {hint !== undefined ? (
+        <Text color={theme.ink.textMuted}>
+          {' '}
+          <Text color={theme.ink.accent}>{hint}</Text>
+          {' \u00B7 \u2191\u2193 Move \u00B7 Tab Complete \u00B7 Esc Close'}
+        </Text>
+      ) : null}
     </Box>
   );
 });
@@ -2328,17 +2960,17 @@ function Header({
   return (
     <Box paddingX={1} flexDirection="row" justifyContent="space-between">
       <Text>
-        <Text color={theme.textPrimary('')} bold>
+        <Text color={theme.ink.textPrimary} bold>
           {project}
         </Text>
-        <Text color={theme.textMuted('')}> · {model}</Text>
+        <Text color={theme.ink.textMuted}> · {model}</Text>
         {plan && (
-          <Text color={theme.accent('')} bold>
+          <Text color={theme.ink.accent} bold>
             {' · plan'}
           </Text>
         )}
       </Text>
-      <Text color={theme.textMuted('')}>
+      <Text color={theme.ink.textMuted}>
         {columns < 60 ? (
           sessionId.slice(0, 10)
         ) : (

@@ -4,6 +4,7 @@ import type { EditResult, FileStore } from '@helion/fs';
 import {
   type GroundingTracker,
   assertNotAborted,
+  authorizeEffect,
   recordWrite,
   requiresRead,
 } from '../grounding.js';
@@ -76,6 +77,7 @@ export function createEditTool(fs: FileStore, options: EditToolOptions = {}): To
       'The file must be read (or written) in this session before it can be edited.',
     parameters: EditToolParameters,
     tags: ['write'],
+    authorizeEffectAtExecution: true,
     execute: async (args, ctx) => {
       assertNotAborted(ctx);
       const {
@@ -89,18 +91,33 @@ export function createEditTool(fs: FileStore, options: EditToolOptions = {}): To
         new: string;
         replace_all?: boolean;
       };
+      const authorized = await authorizeEffect(
+        ctx,
+        (action) => action.kind === 'file_write' && action.tool === 'edit' && action.path === path,
+        args,
+      );
+      if (!authorized)
+        return errorResult(
+          'authorization expired or was revoked before the edit',
+          'E_PERMISSION_REVOKED',
+        );
       const diff = await requiresRead(grounding, fs, path);
-      if (diff && grounding) return errorResult(grounding.reason(diff));
+      if (diff && grounding) return errorResult(grounding.reason(diff), 'E_STALE_GROUNDING');
+      const expectedFingerprint = grounding?.tracked(path)?.fingerprint ?? null;
       const prevContent = await fs.read(path).catch(() => null);
-      const result = await fs.applyEdit({
-        kind: 'replace',
-        path,
-        old,
-        new: replacement,
-        ...(replace_all ? { replace_all: true } : {}),
-      });
+      assertNotAborted(ctx);
+      const result = await fs.applyEdit(
+        {
+          kind: 'replace',
+          path,
+          old,
+          new: replacement,
+          ...(replace_all ? { replace_all: true } : {}),
+        },
+        grounding ? { expectedFingerprint } : {},
+      );
       const out = formatEditResult(result);
-      if (!result.ok) return errorResult(out);
+      if (!result.ok) return errorResult(out, 'E_FILE_MUTATION');
       if (onWrite) {
         try {
           await onWrite({ path, prevContent, newContent: result.newContent });
@@ -117,8 +134,8 @@ export function createEditTool(fs: FileStore, options: EditToolOptions = {}): To
         const extra = await diagnostics(path, result.newContent);
         return extra ? textResult(`${out}\n[diagnostics]\n${extra}`) : textResult(out);
       } catch (err) {
-        return errorResult(
-          `${out}\n[diagnostics] error: ${err instanceof Error ? err.message : String(err)}`,
+        return textResult(
+          `${out}\n[diagnostics unavailable] ${err instanceof Error ? err.message : String(err)}`,
         );
       }
     },

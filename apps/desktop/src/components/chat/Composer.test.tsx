@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAppStore } from '../../state/store.js';
 import { Composer } from './Composer.js';
@@ -18,7 +18,7 @@ beforeEach(() => {
     changedFiles: [],
     sessions: [],
     sessionOverrides: {},
-    sendUserMessage: vi.fn().mockResolvedValue(undefined),
+    sendUserMessage: vi.fn().mockResolvedValue(true),
     startSession: vi.fn().mockResolvedValue(undefined),
     stopSession: vi.fn().mockResolvedValue(undefined),
   });
@@ -41,6 +41,35 @@ describe('Composer', () => {
     await waitFor(() => {
       expect(useAppStore.getState().sendUserMessage).toHaveBeenCalledWith('hello world');
     });
+  });
+
+  it('does not submit or accept suggestions during IME composition', async () => {
+    render(<Composer />);
+    const textarea = screen.getByLabelText('Message Helion');
+    fireEvent.change(textarea, { target: { value: 'hello' } });
+    fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true, isComposing: true });
+    await act(async () => {});
+    expect(useAppStore.getState().sendUserMessage).not.toHaveBeenCalled();
+    expect(useAppStore.getState().draft).toBe('hello');
+
+    // Suggestion acceptance is suppressed mid-composition too.
+    fireEvent.change(textarea, { target: { value: '/he' } });
+    fireEvent.keyDown(textarea, { key: 'Enter', isComposing: true });
+    expect(useAppStore.getState().draft).toBe('/he');
+    expect(useAppStore.getState().sendUserMessage).not.toHaveBeenCalled();
+  });
+
+  it('opens the shared model picker from the composer footer', async () => {
+    render(<Composer />);
+    fireEvent.click(screen.getByRole('button', { name: 'Switch model' }));
+    expect(await screen.findByRole('dialog', { name: 'Switch model' })).toBeDefined();
+    expect(screen.getByLabelText('Model id')).toBeDefined();
+  });
+
+  it('disables the composer model picker without an active session', () => {
+    useAppStore.setState({ id: null });
+    render(<Composer />);
+    expect(screen.getByRole('button', { name: 'Switch model' })).toHaveProperty('disabled', true);
   });
 
   it('clears the draft after sending', async () => {
@@ -81,15 +110,24 @@ describe('Composer', () => {
     fireEvent.change(textarea, { target: { value: 'first message' } });
     fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true });
     await waitFor(() => {
-      expect(useAppStore.getState().startSession).toHaveBeenCalledWith('/proj');
+      expect(useAppStore.getState().startSession).toHaveBeenCalledWith('/proj', undefined, false, {
+        plan: false,
+      });
     });
   });
 
   it('inserts command text into the draft from the command menu', () => {
     render(<Composer />);
     fireEvent.click(screen.getByRole('button', { name: 'Commands' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: '/plan' }));
-    expect(useAppStore.getState().draft.startsWith('/plan ')).toBe(true);
+    fireEvent.click(screen.getByRole('menuitem', { name: '/review' }));
+    expect(useAppStore.getState().draft.startsWith('/review ')).toBe(true);
+  });
+
+  it('does not offer /plan as text (mode is the Plan/Build toggle)', () => {
+    render(<Composer />);
+    fireEvent.click(screen.getByRole('button', { name: 'Commands' }));
+    expect(screen.queryByRole('menuitem', { name: '/plan' })).toBeNull();
+    expect(screen.getByRole('radiogroup', { name: 'Mode for the next session' })).toBeDefined();
   });
 
   it('lists every available command in the command menu', () => {

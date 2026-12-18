@@ -109,31 +109,31 @@ export function GlobalSearch({
   return (
     <Box flexDirection="column" paddingX={1} marginY={1}>
       <Box marginBottom={1}>
-        <Text color={theme.textPrimary('')} bold>
+        <Text color={theme.ink.textPrimary} bold>
           {'\u256D'} Global Search {'\u256F'}
         </Text>
-        <Text color={theme.textMuted('')}> {'\u2014'} sessions, commands</Text>
+        <Text color={theme.ink.textMuted}> {'\u2014'} sessions, commands</Text>
       </Box>
       <Box marginBottom={1}>
-        <Text color={theme.textPrimary('')}>{'\u276F '}</Text>
-        <Text color={theme.textPrimary('')}>{query}</Text>
-        <Text color={theme.accent('')}>{'\u258C'}</Text>
+        <Text color={theme.ink.textPrimary}>{'\u276F '}</Text>
+        <Text color={theme.ink.textPrimary}>{query}</Text>
+        <Text color={theme.ink.accent}>{'\u258C'}</Text>
       </Box>
       {results.length === 0 ? (
-        <Text color={theme.textMuted('')}> no matches</Text>
+        <Text color={theme.ink.textMuted}> no matches</Text>
       ) : (
         <Box flexDirection="column">
           {visibleResults.map((r, i) => {
             const selected = windowStart + i === selectedIdx;
             return (
               <Box key={r.id} paddingLeft={1}>
-                <Text color={selected ? theme.accent('') : theme.textMuted('')}>
+                <Text color={selected ? theme.ink.accent : theme.ink.textMuted}>
                   {selected ? '\u25B8 ' : '  '}
                 </Text>
-                <Text color={selected ? theme.textPrimary('') : theme.textSecondary('')}>
+                <Text color={selected ? theme.ink.textPrimary : theme.ink.textSecondary}>
                   {TYPE_ICON[r.type] ?? '?'} {r.label}
                 </Text>
-                <Text color={theme.textMuted('')} dimColor>
+                <Text color={theme.ink.textMuted} dimColor>
                   {' '}
                   {'\u2014'} {r.detail}
                 </Text>
@@ -143,7 +143,7 @@ export function GlobalSearch({
         </Box>
       )}
       <Box marginTop={1}>
-        <Text color={theme.textMuted('')} dimColor>
+        <Text color={theme.ink.textMuted} dimColor>
           {' '}
           {'\u2191\u2193 navigate \u00B7 enter select \u00B7 esc dismiss'}
         </Text>

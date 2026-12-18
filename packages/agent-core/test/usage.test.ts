@@ -19,14 +19,14 @@ describe('costFor', () => {
     expect(cost).toBeCloseTo(18, 5);
   });
 
-  it('credits cache reads and writes at cache rates', () => {
+  it('prices uncached input separately from cache reads and writes', () => {
     const cachedCost = costFor('claude-sonnet-4-5', 1_000_000, 100_000, {
       readInputTokens: 800_000,
       creationInputTokens: 200_000,
     });
-    // uncached input (0) at $3 + output 100k at $15 + read 800k at $0.30 + write 200k at $3.75
-    expect(cachedCost).toBeCloseTo(0.8 * 0.3 + 0.2 * 3.75 + 0.1 * 15, 5);
-    expect(cachedCost).toBeLessThan(costFor('claude-sonnet-4-5', 1_000_000, 100_000));
+    // Uncached input is $3; read is $0.24; write is $0.75; output is $1.50.
+    expect(cachedCost).toBeCloseTo(3 + 0.8 * 0.3 + 0.2 * 3.75 + 0.1 * 15, 5);
+    expect(cachedCost).toBeLessThan(costFor('claude-sonnet-4-5', 2_000_000, 100_000));
   });
 });
 
@@ -69,6 +69,12 @@ describe('UsageTracker', () => {
 });
 
 describe('UsageTracker — token budget', () => {
+  it('counts cached input tokens toward the token ceiling', () => {
+    const t = new UsageTracker({ model: 'claude-sonnet-4-5', budgetTokens: 1_000 });
+    t.record(100, 100, { readInputTokens: 500, creationInputTokens: 300 });
+    expect(t.wouldExceedBudget(1, 0)).toBe(true);
+  });
+
   it('fires onExceed from the token ceiling even for unpriced models', () => {
     let called = false;
     const t = new UsageTracker({

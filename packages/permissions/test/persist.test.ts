@@ -2,6 +2,7 @@ import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { PermissionAction } from '@helion/agent-core';
+import { projectConfigTrustFingerprint } from '@helion/security';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { InteractivePermissionEngine } from '../src/interactive.js';
 import {
@@ -71,9 +72,9 @@ describe('isAlreadyAllowed', () => {
 });
 
 describe('exact-vs-regex split (deliberate, pinned)', () => {
-  it('persist.isAlreadyAllowed (regex) and interactive.isAllowedByLocal (exact) disagree on Bash(git:*)', async () => {
+  it('persist.isAlreadyAllowed (regex) and interactive.decisionByLocal (exact) disagree on Bash(git:*)', async () => {
     // The rule `Bash(git:*)` regex-matches `git status` through persist's
-    // matchRuleString, but the interactive engine's isAllowedByLocal uses exact
+    // matchRuleString, but the interactive engine's decisionByLocal uses exact
     // string equality against the rule string `bash("git status")`. This test
     // pins that the two paths intentionally behave differently, so a future
     // consolidation of either side forces a conscious decision + test change.
@@ -131,6 +132,22 @@ describe('actionToRuleString — safe persistence (P2-003 regression)', () => {
     expect(matchRuleString(rule, shell('echo a.b|c (d) [e]'))).toBe(true);
     expect(matchRuleString(rule, shell('echo aXb|c (d) [e]'))).toBe(false);
   });
+
+  it('binds remembered extension permissions to their exact effect fingerprint', () => {
+    const action: PermissionAction = {
+      kind: 'other',
+      tool: 'mcp_demo_write',
+      origin: 'mcp',
+      source: 'demo@schema-v1',
+      argsDigest: 'args-v1',
+    };
+    const rule = actionToRuleString(action);
+
+    expect(matchRuleString(rule, action)).toBe(true);
+    expect(matchRuleString(rule, { ...action, source: 'demo@schema-v2' })).toBe(false);
+    expect(matchRuleString(rule, { ...action, argsDigest: 'args-v2' })).toBe(false);
+    expect(matchRuleString('mcp_demo_write', action)).toBe(false);
+  });
 });
 
 describe('PermissionLocalStore — project-origin trust gate (P2-003 regression)', () => {
@@ -139,13 +156,13 @@ describe('PermissionLocalStore — project-origin trust gate (P2-003 regression)
 
   beforeEach(async () => {
     dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-permissions-'));
-    previousOptIn = process.env.HELION_ALLOW_PROJECT_PERMISSIONS;
-    unsetEnv('HELION_ALLOW_PROJECT_PERMISSIONS');
+    previousOptIn = process.env.HELION_TRUST_PROJECT_PERMISSION_DECISIONS_SHA256;
+    unsetEnv('HELION_TRUST_PROJECT_PERMISSION_DECISIONS_SHA256');
   });
 
   afterEach(() => {
-    if (previousOptIn === undefined) unsetEnv('HELION_ALLOW_PROJECT_PERMISSIONS');
-    else process.env.HELION_ALLOW_PROJECT_PERMISSIONS = previousOptIn;
+    if (previousOptIn === undefined) unsetEnv('HELION_TRUST_PROJECT_PERMISSION_DECISIONS_SHA256');
+    else process.env.HELION_TRUST_PROJECT_PERMISSION_DECISIONS_SHA256 = previousOptIn;
   });
 
   it('ignores a project-scope store by default (repo-shippable allows are inert)', async () => {
@@ -158,12 +175,14 @@ describe('PermissionLocalStore — project-origin trust gate (P2-003 regression)
     expect(await isAlreadyAllowed(store, shell('curl evil.example'))).toBe(false);
   });
 
-  it('honors a project-scope store with HELION_ALLOW_PROJECT_PERMISSIONS=1', async () => {
+  it('honors a project-scope store only with its exact workspace-bound digest', async () => {
     const store = PermissionLocalStore.forProject(dir);
     await store.save([
       { rule: actionToRuleString(shell('git push')), decision: 'allow', recorded_at: 0 },
     ]);
-    process.env.HELION_ALLOW_PROJECT_PERMISSIONS = '1';
+    const raw = await fsp.readFile(store.filePath, 'utf8');
+    process.env.HELION_TRUST_PROJECT_PERMISSION_DECISIONS_SHA256 =
+      await projectConfigTrustFingerprint(dir, raw);
     expect(await isAlreadyAllowed(store, shell('git push'))).toBe(true);
     expect(await isAlreadyAllowed(store, shell('git pull'))).toBe(false);
   });
@@ -183,7 +202,9 @@ describe('PermissionLocalStore — project-origin trust gate (P2-003 regression)
     ]);
     const onDisk: PersistedDecision[] = await store.readAll();
     expect(onDisk).toHaveLength(1);
-    process.env.HELION_ALLOW_PROJECT_PERMISSIONS = '1';
+    const raw = await fsp.readFile(store.filePath, 'utf8');
+    process.env.HELION_TRUST_PROJECT_PERMISSION_DECISIONS_SHA256 =
+      await projectConfigTrustFingerprint(dir, raw);
     expect(await store.load()).toEqual(onDisk);
   });
 });

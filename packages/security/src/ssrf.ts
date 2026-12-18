@@ -174,6 +174,9 @@ export function validateUrl(
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error(`URL must be http(s): ${JSON.stringify(raw)}`);
   }
+  if (parsed.username.length > 0 || parsed.password.length > 0) {
+    throw new Error('URL userinfo is not allowed');
+  }
   const host = parsed.hostname;
   if (isBlockedHost(host, options)) {
     throw new Error(`URL host is not allowed: ${host}`);
@@ -226,19 +229,24 @@ export function guardedFetch(options: GuardedFetchOptions = {}): FetchLike {
   const base = options.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
   const maxRedirects = options.maxRedirects ?? 5;
   const guard = options.guard ?? {};
-  return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  return async (
+    input: RequestInfo | URL,
+    init?: RequestInit & { url?: string },
+  ): Promise<Response> => {
     let current: RequestInfo | URL = input;
+    let currentInit = init;
     for (let hop = 0; hop <= maxRedirects; hop++) {
-      const url = requestUrl(current, init);
+      const url = new URL(requestUrl(current, currentInit));
       assertAllowedUrl(url, 'request target', guard);
       const response = await base(current, {
-        ...init,
+        ...currentInit,
         redirect: 'manual',
       });
       const location = response.headers.get('location');
       if (!isRedirect(response.status) || location === null) {
         return response;
       }
+      await response.body?.cancel().catch(() => {});
       if (hop === maxRedirects) {
         throw new Error(`too many redirects (limit ${maxRedirects})`);
       }
@@ -250,6 +258,36 @@ export function guardedFetch(options: GuardedFetchOptions = {}): FetchLike {
       }
       // Validate the destination before following it.
       assertAllowedUrl(next, 'redirect target', guard);
+      if (url.protocol === 'https:' && next.protocol !== 'https:') {
+        throw new Error('HTTPS redirects may not downgrade to HTTP');
+      }
+      if (next.origin !== url.origin) {
+        const headers = new Headers(
+          currentInit?.headers ?? (current instanceof Request ? current.headers : undefined),
+        );
+        headers.delete('authorization');
+        headers.delete('cookie');
+        headers.delete('proxy-authorization');
+        currentInit = { ...currentInit, headers };
+      }
+      const method = currentInit?.method ?? (current instanceof Request ? current.method : 'GET');
+      if (
+        response.status === 303 ||
+        ((response.status === 301 || response.status === 302) && method === 'POST')
+      ) {
+        const headers = new Headers(
+          currentInit?.headers ?? (current instanceof Request ? current.headers : undefined),
+        );
+        headers.delete('content-encoding');
+        headers.delete('content-language');
+        headers.delete('content-length');
+        headers.delete('content-location');
+        headers.delete('content-type');
+        currentInit = { ...currentInit, method: 'GET', body: null, headers };
+      }
+      if (currentInit?.url !== undefined) {
+        currentInit = { ...currentInit, url: next.toString() };
+      }
       current = next.toString();
     }
     throw new Error('too many redirects');

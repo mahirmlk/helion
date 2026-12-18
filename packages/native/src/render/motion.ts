@@ -1,8 +1,8 @@
 // Motion design primitives: easing curves, tween and spring physics.
 //
 // All motion is time-based (delta-time driven) so animation speed is
-// independent of the host's variable frame rate. Both the Rust addon and this
-// TypeScript fallback share the same easing math.
+// independent of the host's variable frame rate. These primitives are part of
+// the supported TypeScript render engine.
 
 export type EasingName =
   | 'linear'
