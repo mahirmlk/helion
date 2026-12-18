@@ -458,7 +458,7 @@ export class SessionStore {
     const id = opts.id ?? generateId();
     const metadata: SessionMetadata = {
       id,
-      title: opts.title ?? 'Untitled session',
+      title: opts.title ?? defaultSessionTitle(id, new Date(now)),
       cwd: opts.cwd ?? process.cwd(),
       model: opts.model ?? 'unknown',
       createdAt: now,
@@ -1340,6 +1340,16 @@ function countChanges(result: number): number {
 
 function generateId(): string {
   return `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/**
+ * Meaningful placeholder title for a session with no user title yet:
+ * `Session · <Mon D> · <short id>` from local metadata only — never a
+ * fabricated topic, and stable for a given id/date pair.
+ */
+export function defaultSessionTitle(id: string, at: Date = new Date()): string {
+  const date = at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return `Session · ${date} · ${id.slice(-6)}`;
 }
 
 function isNotFound(err: unknown): boolean {

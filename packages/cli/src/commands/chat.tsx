@@ -352,6 +352,7 @@ export function ChatApp(opts: ChatAppOptions) {
   const [pendingConfirm, setPendingConfirm] = useState<{
     summary: string;
     execute: () => Promise<void>;
+    onCancel?: (() => void) | undefined;
   } | null>(null);
   const [contextFiles, setContextFiles] = useState<string[]>([]);
   const [subagents, setSubagents] = useState<SubagentEntry[]>([...SUBAGENTS]);
@@ -473,6 +474,31 @@ export function ChatApp(opts: ChatAppOptions) {
     useCliStore.getState().denyAllPermissions();
     if (opts.onExit) opts.onExit(exitReason ?? 'completed');
     exit();
+  };
+
+  /** Exit guard (COMMAND_QA C49): running work or an unsent draft gets an
+   *  explicit choice instead of a silent loss. */
+  const requestExit = (): void => {
+    const stNow = useCliStore.getState();
+    if (stNow.running || abortRef.current) {
+      setPendingConfirm({
+        summary: 'A run is in progress. Stop it and exit Helion?',
+        execute: async () => exitApp(),
+      });
+      return;
+    }
+    const draft = stNow.input.trim();
+    // The '/exit' command text itself is not an unsent draft.
+    const draftLower = draft.toLowerCase();
+    const isExitCommand = draftLower === '/exit' || draftLower === '/quit';
+    if (draft.length > 0 && !isExitCommand) {
+      setPendingConfirm({
+        summary: 'Exit with an unsent draft? The draft will be lost.',
+        execute: async () => exitApp(),
+      });
+      return;
+    }
+    exitApp();
   };
 
   /** Switch the live provider via the factory; false when unavailable. */
@@ -655,10 +681,10 @@ export function ChatApp(opts: ChatAppOptions) {
         break;
       case 'interrupt':
         if (running) abortRef.current?.abort();
-        else exitApp();
+        else requestExit();
         break;
       case 'exit':
-        exitApp();
+        requestExit();
         break;
     }
   };
@@ -716,7 +742,10 @@ export function ChatApp(opts: ChatAppOptions) {
       if (pendingPermission) return;
       if (pendingConfirm) {
         if (key.escape) {
+          const pending = pendingConfirm;
           setPendingConfirm(null);
+          if (pending.onCancel) pending.onCancel();
+          else pushInfo('cancelled — nothing changed');
           return;
         }
         if (key.return) {
@@ -992,8 +1021,14 @@ export function ChatApp(opts: ChatAppOptions) {
       if (spec.name === 'git-commit') {
         return requestGitCommit(outcome.args, submittedText);
       }
+      const confirmSummaries: Record<string, string> = {
+        clear: 'Start a fresh session? The current session stays saved and resumable.',
+        init: `Initialize ${opts.cwd}/.helion? Creates AGENTS.md only if missing; existing files are preserved.`,
+      };
       setPendingConfirm({
-        summary: `Run /${spec.name}${outcome.args ? ` ${outcome.args}` : ''}?`,
+        summary:
+          confirmSummaries[spec.name] ??
+          `Run /${spec.name}${outcome.args ? ` ${outcome.args}` : ''}?`,
         execute: async () => {
           clearInputIfUnchanged(submittedText);
           try {
@@ -1104,12 +1139,17 @@ export function ChatApp(opts: ChatAppOptions) {
     }
   };
 
+  const [sessionsError, setSessionsError] = useState(false);
+
   /** Reload the session list (panel open, pin/delete, resume landing). */
   const refreshSessions = async (): Promise<void> => {
     try {
       setSessionsList(await withStore((s) => s.list()));
+      setSessionsError(false);
     } catch {
-      // Keep the last known list; /sessions surfaces real read errors.
+      // Keep the last known list, but say the read failed (COMMAND_QA C05:
+      // empty and read-error states must differ).
+      setSessionsError(true);
     }
   };
 
@@ -1451,8 +1491,30 @@ export function ChatApp(opts: ChatAppOptions) {
         const raw = args.trim() || `helion-${est.sessionId}.md`;
         const joined = path.isAbsolute(raw) ? raw : path.join(opts.cwd, raw);
         const outPath = joined.endsWith('.md') ? joined : `${joined}.md`;
-        await fsp.writeFile(outPath, md, 'utf8');
-        pushInfo(`transcript exported to ${outPath}`);
+        const writeExport = async (): Promise<void> => {
+          try {
+            await fsp.writeFile(outPath, md, 'utf8');
+            pushInfo(`transcript exported to ${outPath}`);
+          } catch (err) {
+            pushError(`export failed: ${messageOf(err)}`);
+          }
+        };
+        // Never clobber silently (COMMAND_QA C12): an existing target
+        // needs an explicit overwrite confirmation.
+        let exists = true;
+        try {
+          await fsp.access(outPath);
+        } catch {
+          exists = false;
+        }
+        if (exists) {
+          setPendingConfirm({
+            summary: `Overwrite existing file ${outPath} with this transcript?`,
+            execute: writeExport,
+          });
+        } else {
+          await writeExport();
+        }
         break;
       }
       case 'doctor': {
@@ -1499,7 +1561,7 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
           const current = themeRegistry.currentId();
           const list = themeRegistry
             .list()
-            .map((t) => (t.id === current ? `* ${t.name}` : `  ${t.name}`))
+            .map((t) => `${t.id === current ? '*' : ' '} ${t.id} (${t.name})`)
             .join('\n');
           pushMessage({
             kind: 'info',
@@ -1523,14 +1585,28 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
           });
           break;
         }
+        // Preview first (COMMAND_QA C46): the theme paints immediately,
+        // Enter persists it, Escape rolls back without saving.
+        const previousId = themeRegistry.currentId();
         applyTheme(target.id);
         useCliStore.getState().setThemeId(target.id);
-        await saveTheme();
-        pushMessage({
-          kind: 'info',
-          id: useCliStore.getState().newId(),
-          text: `theme switched to ${target.name}`,
-          at: Date.now(),
+        setPendingConfirm({
+          summary: `Keep theme "${target.name}" (${target.id})? Enter keeps it, Esc reverts.`,
+          execute: async () => {
+            try {
+              await saveTheme();
+              pushInfo(`theme switched to ${target.name}`);
+            } catch (err) {
+              applyTheme(previousId);
+              useCliStore.getState().setThemeId(previousId);
+              pushError(`theme save failed: ${messageOf(err)} — reverted`);
+            }
+          },
+          onCancel: () => {
+            applyTheme(previousId);
+            useCliStore.getState().setThemeId(previousId);
+            pushInfo(`theme reverted to ${themeRegistry.get(previousId)?.name ?? previousId}`);
+          },
         });
         break;
       }
@@ -1544,12 +1620,7 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             at: Date.now(),
           });
         } else {
-          pushMessage({
-            kind: 'info',
-            id: useCliStore.getState().newId(),
-            text: res.stdout.trim() || '(working tree clean)',
-            at: Date.now(),
-          });
+          showResult('git-status', res.stdout.trim() || '(working tree clean)');
         }
         break;
       }
@@ -1564,12 +1635,7 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             at: Date.now(),
           });
         } else {
-          pushMessage({
-            kind: 'info',
-            id: useCliStore.getState().newId(),
-            text: res.stdout.trim() || '(no changes)',
-            at: Date.now(),
-          });
+          showResult('git-diff', res.stdout.trim() || '(no changes)');
         }
         break;
       }
@@ -1583,12 +1649,7 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             at: Date.now(),
           });
         } else {
-          pushMessage({
-            kind: 'info',
-            id: useCliStore.getState().newId(),
-            text: res.stdout.trim() || '(no commits)',
-            at: Date.now(),
-          });
+          showResult('git-log', res.stdout.trim() || '(no commits)');
         }
         break;
       }
@@ -1761,7 +1822,7 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
       }
       case 'exit':
       case 'quit':
-        exitApp();
+        requestExit();
         return;
       case 'resume':
       case 'sessions':
@@ -1924,12 +1985,35 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             break;
           }
           const { buildShareFile, packShareTarGz } = await import('../lib/session-share.js');
+          const { promises: fsp } = await import('node:fs');
           const { default: path } = await import('node:path');
           const { version } = await import('../version.js');
           const share = buildShareFile(rec, version);
           const outPath = path.join(opts.cwd, `${sessionId}.tar.gz`);
-          await packShareTarGz(share, outPath);
-          pushInfo(`exported session to ${outPath}`);
+          const writeShare = async (): Promise<void> => {
+            try {
+              await packShareTarGz(share, outPath);
+              pushInfo(`exported session to ${outPath} (local file only — nothing uploaded)`);
+            } catch (err) {
+              pushError(`share failed: ${messageOf(err)}`);
+            }
+          };
+          // No implicit overwrite (COMMAND_QA C11); the archive carries
+          // the transcript, so the preview names that before writing.
+          let exists = true;
+          try {
+            await fsp.access(outPath);
+          } catch {
+            exists = false;
+          }
+          if (exists) {
+            setPendingConfirm({
+              summary: `Overwrite ${outPath}? The archive contains this session's transcript and messages (local file only, no upload).`,
+              execute: writeShare,
+            });
+          } else {
+            await writeShare();
+          }
           break;
         }
         case 'models': {
@@ -2068,11 +2152,15 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             const last = entries[entries.length - 1];
             const res = last ? await gitDiff(opts.cwd, last.path) : await gitDiff(opts.cwd);
             if (!res.ok) pushError(`git-diff failed: ${res.stderr.trim() || 'not a git repo'}`);
-            else pushInfo(res.stdout.trim() || '(no changes)');
+            else
+              showResult(
+                last ? `diff (${last.path}, last journaled edit)` : 'diff (git working tree)',
+                res.stdout.trim() || '(no changes)',
+              );
           } else {
             const res = await gitDiff(opts.cwd, target);
             if (!res.ok) pushError(`git-diff failed: ${res.stderr.trim() || 'not a git repo'}`);
-            else pushInfo(res.stdout.trim() || '(no changes)');
+            else showResult(`diff (${target})`, res.stdout.trim() || '(no changes)');
           }
           break;
         }
@@ -2091,13 +2179,28 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
           }
           if (cmdName === 'workspace-save') {
             const wsName = cmdArgs.trim() || 'default';
-            const entry = await saveWorkspace(wsName, {
-              sessionsWidth: st.sessionsWidth,
-              contextWidth: st.contextWidth,
-            });
-            pushInfo(
-              `saved workspace "${entry.name}" (${entry.sessionsWidth}x${entry.contextWidth})`,
-            );
+            const doSave = async (): Promise<void> => {
+              try {
+                const entry = await saveWorkspace(wsName, {
+                  sessionsWidth: st.sessionsWidth,
+                  contextWidth: st.contextWidth,
+                });
+                pushInfo(
+                  `saved workspace "${entry.name}" (${entry.sessionsWidth}x${entry.contextWidth})`,
+                );
+              } catch (err) {
+                pushError(`workspace save failed: ${messageOf(err)} — current layout unchanged`);
+              }
+            };
+            const existing = (await loadWorkspaces()).some((w) => w.name === wsName);
+            if (existing) {
+              setPendingConfirm({
+                summary: `Overwrite saved workspace "${wsName}" with the current panel widths?`,
+                execute: doSave,
+              });
+            } else {
+              await doSave();
+            }
             break;
           }
           const key = cmdArgs.trim();
@@ -2482,6 +2585,7 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
       <SessionsPanel
         width={panels.sessions}
         sessions={sessionsList}
+        sessionsError={sessionsError}
         focused={overlay === 'none'}
         onResume={resumeSessionById}
         onTogglePin={(id, pinned) => void toggleSessionPin(id, pinned)}

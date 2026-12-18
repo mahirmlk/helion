@@ -1,3 +1,4 @@
+import { defaultSessionTitle } from '@helion/sessions';
 import { Box, Text, useStdout } from 'ink';
 import { useTheme } from '../hooks/use-theme.js';
 import { padToWidth, shortenBranch, truncateToWidth } from '../lib/display-cells.js';
@@ -39,12 +40,7 @@ const MAX_SESSIONS = 3;
 function sessionLabel(session: WelcomeSession, maxWidth: number): string {
   const title = session.title.trim();
   if (title.length > 0 && title !== 'Untitled session') return truncateToWidth(title, maxWidth);
-  const date = new Date(session.updatedAt).toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-  });
-  const shortId = session.id.slice(-6);
-  return truncateToWidth(`Session · ${date} · ${shortId}`, maxWidth);
+  return truncateToWidth(defaultSessionTitle(session.id, new Date(session.updatedAt)), maxWidth);
 }
 
 export function WelcomePanel({

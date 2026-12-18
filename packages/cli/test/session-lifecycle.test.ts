@@ -1,5 +1,8 @@
+import { promises as fsp } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { FileMutationJournal, FileStore } from '@helion/fs';
-import type { SessionStore } from '@helion/sessions';
+import { SessionStore, defaultSessionTitle } from '@helion/sessions';
 import { describe, expect, it } from 'vitest';
 import { attachSessionJournal } from '../src/lib/session-journal.js';
 import { useCliStore } from '../src/state/store.js';
@@ -45,6 +48,25 @@ describe('attachSessionJournal session binding (HELION_TUI §2)', () => {
     attachSessionJournal(fakeFileStore(captured), fakeStore(recorded), 'sess-fixed', '/tmp/ws');
     await captured.journal!.recordPreImage(record);
     expect(recorded).toEqual(['sess-fixed']);
+  });
+});
+
+describe('default session title (COMMAND_QA §3)', () => {
+  it('formats date + short id and never says Untitled', async () => {
+    const title = defaultSessionTitle('sess_abcxyz789', new Date(2026, 0, 5));
+    expect(title).toMatch(/^Session · .+ · xyz789$/);
+    expect(title).not.toContain('Untitled');
+
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-title-'));
+    const store = new SessionStore(dir);
+    try {
+      const rec = await store.create({ id: 'sess_abcxyz789', cwd: dir, model: 'm' });
+      expect(rec.metadata.title).toMatch(/^Session · .+ · xyz789$/);
+      const listed = await store.list();
+      expect(listed[0]?.title).toBe(rec.metadata.title);
+    } finally {
+      await store.close();
+    }
   });
 });
 

@@ -1,13 +1,18 @@
 import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import type { Message, ModelProvider } from '@helion/agent-core';
 import { render } from 'ink-testing-library';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatApp } from '../src/commands/chat.js';
 import { useCliStore } from '../src/state/store.js';
+import { themeRegistry } from '../src/theme.js';
+
+const execFileAsync = promisify(execFile);
 
 let providerCalls = 0;
 
@@ -204,7 +209,7 @@ describe('ChatApp slash routing (HELION_TUI §2/§4)', () => {
     await typeKeys(view.stdin, '/clear');
     view.stdin.write('\r');
     await vi.waitFor(() => {
-      expect(view.lastFrame()).toContain('Run /clear?');
+      expect(view.lastFrame()).toContain('Start a fresh session?');
     });
     view.stdin.write('\u001b');
     await tick();
@@ -256,6 +261,81 @@ describe('ChatApp slash routing (HELION_TUI §2/§4)', () => {
     });
     expect(providerCalls).toBe(0);
     expect(useCliStore.getState().exitReason).toBeNull();
+    view.unmount();
+  });
+
+  it('/export asks before overwriting an existing file (C12)', async () => {
+    const cwd = await tempWorkspace('helion-export-');
+    const target = path.join(cwd, 'helion-sess-initial.md');
+    await fsp.writeFile(target, 'ORIGINAL\n', 'utf8');
+    const view = mount(cwd);
+    await typeKeys(view.stdin, '/export');
+    view.stdin.write('\r');
+    await vi.waitFor(() => {
+      expect(view.lastFrame()).toContain('Overwrite existing file');
+    });
+    await new Promise((r) => setTimeout(r, 120));
+    view.stdin.write('\u001b');
+    await tick();
+    expect(await fsp.readFile(target, 'utf8')).toBe('ORIGINAL\n');
+    await typeKeys(view.stdin, '/export');
+    view.stdin.write('\r');
+    await vi.waitFor(() => {
+      expect(view.lastFrame()).toContain('Overwrite existing file');
+    });
+    await new Promise((r) => setTimeout(r, 120));
+    view.stdin.write('\r');
+    await vi.waitFor(async () => {
+      expect(await fsp.readFile(target, 'utf8')).not.toBe('ORIGINAL\n');
+    });
+    view.unmount();
+  });
+
+  it('/theme previews and Escape rolls back without saving (C46)', async () => {
+    const cwd = await tempWorkspace('helion-theme-');
+    const view = mount(cwd);
+    const previous = themeRegistry.currentId();
+    const targetId = previous === 'dracula' ? 'nord' : 'dracula';
+    await typeKeys(view.stdin, `/theme ${targetId}`);
+    view.stdin.write('\r');
+    await vi.waitFor(() => {
+      expect(view.lastFrame()).toContain('Keep theme');
+    });
+    expect(themeRegistry.currentId()).toBe(targetId);
+    await new Promise((r) => setTimeout(r, 120));
+    view.stdin.write('\u001b');
+    await vi.waitFor(() => {
+      expect(themeRegistry.currentId()).toBe(previous);
+    });
+    view.unmount();
+  });
+
+  it('Ctrl+D with an unsent draft asks first (C49)', async () => {
+    const cwd = await tempWorkspace('helion-exit-');
+    const view = mount(cwd);
+    await typeKeys(view.stdin, 'unsent draft text');
+    view.stdin.write('\u0004'); // Ctrl+D
+    await vi.waitFor(() => {
+      expect(view.lastFrame()).toContain('unsent draft');
+    });
+    await new Promise((r) => setTimeout(r, 120));
+    view.stdin.write('\u001b');
+    await tick();
+    expect(useCliStore.getState().input).toContain('unsent draft');
+    view.unmount();
+  });
+
+  it('/git-status opens a paged result with the tree state (C28)', async () => {
+    const cwd = await tempWorkspace('helion-gitstatus-');
+    await execFileAsync('git', ['init', '-q'], { cwd });
+    await fsp.writeFile(path.join(cwd, 'untracked.txt'), 'x\n', 'utf8');
+    const view = mount(cwd);
+    await typeKeys(view.stdin, '/git-status');
+    view.stdin.write('\r');
+    await vi.waitFor(() => {
+      expect(view.lastFrame()).toContain('git-status');
+      expect(view.lastFrame()).toContain('untracked.txt');
+    });
     view.unmount();
   });
 

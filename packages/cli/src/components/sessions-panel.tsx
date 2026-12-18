@@ -14,6 +14,8 @@ export type SessionsPanelSession = {
 export type SessionsPanelProps = {
   width?: number;
   sessions?: readonly SessionsPanelSession[];
+  /** True when the last list read failed: shown distinctly from empty. */
+  sessionsError?: boolean;
   /** Panel owns ↑/↓/Enter/p/d while the composer is empty (ChatApp gates). */
   focused?: boolean;
   onResume?: (id: string) => void;
@@ -24,6 +26,7 @@ export type SessionsPanelProps = {
 export function SessionsPanel({
   width = 28,
   sessions,
+  sessionsError = false,
   focused = false,
   onResume,
   onTogglePin,
@@ -91,7 +94,9 @@ export function SessionsPanel({
         Sessions
       </Text>
       <Box marginTop={1} flexDirection="column">
-        {rows.length <= 1 ? (
+        {sessionsError && rows.length <= 1 ? (
+          <Text color={theme.ink.error}>Could not read sessions — see /sessions</Text>
+        ) : rows.length <= 1 ? (
           <Text color={theme.ink.textMuted}>No sessions yet — saved automatically</Text>
         ) : (
           <>

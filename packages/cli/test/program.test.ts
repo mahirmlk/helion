@@ -228,7 +228,10 @@ describe('buildProgram', () => {
       'write it',
     ]);
     expect(writeCalls).toHaveLength(1);
-  });
+    // Two full headless runs (provider loop, permission + MCP config loads);
+    // on loaded Windows CI this exceeds the default 10s test timeout
+    // (run 50262555150) even though it passes locally in ~5s.
+  }, 30_000);
 
   it('rejects `run` without a prompt', async () => {
     const program = buildProgram({
