@@ -266,6 +266,16 @@ export function buildProgram(opts: ProgramOptions): Command {
       await runSessionsBranches(flags);
     });
 
+  program
+    .command('project-review')
+    .description('Print the redacted project review snapshot as JSON (for the desktop Projects pane)')
+    .requiredOption('--cwd <dir>', 'project directory to review')
+    .action(async (opts) => {
+      const { buildProjectReview } = await import('./lib/project-review.js');
+      const snapshot = await buildProjectReview(opts.cwd);
+      process.stdout.write(`${JSON.stringify(snapshot)}\n`);
+    });
+
   const permissions = program
     .command('permissions')
     .description('Manage remembered project permissions');

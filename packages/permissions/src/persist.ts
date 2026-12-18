@@ -157,6 +157,34 @@ export class PermissionLocalStore {
     return { permissionsFileCleared: true, trustRecordRemoved };
   }
 
+  /**
+   * Redacted trust summary for review UIs (Projects pane): the decisions
+   * file state plus a short fingerprint prefix — never file contents.
+   */
+  async describeTrust(): Promise<{
+    state: 'trusted' | 'untrusted' | 'not-configured';
+    fingerprintShort: string | null;
+  }> {
+    if (!this.projectScoped || this.trustRoot === undefined) {
+      return { state: 'not-configured', fingerprintShort: null };
+    }
+    let raw: Buffer;
+    try {
+      raw = await fsp.readFile(this.filePath);
+    } catch {
+      return { state: 'not-configured', fingerprintShort: null };
+    }
+    const projectRoot = path.dirname(path.dirname(this.filePath));
+    const fingerprint = await projectConfigTrustFingerprint(projectRoot, raw);
+    const trusted =
+      projectPermissionsAllowed(fingerprint) ||
+      (await this.isTrustedByLocalUser(projectRoot, fingerprint));
+    return {
+      state: trusted ? 'trusted' : 'untrusted',
+      fingerprintShort: fingerprint.slice(0, 12),
+    };
+  }
+
   private async isTrustedByLocalUser(projectRoot: string, fingerprint: string): Promise<boolean> {
     if (this.trustRoot === undefined) return false;
     let workspace: string;
