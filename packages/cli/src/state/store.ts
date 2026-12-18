@@ -156,6 +156,8 @@ export type CliState = {
   queuedInputs: string[];
   /** One-shot transcript jump target (message id) consumed by MessageStream. */
   jumpToMessageId: string | null;
+  /** Verification status of the current/last turn (outcome persistence). */
+  lastVerificationStatus: string | null;
   /** Whether thinking blocks render inline; collapsed blocks show one marker row. */
   showThinking: boolean;
 
@@ -267,6 +269,7 @@ export const useCliStore = create<CliState>((set, get) => ({
   expandedToolCalls: new Set<string>(),
   queuedInputs: [],
   jumpToMessageId: null,
+  lastVerificationStatus: null,
   showThinking: true,
 
   setInput: (s, cursor) =>
@@ -720,6 +723,7 @@ export const useCliStore = create<CliState>((set, get) => ({
         // not "the loop ended" — it is this.
         const summary = describeVerification(e.result);
         set({
+          lastVerificationStatus: e.result.status,
           messages: [
             ...get().messages,
             {

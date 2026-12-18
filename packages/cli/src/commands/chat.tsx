@@ -76,6 +76,7 @@ import { createRelatedFilesProvider } from '../lib/related-files.js';
 import { planNewSwitch, planResumeSwitch } from '../lib/session-switch.js';
 import { menuRowsForHeight, usableCenterWidth } from '../lib/terminal-layout.js';
 import { extractCopyText, parseCopyTarget, renderTranscript } from '../lib/transcript.js';
+import { outcomeForTerminal } from '../lib/turn-outcome.js';
 import type { UndoRedoState } from '../lib/undo-redo.js';
 import {
   escapeContextFileAttribute,
@@ -1202,6 +1203,21 @@ export function ChatApp(opts: ChatAppOptions) {
   useEffect(() => {
     if (showSessions) void refreshSessions();
   }, [showSessions]);
+
+  // Persist the finished turn's outcome on session metadata (SHIP §7.1)
+  // so Home/recents label sessions from facts, not guesses. Best-effort:
+  // a failed write leaves the label absent rather than wrong.
+  const lastRecordedOutcomeRef = useRef<string | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: turn-end edge is the intentional trigger (reads live store state inside)
+  useEffect(() => {
+    if (!exitReason) return;
+    const stNow = useCliStore.getState();
+    const key = `${stNow.sessionId}:${exitReason}:${stNow.lastVerificationStatus ?? ''}`;
+    if (lastRecordedOutcomeRef.current === key) return;
+    lastRecordedOutcomeRef.current = key;
+    const outcome = outcomeForTerminal(exitReason, stNow.lastVerificationStatus);
+    void withStore((s) => s.recordOutcome(stNow.sessionId, outcome)).catch(() => {});
+  }, [exitReason]);
 
   const resumeSessionById = (id: string): void => {
     void runSlashCommand('resume', id);

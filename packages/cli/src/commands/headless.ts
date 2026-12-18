@@ -19,6 +19,7 @@ import { builtInFileStore } from '../lib/built-in-tools.js';
 import { createEditGhostCallbacks } from '../lib/edit-ghost.js';
 import { workspaceLeaseDir } from '../lib/paths.js';
 import { attachSessionJournal } from '../lib/session-journal.js';
+import { outcomeForTerminal } from '../lib/turn-outcome.js';
 
 export type HeadlessOptions = {
   provider: ModelProvider;
@@ -509,6 +510,7 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
       pending.length = 0;
       const batch = opts.sessionStore ? dispatched : [...history, ...dispatched];
       turnEnded = false;
+      let turnVerificationStatus: string | null = null;
       const lease = await acquireWorkspaceLeaseForTurn(opts, acSignal);
       if (!lease) {
         reason = 'aborted';
@@ -523,9 +525,22 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
           if (ev.type === 'session_start') continue;
           write(ev);
           builder.push(ev);
+          if (ev.type === 'verification') {
+            turnVerificationStatus = ev.result.status;
+          }
           if (ev.type === 'session_end') {
             reason = ev.reason;
             turnEnded = true;
+            if (opts.sessionStore) {
+              try {
+                await opts.sessionStore.recordOutcome(
+                  sessionId,
+                  outcomeForTerminal(reason, turnVerificationStatus),
+                );
+              } catch {
+                // best-effort: the label stays absent rather than wrong
+              }
+            }
           }
         }
       } finally {
@@ -558,6 +573,13 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
   // run.
   if (!turnEnded) {
     write({ type: 'session_end', reason });
+    if (opts.sessionStore) {
+      try {
+        await opts.sessionStore.recordOutcome(sessionId, outcomeForTerminal(reason, null));
+      } catch {
+        // best-effort, as above
+      }
+    }
   }
   rl?.close();
   await ipcServer?.close();

@@ -5,6 +5,7 @@ import type { FileMutationJournal, FileStore } from '@helion/fs';
 import { SessionStore, defaultSessionTitle } from '@helion/sessions';
 import { describe, expect, it } from 'vitest';
 import { attachSessionJournal } from '../src/lib/session-journal.js';
+import { outcomeForTerminal } from '../src/lib/turn-outcome.js';
 import { useCliStore } from '../src/state/store.js';
 
 function fakeStore(recorded: string[]): SessionStore {
@@ -64,6 +65,66 @@ describe('default session title (COMMAND_QA §3)', () => {
       expect(rec.metadata.title).toMatch(/^Session · .+ · xyz789$/);
       const listed = await store.list();
       expect(listed[0]?.title).toBe(rec.metadata.title);
+    } finally {
+      await store.close();
+    }
+  });
+});
+
+describe('outcomeForTerminal derivation', () => {
+  it('maps reasons and verification status without inventing success', () => {
+    expect(outcomeForTerminal('completed', 'passed')).toEqual({
+      kind: 'completed',
+      reason: 'completed',
+      checks: 'passed',
+    });
+    expect(outcomeForTerminal('completed', null).checks).toBe('none');
+    expect(outcomeForTerminal('completed', 'weird').checks).toBe('none');
+    expect(outcomeForTerminal('aborted', 'passed').kind).toBe('aborted');
+    expect(outcomeForTerminal('limit', null).kind).toBe('limit');
+    expect(outcomeForTerminal('plan', null).kind).toBe('plan');
+    expect(outcomeForTerminal('boom', null)).toEqual({
+      kind: 'error',
+      reason: 'boom',
+      checks: 'none',
+    });
+  });
+});
+
+describe('recordOutcome persistence (SHIP §7.1)', () => {
+  it('round-trips through list() and survives reopen', async () => {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-outcome-'));
+    const first = new SessionStore(dir);
+    await first.create({ id: 'sess_outcome1', cwd: dir, model: 'm', title: 'T' });
+    await first.recordOutcome('sess_outcome1', {
+      kind: 'completed',
+      reason: 'completed',
+      checks: 'passed',
+      at: 12345,
+    });
+    await first.close();
+
+    const reopened = new SessionStore(dir);
+    try {
+      const listed = await reopened.list();
+      expect(listed).toHaveLength(1);
+      expect(listed[0]?.lastOutcome).toBe('completed');
+      expect(listed[0]?.lastOutcomeReason).toBe('completed');
+      expect(listed[0]?.lastChecks).toBe('passed');
+      expect(listed[0]?.lastOutcomeAt).toBe(12345);
+    } finally {
+      await reopened.close();
+    }
+  });
+
+  it('leaves legacy rows without fabricated outcomes', async () => {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-outcome-legacy-'));
+    const store = new SessionStore(dir);
+    try {
+      await store.create({ id: 'sess_legacy1', cwd: dir, model: 'm', title: 'Old' });
+      const listed = await store.list();
+      expect(listed[0]?.lastOutcome).toBeUndefined();
+      expect(listed[0]?.lastChecks).toBeUndefined();
     } finally {
       await store.close();
     }

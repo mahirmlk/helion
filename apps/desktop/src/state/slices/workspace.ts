@@ -9,6 +9,8 @@ export type SessionEntry = {
   model: string;
   createdAt: number;
   updatedAt: number;
+  lastOutcome?: string | null;
+  lastChecks?: string | null;
 };
 
 export type SessionOverride = {
@@ -236,6 +238,8 @@ export const createWorkspaceSlice: StateCreator<AppStore, [], [], WorkspaceState
         model: m.model,
         createdAt: m.createdAt,
         updatedAt: m.updatedAt,
+        lastOutcome: m.lastOutcome ?? null,
+        lastChecks: m.lastChecks ?? null,
       }));
       set({ sessions });
       const projects = get().projects.slice();
