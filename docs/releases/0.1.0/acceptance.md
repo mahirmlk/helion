@@ -9,19 +9,19 @@ credentials appear in this evidence.
 | Field | Value |
 |---|---|
 | Version | 0.1.0 (developer preview) |
-| Tested code SHA | `d1f4c88fd65f3c2ac31ee88fa1c21879301cd719` (merge into `update/rc-integration`; local gates ran on tree-identical `c5519b6`, hosted CI pending push); `81b3774b817c77a75d69c0241e996ef83034ac64` hosted-green (TUI merge tip); `0dbce3313497d747a2622552502ff69c22653830` locally verified on top (desktop residuals, `update/rc-desktop-residuals`). Earlier verified SHA `5eb1bb67900bf35fdd00a29ddf3e5c3857f28116` remains the pre-TUI evidence base. |
+| Tested code SHA | `d1f4c88fd65f3c2ac31ee88fa1c21879301cd719` (merge into `update/rc-integration`; local gates ran on tree-identical `c5519b6`; hosted CI run `50276656448` on this SHA green); `81b3774b817c77a75d69c0241e996ef83034ac64` hosted-green (TUI merge tip); `0dbce3313497d747a2622552502ff69c22653830` locally verified on top (desktop residuals, `update/rc-desktop-residuals`). Earlier verified SHA `5eb1bb67900bf35fdd00a29ddf3e5c3857f28116` remains the pre-TUI evidence base. |
 | Integration line | `update/rc-integration`; rc-01…rc-08 + rc-ci-fixes + rc-desktop-prototype-finish + TUI branches preserved |
 | Tag | none (no release tag cut) |
-| Workflow run | [`50260019115`](https://github.com/mahirmlk/helion/actions/runs/50260019115) — **green** on `81b3774` (full battery incl. TUI suites); [`50242167155`](https://github.com/mahirmlk/helion/actions/runs/50242167155) green on `5eb1bb6`. Hosted CI for `d1f4c88` pending push. This record's follow-up edits are doc-only on top. |
+| Workflow run | [`50276656448`](https://github.com/mahirmlk/helion/actions/runs/50276656448) — **success** on `7d5a29e` (Rust tests, Verify Linux/Windows/macOS, Desktop lint & test green; tag-gated release jobs skipped); [`50260019115`](https://github.com/mahirmlk/helion/actions/runs/50260019115) green on `81b3774`; [`50242167155`](https://github.com/mahirmlk/helion/actions/runs/50242167155) green on `5eb1bb6`. This record's follow-up edits are doc-only on top. |
 | Test host | Windows 11, managed agent shell (see environment notes) |
 | Target of local gates | Windows x64 (native); macOS/Linux evidence pending hosted runs |
 
 ## Decision
 
 **HOLD.** All local gates pass on the candidate SHA `d1f4c88` (tree
-verified identical to gated `c5519b6`); the full hosted CI battery
-passes on the earlier candidate SHAs (runs `50242167155` and
-`50260019115`), with hosted CI for `d1f4c88` pending push. The decision stays HOLD until the
+verified identical to gated `c5519b6`), and the full hosted CI battery
+passes on `7d5a29e` (run `50276656448`, success), as it did on the
+earlier candidate SHAs (runs `50242167155` and `50260019115`). The decision stays HOLD until the
 remaining release gates pass: signed installers, clean-machine
 install/upgrade/rollback/uninstall journeys (SHIP §10 A01–A12),
 extracted-CLI archives on macOS/Linux from the release workflow,
@@ -74,7 +74,11 @@ machines and are pending below.
 
 ## Hosted CI evidence
 
-Run [`50260019115`](https://github.com/mahirmlk/helion/actions/runs/50260019115)
+Run [`50276656448`](https://github.com/mahirmlk/helion/actions/runs/50276656448)
+on `7d5a29e` — conclusion **success**: Rust tests, Verify (Linux),
+Verify (Windows), Verify (macOS), and Desktop lint & test all green;
+the three release-packaging jobs skipped as tag-gated. Run
+[`50260019115`](https://github.com/mahirmlk/helion/actions/runs/50260019115)
 on `81b3774` (TUI redesign merged) — all jobs green. Run
 [`50242167155`](https://github.com/mahirmlk/helion/actions/runs/50242167155)
 on `5eb1bb6` — all jobs green:

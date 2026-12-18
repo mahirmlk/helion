@@ -3,7 +3,7 @@ candidate:
   version: 0.1.0
   sha: d1f4c88fd65f3c2ac31ee88fa1c21879301cd719
   tag: null
-  workflow_run: 50260019115
+  workflow_run: 50276656448
 target:
   os: windows
   version: "11"
@@ -38,7 +38,7 @@ gates:
   - { id: verify-sandbox, required: true, status: pass, evidence: "CI run 50242167155 Linux + Windows Verify jobs green. Local managed-shell spawn still denies the probe (0x80070005, 0 verified / 0 failed) — superseded by CI." }
   - { id: evals-security, required: true, status: pass, evidence: "CI Linux docker suite green in run 50242167155 (11/11 incl. cancellation). Local: 10/10 verified + 1 unverified, 0 violations/escapes." }
   - { id: build-desktop-assets, required: true, status: pass, evidence: "node scripts/build-desktop.mjs — frontend + both external binaries verified (Windows leg)" }
-  - { id: ci-on-final-sha, required: true, status: pending, evidence: "GitHub Actions run 50260019115 on 81b3774 — all jobs green; run 50242167155 on 5eb1bb6 green. Hosted CI for d1f4c88 pending push (local gates ran on c5519b6; merge tree verified identical). Record updates after are doc-only." }
+  - { id: ci-on-final-sha, required: true, status: pass, evidence: "GitHub Actions run 50276656448 on 7d5a29e — success (Rust tests, Verify Linux/Windows/macOS, Desktop lint & test green; 3 tag-gated release jobs skipped). Earlier: run 50260019115 on 81b3774 and run 50242167155 on 5eb1bb6 green. This record update is doc-only on top." }
   - { id: linux-rust-clean-build, required: true, status: pass, evidence: "CI Rust tests job on Linux (desktop crate compiles + tests); local WSL lacks GTK/WebKit (no sudo)" }
   - { id: extracted-cli-macos-linux, required: true, status: pending, evidence: "candidate workflow archives on macOS/Linux (release workflow, tag-gated)" }
   - { id: native-probes-macos-linux, required: true, status: pass, evidence: "CI run 50242167155: Linux verify:sandbox (bubblewrap) + macOS Verify job green on candidate" }
