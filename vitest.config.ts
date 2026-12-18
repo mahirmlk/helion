@@ -33,6 +33,12 @@ export default defineConfig({
   test: {
     globals: false,
     environment: 'node',
+    // The suite gets its own temporary directory, under `.test-temp/`, and
+    // removes it when the run ends. See scripts/vitest-global-setup.mjs:
+    // a polluted OS temporary directory eventually makes Vitest unable to
+    // create its own working directory, and the whole suite then fails to
+    // start.
+    globalSetup: ['./scripts/vitest-global-setup.mjs'],
     // Only the `packages/*` workspaces run under the root (Node) environment.
     //
     // The Desktop app ships its own Vitest project with a `jsdom` environment

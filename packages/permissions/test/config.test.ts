@@ -26,7 +26,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await fsp.rm(tmp, { recursive: true, force: true });
+  await fsp.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   if (previousTrustDigest === undefined) {
     Reflect.deleteProperty(process.env, 'HELION_TRUST_PROJECT_PERMISSIONS_SHA256');
   } else {

@@ -18,7 +18,7 @@ beforeEach(async () => {
   seq = 0;
 });
 afterEach(async () => {
-  await fsp.rm(dir, { recursive: true, force: true });
+  await fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 const nextSeq = (): number => {

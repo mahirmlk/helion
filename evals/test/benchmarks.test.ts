@@ -39,7 +39,7 @@ describe('Aider Polyglot adapter', () => {
     );
     await fsp.writeFile(path.join(exercise, 'solution.py'), 'def f(): pass\n');
     await expect(loadAiderExercises(temp)).rejects.toThrow('files.test');
-    await fsp.rm(temp, { recursive: true, force: true });
+    await fsp.rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 });
 
@@ -68,7 +68,7 @@ describe('SWE-bench adapter', () => {
       }),
     );
     await expect(loadSweBenchInstances(file)).rejects.toThrow('FAIL_TO_PASS');
-    await fsp.rm(temp, { recursive: true, force: true });
+    await fsp.rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 });
 

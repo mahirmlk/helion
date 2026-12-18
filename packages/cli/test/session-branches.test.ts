@@ -28,7 +28,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await fsp.rm(repo, { recursive: true, force: true });
+  await fsp.rm(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 describe('git session branch integration', () => {
