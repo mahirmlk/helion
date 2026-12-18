@@ -12,4 +12,4 @@ export type {
   ThemeRegistry,
   ThemeRegistryOptions,
 } from './types.js';
-export type { CliTheme } from './cli-adapter.js';
+export type { CliTheme, InkPalette } from './cli-adapter.js';

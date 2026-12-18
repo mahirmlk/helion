@@ -22,6 +22,7 @@
     "@helion/agent-core": "0.1.0",
     "@helion/security": "0.1.0",
     "@modelcontextprotocol/sdk": "^1.0.0",
+    "ajv": "^8.17.1",
     "zod": "^3.23.8"
   },
   "devDependencies": {

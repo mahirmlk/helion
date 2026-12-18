@@ -64,6 +64,16 @@ export function describePermission(action: PermissionAction): string {
   }
 }
 
+export function describePermissionArguments(action: PermissionAction): string | undefined {
+  if (action.kind !== 'other' || action.args === undefined) return undefined;
+  try {
+    const serialized = JSON.stringify(action.args, null, 2);
+    return serialized ?? String(action.args);
+  } catch {
+    return String(action.args);
+  }
+}
+
 /** The marker for a file that conventionally holds a secret. */
 function sensitive(action: PermissionAction): string {
   return action.kind === 'file_read' || action.kind === 'file_write'

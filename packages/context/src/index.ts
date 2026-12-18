@@ -9,7 +9,6 @@ export {
   ContextManager,
   DEFAULT_BUDGET,
   budgetForMaxContext,
-  mergeSummary,
   type ContextBudget,
   type ContextWindow,
   type Compactor,
@@ -18,6 +17,7 @@ export {
   type BudgetMarginOptions,
   type SummarizeOptions,
 } from './manager.js';
+export { mergeSummary } from '@helion/agent-core';
 export {
   RelatedFileResolver,
   namingPairs,

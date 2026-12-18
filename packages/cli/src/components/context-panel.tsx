@@ -35,42 +35,42 @@ export function ContextPanel({ width = 28 }: ContextPanelProps) {
 
   return (
     <Box width={width} flexDirection="column" paddingX={1}>
-      <Text color={theme.textPrimary('')} bold>
+      <Text color={theme.ink.textPrimary} bold>
         Context
       </Text>
       <Box marginTop={1} flexDirection="column">
         <ContextSection label="Model">
-          <Text color={theme.textSecondary('')}>{model}</Text>
+          <Text color={theme.ink.textSecondary}>{model}</Text>
         </ContextSection>
         <ContextSection label="Provider">
-          <Text color={theme.textSecondary('')}>{providerId}</Text>
+          <Text color={theme.ink.textSecondary}>{providerId}</Text>
         </ContextSection>
         <ContextSection label="Status">
-          <Text color={running ? theme.accent('') : theme.textMuted('')}>
+          <Text color={running ? theme.ink.accent : theme.ink.textMuted}>
             {running ? '\u25CF running' : '\u25CB idle'}
           </Text>
         </ContextSection>
         <ContextSection label="Tokens">
           <Text>
-            <Text color={theme.textSecondary('')}>{formatTokens(stats.inputTokens)}</Text>
-            <Text color={theme.textMuted('')}> in / </Text>
-            <Text color={theme.textSecondary('')}>{formatTokens(stats.outputTokens)}</Text>
-            <Text color={theme.textMuted('')}> out</Text>
+            <Text color={theme.ink.textSecondary}>{formatTokens(stats.inputTokens)}</Text>
+            <Text color={theme.ink.textMuted}> in / </Text>
+            <Text color={theme.ink.textSecondary}>{formatTokens(stats.outputTokens)}</Text>
+            <Text color={theme.ink.textMuted}> out</Text>
           </Text>
         </ContextSection>
         <ContextSection label="Cost">
-          <Text color={theme.textSecondary('')}>{formatCost(stats.costUsd)}</Text>
+          <Text color={theme.ink.textSecondary}>{formatCost(stats.costUsd)}</Text>
         </ContextSection>
         <ContextSection label="Steps">
-          <Text color={theme.textSecondary('')}>{stats.steps}</Text>
+          <Text color={theme.ink.textSecondary}>{stats.steps}</Text>
         </ContextSection>
         {toolCount > 0 && (
           <ContextSection label="Tools">
-            <Text color={theme.accent('')}>{toolCount} active</Text>
+            <Text color={theme.ink.accent}>{toolCount} active</Text>
           </ContextSection>
         )}
         <Box marginTop={1} flexDirection="column">
-          <Text color={theme.textMuted('')}>Agent activity</Text>
+          <Text color={theme.ink.textMuted}>Agent activity</Text>
           <ActivityRow name="orchestrator" status={running ? phase : 'idle'} />
           <ActivityRow name="tool runner" status={toolCount > 0 ? 'active' : 'ready'} />
           <ActivityRow name="background" status={bgCount > 0 ? `${bgCount} running` : 'idle'} />
@@ -78,18 +78,18 @@ export function ContextPanel({ width = 28 }: ContextPanelProps) {
         {plan && plan.steps.length > 0 && <PlanSection plan={plan} width={width} />}
         {messages.length > 0 && (
           <Box marginTop={1} flexDirection="column">
-            <Text color={theme.textMuted('')}>Timeline</Text>
+            <Text color={theme.ink.textMuted}>Timeline</Text>
             {messages.slice(-4).map((message) => (
               <Text key={message.id}>
-                <Text color={theme.textMuted('')}>{formatRelativeTime(message.at).padEnd(8)}</Text>
-                <Text color={theme.textSecondary('')}>{messageLabel(message)}</Text>
+                <Text color={theme.ink.textMuted}>{formatRelativeTime(message.at).padEnd(8)}</Text>
+                <Text color={theme.ink.textSecondary}>{messageLabel(message)}</Text>
               </Text>
             ))}
           </Box>
         )}
       </Box>
       <Box marginTop={1}>
-        <Text color={theme.textMuted('')} dimColor>
+        <Text color={theme.ink.textMuted} dimColor>
           {toggleHint()} close
         </Text>
       </Box>
@@ -109,8 +109,8 @@ function ActivityRow({ name, status }: { name: string; status: string }) {
   const active = status !== 'idle' && status !== 'ready';
   return (
     <Text>
-      <Text color={theme.textMuted('')}>{name.padEnd(14)}</Text>
-      <Text color={active ? theme.accent('') : theme.textMuted('')}>{status}</Text>
+      <Text color={theme.ink.textMuted}>{name.padEnd(14)}</Text>
+      <Text color={active ? theme.ink.accent : theme.ink.textMuted}>{status}</Text>
     </Text>
   );
 }
@@ -126,7 +126,7 @@ function PlanSection({
   const done = plan.steps.filter((s) => s.status === 'done').length;
   return (
     <Box marginTop={1} flexDirection="column">
-      <Text color={theme.textMuted('')}>
+      <Text color={theme.ink.textMuted}>
         Plan · {done}/{plan.steps.length}
       </Text>
       {plan.steps.map((step) => {
@@ -134,8 +134,8 @@ function PlanSection({
         return (
           <Text key={step.id}>
             <Text color={stepColor(theme, status)}>{PLAN_MARKS[status]} </Text>
-            <Text color={theme.textSecondary('')}>{step.tool}</Text>
-            <Text color={theme.textMuted('')}>
+            <Text color={theme.ink.textSecondary}>{step.tool}</Text>
+            <Text color={theme.ink.textMuted}>
               {' '}
               — {truncate(step.rationale, Math.max(10, width - 10))}
             </Text>
@@ -158,13 +158,13 @@ const PLAN_MARKS: Record<PlanStepStatus, string> = {
 function stepColor(theme: ReturnType<typeof useTheme>, status: PlanStepStatus): string {
   switch (status) {
     case 'running':
-      return theme.accent('');
+      return theme.ink.accent;
     case 'done':
-      return theme.success('');
+      return theme.ink.success;
     case 'error':
-      return theme.error('');
+      return theme.ink.error;
     default:
-      return theme.textMuted('');
+      return theme.ink.textMuted;
   }
 }
 
@@ -201,7 +201,7 @@ function ContextSection({
   const theme = useTheme();
   return (
     <Box>
-      <Text color={theme.textMuted('')} dimColor>
+      <Text color={theme.ink.textMuted} dimColor>
         {label.padEnd(10)}
       </Text>
       {children}

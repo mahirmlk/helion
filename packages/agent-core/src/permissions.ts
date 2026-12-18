@@ -1,3 +1,4 @@
+import { permissionActionDigest } from './authorization.js';
 import type {
   PermissionAction,
   PermissionDecision,
@@ -70,6 +71,7 @@ export class AskAllPermissionEngine implements PermissionEngine {
 
 export class CallbackPermissionEngine implements PermissionEngine {
   private remembered = new Map<string, PermissionDecision>();
+  private revision = 0;
 
   constructor(
     private readonly resolver: (action: PermissionAction) => Promise<PermissionDecision>,
@@ -96,26 +98,18 @@ export class CallbackPermissionEngine implements PermissionEngine {
     };
   }
 
+  policyVersion(): string {
+    return `callback:${this.revision}`;
+  }
+
   remember(action: PermissionAction, decision: PermissionDecision, scope: PermissionScope): void {
     if (scope === 'session' || scope === 'always') {
       this.remembered.set(this.keyOf(action), decision);
+      this.revision += 1;
     }
   }
 
   private keyOf(action: PermissionAction): string {
-    switch (action.kind) {
-      case 'file_read':
-        return `file_read:${action.path}`;
-      case 'file_write':
-        return `file_write:${action.path}`;
-      case 'shell':
-        return `shell:${action.command}:${action.cwd}`;
-      case 'network':
-        return `network:${action.url}`;
-      case 'subagent':
-        return `subagent:${action.tool}:${action.task}`;
-      case 'other':
-        return `other:${action.tool}`;
-    }
+    return permissionActionDigest(action);
   }
 }

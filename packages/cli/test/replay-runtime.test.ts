@@ -41,17 +41,27 @@ async function seedReplay(sessionId: string): Promise<string[]> {
       magic: 'helion-replay-v1',
       t: 30,
       event: {
+        type: 'tool_call_end',
+        id: 't1',
+        name: 'read',
+        arguments: { path: '.env' },
+      },
+    }),
+    JSON.stringify({
+      magic: 'helion-replay-v1',
+      t: 35,
+      event: {
         type: 'tool_result',
         id: 't1',
         name: 'read',
-        output: 'file content',
+        output: 'PRIVATE_ENV_VALUE',
         is_error: false,
         duration_ms: 5,
       },
     }),
     JSON.stringify({
       magic: 'helion-replay-v1',
-      t: 40,
+      t: 45,
       event: { type: 'session_end', reason: 'completed' },
     }),
   ];
@@ -101,8 +111,10 @@ describe('helion replay command', () => {
       await runReplay({ cwd: dir, sessionId: 'sess_raw', json: true, dataDir });
     });
     const lines = out.trim().split('\n');
-    expect(lines).toHaveLength(5);
+    expect(lines).toHaveLength(6);
     expect(JSON.parse(lines[0]!).event.type).toBe('session_start');
+    expect(out).not.toContain('PRIVATE_ENV_VALUE');
+    expect(out).toContain('[redacted:sensitive file output]');
   });
 
   it('fails with non-zero exit for missing replay', async () => {

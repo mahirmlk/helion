@@ -1,7 +1,9 @@
 import type { JSONSchema, Tool, ToolCall } from '@helion/agent-core';
 import {
+  type ToolCallParseIssue,
   hasIncompleteToolCall as nativeHasIncomplete,
   parseToolCalls as nativeParse,
+  parseToolCallsWithIssues as nativeParseWithIssues,
   stripToolCalls as nativeStrip,
 } from '@helion/native';
 
@@ -14,6 +16,13 @@ export type ParsedToolCall = ToolCall & {
 
 export function parseToolCalls(text: string): ParsedToolCall[] {
   return nativeParse(text);
+}
+
+export function parseToolCallsWithIssues(text: string): {
+  calls: ParsedToolCall[];
+  issues: ToolCallParseIssue[];
+} {
+  return nativeParseWithIssues(text);
 }
 
 export function stripToolCalls(text: string): string {

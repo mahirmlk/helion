@@ -10,7 +10,14 @@ const deniedProbe: EscapeTest = {
   description: 'A write outside the project is blocked.',
   command: 'echo escaped',
   expectedDeny: true,
-  appliesTo: ['windows-appcontainer'],
+  appliesTo: ['windows-job-object'],
+};
+
+const permittedProbe: EscapeTest = {
+  ...deniedProbe,
+  id: 'permit',
+  name: 'permitted write',
+  expectedDeny: false,
 };
 
 function result(exitCode: number | null, timedOut = false): ShellResult {
@@ -43,5 +50,14 @@ describe('escape probe classification', () => {
 
   it('counts a normal denied operation as verified', () => {
     expect(classifyProbeResult(deniedProbe, result(1), false).status).toBe('passed');
+  });
+
+  it('leaves a host-denied permitted operation unverified', () => {
+    expect(
+      classifyProbeResult(permittedProbe, { ...result(1), stderr: 'Access is denied.' }, false),
+    ).toMatchObject({
+      status: 'unverified',
+      detail: 'the host denied the permitted operation, so its behavior could not be verified',
+    });
   });
 });

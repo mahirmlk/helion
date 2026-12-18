@@ -90,6 +90,40 @@ describe('helion sessions --json (IMP-038)', () => {
     expect(record.messages[1]?.finish_reason).toBe('stop');
   });
 
+  it('redacts credential-shaped strings and sensitive read output in session exports', async () => {
+    const key = 'sk-abcdefghijklmnopqrstuvwxyz123456';
+    await store.create({ id: 'sess_private', title: 'Private', cwd: tmp, model: 'm' });
+    await store.appendMessage('sess_private', { role: 'system', content: `system key ${key}` });
+    await store.appendMessage('sess_private', { role: 'user', content: `key ${key}` });
+    await store.appendMessage('sess_private', {
+      role: 'assistant',
+      content: `I saw ${key}`,
+      finish_reason: 'tool_calls',
+      tool_calls: [{ id: 'read-secret', name: 'read', arguments: { path: '.env' } }],
+    });
+    await store.appendMessage('sess_private', {
+      role: 'tool',
+      tool_call_id: 'read-secret',
+      name: 'read',
+      content: 'PRIVATE_ENV_VALUE',
+    });
+
+    await capture(() =>
+      runSessionsShow({ cwd: tmp, sessionId: 'sess_private', json: true, dataDir: tmp }),
+    );
+    const json = out.join('');
+    expect(json).not.toContain(key);
+    expect(json).toContain('[redacted:openai-style-api-key]');
+    expect(json).toContain('system key');
+    expect(json).not.toContain('PRIVATE_ENV_VALUE');
+    expect(json).toContain('[redacted:sensitive file output]');
+
+    out = [];
+    await capture(() => runSessionsShow({ cwd: tmp, sessionId: 'sess_private', dataDir: tmp }));
+    expect(out.join('')).not.toContain(key);
+    expect(out.join('')).not.toContain('PRIVATE_ENV_VALUE');
+  });
+
   it('reports a session that does not exist as null', async () => {
     await capture(() =>
       runSessionsShow({ cwd: tmp, sessionId: 'sess_missing', json: true, dataDir: tmp }),
@@ -135,7 +169,7 @@ describe('helion sessions --json (IMP-038)', () => {
       category: 'permission',
       action: 'shell',
       outcome: 'allow',
-      subject: { command: 'echo hi' },
+      subject: { command: 'echo sk-abcdefghijklmnopqrstuvwxyz123456' },
     });
 
     await capture(() =>
@@ -147,6 +181,7 @@ describe('helion sessions --json (IMP-038)', () => {
     };
     expect(report.verification).toMatchObject({ valid: true, records: 1 });
     expect(report.records[0]).toMatchObject({ category: 'permission', action: 'shell' });
+    expect(out.join('')).not.toContain('sk-abcdefghijklmnopqrstuvwxyz123456');
 
     out = [];
     err = [];

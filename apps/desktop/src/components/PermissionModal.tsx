@@ -5,15 +5,19 @@ import { Button, Dialog } from '../ui/index.js';
 export function PermissionModal(): React.ReactElement | null {
   const pending = useAppStore((s) => s.pendingPermission);
   const resolve = useAppStore((s) => s.resolveCurrentPermission);
-  const rememberAlwaysAllow = useAppStore((s) => s.rememberAlwaysAllow);
+  const rememberSessionAction = useAppStore((s) => s.rememberSessionAction);
   const [busy, setBusy] = useState(false);
+  const [reviewedRequestId, setReviewedRequestId] = useState<string | null>(null);
 
-  const handle = async (decision: 'allow' | 'deny', remember = false): Promise<void> => {
+  const handle = async (
+    decision: 'allow' | 'deny' | 'allow_always',
+    remember = false,
+  ): Promise<void> => {
     if (busy) return;
     setBusy(true);
     try {
-      if (remember && pending) rememberAlwaysAllow(pending.tool);
-      await resolve(decision);
+      const resolved = await resolve(decision);
+      if (remember && pending && resolved) rememberSessionAction(pending);
     } finally {
       setBusy(false);
     }
@@ -29,6 +33,8 @@ export function PermissionModal(): React.ReactElement | null {
         : pending.tool === 'file_read'
           ? 'Helion wants to read a file'
           : 'Helion wants to use a tool';
+  const persistentApprovalReady =
+    pending.argsJson === undefined || reviewedRequestId === pending.requestId;
 
   return (
     <Dialog
@@ -42,7 +48,13 @@ export function PermissionModal(): React.ReactElement | null {
       footer={
         <>
           <Button variant="secondary" disabled={busy} onClick={() => void handle('allow', true)}>
-            Always allow
+            Allow this action for this chat
+          </Button>
+          <Button
+            disabled={busy || !persistentApprovalReady}
+            onClick={() => void handle('allow_always')}
+          >
+            Always allow this exact action in this project
           </Button>
           <Button disabled={busy} onClick={() => void handle('allow')}>
             Allow once
@@ -54,6 +66,23 @@ export function PermissionModal(): React.ReactElement | null {
       }
     >
       <h3 className="permission-title">{headline}</h3>
+      <p className="permission-trust-scope">
+        Review the action and project below. A persistent approval applies only to this exact action
+        in this project.
+      </p>
+      <div className="permission-field">
+        <span className="permission-label">Project</span>
+        <code>{pending.workspace}</code>
+      </div>
+      {pending.origin !== undefined && pending.origin !== 'builtin' ? (
+        <div className="permission-field">
+          <span className="permission-label">Tool source</span>
+          <code>
+            {pending.origin}
+            {pending.source !== undefined ? ` · ${pending.source}` : ''}
+          </code>
+        </div>
+      ) : null}
       {pending.command !== undefined ? (
         <div className="permission-command">
           <code>{pending.command}</code>
@@ -83,6 +112,21 @@ export function PermissionModal(): React.ReactElement | null {
         </div>
       ) : null}
       <div className="permission-detail">{pending.detail}</div>
+      {pending.argsJson !== undefined ? (
+        <details key={pending.requestId} className="permission-arguments">
+          <summary
+            onClick={() => setReviewedRequestId(pending.requestId)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                setReviewedRequestId(pending.requestId);
+              }
+            }}
+          >
+            Review full tool arguments
+          </summary>
+          <pre>{pending.argsJson}</pre>
+        </details>
+      ) : null}
     </Dialog>
   );
 }

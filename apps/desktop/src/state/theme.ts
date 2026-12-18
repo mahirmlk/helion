@@ -22,7 +22,8 @@ export function systemPrefersDark(): boolean {
 export function loadThemeSetting(): ThemeSetting {
   const raw = loadString(THEME_STORAGE_KEY);
   if (raw === 'light' || raw === 'dark' || raw === 'system') return raw;
-  return 'light';
+  // Fresh profiles start dark (desktop design default); stored choices win.
+  return 'dark';
 }
 
 export function saveThemeSetting(setting: ThemeSetting): void {

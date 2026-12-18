@@ -5,8 +5,9 @@
 // can then be replayed step-by-step with zero API calls, reproducing the exact
 // event stream (optionally paced to the original timing).
 //
-// The recorder is a transparent pass-through: it writes the event to disk and
-// re-yields it unchanged, so wiring it into a run does not alter behavior.
+// Replay records are local and redact recognized credential shapes before
+// persistence. Playback reproduces the recorded event stream, including those
+// redactions; it does not replay model or tool side effects.
 
 import type { AgentEvent } from './events.js';
 

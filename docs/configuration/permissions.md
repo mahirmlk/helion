@@ -10,8 +10,19 @@
 
 Pattern format: `ToolName` or `ToolName(pattern)`. Decisions cascade: `deny` > `allow` > `ask`.
 
-Decisions made at the interactive prompt are recorded in `permissions.local.json` with
-their scope (`session` or `always`).
+In the interactive CLI, `Allow for session` remembers the exact approved
+action for the current chat session. `Always for this exact action in this
+project` persists the action in `<cwd>/.helion/permissions.local.json`. The
+CLI records trust for the exact file contents outside the project, in the
+user's Helion config directory, only after the user selects that option. A
+decision file shipped by a repository is ignored until the user explicitly
+approves an action; changing the file later invalidates its trust record.
+Approvals are exact, including the complete action digest, arguments, origin,
+and workspace. The Desktop prompt offers the same project-scoped option.
+
+The Desktop prompt also offers `Allow this action for this chat`. It remembers
+the complete canonical permission action for the active in-memory chat only.
+Starting a new chat or loading a saved chat clears those approvals.
 
 ## Where the file is read from
 
@@ -31,17 +42,42 @@ Windows (override with `HELION_CONFIG_DIR`).
 ### The project config is untrusted by default
 
 A project `permissions.json` can arrive with a cloned repository, so it is
-**ignored** unless you set:
+**ignored** until you review its exact contents. `helion doctor` reports the
+workspace-bound digest to approve. Set the variable only in the environment of
+Helion runs where you intend to trust this exact file:
 
 ```
-HELION_ALLOW_PROJECT_PERMISSIONS=1
+HELION_TRUST_PROJECT_PERMISSIONS_SHA256=<fingerprint-from-doctor>
 ```
 
 A repository must not be able to grant itself permission to run shell
-commands. The project file is not even read when the opt-in is absent — an
-untrusted file cannot influence the session, not even by failing to parse.
+commands. The file is only parsed after the configured digest matches both
+the canonical workspace and exact file bytes. Any change requires a new
+review and digest. The old broad `HELION_ALLOW_PROJECT_PERMISSIONS=1` switch
+no longer authorizes project rules.
 
 `helion doctor` reports which sources were applied and which were not.
+
+### Persisted permission decisions
+
+`PermissionLocalStore` supports project-scoped decision files. Project trust
+metadata is stored outside the repository under the user's Helion config
+directory and binds the canonical workspace path to the exact
+`permissions.local.json` bytes. This is distinct from
+`HELION_TRUST_PROJECT_PERMISSIONS_SHA256`, which trusts the project's
+`permissions.json` policy. The older `HELION_TRUST_PROJECT_PERMISSION_DECISIONS_SHA256`
+environment opt-in remains available for manually reviewed files; the CLI
+updates the user-local trust record after an explicit exact-action approval.
+
+To clear all persistent approvals for one workspace, run:
+
+```sh
+helion permissions revoke-project --cwd .
+```
+
+This replaces that project's decision list with an empty file and removes its
+user-local trust record. Session approvals remain active until the current
+chat ends. Other workspaces are unaffected.
 
 ### How the sources combine
 
@@ -53,6 +89,13 @@ untrusted file cannot influence the session, not even by failing to parse.
   from the explicit file when it sets one. Otherwise the **most restrictive**
   default among the applied sources wins (`deny` > `ask` > `allow`), so a
   project config cannot loosen your default.
+- When no applied config sets `"default"`, the engine keeps its built-in
+  per-action defaults (reads are allowed; writes, shell, network, and other
+  unmatched actions ask). A configured default applies to every unmatched
+  action; matching rules and sensitive-file prompts still take precedence.
+  Separately, operator sandbox policy `allowNetwork = false` hard-denies every
+  `PermissionAction.network` even when a permission rule or remembered grant
+  would allow it. Set `allowNetwork = true` to permit normal permission checks.
 - A config file that cannot be parsed is a hard error — the session refuses to
   start rather than running with rules you did not intend. An unknown key, a
   non-array rule list, an empty rule, or an unknown `default` value is an

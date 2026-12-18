@@ -56,6 +56,7 @@ beforeEach(() => {
         sandboxStatus: {
           backend: 'None',
           backendName: 'none — OS-level containment is disabled',
+          shellAllowed: true,
           guarantee: 'no OS-level containment — commands run unrestricted',
           allowNetwork: false,
           policyPath: '',
@@ -67,6 +68,7 @@ beforeEach(() => {
       return {
         backend: 'None',
         backendName: 'none — OS-level containment is disabled',
+        shellAllowed: true,
         guarantee: 'no OS-level containment — commands run unrestricted',
         allowNetwork: false,
         policyPath: '',
@@ -83,7 +85,7 @@ afterEach(() => {
 });
 
 describe('App', () => {
-  it('renders the three-pane layout shell with status bar', async () => {
+  it('renders the three-pane layout shell without a permanent status strip', async () => {
     render(<App />);
     await waitFor(() => {
       expect(screen.getByText('Chat')).toBeDefined();
@@ -91,9 +93,14 @@ describe('App', () => {
     expect(screen.getByText('Helion')).toBeDefined();
     expect(screen.getByLabelText('Open settings')).toBeDefined();
     expect(screen.getByLabelText('Message Helion')).toBeDefined();
+    // HELION_SHIP §6: no permanent bottom status strip competing with the
+    // composer. Runtime facts live behind the header status control and
+    // still show the mechanism's name, not a bare enum value, so a user
+    // can tell "no containment" from "containment".
+    expect(document.querySelector('.status-bar')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Search or jump to' })).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: /Ready/ }));
     expect(screen.getByText(/helion v0\.1\.0/)).toBeDefined();
-    // The status bar shows the mechanism's name, not a bare enum value: a
-    // user must be able to tell "no containment" from "containment".
     expect(screen.getAllByText(/OS-level containment is disabled/).length).toBeGreaterThan(0);
   });
 

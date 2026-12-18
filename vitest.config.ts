@@ -53,6 +53,7 @@ export default defineConfig({
       'packages/mcp-servers/*/test/**/*.test.ts',
       'packages/mcp-servers/*/src/**/*.test.ts',
       'evals/test/**/*.test.ts',
+      'scripts/lib/**/*.test.ts',
     ],
     exclude: ['node_modules', 'dist', 'apps/*/src-tauri', 'apps/*/dist'],
     coverage: {
@@ -62,6 +63,8 @@ export default defineConfig({
       exclude: ['packages/*/src/**/*.test.ts', 'packages/*/test/**', 'packages/*/scripts/**'],
     },
     testTimeout: 10_000,
+    minWorkers: 1,
+    maxWorkers: 4,
   },
 });
 

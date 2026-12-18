@@ -56,10 +56,10 @@ export function ToolCallView({ call }: ToolCallViewProps) {
   const colorFn = theme[colorKey];
   const statusColor =
     call.status === 'running'
-      ? theme.warn('')
+      ? theme.ink.warn
       : call.status === 'error'
-        ? theme.error('')
-        : theme.success('');
+        ? theme.ink.error
+        : theme.ink.success;
 
   const argsText = stringifyArgs(call.parsedArgs ?? call.args);
   const resultText = call.output ?? '';
@@ -84,23 +84,23 @@ export function ToolCallView({ call }: ToolCallViewProps) {
       <Box marginLeft={3} flexDirection="column">
         {expanded ? (
           <>
-            <Text color={theme.dim('')} dimColor>
+            <Text color={theme.ink.dim} dimColor>
               {expandedPreview(argsText)}
             </Text>
             {call.output !== undefined &&
               (call.status === 'error' ? (
-                <Text color={theme.error('')}>{expandedPreview(resultText)}</Text>
+                <Text color={theme.ink.error}>{expandedPreview(resultText)}</Text>
               ) : (
                 <Text>{expandedPreview(resultText)}</Text>
               ))}
           </>
         ) : (
-          <Text color={call.status === 'error' ? theme.error('') : theme.dim('')} dimColor>
+          <Text color={call.status === 'error' ? theme.ink.error : theme.ink.dim} dimColor>
             {call.status === 'running' ? 'working…' : resultText.split('\n')[0] || 'completed'}
           </Text>
         )}
         {!expanded && isLatestTool && (argsText.length > 0 || resultText.length > 0) && (
-          <Text color={theme.accent('')} dimColor>
+          <Text color={theme.ink.accent} dimColor>
             press <Text bold>enter</Text> to inspect
           </Text>
         )}

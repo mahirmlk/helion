@@ -433,6 +433,47 @@ describe('PlanExecutor', () => {
     ]);
   });
 
+  it('stops after an in-flight step is aborted and reports an aborted run', async () => {
+    const controller = new AbortController();
+    let laterStepExecutions = 0;
+    const laterStep: Tool = {
+      ...tools[0]!,
+      execute: async () => {
+        laterStepExecutions += 1;
+        return 'ok';
+      },
+    };
+    const executor = new PlanExecutor({
+      abortSignal: controller.signal,
+      permissions: new AutoApprovePermissionEngine(),
+      provider: makeProvider(async function* () {}),
+      tools: [
+        {
+          name: 'wait',
+          description: 'wait for cancellation',
+          parameters: { type: 'object' },
+          execute: async () =>
+            new Promise<string>((resolve) => setTimeout(() => resolve('late'), 100)),
+        },
+        laterStep,
+      ],
+      systemPrompt: 's',
+    });
+    const abortTimer = setTimeout(() => controller.abort(), 10);
+    const events = await collectEvents(
+      executor.runSteps('plan-abort', [
+        { id: 'p1', tool: 'wait', args: {}, rationale: 'wait' },
+        { id: 'p2', tool: 'noop', args: {}, rationale: 'must not run' },
+      ]),
+    );
+    clearTimeout(abortTimer);
+
+    expect(laterStepExecutions).toBe(0);
+    expect(events.filter((event) => event.type === 'tool_result')).toHaveLength(1);
+    expect(events.at(-1)).toMatchObject({ type: 'session_end', reason: 'aborted' });
+    expect(events.filter((event) => event.type === 'session_end')).toHaveLength(1);
+  });
+
   it('emits tool_call_start/end for each step for the UI', async () => {
     const executor = new PlanExecutor({
       permissions: new AutoApprovePermissionEngine(),

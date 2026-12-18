@@ -23,6 +23,7 @@ export {
   type InteractivePrompt,
   type InteractiveEngineOptions,
 } from './interactive.js';
+export { PersistentPermissionEngine } from './persistent.js';
 export {
   PermissionLocalStore,
   actionToRuleString,

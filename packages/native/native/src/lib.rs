@@ -1,14 +1,9 @@
 // Helion native addon — the Rust implementation of the `NativeCore` and
 // `RenderCore` contracts.
 //
-// This crate is a work-in-progress scaffold. The TypeScript fallback in
-// packages/native/src/ts-core.ts (and packages/native/src/render/ts-render.ts)
-// is the active implementation until this addon is buildable on the
-// developer's machine (requires the Rust MSVC toolchain + linker, i.e. Visual
-// Studio Build Tools with the C++ workload).
-//
-// Build:  `bun run build:native` from the package root.
-// Load:   src/loader.ts prefers the built `.node` and falls back to TS.
+// This source is experimental and deferred. Product code uses the TypeScript
+// implementations in packages/native/src/; the crate is not built or loaded by
+// the product until a measured cross-platform release contract is approved.
 
 #![deny(clippy::all)]
 

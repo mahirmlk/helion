@@ -162,6 +162,58 @@ describe('Agent — session persistence', () => {
     expect(lastRequest.messages.find((m) => m.content === 'new turn')).toBeDefined();
   });
 
+  it('restores a compacted summary after every user turn without a context manager', async () => {
+    await sessionStore.save({
+      metadata: {
+        id: 'resume-summary-1',
+        title: 'old',
+        cwd: '/tmp',
+        model: 'm',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        summary: 'summary of earlier assistant and user context',
+      },
+      messages: [
+        { role: 'user', content: 'first constraint' },
+        { role: 'assistant', content: 'prior response' },
+        { role: 'user', content: 'later constraint' },
+      ],
+      fileJournal: [],
+      compactionEvents: [],
+    });
+
+    const provider = new ScriptedProvider([{ text: 'resumed' }]);
+    const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
+      provider,
+      tools: [],
+      systemPrompt: 'operator instructions',
+      sessionStore,
+      sessionId: 'resume-summary-1',
+    });
+    const lastRequest = await captureLastRequest(agent, [
+      { role: 'user', content: 'new constraint' },
+    ]);
+
+    expect(lastRequest.messages.map((message) => message.role)).toEqual([
+      'system',
+      'user',
+      'assistant',
+      'user',
+      'user',
+      'assistant',
+      'assistant',
+    ]);
+    expect(lastRequest.messages.slice(1, 5).map((message) => message.content)).toEqual([
+      'first constraint',
+      'prior response',
+      'later constraint',
+      'new constraint',
+    ]);
+    expect(lastRequest.messages[5]).toMatchObject({ role: 'assistant' });
+    expect(lastRequest.messages[5]?.content).toContain('earlier assistant and user');
+  });
+
   it('repairs an interrupted tool call instead of replaying its side effect', async () => {
     await sessionStore.save({
       metadata: {
@@ -232,6 +284,84 @@ describe('Agent — session persistence', () => {
     const synthetic = messages.findIndex((m) => m.role === 'tool' && m.tool_call_id === 'tc_crash');
     expect(synthetic).toBeLessThan(newTurn);
   });
+
+  it('persists an interrupted-call repair before later stored turns without replaying it', async () => {
+    const interrupted: Message[] = [
+      { role: 'user', content: 'write a file' },
+      {
+        role: 'assistant',
+        content: '',
+        tool_calls: [
+          { id: 'tc_crash_mid', name: 'write', arguments: { path: 'file.txt', content: 'x' } },
+        ],
+        finish_reason: 'tool_use',
+      },
+      { role: 'user', content: 'a later message persisted before recovery' },
+    ];
+    await sessionStore.save({
+      metadata: {
+        id: 'interrupted-mid-1',
+        title: 'interrupted',
+        cwd: '/tmp',
+        model: 'm',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      },
+      messages: interrupted,
+      fileJournal: [],
+      compactionEvents: [],
+    });
+
+    let executed = 0;
+    const provider = new ScriptedProvider([{ text: 'resumed safely' }]);
+    const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
+      provider,
+      tools: [
+        {
+          name: 'write',
+          description: 'write',
+          parameters: { type: 'object' },
+          execute: async () => {
+            executed += 1;
+            return 'written';
+          },
+        },
+      ],
+      systemPrompt: 'be brief',
+      sessionStore,
+      sessionId: 'interrupted-mid-1',
+    });
+
+    for await (const _ of agent.run([{ role: 'user', content: 'continue' }])) {
+      void _;
+    }
+    await agent.flushSessionWrites();
+
+    expect(executed).toBe(0);
+    const prior = provider.lastRequest?.messages ?? [];
+    const callIndex = prior.findIndex(
+      (message) =>
+        message.role === 'assistant' &&
+        message.tool_calls?.some((call) => call.id === 'tc_crash_mid'),
+    );
+    expect(prior[callIndex + 1]).toMatchObject({
+      role: 'tool',
+      tool_call_id: 'tc_crash_mid',
+    });
+    expect(prior[callIndex + 1]?.content).toContain('not replayed');
+
+    const loaded = await sessionStore.load('interrupted-mid-1');
+    expect(loaded?.messages.map((message) => message.role)).toEqual([
+      'user',
+      'assistant',
+      'tool',
+      'user',
+      'user',
+      'assistant',
+    ]);
+    expect(loaded?.messages[2]?.content).toContain('not replayed');
+  });
 });
 
 describe('Agent — context compaction', () => {
@@ -240,6 +370,18 @@ describe('Agent — context compaction', () => {
       { text: 'first response' },
       { text: 'after compaction' },
     ]);
+    const requests: CompletionRequest[] = [];
+    const wrapped: ModelProvider = new Proxy(provider, {
+      get(target, prop, receiver) {
+        if (prop === 'complete') {
+          return (request: CompletionRequest) => {
+            requests.push(request);
+            return target.complete(request);
+          };
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
     const summarizer = async (msgs: Message[]): Promise<string> => {
       return `summary of ${msgs.length} messages`;
     };
@@ -250,18 +392,51 @@ describe('Agent — context compaction', () => {
     const events: string[] = [];
     const agent = new Agent({
       permissions: new AutoApprovePermissionEngine(),
-      provider,
+      provider: wrapped,
       tools: [],
       systemPrompt: 'sys',
       contextManager: mgr,
       summarizer,
     });
-    for await (const ev of agent.run([{ role: 'user', content: 'a'.repeat(200) }])) {
+    for await (const ev of agent.run([
+      { role: 'user', content: 'Start the task.' },
+      { role: 'assistant', content: 'a'.repeat(200) },
+      { role: 'user', content: 'Continue.' },
+    ])) {
       if (ev.type === 'compaction' || ev.type === 'text_delta') {
         events.push(`${ev.type}`);
       }
     }
     expect(events.some((e) => e === 'compaction')).toBe(true);
+    expect(
+      requests[0]?.messages.find(
+        (message) => message.role === 'assistant' && message.content === 'a'.repeat(200),
+      ),
+    ).toBeDefined();
+  });
+
+  it('sends auto-related files in the actual provider request', async () => {
+    const provider = new ScriptedProvider([{ text: 'done' }]);
+    const agent = new Agent({
+      permissions: new AutoApprovePermissionEngine(),
+      provider,
+      tools: [],
+      systemPrompt: 'sys',
+      contextManager: new ContextManager(new ApproxTokenizer()),
+      relatedFilesProvider: async () => [
+        { path: 'src/example.test.ts', source: 'naming-pair', content: 'test source text' },
+      ],
+    });
+    for await (const _ of agent.run([{ role: 'user', content: 'inspect the example' }])) {
+      void _;
+    }
+
+    const systemMessages = provider.lastRequest?.messages.filter(
+      (message) => message.role === 'system',
+    );
+    expect(systemMessages).toHaveLength(1);
+    expect(systemMessages?.[0]?.content).toContain('<related_files>');
+    expect(systemMessages?.[0]?.content).toContain('test source text');
   });
 
   it('preserves history when the summarizer fails', async () => {
@@ -371,7 +546,11 @@ describe('Agent — context compaction', () => {
     });
 
     const runPromise = (async () => {
-      for await (const ev of agent.run([{ role: 'user', content: 'a'.repeat(200) }])) {
+      for await (const ev of agent.run([
+        { role: 'user', content: 'Start the task.' },
+        { role: 'assistant', content: 'a'.repeat(200) },
+        { role: 'user', content: 'Continue.' },
+      ])) {
         events.push(ev);
       }
     })();
@@ -416,7 +595,11 @@ describe('Agent — context compaction', () => {
       contextManager: mgr,
       summarizer: async (msgs) => `summary of ${msgs.length}`,
     });
-    for await (const ev of agent.run([{ role: 'user', content: 'a'.repeat(200) }])) {
+    for await (const ev of agent.run([
+      { role: 'user', content: 'Start the task.' },
+      { role: 'assistant', content: 'a'.repeat(200) },
+      { role: 'user', content: 'Continue.' },
+    ])) {
       events.push(ev);
     }
     expect(exactCalls.length).toBeGreaterThan(0);
@@ -512,7 +695,7 @@ describe('Agent — context compaction', () => {
           },
         },
       ],
-      systemPrompt: 'sys',
+      systemPrompt: 'operator instructions\nproject rules: preserve naming conventions',
       sessionStore,
       sessionId: 'compact-1',
       contextManager: mgr,
@@ -524,10 +707,21 @@ describe('Agent — context compaction', () => {
 
     expect(requests.length).toBeGreaterThanOrEqual(2);
     const last = requests[requests.length - 1]!;
-    const summaryCount = last.messages.filter(
+    const summaries = last.messages.filter(
       (m) => typeof m.content === 'string' && m.content.startsWith('<earlier_summary>'),
-    ).length;
-    expect(summaryCount).toBe(1);
+    );
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0]?.role).toBe('assistant');
+    expect(last.messages[0]).toMatchObject({
+      role: 'system',
+      content: 'operator instructions\nproject rules: preserve naming conventions',
+    });
+    expect(last.messages[1]).toMatchObject({ role: 'user', content: 'x'.repeat(300) });
+    expect(
+      last.messages.filter((message) => message.role === 'user').map((message) => message.content),
+    ).toEqual(['x'.repeat(300), 'go']);
+    const lastUserIndex = last.messages.map((message) => message.role).lastIndexOf('user');
+    expect(last.messages[lastUserIndex + 1]).toMatchObject({ role: 'assistant' });
   });
 });
 

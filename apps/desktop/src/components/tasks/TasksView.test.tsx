@@ -61,6 +61,7 @@ describe('TasksView', () => {
   it('renders a blocked task while a permission is pending', () => {
     const pending: PendingPermission = {
       requestId: 'req-1',
+      actionKey: 'file_write:src-a',
       tool: 'write_file',
       detail: 'wants to write src/a.ts',
       reason: 'needs approval',

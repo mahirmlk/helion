@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -27,11 +28,12 @@ describe('loadProjectRuleSource', () => {
     expect(await loadProjectRuleSource(tmp)).toBeNull();
   });
 
-  it('treats the local .helion/rules.md as trusted', async () => {
+  it('keeps local rules untrusted and records the source digest', async () => {
     await write(path.join('.helion', 'rules.md'), '- Use Vitest.\n');
     const loaded = await loadProjectRuleSource(tmp);
     expect(loaded?.source).toBe('.helion/rules.md');
-    expect(loaded?.trusted).toBe(true);
+    expect(loaded?.trusted).toBe(false);
+    expect(loaded?.digest).toBe(createHash('sha256').update('- Use Vitest.\n').digest('hex'));
     expect(loaded?.content).toBe('- Use Vitest.');
   });
 
@@ -55,6 +57,11 @@ describe('loadProjectRuleSource', () => {
     expect(await loadProjectRuleSource(tmp)).toBeNull();
   });
 
+  it('fails closed when a rules path exists but cannot be read as a file', async () => {
+    await fsp.mkdir(path.join(tmp, 'AGENTS.md'));
+    await expect(loadProjectRuleSource(tmp)).rejects.toMatchObject({ code: 'EISDIR' });
+  });
+
   it('caps the rule text and says so', async () => {
     await write('AGENTS.md', 'x'.repeat(MAX_RULES_CHARS + 500));
     const loaded = await loadProjectRuleSource(tmp);
@@ -72,6 +79,7 @@ describe('loadProjectRules', () => {
       content: '- Convention.',
       source: 'AGENTS.md',
       trusted: false,
+      digest: createHash('sha256').update('- Convention.\n').digest('hex'),
     });
   });
 

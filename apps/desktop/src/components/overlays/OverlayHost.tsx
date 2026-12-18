@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { Suspense, lazy, useEffect, useSyncExternalStore } from 'react';
 import type React from 'react';
 import {
   getShortcutsSnapshot,
@@ -7,12 +7,26 @@ import {
   subscribeShortcuts,
 } from '../../lib/shortcuts.js';
 import { useAppStore } from '../../state/store.js';
-import { NewSessionSheet } from '../sessions/NewSessionSheet.js';
 import './overlays.css';
-import { CommandCenter } from './CommandCenter.js';
-import { GlobalSearch } from './GlobalSearch.js';
-import { Onboarding } from './Onboarding.js';
 import { QueueEffects } from './QueueEffects.js';
+
+// Overlays load on first use, keeping their code out of the startup path.
+const CommandCenter = lazy(async () => {
+  const module = await import('./CommandCenter.js');
+  return { default: module.CommandCenter };
+});
+const GlobalSearch = lazy(async () => {
+  const module = await import('./GlobalSearch.js');
+  return { default: module.GlobalSearch };
+});
+const NewSessionSheet = lazy(async () => {
+  const module = await import('../sessions/NewSessionSheet.js');
+  return { default: module.NewSessionSheet };
+});
+const Onboarding = lazy(async () => {
+  const module = await import('./Onboarding.js');
+  return { default: module.Onboarding };
+});
 
 function useGlobalOverlayShortcuts(): void {
   const shortcuts = useSyncExternalStore(subscribeShortcuts, getShortcutsSnapshot);
@@ -74,10 +88,12 @@ export function OverlayHost(): React.ReactElement {
   useGlobalOverlayShortcuts();
   return (
     <>
-      <CommandCenter open={activeOverlay === 'commandCenter'} />
-      <GlobalSearch open={activeOverlay === 'globalSearch'} />
-      {activeOverlay === 'newSession' ? <NewSessionSheet open onClose={closeOverlay} /> : null}
-      <Onboarding />
+      <Suspense fallback={null}>
+        <CommandCenter open={activeOverlay === 'commandCenter'} />
+        <GlobalSearch open={activeOverlay === 'globalSearch'} />
+        {activeOverlay === 'newSession' ? <NewSessionSheet open onClose={closeOverlay} /> : null}
+        <Onboarding />
+      </Suspense>
       <QueueEffects />
     </>
   );

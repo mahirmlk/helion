@@ -26,6 +26,10 @@ export function pricingFor(model: string): ModelPricing {
   return MODEL_PRICING[model] ?? { inputUsdPer1M: 0, outputUsdPer1M: 0 };
 }
 
+export function hasPricing(model: string): boolean {
+  return Object.hasOwn(MODEL_PRICING, model);
+}
+
 /**
  * Default runaway guard for models without pricing data (custom, Ollama,
  * vLLM): a USD budget can never fire when cost computes as $0, so a token
@@ -43,8 +47,9 @@ export function costFor(
   const p = pricingFor(model);
   const cacheRead = cache?.readInputTokens ?? 0;
   const cacheWrite = cache?.creationInputTokens ?? 0;
-  const uncachedInput = Math.max(0, inputTokens - cacheRead - cacheWrite);
-  const inCost = (uncachedInput / 1_000_000) * p.inputUsdPer1M;
+  // inputTokens is the provider's uncached input count; cache token counts
+  // are reported separately (as in Anthropic's usage contract).
+  const inCost = (inputTokens / 1_000_000) * p.inputUsdPer1M;
   const outCost = (outputTokens / 1_000_000) * p.outputUsdPer1M;
   const readCost = (cacheRead / 1_000_000) * (p.cacheReadUsdPer1M ?? 0);
   const writeCost = (cacheWrite / 1_000_000) * (p.cacheWriteUsdPer1M ?? 0);
@@ -82,10 +87,10 @@ export class UsageTracker {
     outputTokens: number,
     cache?: { readInputTokens?: number; creationInputTokens?: number },
   ): { costUsd: number; total: number } {
-    this.totalInputTokens += inputTokens;
-    this.totalOutputTokens += outputTokens;
     const cacheRead = cache?.readInputTokens ?? 0;
     const cacheCreation = cache?.creationInputTokens ?? 0;
+    this.totalInputTokens += inputTokens + cacheRead + cacheCreation;
+    this.totalOutputTokens += outputTokens;
     this.totalCacheReadTokens += cacheRead;
     this.totalCacheCreationTokens += cacheCreation;
     const cost = costFor(this.model, inputTokens, outputTokens, {
@@ -104,10 +109,20 @@ export class UsageTracker {
     return this.tokenBudgetExceeded(0, 0);
   }
 
-  private tokenBudgetExceeded(nextInput: number, nextOutput: number): boolean {
+  private tokenBudgetExceeded(
+    nextInput: number,
+    nextOutput: number,
+    cache?: { readInputTokens?: number; creationInputTokens?: number },
+  ): boolean {
     if (this.budgetTokens === undefined || this.budgetTokens <= 0) return false;
     return (
-      this.totalInputTokens + this.totalOutputTokens + nextInput + nextOutput > this.budgetTokens
+      this.totalInputTokens +
+        this.totalOutputTokens +
+        nextInput +
+        nextOutput +
+        (cache?.readInputTokens ?? 0) +
+        (cache?.creationInputTokens ?? 0) >
+      this.budgetTokens
     );
   }
 
@@ -120,7 +135,7 @@ export class UsageTracker {
       const next = this.totalCostUsd + costFor(this.model, nextInput, nextOutput, cache);
       if (next > this.budgetUsd) return true;
     }
-    return this.tokenBudgetExceeded(nextInput, nextOutput);
+    return this.tokenBudgetExceeded(nextInput, nextOutput, cache);
   }
 
   snapshot(): {

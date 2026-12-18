@@ -48,6 +48,47 @@ describe('session share', () => {
     expect(() => parseShareFile('{"manifest":{}}')).toThrow(/manifest/);
   });
 
+  it('redacts credentials and omits sensitive files from share exports', () => {
+    const record = sampleRecord();
+    record.messages = [
+      { role: 'system', content: 'operator-only system prompt' },
+      { role: 'user', content: 'key sk-abcdefghijklmnopqrstuvwxyz123456' },
+      {
+        role: 'assistant',
+        content: '',
+        finish_reason: 'tool_calls',
+        tool_calls: [
+          { id: 'secret-read', name: 'read', arguments: { path: '.env' } },
+          { id: 'plain-read', name: 'read', arguments: { path: 'src/app.ts' } },
+        ],
+      },
+      { role: 'tool', tool_call_id: 'secret-read', name: 'read', content: 'PRIVATE_VALUE' },
+      {
+        role: 'tool',
+        tool_call_id: 'plain-read',
+        name: 'read',
+        content: 'token sk-abcdefghijklmnopqrstuvwxyz123456',
+      },
+    ];
+    record.fileJournal = [
+      { seq: 1, path: '.env', content: 'PRIVATE_VALUE', recordedAt: 110 },
+      {
+        seq: 2,
+        path: 'src/app.ts',
+        content: 'sk-abcdefghijklmnopqrstuvwxyz123456',
+        recordedAt: 120,
+      },
+    ];
+
+    const share = buildShareFile(record, '0.1.0');
+    const raw = exportShareFile(share);
+    expect(raw).not.toContain('operator-only system prompt');
+    expect(raw).not.toContain('PRIVATE_VALUE');
+    expect(raw).not.toContain('sk-abcdefghijklmnopqrstuvwxyz123456');
+    expect(raw).toContain('[redacted:sensitive file output]');
+    expect(share.journal.map((entry) => entry.path)).toEqual(['src/app.ts']);
+  });
+
   it('accepts safe tar members', () => {
     expect(() =>
       assertSafeMemberNames(['session.json', 'journal/1.json', './x.json']),

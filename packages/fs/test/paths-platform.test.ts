@@ -27,6 +27,23 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  // Remove junction/symlink entries while their targets still exist:
+  // recursive remove over a dangling junction fails with ENOTEMPTY on
+  // Windows, which would mask the test result with a cleanup failure.
+  try {
+    for (const entry of await fsp.readdir(tmpRoot, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) {
+        await fsp
+          .rm(path.join(tmpRoot, entry.name), {
+            recursive: true,
+            force: true,
+            maxRetries: 5,
+            retryDelay: 50,
+          })
+          .catch(() => {});
+      }
+    }
+  } catch {}
   await fsp.rm(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
@@ -39,6 +56,26 @@ function makeJunction(link: string, target: string): Promise<void> {
       else resolve();
     });
   });
+}
+
+function linkCreationSkipReason(error: unknown): string | null {
+  if (typeof error !== 'object' || error === null) return null;
+  const code = 'code' in error ? error.code : undefined;
+  if (code === 'EPERM' || code === 'EACCES') return `the OS denied link creation (${code})`;
+  const details = [
+    'stderr' in error ? error.stderr : undefined,
+    'message' in error ? error.message : undefined,
+  ];
+  if (
+    details.some(
+      (detail) =>
+        typeof detail === 'string' &&
+        /access is denied|privilege.*not held|not enough privilege/i.test(detail),
+    )
+  ) {
+    return 'Windows denied junction creation for this account';
+  }
+  return null;
 }
 
 describe('path forms — lexical jail (resolveWithin)', () => {
@@ -94,10 +131,10 @@ describe('path forms — real containment (resolveReal)', () => {
       const linkPath = path.join(tmpRoot, 'link');
       try {
         await fsp.symlink(outside, linkPath, 'dir');
-      } catch {
-        // Creating symlinks needs privilege on Windows; a probe that cannot
-        // create its fixture is reported as skipped, not as passing.
-        ctx.skip();
+      } catch (error) {
+        const reason = linkCreationSkipReason(error);
+        if (reason !== null) ctx.skip(reason);
+        throw error;
       }
       await expect(resolveReal('link/secret.txt', tmpRoot)).rejects.toBeInstanceOf(PathEscapeError);
     } finally {
@@ -114,8 +151,10 @@ describe('path forms — real containment (resolveReal)', () => {
       const linkPath = path.join(tmpRoot, 'file-link.txt');
       try {
         await fsp.symlink(path.join(outside, 'secret.txt'), linkPath, 'file');
-      } catch {
-        ctx.skip();
+      } catch (error) {
+        const reason = linkCreationSkipReason(error);
+        if (reason !== null) ctx.skip(reason);
+        throw error;
       }
       await expect(resolveReal('file-link.txt', tmpRoot)).rejects.toBeInstanceOf(PathEscapeError);
       await expect(store.read('file-link.txt')).rejects.toBeInstanceOf(PathEscapeError);
@@ -128,7 +167,7 @@ describe('path forms — real containment (resolveReal)', () => {
 
   it('a Windows junction pointing outside the root is an escape', async (ctx) => {
     if (!onWindows) {
-      ctx.skip();
+      ctx.skip('Windows junction behavior is covered only on Windows');
       return;
     }
     const outside = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-paths-out-'));
@@ -139,8 +178,10 @@ describe('path forms — real containment (resolveReal)', () => {
       // the fixture an unprivileged escape would use.
       try {
         await makeJunction(junction, outside);
-      } catch {
-        ctx.skip();
+      } catch (error) {
+        const reason = linkCreationSkipReason(error);
+        if (reason !== null) ctx.skip(reason);
+        throw error;
       }
       await expect(resolveReal('junction/secret.txt', tmpRoot)).rejects.toBeInstanceOf(
         PathEscapeError,
@@ -148,6 +189,15 @@ describe('path forms — real containment (resolveReal)', () => {
       await expect(store.read('junction/secret.txt')).rejects.toBeInstanceOf(PathEscapeError);
       await expect(store.write('junction/evil.txt', 'x')).rejects.toBeInstanceOf(PathEscapeError);
     } finally {
+      // Remove the junction while its target exists (see afterEach).
+      await fsp
+        .rm(path.join(tmpRoot, 'junction'), {
+          recursive: true,
+          force: true,
+          maxRetries: 5,
+          retryDelay: 50,
+        })
+        .catch(() => {});
       await fsp
         .rm(outside, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
         .catch(() => {});

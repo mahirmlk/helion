@@ -125,7 +125,7 @@ export class StreamPainter {
         break;
       case 'usage':
         this.buffer.write(
-          `\n[tokens] in=${ev.input_tokens} out=${ev.output_tokens} cost=$${ev.cost_usd.toFixed(4)}\n`,
+          `\n[tokens:${ev.token_source}] in=${ev.input_tokens} cache-read=${ev.cache_read_input_tokens ?? 0} cache-write=${ev.cache_creation_input_tokens ?? 0} out=${ev.output_tokens} cost=${ev.cost_source === 'catalog_estimate' ? `$${ev.cost_usd.toFixed(4)} estimate` : 'unavailable'}\n`,
           TOOL_STYLE,
         );
         this.dirty = true;
@@ -254,7 +254,7 @@ export class StreamPainter {
         break;
       case 'usage':
         this.stdout.write(
-          `\n[tokens] in=${ev.input_tokens} out=${ev.output_tokens} cost=$${ev.cost_usd.toFixed(4)}\n`,
+          `\n[tokens:${ev.token_source}] in=${ev.input_tokens} cache-read=${ev.cache_read_input_tokens ?? 0} cache-write=${ev.cache_creation_input_tokens ?? 0} out=${ev.output_tokens} cost=${ev.cost_source === 'catalog_estimate' ? `$${ev.cost_usd.toFixed(4)} estimate` : 'unavailable'}\n`,
         );
         break;
       case 'compaction':

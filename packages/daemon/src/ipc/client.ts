@@ -20,7 +20,13 @@ export type IpcClientOptions = {
 
 export class IpcClient {
   private socket: Socket | null = null;
-  private stream = createFrameStream((value) => this.opts.onMessage(value));
+  private stream = createFrameStream(
+    (value) => this.opts.onMessage(value),
+    (error) => {
+      this.opts.onError(error);
+      this.socket?.destroy();
+    },
+  );
   private closed = false;
 
   constructor(
@@ -55,6 +61,7 @@ export class IpcClient {
       });
       socket.on('close', () => {
         clearTimeout(timer);
+        this.stream.end();
         this.closed = true;
         this.opts.onClose?.();
       });

@@ -146,6 +146,44 @@ describe('policyFromEnv', () => {
     expect(p.backend).toBe('macos-seatbelt');
     expect(p.allowNetwork).toBe(true);
   });
+  it('requires an explicit operator environment opt-in for Windows shell execution', () => {
+    expect(policyFromEnv({}).allowUnisolatedWindowsShell).toBe(false);
+    expect(policyFromEnv({ HELION_UNSAFE_WINDOWS_SHELL: '1' }).allowUnisolatedWindowsShell).toBe(
+      true,
+    );
+    expect(policyFromEnv({ HELION_UNSAFE_WINDOWS_SHELL: 'true' }).allowUnisolatedWindowsShell).toBe(
+      false,
+    );
+    expect(() => parsePolicyToml('allowUnisolatedWindowsShell = true')).toThrow(
+      /unknown policy key/,
+    );
+  });
+  it('rejects uncontained shell opt-ins in compiled product builds', () => {
+    const previous = process.env.HELION_PRODUCT_BUILD;
+    process.env.HELION_PRODUCT_BUILD = '1';
+    try {
+      expect(policyFromEnv({ HELION_UNSAFE_WINDOWS_SHELL: '1' }).allowUnisolatedWindowsShell).toBe(
+        false,
+      );
+      expect(() => policyFromEnv({ HELION_SANDBOX: 'none' })).toThrow(
+        /unavailable in product builds/,
+      );
+    } finally {
+      if (previous === undefined) process.env.HELION_PRODUCT_BUILD = undefined;
+      else process.env.HELION_PRODUCT_BUILD = previous;
+    }
+  });
+  it('accepts the Windows AppContainer backend and preserves the Job Object alias', () => {
+    expect(policyFromEnv({ HELION_SANDBOX: 'windows-appcontainer' }).backend).toBe(
+      'windows-appcontainer',
+    );
+    expect(policyFromEnv({ HELION_SANDBOX: 'windows-job-object' }).backend).toBe(
+      'windows-job-object',
+    );
+    expect(parsePolicyToml('backend = "windows-appcontainer"').backend).toBe(
+      'windows-appcontainer',
+    );
+  });
   it('overrides with HELION_ALLOW_BIN', () => {
     const p = policyFromEnv({ HELION_ALLOW_BIN: 'node,bun,tsx' });
     expect(p.allowBinaries).toEqual(['node', 'bun', 'tsx']);
@@ -220,5 +258,68 @@ describe('policy loading fails closed (IMP-008)', () => {
     } finally {
       await fsp.rm(file, { force: true });
     }
+  });
+});
+
+describe('resource limit policy fields', () => {
+  it('defaults to the documented ceilings', () => {
+    const p = defaultPolicy();
+    expect(p.maxCpuSeconds).toBe(600);
+    expect(p.maxProcesses).toBe(64);
+    expect(p.maxProcessMemoryMb).toBe(2048);
+    expect(p.maxJobMemoryMb).toBe(4096);
+    expect(p.maxFileSizeMb).toBe(1024);
+  });
+
+  it('parses TOML ceilings in camelCase and snake_case', () => {
+    const p = parsePolicyToml(
+      [
+        'maxCpuSeconds = 120',
+        'max_processes = 16',
+        'maxProcessMemoryMb = 512',
+        'max_job_memory_mb = 1024',
+        'maxFileSizeMb = 64',
+      ].join('\n'),
+    );
+    expect(p.maxCpuSeconds).toBe(120);
+    expect(p.maxProcesses).toBe(16);
+    expect(p.maxProcessMemoryMb).toBe(512);
+    expect(p.maxJobMemoryMb).toBe(1024);
+    expect(p.maxFileSizeMb).toBe(64);
+  });
+
+  it('parses environment ceilings', () => {
+    const p = policyFromEnv({
+      HELION_MAX_CPU_SECONDS: '45',
+      HELION_MAX_PROCESSES: '9',
+      HELION_MAX_PROCESS_MEMORY_MB: '256',
+      HELION_MAX_JOB_MEMORY_MB: '768',
+      HELION_MAX_FILE_SIZE_MB: '32',
+    });
+    expect(p.maxCpuSeconds).toBe(45);
+    expect(p.maxProcesses).toBe(9);
+    expect(p.maxProcessMemoryMb).toBe(256);
+    expect(p.maxJobMemoryMb).toBe(768);
+    expect(p.maxFileSizeMb).toBe(32);
+  });
+
+  it.each([
+    'maxCpuSeconds = 0',
+    'maxCpuSeconds = 601',
+    'maxCpuSeconds = abc',
+    'maxCpuSeconds = 1.5',
+    'maxProcesses = 0',
+    'maxProcesses = 1025',
+    'maxProcessMemoryMb = 8',
+    'maxJobMemoryMb = 999999999',
+    'maxFileSizeMb = -4',
+  ])('rejects invalid TOML ceiling %s', (line) => {
+    expect(() => parsePolicyToml(line)).toThrow(PolicyLoadError);
+  });
+
+  it('rejects invalid environment ceilings instead of ignoring them', () => {
+    expect(() => policyFromEnv({ HELION_MAX_CPU_SECONDS: 'soon' })).toThrow(PolicyLoadError);
+    expect(() => policyFromEnv({ HELION_MAX_PROCESSES: '0' })).toThrow(PolicyLoadError);
+    expect(() => policyFromEnv({ HELION_MAX_FILE_SIZE_MB: '1.5' })).toThrow(PolicyLoadError);
   });
 });

@@ -12,7 +12,8 @@
 // Requires the Bun runtime: the build goes through `Bun.build` so the
 // `react-devtools-core` stub plugin can be applied. See scripts/lib/build.mjs.
 
-import { copyFileSync, existsSync, statSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, copyFileSync, existsSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { platform } from 'node:process';
 import { buildBinary } from './lib/build.mjs';
@@ -37,6 +38,20 @@ for (let i = 0; i < args.length; i++) {
 }
 
 const repoRoot = resolve(import.meta.dirname, '..');
+const target = targetTriple || defaultTarget();
+const hostTarget = `${platform === 'win32' ? 'windows' : platform === 'darwin' ? 'darwin' : 'linux'}-${process.arch === 'arm64' ? 'arm64' : 'x64'}`;
+if (!target.includes(hostTarget)) {
+  throw new Error(
+    `the native mutation broker must match the CLI host target (${hostTarget}); got ${target}`,
+  );
+}
+const helperBuild = spawnSync(
+  process.execPath,
+  [join(repoRoot, 'packages', 'sandbox-helper', 'scripts', 'build.mjs')],
+  { cwd: repoRoot, env: { ...process.env, HELION_SANDBOX_HELPER_STRICT: '1' }, stdio: 'inherit' },
+);
+if (helperBuild.error) throw helperBuild.error;
+if (helperBuild.status !== 0) process.exit(helperBuild.status ?? 1);
 const cliEntry = join(repoRoot, 'packages', 'cli', 'src', 'bin', 'helion.ts');
 const outName = platform === 'win32' ? 'helion.exe' : 'helion';
 const outDir = join(repoRoot, 'dist');
@@ -49,7 +64,6 @@ if (!existsSync(cliEntry)) {
   process.exit(1);
 }
 
-const target = targetTriple || defaultTarget();
 console.warn(`[build-cli] bun build --compile --target ${target} ${cliEntry} --outfile ${outPath}`);
 try {
   await buildBinary({
@@ -68,42 +82,60 @@ console.warn(`[build-cli] binary ready: ${outPath} (${st.size} bytes)`);
 copySandboxHelper(outPath);
 
 /**
- * Ship the Windows sandbox helper next to the binary.
+ * Ship the native mutation broker next to the binary. Windows also uses this
+ * executable for sandbox process containment.
  *
  * The helper creates the Job Object that contains a sandboxed command's
- * process tree. Without it next to the CLI, the shell tool refuses every
- * command (fail closed) rather than running one uncontained.
+ * process tree. Packaged mutations also fail closed if the broker is absent.
  */
 function copySandboxHelper(binaryPath) {
-  if (platform !== 'win32') return;
-  const helperName = 'helion-sandbox.exe';
+  const helperName = platform === 'win32' ? 'helion-sandbox.exe' : 'helion-sandbox';
   const source = join(repoRoot, 'packages', 'sandbox-helper', 'bin', helperName);
+  // The helper is a hard product dependency of the packaged binary
+  // (mutation broker + Windows containment): a CLI staged without it
+  // exceeds version checks but cannot mutate files. Fail the build
+  // instead of warning — releases must never ship the gap silently.
   if (!existsSync(source)) {
-    console.warn(
-      `[build-cli] the sandbox helper is missing (${source}) — build it with \`bun run build:sandbox-helper\`; shell commands will be refused until it exists`,
+    console.error(
+      `[build-cli] the native helper is missing (${source}) — build it with \`bun run build:sandbox-helper\``,
     );
-    return;
+    process.exit(1);
   }
   const target = join(dirname(binaryPath), helperName);
   try {
     copyFileSync(source, target);
-    console.warn(`[build-cli] sandbox helper ready: ${target}`);
   } catch (err) {
-    console.warn(`[build-cli] could not copy the sandbox helper: ${err?.message ?? err}`);
+    console.error(`[build-cli] could not copy the sandbox helper: ${err?.message ?? err}`);
+    process.exit(1);
   }
+  const stat = statSync(target);
+  if (!stat.isFile() || stat.size === 0) {
+    console.error(`[build-cli] staged sandbox helper is empty: ${target}`);
+    process.exit(1);
+  }
+  if (platform !== 'win32' && (stat.mode & 0o111) === 0) {
+    chmodSync(target, 0o755);
+  }
+  console.warn(`[build-cli] sandbox helper ready: ${target}`);
 }
 
 function defaultTarget() {
-  // bun --compile targets must include the OS. CPU is auto.
+  // bun --compile targets must include the OS and match the host CPU:
+  // Tauri and the helper are built for the host triple, and an x64 CLI
+  // on an arm64 macOS runner is the wrong artifact.
+  const arch = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'x64' : null;
+  if (arch === null) {
+    throw new Error(`unsupported host architecture for CLI build: ${process.arch}`);
+  }
   switch (platform) {
     case 'darwin':
-      return 'bun-darwin-x64';
+      return `bun-darwin-${arch}`;
     case 'linux':
-      return 'bun-linux-x64';
+      return `bun-linux-${arch}`;
     case 'win32':
-      return 'bun-windows-x64';
+      return `bun-windows-${arch}`;
     default:
-      return 'bun-linux-x64';
+      throw new Error(`unsupported host platform for CLI build: ${platform}`);
   }
 }
 

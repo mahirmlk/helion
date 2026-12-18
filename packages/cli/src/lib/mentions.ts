@@ -1,5 +1,4 @@
-import { promises as fsp } from 'node:fs';
-import { resolveReal } from '@helion/fs';
+import { escapeContextFileAttribute, readWorkspaceContextFile } from './workspace-context-file.js';
 
 /**
  * `@path` mentions typed into the input line. The autocomplete offers agents
@@ -11,9 +10,6 @@ import { resolveReal } from '@helion/fs';
 // The `@` must start a word (input start or whitespace before it), so an
 // email address like bob@example.com never becomes a file mention.
 const MENTION_RE = /(?:^|(?<=\s))@("(?:[^"\\]|\\.)*"|(?:\\ |\S)+)/g;
-
-/** Cap per-mention content so one huge file cannot flood the prompt. */
-const MAX_MENTION_CHARS = 64_000;
 
 export type Mention = {
   /** The token as typed, without the leading `@` (quotes kept). */
@@ -65,10 +61,6 @@ export type MentionBlock = {
   block?: string;
 };
 
-function escapeAttribute(value: string): string {
-  return value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
-}
-
 /** Read every file mention under `cwd` and render it as a context block.
  *  Missing or unreadable files produce a marker block the model can see.
  *  Paths that escape the workspace are treated as missing, never read. */
@@ -83,36 +75,18 @@ export async function resolveMentions(
       blocks.push({ mention });
       continue;
     }
-    let abs: string;
-    try {
-      abs = await resolveReal(mention.target, cwd);
-    } catch {
+    const safeTarget = escapeContextFileAttribute(mention.target);
+    const resolved = await readWorkspaceContextFile(mention.target, cwd);
+    if (resolved.kind === 'file') {
       blocks.push({
         mention,
-        block: `<context_file path="${escapeAttribute(mention.target)}" error="outside the workspace"/>`,
+        block: `<context_file path="${safeTarget}">\n${resolved.content}\n</context_file>`,
       });
-      continue;
-    }
-    const safeTarget = escapeAttribute(mention.target);
-    try {
-      const stat = await fsp.stat(abs);
-      if (stat.isDirectory()) {
-        blocks.push({
-          mention,
-          block: `<context_file path="${safeTarget}" error="is a directory"/>`,
-        });
-        continue;
-      }
-      let content = await fsp.readFile(abs, 'utf8');
-      if (content.length > MAX_MENTION_CHARS) {
-        content = `${content.slice(0, MAX_MENTION_CHARS)}\n… (truncated at ${MAX_MENTION_CHARS} characters)`;
-      }
+    } else {
       blocks.push({
         mention,
-        block: `<context_file path="${safeTarget}">\n${content}\n</context_file>`,
+        block: `<context_file path="${safeTarget}" error="${escapeContextFileAttribute(resolved.reason)}"/>`,
       });
-    } catch {
-      blocks.push({ mention, block: `<context_file path="${safeTarget}" error="not found"/>` });
     }
   }
   return blocks;

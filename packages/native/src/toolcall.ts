@@ -11,13 +11,18 @@
 //
 // This module is a small state machine that can be fed chunks as they arrive
 // and emits complete tool calls as soon as the closing tag lands. It is the
-// TypeScript fallback for the future Rust core (`parse_tool_calls`).
+// Supported TypeScript implementation of `parse_tool_calls`.
 
 export type ParsedToolCall = {
   id: string;
   name: string;
   arguments: unknown;
   rawJson: string;
+};
+
+export type ToolCallParseIssue = {
+  rawJson: string;
+  reason: 'invalid_json' | 'invalid_shape' | 'missing_name';
 };
 
 export const TOOL_CALL_OPEN = '<tool_call>';
@@ -32,13 +37,14 @@ type State =
       inString: boolean;
       escaped: boolean;
       buf: string;
-      reopen: string;
+      tagCandidate: string;
     }
   | { kind: 'close'; rawJson: string; buf: string; pendingWs: string };
 
 export class ToolCallStreamParser {
   private state: State = { kind: 'scan' };
   private readonly calls: ParsedToolCall[] = [];
+  private readonly issues: ToolCallParseIssue[] = [];
   private nextId = 0;
   private proseBuf = '';
 
@@ -65,6 +71,12 @@ export class ToolCallStreamParser {
     return out;
   }
 
+  takeIssues(): ToolCallParseIssue[] {
+    const out = [...this.issues];
+    this.issues.length = 0;
+    return out;
+  }
+
   /** True when the stream ended in the middle of a tool-call block. */
   hasIncomplete(): boolean {
     return this.state.kind === 'open' || this.state.kind === 'json' || this.state.kind === 'close';
@@ -80,6 +92,7 @@ export class ToolCallStreamParser {
   reset(): void {
     this.state = { kind: 'scan' };
     this.calls.length = 0;
+    this.issues.length = 0;
     this.nextId = 0;
     this.proseBuf = '';
   }
@@ -105,7 +118,7 @@ export class ToolCallStreamParser {
             inString: false,
             escaped: false,
             buf: '',
-            reopen: '',
+            tagCandidate: '',
           };
         } else if (TOOL_CALL_OPEN.startsWith(buf)) {
           this.state = { kind: 'open', buf };
@@ -130,11 +143,10 @@ export class ToolCallStreamParser {
           s.buf += ch;
           break;
         }
-        // A `<` at depth 0 could be the start of a *new* call (e.g. the previous
-        // block turned out to be prose). Hold it aside and confirm before
-        // committing to a fresh call.
-        if (s.reopen !== '') {
-          const candidate = s.reopen + ch;
+        // At depth zero, a tag may close a malformed non-object payload or
+        // begin a fresh call. Hold it aside until the full tag is known.
+        if (s.tagCandidate !== '') {
+          const candidate = s.tagCandidate + ch;
           if (candidate === TOOL_CALL_OPEN) {
             this.state = {
               kind: 'json',
@@ -142,14 +154,20 @@ export class ToolCallStreamParser {
               inString: false,
               escaped: false,
               buf: '',
-              reopen: '',
+              tagCandidate: '',
             };
-          } else if (TOOL_CALL_OPEN.startsWith(candidate)) {
-            s.reopen = candidate;
+          } else if (candidate === TOOL_CALL_CLOSE) {
+            this.emit(s.buf);
+            this.state = { kind: 'scan' };
+          } else if (
+            TOOL_CALL_OPEN.startsWith(candidate) ||
+            TOOL_CALL_CLOSE.startsWith(candidate)
+          ) {
+            s.tagCandidate = candidate;
           } else {
             // Not a new call — fold the lookahead back into the current JSON.
             s.buf += candidate;
-            s.reopen = '';
+            s.tagCandidate = '';
           }
           break;
         }
@@ -173,9 +191,8 @@ export class ToolCallStreamParser {
             }
             break;
           case '<':
-            // Might be the start of a new call (false start recovery).
             if (s.depth === 0) {
-              s.reopen = ch;
+              s.tagCandidate = ch;
             } else {
               s.buf += ch;
             }
@@ -210,25 +227,44 @@ export class ToolCallStreamParser {
   }
 
   private emit(rawJson: string): void {
+    let parsed: unknown;
     try {
-      const obj = JSON.parse(rawJson) as { name?: unknown; arguments?: unknown };
-      if (typeof obj.name === 'string') {
-        this.calls.push({
-          id: `ptc_${this.nextId++}`,
-          name: obj.name,
-          arguments: obj.arguments ?? {},
-          rawJson,
-        });
-      }
+      parsed = JSON.parse(rawJson);
     } catch {
-      // Malformed JSON — the caller's validation layer decides how to respond.
+      this.issues.push({ rawJson, reason: 'invalid_json' });
+      return;
     }
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      this.issues.push({ rawJson, reason: 'invalid_shape' });
+      return;
+    }
+    const obj = parsed as { name?: unknown; arguments?: unknown };
+    if (typeof obj.name !== 'string' || obj.name.length === 0) {
+      this.issues.push({ rawJson, reason: 'missing_name' });
+      return;
+    }
+    this.calls.push({
+      id: `ptc_${this.nextId++}`,
+      name: obj.name,
+      arguments: obj.arguments ?? {},
+      rawJson,
+    });
   }
 }
 
 /** Parse a complete buffer (one-shot convenience). */
 export function parseToolCalls(text: string): ParsedToolCall[] {
-  return new ToolCallStreamParser().parse(text);
+  return parseToolCallsWithIssues(text).calls;
+}
+
+/** Parse complete calls and retain malformed blocks for caller feedback. */
+export function parseToolCallsWithIssues(text: string): {
+  calls: ParsedToolCall[];
+  issues: ToolCallParseIssue[];
+} {
+  const parser = new ToolCallStreamParser();
+  parser.feed(text);
+  return { calls: parser.take(), issues: parser.takeIssues() };
 }
 
 /** True when the text contains an unclosed `<tool_call>` block. */

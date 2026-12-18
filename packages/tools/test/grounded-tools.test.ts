@@ -7,8 +7,9 @@ import {
   stringifyToolResult,
 } from '@helion/agent-core';
 import { FileStore, GroundingTracker } from '@helion/fs';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createBuiltinTools } from '../src/index.js';
+import { executeAuthorized } from './authorized-execute.js';
 
 let tmpDir: string;
 let fs: FileStore;
@@ -16,7 +17,12 @@ let grounding: GroundingTracker;
 let tools: ReturnType<typeof createBuiltinTools>;
 
 const byName = (): Map<string, ReturnType<typeof createBuiltinTools>[number]> =>
-  new Map(tools.map((t) => [t.name, t]));
+  new Map(
+    tools.map((tool) => [
+      tool.name,
+      { ...tool, execute: (args, context) => executeAuthorized(tool, args, context) },
+    ]),
+  );
 
 function ctx(): ToolContext {
   return {
@@ -41,6 +47,28 @@ afterEach(async () => {
 });
 
 describe('grounded tools — write', () => {
+  it('does not write if the run is aborted while reading the previous content', async () => {
+    let releaseRead!: (value: string | null) => void;
+    const readGate = new Promise<string | null>((resolve) => {
+      releaseRead = resolve;
+    });
+    vi.spyOn(fs, 'read').mockReturnValueOnce(readGate);
+    const applyEdit = vi.spyOn(fs, 'applyEdit');
+    const controller = new AbortController();
+    const context = { ...ctx(), abortSignal: controller.signal };
+    const pending = byName()
+      .get('write')
+      ?.execute({ path: 'cancelled.txt', content: 'nope' }, context);
+
+    await vi.waitFor(() => expect(fs.read).toHaveBeenCalledWith('cancelled.txt'));
+    controller.abort();
+    releaseRead(null);
+
+    await expect(pending).rejects.toThrow('run was cancelled');
+    expect(applyEdit).not.toHaveBeenCalled();
+    await expect(fs.exists('cancelled.txt')).resolves.toBe(false);
+  });
+
   it('allows creating a brand-new file without a prior read', async () => {
     const out = await byName().get('write')?.execute({ path: 'n.txt', content: 'hi' }, ctx());
     expect(stringifyToolResult(out!)).toContain('wrote n.txt');
@@ -69,17 +97,50 @@ describe('grounded tools — write', () => {
     await sleep(5);
     await fsp.writeFile(path.join(tmpDir, 'o.txt'), 'external', 'utf8');
     const out = await byName().get('write')?.execute({ path: 'o.txt', content: 'new' }, ctx());
+    expect(out?.type).toBe('error');
+    if (out?.type === 'error') expect(out.code).toBe('E_STALE_GROUNDING');
     expect(stringifyToolResult(out!)).toContain('re-read');
     expect(await fs.read('o.txt')).toBe('external');
   });
 });
 
 describe('grounded: edit', () => {
+  it('does not edit if the run is aborted while reading the previous content', async () => {
+    await fs.write('cancelled-edit.txt', 'before');
+    grounding.recordRead('cancelled-edit.txt', await fs.stat('cancelled-edit.txt'));
+    let releaseRead!: (value: string) => void;
+    const readGate = new Promise<string>((resolve) => {
+      releaseRead = resolve;
+    });
+    vi.spyOn(fs, 'read').mockReturnValueOnce(readGate);
+    const applyEdit = vi.spyOn(fs, 'applyEdit');
+    const controller = new AbortController();
+    const pending = byName()
+      .get('edit')
+      ?.execute(
+        { path: 'cancelled-edit.txt', old: 'before', new: 'after' },
+        {
+          ...ctx(),
+          abortSignal: controller.signal,
+        },
+      );
+
+    await vi.waitFor(() => expect(fs.read).toHaveBeenCalledWith('cancelled-edit.txt'));
+    controller.abort();
+    releaseRead('before');
+
+    await expect(pending).rejects.toThrow('run was cancelled');
+    expect(applyEdit).not.toHaveBeenCalled();
+    await expect(fs.read('cancelled-edit.txt')).resolves.toBe('before');
+  });
+
   it('refuses editing a file that was never read', async () => {
     await fs.write('e.ts', 'const x = 1;');
     const out = await byName()
       .get('edit')
       ?.execute({ path: 'e.ts', old: 'x = 1', new: 'x = 2' }, ctx());
+    expect(out?.type).toBe('error');
+    if (out?.type === 'error') expect(out.code).toBe('E_STALE_GROUNDING');
     expect(stringifyToolResult(out!)).toContain('You must call read');
     expect(await fs.read('e.ts')).toBe('const x = 1;');
   });
@@ -141,7 +202,8 @@ describe('grounded: edit', () => {
     };
     const { createEditTool } = await import('../src/builtin/edit.js');
     const tool = createEditTool(fakeFs as unknown as FileStore, { grounding });
-    const out = await tool.execute({ path: 'race.ts', old: 'x', new: 'y' }, ctx());
+    const args = { path: 'race.ts', old: 'x', new: 'y' };
+    const out = await executeAuthorized(tool, args, ctx());
     expect(stringifyToolResult(out)).toContain('no match');
     expect(grounding.tracked('race.ts')?.fingerprint?.mtimeMs).toBe(V1.mtimeMs);
     expect(grounding.statusFor('race.ts', V2).kind).toBe('stale');
@@ -152,9 +214,12 @@ describe('grounding off', () => {
   it('tools behave as before when no tracker is wired', async () => {
     const bare = createBuiltinTools({ fs });
     await fs.write('o.txt', 'old');
-    const out = await new Map(bare.map((t) => [t.name, t]))
-      .get('write')
-      ?.execute({ path: 'o.txt', content: 'new' }, ctx());
+    const args = { path: 'o.txt', content: 'new' };
+    const out = await executeAuthorized(
+      new Map(bare.map((t) => [t.name, t])).get('write'),
+      args,
+      ctx(),
+    );
     expect(stringifyToolResult(out!)).toContain('wrote o.txt');
   });
 });

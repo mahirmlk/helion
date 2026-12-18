@@ -12,6 +12,7 @@ export type SegmentedControlProps<T extends string> = {
   onChange: (value: T) => void;
   'aria-label'?: string | undefined;
   className?: string | undefined;
+  disabled?: boolean | undefined;
 };
 
 export function SegmentedControl<T extends string>({
@@ -19,11 +20,13 @@ export function SegmentedControl<T extends string>({
   value,
   onChange,
   className,
+  disabled = false,
   ...rest
 }: SegmentedControlProps<T>): React.ReactElement {
   const groupRef = useRef<HTMLDivElement>(null);
 
   const move = (current: number, delta: number): void => {
+    if (disabled) return;
     const next = (current + delta + options.length) % options.length;
     const nextOption = options[next];
     if (nextOption) {
@@ -46,12 +49,14 @@ export function SegmentedControl<T extends string>({
             type="button"
             role="radio"
             aria-checked={selected}
+            disabled={disabled}
             tabIndex={selected ? 0 : -1}
             className={
               selected ? 'hl-segmented-item hl-segmented-item-selected' : 'hl-segmented-item'
             }
             onClick={() => onChange(option.value)}
             onKeyDown={(event) => {
+              if (disabled) return;
               if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
                 event.preventDefault();
                 move(index, 1);

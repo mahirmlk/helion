@@ -1,8 +1,7 @@
-// Style model and ANSI encoding shared by every render backend.
+// Style model and ANSI encoding for the supported TypeScript render backend.
 //
 // The engine keeps a normalized, serializable cell model (`Style` + text) so
-// that both the Rust napi-rs addon and the TypeScript fallback produce the
-// exact same ANSI byte stream for a given cell.
+// that produces a stable ANSI byte stream for a given cell.
 
 export type BasicColorName =
   | 'black'

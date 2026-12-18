@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type React from 'react';
 import { useMenuAnchor } from '../../lib/menu-anchor.js';
 import { pickProjectFolder } from '../../lib/project-dialog.js';
+import { type ProjectReviewSnapshot, getProjectReview } from '../../state/ipc.js';
 import { useAppStore } from '../../state/store.js';
 import type { SidebarProject } from '../../state/types.js';
 import {
@@ -147,9 +148,24 @@ function ProjectRow({
 }): React.ReactElement {
   const removeProject = useAppStore((s) => s.removeProject);
   const menu = useMenuAnchor();
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [review, setReview] = useState<ProjectReviewSnapshot | null>(null);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+
+  const toggleReview = (): void => {
+    const next = !reviewOpen;
+    setReviewOpen(next);
+    if (next && review === null && reviewError === null) {
+      getProjectReview(project.path).then(
+        (snapshot) => setReview(snapshot),
+        (err: unknown) => setReviewError(err instanceof Error ? err.message : 'review unavailable'),
+      );
+    }
+  };
 
   const entries: MenuEntry[] = [
     { id: 'open', label: 'Open', onSelect: () => onOpen(project.path) },
+    { id: 'review', label: 'Review configuration', onSelect: toggleReview },
     { id: 'copy-path', label: 'Copy path', onSelect: () => onCopyPath(project.path) },
     { kind: 'separator' },
     {
@@ -200,6 +216,108 @@ function ProjectRow({
         aria-label={`Actions for ${project.name}`}
         style={menu.fixedStyle}
       />
+      {reviewOpen ? <ProjectReviewPane review={review} error={reviewError} /> : null}
     </li>
+  );
+}
+
+function ProjectReviewPane({
+  review,
+  error,
+}: {
+  review: ProjectReviewSnapshot | null;
+  error: string | null;
+}): React.ReactElement {
+  if (error !== null) {
+    return (
+      <div className="projects-review" role="status">
+        Review unavailable: {error}
+      </div>
+    );
+  }
+  if (review === null) {
+    return (
+      <div className="projects-review" role="status">
+        Loading review…
+      </div>
+    );
+  }
+  const trustBadge =
+    review.trust.state === 'trusted' ? (
+      <Badge variant="success">Trusted</Badge>
+    ) : review.trust.state === 'untrusted' ? (
+      <Badge variant="warning">Untrusted</Badge>
+    ) : (
+      <Badge>Not configured</Badge>
+    );
+  return (
+    <div className="projects-review" aria-label="Project review">
+      <section className="projects-review-section">
+        <h3>Rules</h3>
+        <ul>
+          {review.rules.sources.map((source) => (
+            <li key={source.path}>
+              <code>{source.path}</code>{' '}
+              {source.present ? <Badge variant="success">Present</Badge> : <Badge>Absent</Badge>}
+            </li>
+          ))}
+        </ul>
+        {review.rules.active ? (
+          <p>
+            Active: <code>{review.rules.active.source}</code>{' '}
+            {review.rules.active.trusted ? (
+              <Badge variant="success">Trusted</Badge>
+            ) : (
+              <Badge variant="warning">Untrusted</Badge>
+            )}{' '}
+            <code>{review.rules.active.digestShort}…</code>
+            {review.rules.active.truncated ? ' (truncated)' : ''}
+          </p>
+        ) : (
+          <p>No active rule file.</p>
+        )}
+      </section>
+      <section className="projects-review-section">
+        <h3>Hooks</h3>
+        <p>
+          User:{' '}
+          {review.hooks.user.present ? review.hooks.user.events.join(', ') || 'configured' : 'none'}
+        </p>
+        <p>
+          Project:{' '}
+          {review.hooks.project.present
+            ? review.hooks.project.allowed
+              ? review.hooks.project.events.join(', ') || 'configured'
+              : 'present but blocked (set HELION_ALLOW_PROJECT_HOOKS=1 to allow)'
+            : 'none'}
+        </p>
+      </section>
+      <section className="projects-review-section">
+        <h3>Endpoint</h3>
+        <p>
+          {review.endpoint.providerId} · {review.endpoint.model} ·{' '}
+          {review.endpoint.host ?? 'provider default host'} ({review.endpoint.source}
+          {review.endpoint.sourcePath ? `, ${review.endpoint.sourcePath}` : ''})
+        </p>
+      </section>
+      <section className="projects-review-section">
+        <h3>Permissions</h3>
+        <ul>
+          {review.permissions.sources.map((source, index) => (
+            <li key={`${source.kind}-${index}`}>
+              {source.kind}: {source.file ?? 'none'}{' '}
+              {source.applied ? <Badge variant="success">Applied</Badge> : <Badge>Skipped</Badge>}
+            </li>
+          ))}
+        </ul>
+      </section>
+      <section className="projects-review-section">
+        <h3>Trust</h3>
+        <p>
+          {trustBadge}{' '}
+          {review.trust.fingerprintShort ? <code>{review.trust.fingerprintShort}…</code> : null}
+        </p>
+      </section>
+    </div>
   );
 }

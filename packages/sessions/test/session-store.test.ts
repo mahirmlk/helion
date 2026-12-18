@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Message } from '@helion/agent-core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { openDatabase } from '../src/db.js';
 import { SessionStore } from '../src/index.js';
 
 let tmpDir: string;
@@ -73,6 +74,32 @@ describe('SessionStore — create / save / load', () => {
     const loaded = await store.load(rec.metadata.id);
     expect(loaded?.metadata.updatedAt).toBeGreaterThan(first);
   });
+
+  it('rolls metadata back when saving the transcript fails', async () => {
+    const rec = await store.create({ title: 'before' });
+    await store.appendMany(rec.metadata.id, sampleMessages);
+    const db = await openDatabase(path.join(tmpDir, 'helion.db'));
+    try {
+      db.exec(`CREATE TRIGGER fail_message_insert BEFORE INSERT ON messages
+        BEGIN SELECT RAISE(ABORT, 'forced message save failure'); END`);
+    } finally {
+      db.close();
+    }
+
+    await expect(
+      store.save({
+        ...rec,
+        metadata: { ...rec.metadata, title: 'after' },
+        messages: [{ role: 'user', content: 'replacement' }],
+      }),
+    ).rejects.toThrow('forced message save failure');
+
+    const loaded = await store.load(rec.metadata.id);
+    expect(loaded?.metadata.title).toBe('before');
+    expect(loaded?.messages.map((message) => [message.role, message.content])).toEqual(
+      sampleMessages.map((message) => [message.role, message.content]),
+    );
+  });
 });
 
 describe('SessionStore — appendMessage / appendMany', () => {
@@ -126,6 +153,48 @@ describe('SessionStore — appendMessage / appendMany', () => {
     const after = await store.load(rec.metadata.id);
     expect(after?.messages).toHaveLength(sampleMessages.length + 1);
     expect(after?.messages.at(-1)?.content).toBe('newer turn');
+  });
+
+  it('replaces a transcript only when the expected snapshot is still current', async () => {
+    const rec = await store.create({});
+    const original: Message[] = [
+      { role: 'user', content: 'run tool' },
+      {
+        role: 'assistant',
+        content: '',
+        tool_calls: [{ id: 'call-1', name: 'write', arguments: {} }],
+      },
+    ];
+    await store.appendMany(rec.metadata.id, original);
+    const loaded = await store.load(rec.metadata.id);
+    const repaired: Message[] = [
+      { role: 'user', content: 'run tool' },
+      {
+        role: 'assistant',
+        content: '',
+        tool_calls: [{ id: 'call-1', name: 'write', arguments: {} }],
+      },
+      { role: 'tool', tool_call_id: 'call-1', name: 'write', content: 'interrupted' },
+    ];
+
+    expect(
+      await store.replaceMessagesIfUnchanged(rec.metadata.id, loaded?.messages ?? [], repaired),
+    ).toBe(true);
+    await store.appendMessage(rec.metadata.id, { role: 'user', content: 'newer turn' });
+    expect(
+      await store.replaceMessagesIfUnchanged(rec.metadata.id, loaded?.messages ?? [], original),
+    ).toBe(false);
+    expect(
+      (await store.load(rec.metadata.id))?.messages.map((message) => [
+        message.role,
+        message.content,
+      ]),
+    ).toEqual([
+      ['user', 'run tool'],
+      ['assistant', ''],
+      ['tool', 'interrupted'],
+      ['user', 'newer turn'],
+    ]);
   });
 
   it('appendMessage auto-creates the session if it does not exist', async () => {

@@ -12,6 +12,7 @@ import {
   type CompletionRequest,
   type ModelProvider,
   type Tool,
+  type VerificationResult,
 } from '../src/index.js';
 import { inspectReplayLines, parseReplayLine } from '../src/replay.js';
 import { NullProvider } from './fixtures/null-provider.js';
@@ -256,6 +257,159 @@ describe('permission and tool timing', () => {
 });
 
 describe('durable trace and audit', () => {
+  it('audits verification sandbox setup failures as blocked sandbox attempts', async () => {
+    const verification: VerificationResult = {
+      status: 'environment_blocked',
+      startedAt: 1,
+      finishedAt: 2,
+      checks: [
+        {
+          name: 'test',
+          command: 'bun test',
+          status: 'blocked',
+          durationMs: 0,
+          summary: 'E_SANDBOX_SETUP: bwrap is unavailable',
+        },
+      ],
+    };
+    const verify: Tool = {
+      name: 'verify',
+      description: 'verify changes',
+      parameters: { type: 'object', properties: {} },
+      execute: async () => ({ type: 'json', data: verification }),
+    };
+    const provider = new NullProvider({
+      scripts: [
+        { toolCalls: [{ id: 'tc_verify', name: 'verify', arguments: {} }] },
+        { textDeltas: ['done'] },
+      ],
+    });
+    const agent = new Agent({
+      provider,
+      tools: [verify],
+      systemPrompt: 'x',
+      permissions: new AutoApprovePermissionEngine(),
+      traceStore: store,
+      sessionId: 's1',
+      runId: 'run_verify_sandbox_failure',
+      traceId: 'trace_verify_sandbox_failure',
+    });
+
+    await collect(agent);
+
+    const audit = await store.loadAuditEvents('s1');
+    expect(audit).toContainEqual(
+      expect.objectContaining({
+        category: 'sandbox',
+        action: 'verify',
+        outcome: 'failure',
+        subject: expect.objectContaining({ error_code: 'E_SANDBOX_SETUP' }),
+        message: expect.stringContaining('bwrap is unavailable'),
+      }),
+    );
+  });
+
+  it('records sandbox lifecycle phases with the backend for shell tools', async () => {
+    const bash: Tool = {
+      name: 'bash',
+      description: 'shell',
+      parameters: {
+        type: 'object',
+        properties: { command: { type: 'string' } },
+        required: ['command'],
+      },
+      execute: async () => ({
+        type: 'error' as const,
+        message: 'Denied by sandbox: bwrap unavailable',
+        code: 'E_SANDBOX_SETUP',
+        meta: { backend: 'linux-bubblewrap', phase: 'spawn_failed' },
+      }),
+    };
+    const provider = new NullProvider({
+      scripts: [
+        { toolCalls: [{ id: 'tc_bash', name: 'bash', arguments: { command: 'ls' } }] },
+        { textDeltas: ['done'] },
+      ],
+    });
+    const agent = new Agent({
+      provider,
+      tools: [bash],
+      systemPrompt: 'x',
+      permissions: new AutoApprovePermissionEngine(),
+      traceStore: store,
+      sessionId: 's1',
+      runId: 'run_bash_lifecycle',
+      traceId: 'trace_bash_lifecycle',
+    });
+
+    await collect(agent);
+
+    const audit = (await store.loadAuditEvents('s1')).filter(
+      (r) => r.category === 'sandbox' && r.action === 'bash',
+    );
+    expect(audit.map((r) => r.outcome)).toEqual(['planned', 'failure']);
+    expect(audit[0]!.subject).toMatchObject({ sandbox_phase: 'planned', tool_call_id: 'tc_bash' });
+    expect(audit[1]!.subject).toMatchObject({
+      sandbox_backend: 'linux-bubblewrap',
+      sandbox_phase: 'spawn_failed',
+      error_code: 'E_SANDBOX_SETUP',
+    });
+    // The terminal record correlates to the same run as the plan record.
+    expect(audit[1]!.run_id).toBe(audit[0]!.run_id);
+  });
+
+  it('audits verification timeouts with the shared shell timeout code', async () => {
+    const verification: VerificationResult = {
+      status: 'tests_failed',
+      startedAt: 1,
+      finishedAt: 2,
+      checks: [
+        {
+          name: 'test',
+          command: 'bun test',
+          status: 'failed',
+          durationMs: 120_000,
+          summary: 'E_TOOL_TIMEOUT: check exceeded its time limit. Partial output: suite started',
+        },
+      ],
+    };
+    const verify: Tool = {
+      name: 'verify',
+      description: 'verify changes',
+      parameters: { type: 'object', properties: {} },
+      execute: async () => ({ type: 'json', data: verification }),
+    };
+    const provider = new NullProvider({
+      scripts: [
+        { toolCalls: [{ id: 'tc_verify_timeout', name: 'verify', arguments: {} }] },
+        { textDeltas: ['done'] },
+      ],
+    });
+    const agent = new Agent({
+      provider,
+      tools: [verify],
+      systemPrompt: 'x',
+      permissions: new AutoApprovePermissionEngine(),
+      traceStore: store,
+      sessionId: 's1',
+      runId: 'run_verify_timeout',
+      traceId: 'trace_verify_timeout',
+    });
+
+    await collect(agent);
+
+    const audit = await store.loadAuditEvents('s1');
+    expect(audit).toContainEqual(
+      expect.objectContaining({
+        category: 'sandbox',
+        action: 'verify',
+        outcome: 'failure',
+        subject: expect.objectContaining({ error_code: 'E_TOOL_TIMEOUT' }),
+        message: expect.stringContaining('suite started'),
+      }),
+    );
+  });
+
   it('writes a complete deterministic replay and a separate audit log', async () => {
     const provider = new NullProvider({
       scripts: [
@@ -304,6 +458,9 @@ describe('durable trace and audit', () => {
     expect(audit.some((r) => r.category === 'permission')).toBe(true);
     expect(audit.some((r) => r.category === 'sandbox')).toBe(true);
     expect(audit.some((r) => r.category === 'session')).toBe(true);
+    expect(audit.every((r) => r.run_id === 'run_trace')).toBe(true);
+    expect(audit.every((r) => r.trace_id === 'trace_trace')).toBe(true);
+    expect(audit.every((r) => typeof r.event_id === 'string')).toBe(true);
 
     const sandbox = audit.find((r) => r.category === 'sandbox');
     expect(JSON.stringify(sandbox)).not.toContain(SECRET);

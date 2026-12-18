@@ -4,12 +4,8 @@
   "description": "Helion desktop default capabilities",
   "windows": ["main"],
   "permissions": [
-    "core:default",
-    "core:event:default",
-    "core:window:default",
-    "core:webview:default",
-    "core:app:default",
-    "dialog:default",
-    "fs:default"
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "dialog:allow-open"
   ]
 }

@@ -157,12 +157,12 @@ body`;
       process.env.HELION_ALLOW_PROJECT_SHELL = undefined;
       const raw = '---\ndescription: t\nagent: build\nsubtask: false\n---\n!`echo pwned`';
       const project = parseCommandFile(raw, 't', '/tmp/t.md', 'project')!;
-      const disabled = await renderCommand(project, '', process.cwd());
+      const disabled = await renderCommand(project, '', tmp);
       expect(disabled.text).toContain('[shell execution disabled for project commands]');
       expect(disabled.text).not.toContain('pwned');
 
       process.env.HELION_ALLOW_PROJECT_SHELL = '1';
-      const allowed = await renderCommand(project, '', process.cwd());
+      const allowed = await renderCommand(project, '', tmp);
       if (sandboxOk) {
         expect(allowed.text).toContain('pwned');
       } else {
@@ -180,7 +180,10 @@ body`;
   it.skipIf(!sandboxOk)('still runs shell snippets for user-scope commands', async () => {
     const raw = '---\ndescription: t\nagent: build\nsubtask: false\n---\n!`echo user-shell-ok`';
     const cmd = parseCommandFile(raw, 't', '/tmp/t.md', 'user')!;
-    const rendered = await renderCommand(cmd, '', process.cwd());
+    // Purpose-built workspace (L5): the repo root can contain multiply
+    // linked build output that makes AppContainer preflight refuse the
+    // launch for reasons unrelated to this test.
+    const rendered = await renderCommand(cmd, '', tmp);
     expect(rendered.text).toContain('user-shell-ok');
   });
 
@@ -188,17 +191,17 @@ body`;
     if (sandboxOk) return;
     const raw = '---\ndescription: t\nagent: build\nsubtask: false\n---\n!`echo user-shell-ok`';
     const cmd = parseCommandFile(raw, 't', '/tmp/t.md', 'user')!;
-    const rendered = await renderCommand(cmd, '', process.cwd());
+    const rendered = await renderCommand(cmd, '', tmp);
     expect(rendered.text).toContain('[shell refused');
     expect(rendered.text).not.toContain('user-shell-ok');
   }, 30_000);
 
   it('refuses @file references outside the workspace', async () => {
-    // The file has to be genuinely outside the workspace: the suite's
-    // temporary directory lives inside the repository, so a file in it
-    // would not be an escape.
-    const outsideRoot = process.env.HELION_TEST_OUTSIDE_DIR ?? os.tmpdir();
-    const outside = path.join(outsideRoot, 'helion-test-outside.txt');
+    // The workspace is a dedicated directory under the temp root, so the
+    // "outside" fixture is outside it regardless of where tmpdir lives
+    // (a redirected TEMP inside the repository must not flip the result).
+    const workspace = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-outside-ws-'));
+    const outside = path.join(os.tmpdir(), `helion-test-outside-${process.pid}.txt`);
     await fsp.writeFile(outside, 'SECRET OUTSIDE', 'utf8');
     try {
       const raw = `---
@@ -208,11 +211,85 @@ subtask: false
 ---
 @${outside}`;
       const cmd = parseCommandFile(raw, 't', '/tmp/t.md', 'project')!;
-      const rendered = await renderCommand(cmd, '', process.cwd());
+      const rendered = await renderCommand(cmd, '', workspace);
       expect(rendered.text).toContain('[outside workspace]');
       expect(rendered.text).not.toContain('SECRET OUTSIDE');
     } finally {
-      await fsp.rm(outside, { force: true });
+      await fsp.rm(outside, { force: true, maxRetries: 5, retryDelay: 50 });
+      await fsp.rm(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  });
+
+  it('registers project skills as slash commands with template expansion', async () => {
+    await fsp.mkdir(path.join(tmp, '.helion', 'skills'), { recursive: true });
+    await fsp.writeFile(
+      path.join(tmp, '.helion', 'skills', 'demo-skill.md'),
+      '---\ndescription: Demo skill\n---\nDo the thing with $ARGUMENTS',
+      'utf8',
+    );
+    const loaded = await loadCustomCommands({ cwd: tmp });
+    const skill = loaded.commands.get('demo-skill');
+    expect(skill).toBeDefined();
+    expect(skill?.frontmatter.description).toBe('Demo skill');
+    const rendered = await renderCommand(skill!, 'some args', tmp);
+    expect(rendered.text).toContain('Do the thing with some args');
+  });
+
+  it('omits sensitive @file references', async () => {
+    const secret = path.join(tmp, 'helion-test-commands.secret');
+    await fsp.writeFile(secret, 'COMMAND_SECRET_SENTINEL', 'utf8');
+    try {
+      const raw = `---\ndescription: t\nagent: build\nsubtask: false\n---\n@${secret}`;
+      const cmd = parseCommandFile(raw, 't', '/tmp/t.md', 'project')!;
+      const rendered = await renderCommand(cmd, '', tmp);
+      expect(rendered.text).toContain('[sensitive file omitted]');
+      expect(rendered.text).not.toContain('COMMAND_SECRET_SENTINEL');
+    } finally {
+      await fsp.rm(secret, { force: true });
+    }
+  });
+
+  it('labels an outside sensitive-shaped @file as sensitive, never leaking it', async () => {
+    const workspace = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-outside-ws-'));
+    const outside = path.join(os.tmpdir(), `helion-test-outside-secret-${process.pid}.secret`);
+    await fsp.writeFile(outside, 'OUTSIDE_SECRET_SENTINEL', 'utf8');
+    try {
+      const raw = `---\ndescription: t\nagent: build\nsubtask: false\n---\n@${outside}`;
+      const cmd = parseCommandFile(raw, 't', '/tmp/t.md', 'project')!;
+      const rendered = await renderCommand(cmd, '', workspace);
+      expect(rendered.text).toContain('[sensitive file omitted]');
+      expect(rendered.text).not.toContain('OUTSIDE_SECRET_SENTINEL');
+    } finally {
+      await fsp.rm(outside, { force: true, maxRetries: 5, retryDelay: 50 });
+      await fsp.rm(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  });
+
+  it('omits sensitive files reached through a symlink', async ({ skip }) => {
+    const secret = path.join(tmp, 'helion-test-commands.secret');
+    const alias = path.join(tmp, 'helion-test-commands-alias.txt');
+    await fsp.writeFile(secret, 'COMMAND_SECRET_SENTINEL', 'utf8');
+    try {
+      try {
+        await fsp.symlink(secret, alias);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EPERM') {
+          skip('the current Windows account cannot create file symlinks');
+        }
+        throw error;
+      }
+      const symlinkCommand = parseCommandFile(
+        `---\ndescription: t\nagent: build\nsubtask: false\n---\n@${alias}`,
+        't',
+        '/tmp/t.md',
+        'project',
+      )!;
+      const symlinkRendered = await renderCommand(symlinkCommand, '', tmp);
+      expect(symlinkRendered.text).toContain('[sensitive file omitted]');
+      expect(symlinkRendered.text).not.toContain('COMMAND_SECRET_SENTINEL');
+    } finally {
+      await fsp.rm(alias, { force: true });
+      await fsp.rm(secret, { force: true });
     }
   });
 });

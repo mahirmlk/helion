@@ -2,7 +2,7 @@
 name = "helion-native"
 version = "0.1.0"
 edition = "2021"
-description = "Rust napi-rs addon for @helion/native (tokenizer, tool-call parser, repo map)"
+description = "Deferred experimental Rust napi-rs implementation for @helion/native"
 license = "MIT"
 
 [lib]

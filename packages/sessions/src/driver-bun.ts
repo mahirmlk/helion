@@ -32,5 +32,8 @@ function adaptStatement(stmt: {
       return (row as SqliteRow | undefined) ?? null;
     },
     all: (...params: unknown[]) => stmt.all(...params) as SqliteRow[],
+    finalize: () => {
+      if ('finalize' in stmt && typeof stmt.finalize === 'function') stmt.finalize();
+    },
   };
 }

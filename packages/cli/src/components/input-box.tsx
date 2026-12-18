@@ -1,5 +1,6 @@
 import { Box, Text, useStdout } from 'ink';
 import { useTheme } from '../hooks/use-theme.js';
+import { codePointWidth } from '../lib/display-cells.js';
 import { useCliStore } from '../state/store.js';
 
 export type InputBoxProps = {
@@ -7,36 +8,67 @@ export type InputBoxProps = {
   placeholder?: string;
   showCursor?: boolean;
   welcome?: boolean;
+  /** Allocated pane width in cells; defaults to the full terminal width. */
+  width?: number;
 };
+
+const STABLE_PLACEHOLDER = 'Ask Helion to do something…';
 
 export function InputBox({
   disabled,
   placeholder,
   showCursor = true,
   welcome = false,
+  width,
 }: InputBoxProps) {
   const theme = useTheme();
+  const ink = theme.ink;
   const input = useCliStore((s) => s.input);
   const cursorPos = useCliStore((s) => s.cursorPos);
   const queued = useCliStore((s) => s.queuedInputs.length);
   const { stdout } = useStdout();
   const chars = Array.from(input);
   const cursor = Math.min(Math.max(cursorPos, 0), chars.length);
-  // Horizontal window: long lines scroll instead of wrapping and pushing the
-  // transcript off-screen. The cursor is always kept visible.
-  const avail = Math.max(10, (stdout.columns ?? 80) - 8);
+  // Horizontal window in display cells (not code points): long lines
+  // scroll inside the allocated pane instead of wrapping, and the cursor
+  // cell is always kept visible.
+  const paneWidth = width ?? stdout.columns ?? 80;
+  const avail = Math.max(10, paneWidth - 8);
+  const widths = chars.map((ch) => Math.max(1, codePointWidth(ch)));
   let start = 0;
-  if (chars.length > avail) {
-    start = Math.min(Math.max(0, cursor - avail + 1), chars.length - avail);
+  let end = chars.length;
+  const totalWidth = widths.reduce((sum, w) => sum + w, 0);
+  if (totalWidth > avail) {
+    let windowWidth = 0;
+    start = cursor;
+    while (start > 0 && windowWidth + widths[start - 1]! <= avail) {
+      start -= 1;
+      windowWidth += widths[start]!;
+    }
+    end = start;
+    windowWidth = 0;
+    while (end < chars.length && windowWidth + widths[end]! <= avail) {
+      windowWidth += widths[end]!;
+      end += 1;
+    }
+    if (cursor >= end) {
+      end = Math.min(chars.length, cursor + 1);
+      start = end;
+      windowWidth = 0;
+      while (start > 0 && windowWidth + widths[start - 1]! <= avail) {
+        start -= 1;
+        windowWidth += widths[start]!;
+      }
+    }
   }
-  const windowed = chars.slice(start, start + avail);
-  const wCursor = cursor - start;
-  const before = windowed.slice(0, wCursor).join('');
-  const atCursor = wCursor < windowed.length ? windowed[wCursor]! : '';
-  const after = wCursor < windowed.length ? windowed.slice(wCursor + 1).join('') : '';
+  const windowed = chars.slice(start, end);
+  const before = windowed.slice(0, cursor - start).join('');
+  const atCursor = cursor < end ? chars[cursor]! : '';
+  const after = cursor < end ? windowed.slice(cursor - start + 1).join('') : '';
   const clippedLeft = start > 0;
-  const clippedRight = start + avail < chars.length;
+  const clippedRight = end < chars.length;
   const showCursorCell = !disabled && showCursor;
+  const shownPlaceholder = placeholder ?? STABLE_PLACEHOLDER;
 
   return (
     <Box
@@ -46,25 +78,23 @@ export function InputBox({
       marginBottom={1}
       width="100%"
     >
-      <Text color={theme.textPrimary('')} bold>
-        {'\u276F'}{' '}
+      <Text color={ink.textPrimary} bold>
+        {'❯ '}
       </Text>
       {input.length === 0 ? (
-        placeholder ? (
-          <Text color={theme.textMuted('')} dimColor>
-            {placeholder}
-          </Text>
-        ) : (
-          <Text color={theme.textMuted('')}>{'/ commands · @ agents & files'}</Text>
-        )
+        <>
+          {/* The caret sits at the first editable cell, before the example. */}
+          {showCursorCell && <Text color={ink.accent}>{'█'}</Text>}
+          <Text color={ink.textMuted}>{shownPlaceholder}</Text>
+        </>
       ) : (
-        <Text color={theme.textPrimary('')}>
+        <Text color={ink.textPrimary}>
           {clippedLeft ? '…' : ''}
           {before}
           {atCursor ? (
             <Text
-              color={theme.textPrimary('')}
-              {...(showCursorCell ? { backgroundColor: theme.accent('') } : {})}
+              color={ink.textPrimary}
+              {...(showCursorCell ? { backgroundColor: ink.accent } : {})}
             >
               {atCursor}
             </Text>
@@ -73,9 +103,9 @@ export function InputBox({
           {clippedRight ? '…' : ''}
         </Text>
       )}
-      {showCursorCell && !atCursor && <Text color={theme.accent('')}>{'\u2588'}</Text>}
+      {showCursorCell && input.length > 0 && !atCursor && <Text color={ink.accent}>{'█'}</Text>}
       {disabled && (
-        <Text color={theme.textMuted('')}>[working{queued > 0 ? ` · ${queued} queued` : ''}]</Text>
+        <Text color={ink.textMuted}>[working{queued > 0 ? ` · ${queued} queued` : ''}]</Text>
       )}
     </Box>
   );

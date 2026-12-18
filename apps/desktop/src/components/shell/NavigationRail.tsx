@@ -7,12 +7,14 @@ import {
   IconArtifact,
   IconButton,
   IconChat,
+  IconEdit,
   IconFiles,
   IconFolder,
   IconHelp,
   IconListChecks,
   IconLogoMark,
   type IconProps,
+  IconSearch,
   IconSettings,
   Menu,
   type MenuEntry,
@@ -32,7 +34,7 @@ const RAIL_ENTRIES: RailEntry[] = [
     label: 'Chat',
     icon: IconChat,
     buildRoute: (sessionId) => ({ name: 'chat', sessionId: sessionId ?? '' }),
-    isActive: (n) => n === 'chat' || n === 'home',
+    isActive: (n) => n === 'chat',
   },
   {
     key: 'projects',
@@ -75,6 +77,7 @@ export function NavigationRail(): React.ReactElement {
   const route = useAppStore((s) => s.route);
   const navigate = useAppStore((s) => s.navigate);
   const sessionId = useAppStore((s) => s.id);
+  const openOverlay = useAppStore((s) => s.openOverlay);
   const helpMenu = useMenuAnchor();
 
   const helpEntries: MenuEntry[] = [
@@ -89,8 +92,29 @@ export function NavigationRail(): React.ReactElement {
 
   return (
     <nav className="nav-rail" aria-label="Primary navigation">
-      <div className="nav-rail-brand" aria-hidden="true">
+      <IconButton
+        label="Home"
+        aria-current={route.name === 'home' ? 'page' : undefined}
+        className={route.name === 'home' ? 'rail-item rail-item-active' : 'rail-item'}
+        onClick={() => navigate({ name: 'home' })}
+      >
         <IconLogoMark size={20} />
+      </IconButton>
+      <div className="nav-rail-group">
+        <IconButton
+          label="New session"
+          className="rail-item"
+          onClick={() => openOverlay('newSession')}
+        >
+          <IconEdit size={20} />
+        </IconButton>
+        <IconButton
+          label="Search"
+          className="rail-item"
+          onClick={() => openOverlay('globalSearch')}
+        >
+          <IconSearch size={20} />
+        </IconButton>
       </div>
       <div className="nav-rail-group">
         {RAIL_ENTRIES.map((entry) => {

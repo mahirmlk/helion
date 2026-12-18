@@ -20,7 +20,13 @@ export type AppInfo = {
 };
 
 export type SandboxStatus = {
-  backend: 'MacosSeatbelt' | 'LinuxBubblewrap' | 'WindowsJobObject' | 'None';
+  backend:
+    | 'MacosSeatbelt'
+    | 'LinuxBubblewrap'
+    | 'WindowsAppContainer'
+    | 'WindowsJobObject'
+    | 'None';
+  shellAllowed: boolean;
   /** The human-readable name of the mechanism. */
   backendName: string;
   /** What the mechanism actually enforces — not what it is called. */
@@ -35,15 +41,29 @@ export type IpcSessionInfo = {
   model: string;
   cwd: string;
   startedAt: number;
+  /** Committed session generation; events carry the same value. */
+  generation: number;
+  /** Mode the bridge accepted for this session (echoed, never assumed). */
+  plan: boolean;
 };
 
-export type PermissionDecision = 'allow' | 'deny';
+/** Distinct readiness facts about the sidecar (see bridge.rs). */
+export type SidecarStatus = {
+  binaryPresent: boolean;
+  connected: boolean;
+  ready: boolean;
+  sessionId: string | null;
+  generation: number;
+};
+
+export type PermissionDecision = 'allow' | 'deny' | 'allow_always';
 
 export type StartSessionRequest = {
   cwd: string;
-  env?: Record<string, string>;
   model?: string;
   plan?: boolean;
+  /** Reattach an existing stored session instead of generating a new id. */
+  sessionId?: string;
 };
 
 export type DirEntry = {
@@ -77,15 +97,22 @@ export type SessionFile = {
   messages: ChatMessageRecord[];
 };
 
-export type WatchEvent = { path: string; kind: string };
+export type WatchEvent = { path: string; kind: string; generation?: number | undefined };
 
 export async function startSession(req: StartSessionRequest): Promise<IpcSessionInfo> {
-  const res = await invoke<{ session_id: string; model: string }>('start_session', { req });
+  const res = await invoke<{
+    session_id: string;
+    model: string;
+    generation: number;
+    plan: boolean;
+  }>('start_session', { req });
   return {
     id: res.session_id,
     model: res.model,
     cwd: req.cwd,
     startedAt: Date.now(),
+    generation: res.generation,
+    plan: res.plan,
   };
 }
 
@@ -111,8 +138,12 @@ export async function switchModel(sessionId: string, model: string): Promise<voi
   });
 }
 
-export async function stopSession(): Promise<void> {
-  await invoke<void>('stop_session');
+export async function revokeProjectPermissions(cwd: string): Promise<string> {
+  return invoke<string>('revoke_project_permissions', { cwd });
+}
+
+export async function stopSession(sessionId: string): Promise<void> {
+  await invoke<void>('stop_session', { req: { session_id: sessionId } });
 }
 
 export async function listDir(root: string, relative?: string): Promise<DirEntry[]> {
@@ -121,14 +152,6 @@ export async function listDir(root: string, relative?: string): Promise<DirEntry
 
 export async function readFile(root: string, relative: string): Promise<FileRead> {
   return invoke<FileRead>('read_file', { root, relative });
-}
-
-export async function writeFile(
-  root: string,
-  relative: string,
-  content: string,
-): Promise<FileStat> {
-  return invoke<FileStat>('write_file', { root, relative, content });
 }
 
 export async function statFile(root: string, relative: string): Promise<FileStat> {
@@ -150,6 +173,34 @@ export async function getSession(cwd: string, id: string): Promise<SessionFile |
   };
 }
 
+/** Redacted pre-session review snapshot (HELION_SHIP §7.2). */
+export type ProjectReviewSnapshot = {
+  cwd: string;
+  rules: {
+    sources: Array<{ path: string; present: boolean }>;
+    active: { source: string; trusted: boolean; digestShort: string; truncated: boolean } | null;
+  };
+  hooks: {
+    user: { present: boolean; events: string[] };
+    project: { present: boolean; allowed: boolean; events: string[] };
+  };
+  endpoint: {
+    providerId: string;
+    model: string;
+    host: string | null;
+    source: string;
+    sourcePath: string | null;
+  };
+  permissions: {
+    sources: Array<{ kind: string; applied: boolean; file: string | null }>;
+  };
+  trust: { state: 'trusted' | 'untrusted' | 'not-configured'; fingerprintShort: string | null };
+};
+
+export async function getProjectReview(cwd: string): Promise<ProjectReviewSnapshot> {
+  return invoke<ProjectReviewSnapshot>('get_project_review', { cwd });
+}
+
 export async function deleteSession(cwd: string, id: string): Promise<boolean> {
   return invoke<boolean>('delete_session', { cwd, id });
 }
@@ -166,15 +217,27 @@ export async function getSandboxStatus(): Promise<SandboxStatus> {
   return invoke<SandboxStatus>('get_sandbox_status');
 }
 
+/** Branch (or short detached commit) from local `.git` metadata, or null. */
+export async function getGitBranch(cwd: string): Promise<string | null> {
+  return invoke<string | null>('get_git_branch', { cwd });
+}
+
+/** Host responsiveness only; says nothing about the sidecar. */
 export async function ping(): Promise<string> {
   return invoke<string>('ping');
 }
 
-export async function subscribeToAgentEvents(
-  handler: (ev: AgentEvent) => void,
-): Promise<UnlistenFn> {
-  return listen<AgentEvent>('agent://event', (e) => handler(e.payload));
+export async function getSidecarStatus(): Promise<SidecarStatus> {
+  return invoke<SidecarStatus>('sidecar_status');
 }
+
+export async function subscribeToAgentEvents(
+  handler: (ev: DesktopAgentEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<DesktopAgentEvent>('agent://event', (e) => handler(e.payload));
+}
+
+export type DesktopAgentEvent = AgentEvent & { session_id?: string; generation?: number };
 
 export async function subscribeToFileChanges(
   handler: (ev: WatchEvent) => void,

@@ -150,12 +150,22 @@ describe('SessionStore — journal buffering', () => {
   });
 
   it('flushAllJournals flushes every session', async () => {
-    const a = await store.create({ title: 'a' });
-    const b = await store.create({ title: 'b' });
-    await store.appendFileSnapshot(a.metadata.id, { path: 'x', content: '1' });
-    await store.appendFileSnapshot(b.metadata.id, { path: 'y', content: '2' });
-    const flushed = await store.flushAllJournals();
-    expect(flushed).toBe(2);
+    // Pin the proactive interval off: with the default 100ms interval a
+    // loaded runner can flush one journal before flushAllJournals runs,
+    // making the count racy (observed on CI: expected 2, got 1).
+    const noTimer = new SessionStore(tmpDir, { journalFlushIntervalMs: 0 });
+    try {
+      const a = await noTimer.create({ title: 'a' });
+      const b = await noTimer.create({ title: 'b' });
+      await noTimer.appendFileSnapshot(a.metadata.id, { path: 'x', content: '1' });
+      await noTimer.appendFileSnapshot(b.metadata.id, { path: 'y', content: '2' });
+      const flushed = await noTimer.flushAllJournals();
+      expect(flushed).toBe(2);
+      expect((await noTimer.load(a.metadata.id))?.fileJournal).toHaveLength(1);
+      expect((await noTimer.load(b.metadata.id))?.fileJournal).toHaveLength(1);
+    } finally {
+      await noTimer.close();
+    }
   });
 });
 

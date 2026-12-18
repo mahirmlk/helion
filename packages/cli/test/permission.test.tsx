@@ -1,8 +1,14 @@
 import { render } from 'ink-testing-library';
 import React from 'react';
 import { describe, expect, it } from 'vitest';
-import { describePermission } from '../src/components/permission-bridge.js';
-import { PermissionPrompt } from '../src/components/permission-prompt.jsx';
+import {
+  describePermission,
+  describePermissionArguments,
+} from '../src/components/permission-bridge.js';
+import {
+  PermissionPrompt,
+  permissionIndexForShortcut,
+} from '../src/components/permission-prompt.jsx';
 import { useCliStore } from '../src/state/store.js';
 
 function reset() {
@@ -38,6 +44,7 @@ describe('<PermissionPrompt />', () => {
         tool: 'shell',
         detail: 'Run shell command in /tmp: ls -la',
         cwd: '/tmp',
+        workspace: '/project',
         resolve: () => undefined,
       },
     });
@@ -45,8 +52,19 @@ describe('<PermissionPrompt />', () => {
     const out = lastFrame();
     expect(out).toContain('Permission required');
     expect(out).toContain('ls -la');
+    expect(out).toContain('Project: /project');
     expect(out).toContain('Allow once');
+    expect(out).toContain('Allow for session');
+    expect(out).toContain('Always for this exact action in this project');
+    expect(out).not.toContain('Allow all');
     expect(out).toContain('Deny');
+  });
+
+  it('maps only displayed approval hotkeys to their choices', () => {
+    expect(permissionIndexForShortcut('y')).toBe(0);
+    expect(permissionIndexForShortcut('s')).toBe(1);
+    expect(permissionIndexForShortcut('n')).toBe(2);
+    expect(permissionIndexForShortcut('a')).toBe(3);
   });
 });
 
@@ -85,6 +103,33 @@ describe('describePermission', () => {
     // The arguments are the only thing there is to judge the call by.
     expect(text).toContain('a bug');
     expect(text).toContain('it broke');
+  });
+
+  it('shows the complete arguments for an external tool before approval', () => {
+    const args = { body: 'b'.repeat(400), title: 'release issue' };
+    const detail = describePermissionArguments({
+      kind: 'other',
+      tool: 'mcp_github_create_issue',
+      origin: 'mcp',
+      source: 'github',
+      args,
+    });
+    reset();
+    useCliStore.setState({
+      pendingPermission: {
+        id: 'p2',
+        tool: 'other',
+        detail: 'use mcp_github_create_issue (from mcp github) {"title":"release issue"…',
+        workspace: '/project',
+        argsJson: detail,
+        resolve: () => undefined,
+      },
+    });
+
+    const out = render(React.createElement(PermissionPrompt)).lastFrame();
+    expect(out).toContain('Project: /project');
+    expect(out).toContain('release issue');
+    expect(out.replace(/\s/g, '')).toContain('b'.repeat(300));
   });
 
   it('shows the origin of a tool that is named like a built-in (IMP-027)', () => {
