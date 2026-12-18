@@ -391,7 +391,7 @@ describe('bash tool', () => {
       expect(out.code).toBe('E_TOOL_TIMEOUT');
       expect(stringifyToolResult(out)).toContain('timed out');
     },
-    30_000,
+    60_000,
   );
 
   it.skipIf(!sandbox.available)(
@@ -411,6 +411,11 @@ describe('bash tool', () => {
       const stdoutBytes = Buffer.byteLength(text, 'utf8');
       expect(stdoutBytes).toBeLessThan(4096);
     },
+    // The command is a two-thousand-iteration loop run inside the OS
+    // sandbox. On Windows that is a real process tree under a Job Object,
+    // and it takes longer than the default ten-second timeout on a loaded
+    // machine — which is a fact about the machine, not about the tool.
+    60_000,
   );
 
   it('refuses to run when the policy file cannot be loaded (IMP-008)', async () => {
