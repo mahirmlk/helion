@@ -1,7 +1,7 @@
 import type { ModelProvider, PermissionEngine, Tool } from '@helion/agent-core';
-import { StaticPermissionEngine } from '@helion/permissions';
+import { PermissionLocalStore, PersistentPermissionEngine } from '@helion/permissions';
 import { SessionStore } from '@helion/sessions';
-import { projectSessionsDir } from '../lib/paths.js';
+import { defaultConfigDir, ensureProjectSessionsDir } from '../lib/paths.js';
 import { loadRuntimePermissions } from '../lib/permissions.js';
 import { StreamPainter } from '../render/stream-painter.js';
 import { runHeadless } from './headless.js';
@@ -71,7 +71,11 @@ export async function runRun(flags: RunFlags): Promise<void> {
       cwd: flags.cwd,
       ...(flags.permissionsPath !== undefined ? { explicitPath: flags.permissionsPath } : {}),
     });
-    permissions = new StaticPermissionEngine(loaded.rules);
+    permissions = new PersistentPermissionEngine(
+      loaded.rules,
+      PermissionLocalStore.forProject(flags.cwd, defaultConfigDir()),
+      loaded.hasConfiguredDefault ? loaded.defaultDecision : undefined,
+    );
   } catch (err) {
     process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
     process.exitCode = 1;
@@ -97,11 +101,10 @@ export async function runRun(flags: RunFlags): Promise<void> {
   const rules = await loadProjectRules(flags.cwd).catch(() => undefined);
   const repoMap = (await repoMapFor(flags.cwd).catch(() => null)) ?? undefined;
 
-  // `--persist` and `--record` write into a session. Without one they
-  // would silently do nothing, so a session id is generated — and printed,
-  // because the user needs it to resume the session afterwards.
+  // Every run gets a session id for its durable mutation journal and audit
+  // records. Only `--persist` stores the conversation transcript.
   let sessionId = flags.sessionId;
-  if (!sessionId && (flags.persist || flags.record)) {
+  if (!sessionId) {
     sessionId = `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
     process.stderr.write(`helion: session ${sessionId}\n`);
   }
@@ -117,7 +120,7 @@ export async function runRun(flags: RunFlags): Promise<void> {
     // whole Desktop app down over a directory.
     let store: SessionStore | undefined;
     try {
-      const candidate = new SessionStore(projectSessionsDir(flags.cwd, flags.dataDir));
+      const candidate = new SessionStore(ensureProjectSessionsDir(flags.cwd, flags.dataDir));
       await candidate.init();
       store = candidate;
       if (store.usedFallbackDir) {
@@ -152,6 +155,7 @@ export async function runRun(flags: RunFlags): Promise<void> {
         permissions,
         ...(store ? { sessionStore: store } : {}),
         sessionId,
+        ...(flags.plan !== undefined ? { plan: flags.plan } : {}),
         ...(flags.ipc ? { ipc: flags.ipc } : {}),
       });
       process.exitCode = code;

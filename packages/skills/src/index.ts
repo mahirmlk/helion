@@ -39,7 +39,7 @@ function builtinSkillsDir(): string {
 }
 
 export async function loadSkills(
-  opts: { cwd?: string; configDir?: string } = {},
+  opts: { cwd?: string; configDir?: string; extraDirs?: readonly string[] } = {},
 ): Promise<Skill[]> {
   const cwd = opts.cwd ?? process.cwd();
   const configDir = opts.configDir ?? path.join(os.homedir(), '.config', 'helion');
@@ -48,6 +48,7 @@ export async function loadSkills(
     { dir: builtinSkillsDir(), source: 'builtin' as const },
     { dir: path.join(configDir, 'skills'), source: 'user' as const },
     { dir: path.join(cwd, '.helion', 'skills'), source: 'project' as const },
+    ...(opts.extraDirs ?? []).map((dir) => ({ dir, source: 'user' as const })),
   ]) {
     if (!(await fileExists(dir))) continue;
     const files = await fsp.readdir(dir);

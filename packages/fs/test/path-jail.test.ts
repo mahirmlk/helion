@@ -1,6 +1,29 @@
+import { promises as fsp } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { InvalidPathError, PathEscapeError, isWithin, resolveWithin } from '../src/path-jail.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  InvalidPathError,
+  PathEscapeError,
+  isWithin,
+  resolveReal,
+  resolveWithin,
+} from '../src/path-jail.js';
+
+const tempRoots: string[] = [];
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await Promise.all(
+    tempRoots.splice(0).map((root) => fsp.rm(root, { recursive: true, force: true })),
+  );
+});
+
+async function makeRoot(): Promise<string> {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-path-jail-'));
+  tempRoots.push(root);
+  return root;
+}
 
 const ROOT = process.platform === 'win32' ? 'C:\\projects\\myapp' : '/projects/myapp';
 
@@ -82,5 +105,21 @@ describe('isWithin', () => {
   it('returns false for a parent', () => {
     const parent = process.platform === 'win32' ? 'C:\\projects' : '/projects';
     expect(isWithin(parent, ROOT)).toBe(false);
+  });
+});
+
+describe('resolveReal', () => {
+  it('allows a missing leaf when the existing root is canonical', async () => {
+    const root = await makeRoot();
+    await expect(resolveReal('new/file.txt', root)).resolves.toBe(
+      path.join(root, 'new', 'file.txt'),
+    );
+  });
+
+  it('fails closed when an ancestor check has an ambiguous I/O error', async () => {
+    const root = await makeRoot();
+    const denied = Object.assign(new Error('permission denied'), { code: 'EACCES' });
+    vi.spyOn(fsp, 'access').mockRejectedValue(denied);
+    await expect(resolveReal('missing.txt', root)).rejects.toBe(denied);
   });
 });

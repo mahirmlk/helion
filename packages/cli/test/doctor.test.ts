@@ -45,6 +45,14 @@ describe('runDoctor', () => {
     expect(perms?.message).toContain('no permission rules configured');
   });
 
+  it('reports actual sandbox capabilities and shell availability', async () => {
+    const report = await runDoctor({ cwd: tmpRoot });
+    const sandbox = report.results.find((r) => r.name === 'sandbox');
+    expect(sandbox).toBeDefined();
+    expect(sandbox?.details?.join('\n')).toContain('filesystem reads outside workspace:');
+    expect(sandbox?.details?.join('\n')).toContain('network:');
+  });
+
   it('reports the project permissions.json as not applied by default', async () => {
     const { promises: fsp } = await import('node:fs');
     const path = await import('node:path');

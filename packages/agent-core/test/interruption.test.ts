@@ -1,7 +1,12 @@
 import type { SessionStore } from '@helion/sessions';
 import { describe, expect, it } from 'vitest';
 import type { AgentEvent } from '../src/events.js';
-import { Agent, AutoApprovePermissionEngine } from '../src/index.js';
+import {
+  Agent,
+  AutoApprovePermissionEngine,
+  createReviewTool,
+  createSubagentTool,
+} from '../src/index.js';
 import type { CompletionChunk, CompletionRequest, ModelProvider } from '../src/provider.js';
 import type { Message, Tool, ToolContext } from '../src/types.js';
 import { NullProvider } from './fixtures/null-provider.js';
@@ -27,6 +32,43 @@ class HangMidStreamProvider implements ModelProvider {
       req.signal.addEventListener('abort', () => resolve(), { once: true });
     });
     throw new Error('stream aborted');
+  }
+
+  estimateTokens(_text: string): number {
+    return 0;
+  }
+
+  async countTokens(_text: string): Promise<number> {
+    return 0;
+  }
+}
+
+class ReviewWaitingProvider implements ModelProvider {
+  readonly id = 'custom' as const;
+  readonly model = 'null/review-wait';
+  readonly capabilities = {
+    toolCalling: 'native' as const,
+    streaming: 'sse' as const,
+    maxContextTokens: 200_000,
+    supportsImages: true,
+    supportsPromptCache: false,
+  };
+
+  started!: () => void;
+  readonly startedSignal = new Promise<void>((resolve) => {
+    this.started = resolve;
+  });
+  receivedSignal: AbortSignal | undefined;
+
+  async *complete(request: CompletionRequest): AsyncIterable<CompletionChunk> {
+    this.receivedSignal = request.signal;
+    yield { type: 'message_start' };
+    this.started();
+    await new Promise<void>((resolve) => {
+      if (request.signal.aborted) return resolve();
+      request.signal.addEventListener('abort', () => resolve(), { once: true });
+    });
+    throw new Error('review provider interrupted');
   }
 
   estimateTokens(_text: string): number {
@@ -200,4 +242,154 @@ describe('graceful interruption', () => {
       expect(end.reason).toBe('completed');
     }
   });
+
+  it('propagates a parent timeout to the reviewer provider', async () => {
+    const reviewerProvider = new ReviewWaitingProvider();
+    const parentProvider = new NullProvider({
+      scripts: [
+        {
+          toolCalls: [{ id: 'review', name: 'review', arguments: { target: 'diff' } }],
+          finishReason: 'tool_use',
+        },
+        { textDeltas: ['parent resumed'], finishReason: 'stop' },
+      ],
+    });
+    const agent = new Agent({
+      provider: parentProvider,
+      tools: [createReviewTool({ tools: [], provider: reviewerProvider })],
+      permissions: new AutoApprovePermissionEngine(),
+      systemPrompt: 'sys',
+      toolTimeoutMs: 50,
+    });
+
+    const run = (async () => {
+      const events: AgentEvent[] = [];
+      for await (const event of agent.run([{ role: 'user', content: 'review the diff' }])) {
+        events.push(event);
+      }
+      return events;
+    })();
+    await reviewerProvider.startedSignal;
+    const events = await run;
+
+    expect(reviewerProvider.receivedSignal?.aborted).toBe(true);
+    expect(events.find(isToolResult)).toMatchObject({
+      type: 'tool_result',
+      is_error: true,
+      error_code: 'E_TOOL_TIMEOUT',
+    });
+  });
+
+  it('propagates a parent abort to the reviewer provider', async () => {
+    const reviewerProvider = new ReviewWaitingProvider();
+    const parentProvider = new NullProvider({
+      scripts: [
+        {
+          toolCalls: [{ id: 'review', name: 'review', arguments: { target: 'diff' } }],
+          finishReason: 'tool_use',
+        },
+      ],
+    });
+    const controller = new AbortController();
+    const agent = new Agent({
+      provider: parentProvider,
+      tools: [createReviewTool({ tools: [], provider: reviewerProvider })],
+      permissions: new AutoApprovePermissionEngine(),
+      systemPrompt: 'sys',
+      abortSignal: controller.signal,
+    });
+
+    const run = (async () => {
+      const events: AgentEvent[] = [];
+      for await (const event of agent.run([{ role: 'user', content: 'review the diff' }])) {
+        events.push(event);
+      }
+      return events;
+    })();
+    await reviewerProvider.startedSignal;
+    controller.abort();
+    const events = await run;
+
+    expect(reviewerProvider.receivedSignal?.aborted).toBe(true);
+    expect(events.find(isToolResult)).toMatchObject({
+      type: 'tool_result',
+      is_error: true,
+      error_code: 'E_TOOL_ABORTED',
+    });
+    expect(events.at(-1)).toMatchObject({ type: 'session_end', reason: 'aborted' });
+  });
+
+  it.each(['timeout', 'abort'] as const)(
+    'revokes a delegated effect after parent %s',
+    async (cause) => {
+      let markStarted!: () => void;
+      let releaseChild!: () => void;
+      let recordAttempt!: (authorized: boolean) => void;
+      const started = new Promise<void>((resolve) => {
+        markStarted = resolve;
+      });
+      const release = new Promise<void>((resolve) => {
+        releaseChild = resolve;
+      });
+      const attempted = new Promise<boolean>((resolve) => {
+        recordAttempt = resolve;
+      });
+      const childTool: Tool = {
+        name: 'child_effect',
+        description: 'A delayed child effect',
+        parameters: { type: 'object', properties: {}, additionalProperties: false },
+        authorizeEffectAtExecution: true,
+        execute: async (_args, ctx) => {
+          markStarted();
+          await release;
+          const action = ctx.approvedActions?.[0];
+          const authorized =
+            action !== undefined && (await (ctx.authorizeEffect?.(action) ?? false));
+          recordAttempt(authorized);
+          return 'child finished';
+        },
+      };
+      const childProvider = new NullProvider({
+        scripts: [
+          {
+            toolCalls: [{ id: 'child-call', name: 'child_effect', arguments: {} }],
+            finishReason: 'tool_use',
+          },
+          { textDeltas: ['child done'], finishReason: 'stop' },
+        ],
+      });
+      const parentProvider = new NullProvider({
+        scripts: [
+          {
+            toolCalls: [{ id: 'delegate', name: 'subagent', arguments: { task: 'run child' } }],
+            finishReason: 'tool_use',
+          },
+          { textDeltas: ['parent done'], finishReason: 'stop' },
+        ],
+      });
+      const controller = new AbortController();
+      const agent = new Agent({
+        permissions: new AutoApprovePermissionEngine(),
+        provider: parentProvider,
+        tools: [createSubagentTool({ tools: [childTool], provider: childProvider })],
+        systemPrompt: 'sys',
+        abortSignal: controller.signal,
+        ...(cause === 'timeout' ? { toolTimeoutMs: 500 } : {}),
+      });
+
+      const run = (async () => {
+        const events: AgentEvent[] = [];
+        for await (const event of agent.run([{ role: 'user', content: 'delegate' }])) {
+          events.push(event);
+        }
+        return events;
+      })();
+      await started;
+      if (cause === 'abort') controller.abort();
+      await run;
+      releaseChild();
+
+      await expect(attempted).resolves.toBe(false);
+    },
+  );
 });

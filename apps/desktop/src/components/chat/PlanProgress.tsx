@@ -34,30 +34,32 @@ export function PlanProgress(): React.ReactElement | null {
 
   return (
     <section className="plan-progress" aria-label="Plan progress">
-      <div className="plan-progress-head">
-        <span className="plan-progress-title">Plan</span>
-        <span className="plan-progress-meta">{meta}</span>
+      <div className="plan-progress-card">
+        <div className="plan-progress-head">
+          <span className="plan-progress-title">Plan</span>
+          <span className="plan-progress-meta">{meta}</span>
+        </div>
+        <div
+          className="plan-progress-bar"
+          role="progressbar"
+          aria-valuenow={completion}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-label={`Plan completion: ${completion}%`}
+        >
+          <div className="plan-progress-bar-fill" style={{ width: `${completion}%` }} />
+        </div>
+        <ol className="plan-progress-steps">
+          {steps.map((step) => (
+            <li key={step.id} className={`plan-progress-step plan-progress-step-${step.status}`}>
+              <span className="plan-progress-glyph" aria-hidden="true">
+                {STEP_GLYPHS[step.status]}
+              </span>
+              <span className="plan-progress-tool">{step.tool}</span>
+            </li>
+          ))}
+        </ol>
       </div>
-      <div
-        className="plan-progress-bar"
-        role="progressbar"
-        aria-valuenow={completion}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-label={`Plan completion: ${completion}%`}
-      >
-        <div className="plan-progress-bar-fill" style={{ width: `${completion}%` }} />
-      </div>
-      <ol className="plan-progress-steps">
-        {steps.map((step) => (
-          <li key={step.id} className={`plan-progress-step plan-progress-step-${step.status}`}>
-            <span className="plan-progress-glyph" aria-hidden="true">
-              {STEP_GLYPHS[step.status]}
-            </span>
-            <span className="plan-progress-tool">{step.tool}</span>
-          </li>
-        ))}
-      </ol>
     </section>
   );
 }

@@ -50,6 +50,8 @@ export function TasksView(): React.ReactElement {
   const startSession = useAppStore((s) => s.startSession);
   const cwd = useAppStore((s) => s.cwd);
   const navigate = useAppStore((s) => s.navigate);
+  const queue = useAppStore((s) => s.queue);
+  const queuePaused = useAppStore((s) => s.queuePaused);
 
   const sessionTitle =
     id === null ? 'Session' : sessionDisplayTitle({ sessionId: id, messages, sessions, overrides });
@@ -66,8 +68,29 @@ export function TasksView(): React.ReactElement {
         currentAction,
         runStartedAt,
         pendingPermission,
+        // The composer's real follow-up queue, scoped to the session and
+        // workspace each entry was stamped with at enqueue time.
+        queued: queue.map((entry) => ({
+          id: entry.id,
+          title: truncate(entry.text, 80),
+          status: 'queued' as const,
+          sessionId: entry.sessionId ?? undefined,
+          prompt: entry.text,
+          currentAction: queuePaused ? 'Queue paused' : undefined,
+          startedAt: entry.createdAt,
+        })),
       }),
-    [running, id, sessionTitle, prompt, currentAction, runStartedAt, pendingPermission],
+    [
+      running,
+      id,
+      sessionTitle,
+      prompt,
+      currentAction,
+      runStartedAt,
+      pendingPermission,
+      queue,
+      queuePaused,
+    ],
   );
 
   const hasActive = tasks.length > 0;
@@ -167,8 +190,14 @@ export function TasksView(): React.ReactElement {
                       <Button
                         variant="danger"
                         size="sm"
-                        disabled={task.sessionId === undefined || task.status === 'queued'}
-                        onClick={() => void stopSession()}
+                        disabled={
+                          task.sessionId === undefined ||
+                          task.sessionId !== id ||
+                          task.status === 'queued'
+                        }
+                        onClick={() => {
+                          if (task.sessionId !== undefined) void stopSession(task.sessionId);
+                        }}
                       >
                         Stop
                       </Button>

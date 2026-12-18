@@ -1,7 +1,27 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAppStore } from '../../state/store.js';
-import { UtilityPanel, useUtilityPanelState } from './UtilityPanel.js';
+import { UtilityPanel, deriveReadSources, useUtilityPanelState } from './UtilityPanel.js';
+
+const getGitBranchMock = vi.fn(async (_cwd: string): Promise<string | null> => null);
+const getSandboxStatusMock = vi.fn(async () => ({
+  backend: 'WindowsAppContainer' as const,
+  shellAllowed: true,
+  backendName: 'AppContainer + Job Object',
+  guarantee: 'workspace-scoped',
+  allowNetwork: false,
+  policyPath: '',
+  policyLoaded: true,
+}));
+
+vi.mock('../../state/ipc.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../state/ipc.js')>();
+  return {
+    ...original,
+    getGitBranch: (cwd: string) => getGitBranchMock(cwd),
+    getSandboxStatus: () => getSandboxStatusMock(),
+  };
+});
 
 afterEach(() => cleanup());
 
@@ -9,9 +29,16 @@ beforeEach(() => {
   useAppStore.setState({
     cwd: '',
     changedFiles: [],
-    available: true,
-    terminals: [],
-    activeTerminalId: null,
+    changeRecords: [],
+    agentActions: [],
+    running: false,
+    error: null,
+    turnOutcome: null,
+    sessionMode: null,
+    model: null,
+    runStartedAt: null,
+    runEndedAt: null,
+    lastUsage: null,
   });
   window.localStorage.clear();
 });
@@ -32,10 +59,10 @@ function Harness(): React.ReactElement {
 }
 
 describe('useUtilityPanelState', () => {
-  it('starts expanded on the files tab', () => {
+  it('starts expanded on the outputs tab', () => {
     render(<Harness />);
     expect(screen.getByTestId('toggle').textContent).toBe('open');
-    expect(screen.getByTestId('current-tab').textContent).toBe('files');
+    expect(screen.getByTestId('current-tab').textContent).toBe('outputs');
   });
 
   it('persists collapsed state and tab across remounts', () => {
@@ -50,44 +77,114 @@ describe('useUtilityPanelState', () => {
     expect(stored).toEqual({ collapsed: true, tab: 'diff' });
   });
 
-  it('ignores invalid persisted tab values', () => {
+  it('ignores invalid persisted tab values (including removed tabs)', () => {
     window.localStorage.setItem(
       'helion.utility.v1',
-      JSON.stringify({ collapsed: false, tab: 'bogus' }),
+      JSON.stringify({ collapsed: false, tab: 'terminal' }),
     );
     render(<Harness />);
-    expect(screen.getByTestId('current-tab').textContent).toBe('files');
+    expect(screen.getByTestId('current-tab').textContent).toBe('outputs');
   });
 });
 
-describe('UtilityPanel', () => {
-  it('renders the five panel tabs', () => {
-    render(<UtilityPanel tab="files" onTabChange={() => {}} onCollapse={() => {}} />);
-    for (const id of ['files', 'preview', 'diff', 'terminal', 'inspector']) {
+describe('UtilityPanel tray', () => {
+  it('renders the outputs/run/sources/files/diff tabs', () => {
+    render(<UtilityPanel tab="outputs" onTabChange={() => {}} onCollapse={() => {}} />);
+    for (const id of ['outputs', 'run', 'sources', 'files', 'diff']) {
       expect(screen.getByTestId(`utility-tab-${id}`)).toBeDefined();
     }
+    expect(screen.queryByTestId('utility-tab-terminal')).toBeNull();
+    expect(screen.queryByTestId('utility-tab-preview')).toBeNull();
+    expect(screen.queryByTestId('utility-tab-inspector')).toBeNull();
+  });
+
+  it('lists confirmed outputs and opens the file on click', () => {
+    useAppStore.setState({
+      changeRecords: [{ path: 'src/a.ts', toolCallId: 'tc-1', toolName: 'write_file' }],
+    });
+    render(<UtilityPanel tab="outputs" onTabChange={() => {}} onCollapse={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: /src\/a\.ts/ }));
+    expect(useAppStore.getState().route.name).toBe('files');
+  });
+
+  it('states plainly when there are no confirmed outputs yet', () => {
+    render(<UtilityPanel tab="outputs" onTabChange={() => {}} onCollapse={() => {}} />);
+    expect(screen.getByText('No confirmed outputs yet')).toBeDefined();
+    expect(screen.getByText(/Proposed edits do not count/)).toBeDefined();
+  });
+
+  it('shows run facts with token provenance and cost source', async () => {
+    useAppStore.setState({
+      model: 'test-model',
+      sessionMode: 'build',
+      runStartedAt: 1_000,
+      runEndedAt: 66_000,
+      turnOutcome: { kind: 'completed', reason: 'end_turn', checks: 'passed' },
+      lastUsage: {
+        inputTokens: 100,
+        outputTokens: 50,
+        cacheReadTokens: 10,
+        cacheCreationTokens: 0,
+        costUsd: 0.0012,
+        tokenSource: 'provider',
+        costSource: 'catalog_estimate',
+      },
+      agentActions: [
+        {
+          id: 'a1',
+          toolName: 'read_file',
+          label: 'Read src/x.ts',
+          target: 'src/x.ts',
+          status: 'done',
+        },
+      ],
+      changeRecords: [{ path: 'src/x.ts', toolCallId: 'tc-9', toolName: 'edit_file' }],
+    });
+    render(<UtilityPanel tab="run" onTabChange={() => {}} onCollapse={() => {}} />);
+    expect(screen.getByText(/Completed · checks passed/)).toBeDefined();
+    expect(screen.getByText('test-model')).toBeDefined();
+    expect(screen.getByText(/provider: in 110 \/ out 50/)).toBeDefined();
+    expect(screen.getByText(/~\$0\.0012 estimate/)).toBeDefined();
+    expect(screen.getByText('01:05')).toBeDefined();
+    expect(await screen.findByText('Shell network disabled')).toBeDefined();
+  });
+
+  it('shows the workspace branch in run facts when reported', async () => {
+    getGitBranchMock.mockResolvedValue('feat/run-facts');
+    useAppStore.setState({ cwd: '/proj' });
+    render(<UtilityPanel tab="run" onTabChange={() => {}} onCollapse={() => {}} />);
+    expect(await screen.findByText('feat/run-facts')).toBeDefined();
+  });
+
+  it('distinguishes missing cost from zero', () => {
+    useAppStore.setState({
+      lastUsage: {
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheCreationTokens: 0,
+        costUsd: 0,
+        tokenSource: 'estimated',
+        costSource: 'unavailable',
+      },
+    });
+    render(<UtilityPanel tab="run" onTabChange={() => {}} onCollapse={() => {}} />);
+    expect(screen.getByText('Unavailable')).toBeDefined();
+  });
+
+  it('derives read sources from read actions, deduped', () => {
+    const sources = deriveReadSources([
+      { id: '1', toolName: 'read_file', label: 'Read a.ts', target: 'a.ts', status: 'done' },
+      { id: '2', toolName: 'read_file', label: 'Read a.ts', target: 'a.ts', status: 'done' },
+      { id: '3', toolName: 'write_file', label: 'Write b.ts', target: 'b.ts', status: 'done' },
+      { id: '4', toolName: 'bash', label: 'Run ls', target: null, status: 'done' },
+    ]);
+    expect(sources).toEqual(['a.ts']);
   });
 
   it('renders FilesView on the files tab', () => {
     render(<UtilityPanel tab="files" onTabChange={() => {}} onCollapse={() => {}} />);
     expect(screen.getByText('No workspace yet')).toBeDefined();
-  });
-
-  it('renders the terminal honest-unavailable state and marks the terminal unavailable', () => {
-    render(<UtilityPanel tab="terminal" onTabChange={() => {}} onCollapse={() => {}} />);
-    expect(screen.getByText('Terminal requires sidecar support (not yet available)')).toBeDefined();
-    expect(useAppStore.getState().available).toBe(false);
-    expect(
-      (screen.getByRole('button', { name: 'New terminal' }) as HTMLButtonElement).disabled,
-    ).toBe(true);
-  });
-
-  it('renders honest empty states for preview and inspector', () => {
-    render(<UtilityPanel tab="preview" onTabChange={() => {}} onCollapse={() => {}} />);
-    expect(screen.getByText('Preview is not yet available')).toBeDefined();
-    cleanup();
-    render(<UtilityPanel tab="inspector" onTabChange={() => {}} onCollapse={() => {}} />);
-    expect(screen.getByText('Inspector is not yet available')).toBeDefined();
   });
 
   it('forwards tab selection and collapse to the callbacks', () => {

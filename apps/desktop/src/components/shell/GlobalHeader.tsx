@@ -3,7 +3,6 @@ import { useEffect, useState } from 'react';
 import type React from 'react';
 import { useMenuAnchor } from '../../lib/menu-anchor.js';
 import { pickProjectFolder } from '../../lib/project-dialog.js';
-import { getRecentModels, pushRecentModel } from '../../lib/recent-models.js';
 import { type AppInfo, deleteSession } from '../../state/ipc.js';
 import { deriveAgentStatus, sessionDisplayTitle } from '../../state/slices/workspace.js';
 import { useAppStore } from '../../state/store.js';
@@ -20,12 +19,13 @@ import {
   IconButton,
   IconChevronDown,
   IconClose,
-  IconCommand,
+  IconEdit,
   IconLogoMark,
   IconMoreHorizontal,
+  IconPanelLeft,
   IconPanelRight,
+  IconSearch,
   IconSettings,
-  Input,
   Menu,
   type MenuEntry,
   Popover,
@@ -34,9 +34,9 @@ import {
 } from '../../ui/index.js';
 import { useNotifier } from '../overlays/toastBridge.js';
 import { RenameDialog } from './RenameDialog.js';
-import type { LayoutMode } from './layout.js';
+import { SwitchModelDialog } from './SwitchModelDialog.js';
 
-type SidecarStatus = 'checking' | 'ready' | 'missing' | 'unknown';
+type SidecarStatus = 'checking' | 'ready' | 'starting' | 'missing' | 'unknown';
 
 const STATUS_META = {
   ready: { label: 'Ready', tone: 'success' as const, glyph: '\u25CF' },
@@ -56,18 +56,25 @@ function basename(p: string): string {
   return slash === -1 ? norm : norm.slice(slash + 1);
 }
 
+const MOD_KEY_HINT =
+  typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl+K';
+
 export type GlobalHeaderProps = {
   appInfo: AppInfo | null;
   sidecar: SidecarStatus;
-  layoutMode: LayoutMode;
-  onToggleContext(): void;
+  sessionsOpen?: boolean | undefined;
+  utilityOpen?: boolean | undefined;
+  onToggleSessions(): void;
+  onToggleUtility(): void;
 };
 
 export function GlobalHeader({
   appInfo,
   sidecar,
-  layoutMode,
-  onToggleContext,
+  sessionsOpen,
+  utilityOpen,
+  onToggleSessions,
+  onToggleUtility,
 }: GlobalHeaderProps): React.ReactElement {
   const id = useAppStore((s) => s.id);
   const model = useAppStore((s) => s.model);
@@ -84,7 +91,7 @@ export function GlobalHeader({
   const lastEventLabel = useAppStore((s) => s.lastEventLabel);
   const navigate = useAppStore((s) => s.navigate);
   const startSession = useAppStore((s) => s.startSession);
-  const switchToModel = useAppStore((s) => s.switchToModel);
+
   const renameSession = useAppStore((s) => s.renameSession);
   const togglePin = useAppStore((s) => s.togglePin);
   const archiveSession = useAppStore((s) => s.archiveSession);
@@ -100,8 +107,6 @@ export function GlobalHeader({
   const [quickSettingsOpen, setQuickSettingsOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [switchModelOpen, setSwitchModelOpen] = useState(false);
-  const [switchModelValue, setSwitchModelValue] = useState('');
-  const [recentModels, setRecentModels] = useState<string[]>(() => getRecentModels());
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [pendingSwitch, setPendingSwitch] = useState<string | null>(null);
@@ -158,15 +163,6 @@ export function GlobalHeader({
     } finally {
       setDeleteBusy(false);
     }
-  };
-
-  const confirmSwitchModel = (value: string): void => {
-    const trimmed = value.trim();
-    if (trimmed.length === 0) return;
-    pushRecentModel(trimmed);
-    setRecentModels(getRecentModels());
-    void switchToModel(trimmed);
-    setSwitchModelOpen(false);
   };
 
   const identityEntries: MenuEntry[] = [
@@ -254,10 +250,7 @@ export function GlobalHeader({
     {
       id: 'switch-model',
       label: 'Switch model\u2026',
-      onSelect: () => {
-        setSwitchModelValue(model ?? '');
-        setSwitchModelOpen(true);
-      },
+      onSelect: () => setSwitchModelOpen(true),
     },
   ];
 
@@ -265,75 +258,92 @@ export function GlobalHeader({
 
   return (
     <header className="global-header" data-testid="title-bar">
-      <button
-        type="button"
-        className="header-identity"
-        aria-haspopup="menu"
-        onClick={identityMenu.openFrom}
-      >
-        <IconLogoMark size={18} />
-        <span>Helion</span>
-      </button>
-      <button
-        type="button"
-        className="header-project"
-        aria-haspopup="menu"
-        onClick={projectMenu.openFrom}
-        title={cwd || undefined}
-      >
-        {cwd ? basename(cwd) : 'No project'}
-        <IconChevronDown size={16} />
-      </button>
-      <button
-        type="button"
-        className="header-session"
-        aria-haspopup="menu"
-        onClick={sessionMenu.openFrom}
-      >
-        <span className="header-session-title">{sessionTitle}</span>
-        <IconMoreHorizontal size={16} />
-      </button>
-      <span className="header-spacer" />
-      {layoutMode === 'narrow' ? (
-        <IconButton label="Toggle context sidebar" onClick={onToggleContext}>
-          <IconPanelRight size={16} />
+      <div className="header-left">
+        <IconButton
+          label="Toggle session list"
+          aria-expanded={sessionsOpen ?? false}
+          onClick={onToggleSessions}
+        >
+          <IconPanelLeft size={16} />
         </IconButton>
-      ) : null}
+        <button
+          type="button"
+          className="header-identity"
+          aria-haspopup="menu"
+          onClick={identityMenu.openFrom}
+        >
+          <IconLogoMark size={18} />
+          <span>Helion</span>
+        </button>
+        <button
+          type="button"
+          className="header-project"
+          aria-haspopup="menu"
+          onClick={projectMenu.openFrom}
+          title={cwd || undefined}
+        >
+          {cwd ? basename(cwd) : 'No project'}
+          <IconChevronDown size={16} />
+        </button>
+        <button
+          type="button"
+          className="header-session"
+          aria-haspopup="menu"
+          onClick={sessionMenu.openFrom}
+        >
+          <span className="header-session-title">{sessionTitle}</span>
+          <IconMoreHorizontal size={16} />
+        </button>
+      </div>
       <button
         type="button"
-        className={`header-status header-status-${status}`}
-        aria-haspopup="dialog"
-        aria-expanded={statusOpen}
-        onClick={() => setStatusOpen((open) => !open)}
-      >
-        <StatusDot
-          tone={statusMeta.tone}
-          pulse={status === 'working'}
-          label={`Agent status: ${statusMeta.label}`}
-        />
-        <span>{statusMeta.label}</span>
-      </button>
-      <button
-        type="button"
-        className="header-model"
-        aria-haspopup="menu"
-        onClick={modelMenu.openFrom}
-      >
-        {model ?? 'Model'}
-        <IconChevronDown size={16} />
-      </button>
-      <button
-        type="button"
-        className="header-command"
+        className="header-search"
+        aria-label="Search or jump to"
         aria-haspopup="dialog"
         onClick={() => openOverlay('commandCenter')}
       >
-        <IconCommand size={16} />
-        <span>{'\u2318K'}</span>
+        <IconSearch size={16} />
+        <span className="header-search-placeholder">Search or jump to…</span>
+        <span className="header-search-kbd">{MOD_KEY_HINT}</span>
       </button>
-      <IconButton label="Open settings" onClick={() => setQuickSettingsOpen(true)}>
-        <IconSettings size={16} />
-      </IconButton>
+      <div className="header-right">
+        <button
+          type="button"
+          className={`header-status header-status-${status}`}
+          aria-haspopup="dialog"
+          aria-expanded={statusOpen}
+          onClick={() => setStatusOpen((open) => !open)}
+        >
+          <StatusDot
+            tone={statusMeta.tone}
+            pulse={status === 'working'}
+            label={`Agent status: ${statusMeta.label}`}
+          />
+          <span>{statusMeta.label}</span>
+        </button>
+        <button
+          type="button"
+          className="header-model"
+          aria-haspopup="menu"
+          onClick={modelMenu.openFrom}
+        >
+          {model ?? 'Model'}
+          <IconChevronDown size={16} />
+        </button>
+        <IconButton label="New session" onClick={() => openOverlay('newSession')}>
+          <IconEdit size={16} />
+        </IconButton>
+        <IconButton
+          label="Toggle utility panel"
+          aria-expanded={utilityOpen ?? false}
+          onClick={onToggleUtility}
+        >
+          <IconPanelRight size={16} />
+        </IconButton>
+        <IconButton label="Open settings" onClick={() => setQuickSettingsOpen(true)}>
+          <IconSettings size={16} />
+        </IconButton>
+      </div>
 
       <Menu
         open={identityMenu.isOpen}
@@ -390,9 +400,35 @@ export function GlobalHeader({
           <span className="status-popover-label">Token usage</span>
           <span>
             {lastUsage
-              ? `${formatTokens(lastUsage.inputTokens + lastUsage.outputTokens)} (in ${formatTokens(lastUsage.inputTokens)} / out ${formatTokens(lastUsage.outputTokens)})`
+              ? `${lastUsage.tokenSource}: ${formatTokens(lastUsage.inputTokens + lastUsage.cacheReadTokens + lastUsage.cacheCreationTokens + lastUsage.outputTokens)} total (in ${formatTokens(lastUsage.inputTokens + lastUsage.cacheReadTokens + lastUsage.cacheCreationTokens)} / out ${formatTokens(lastUsage.outputTokens)})`
               : '\u2014'}
           </span>
+        </div>
+        <div className="status-popover-row">
+          <span className="status-popover-label">Cost</span>
+          <span>
+            {lastUsage
+              ? lastUsage.costSource === 'catalog_estimate'
+                ? `~$${lastUsage.costUsd.toFixed(4)} estimate`
+                : 'Unavailable'
+              : '—'}
+          </span>
+        </div>
+        <div className="status-popover-row">
+          <span className="status-popover-label">Sandbox</span>
+          <span>{appInfo?.sandboxStatus?.backendName ?? 'unknown'}</span>
+        </div>
+        <div className="status-popover-row">
+          <span className="status-popover-label">Containment</span>
+          <span>{appInfo?.sandboxStatus?.guarantee ?? 'unknown'}</span>
+        </div>
+        <div className="status-popover-row">
+          <span className="status-popover-label">Session</span>
+          <span>{id ?? '—'}</span>
+        </div>
+        <div className="status-popover-row">
+          <span className="status-popover-label">Directory</span>
+          <span title={cwd || undefined}>{cwd || '—'}</span>
         </div>
         <div className="status-popover-row">
           <span className="status-popover-label">Last event</span>
@@ -414,41 +450,11 @@ export function GlobalHeader({
         onClose={() => setRenameOpen(false)}
       />
 
-      <Dialog
+      <SwitchModelDialog
         open={switchModelOpen}
         onClose={() => setSwitchModelOpen(false)}
-        title="Switch model"
-        onConfirm={() => confirmSwitchModel(switchModelValue)}
-        footer={
-          <Button variant="secondary" onClick={() => setSwitchModelOpen(false)}>
-            Cancel
-          </Button>
-        }
-      >
-        {recentModels.length > 0 ? (
-          <div className="model-recent">
-            <span className="model-recent-label">Recent</span>
-            <div className="model-recent-list">
-              {recentModels.map((entry) => (
-                <button
-                  key={entry}
-                  type="button"
-                  className="model-recent-item"
-                  onClick={() => confirmSwitchModel(entry)}
-                >
-                  {entry}
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : null}
-        <Input
-          value={switchModelValue}
-          onChange={(e) => setSwitchModelValue(e.target.value)}
-          label="Model id"
-          placeholder="e.g. claude-sonnet-4-5"
-        />
-      </Dialog>
+        currentModel={model}
+      />
 
       <Dialog
         open={confirmDelete}

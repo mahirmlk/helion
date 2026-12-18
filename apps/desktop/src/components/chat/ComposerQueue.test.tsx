@@ -6,7 +6,14 @@ import { QueueEffects } from '../overlays/QueueEffects.js';
 import { Composer } from './Composer.js';
 
 function queued(text: string): QueuedMessage {
-  return { id: `q_${text}`, text, createdAt: 0 };
+  return {
+    id: `q_${text}`,
+    text,
+    createdAt: 0,
+    sessionId: 's1',
+    cwd: '/proj',
+    generation: null,
+  };
 }
 
 afterEach(() => cleanup());
@@ -21,19 +28,30 @@ beforeEach(() => {
     queue: [],
     queuePaused: false,
     history: [],
-    sendUserMessage: vi.fn().mockResolvedValue(undefined),
+    sendUserMessage: vi.fn().mockResolvedValue(true),
     startSession: vi.fn().mockResolvedValue(undefined),
     stopSession: vi.fn().mockResolvedValue(undefined),
   });
 });
 
 describe('Composer queue', () => {
-  it('queues instead of sending on plain Enter while running', () => {
+  it('treats plain Enter as a newline while running (queue is explicit)', () => {
     useAppStore.setState({ running: true });
     render(<Composer />);
     const textarea = screen.getByLabelText('Message Helion');
     fireEvent.change(textarea, { target: { value: 'follow up task' } });
     fireEvent.keyDown(textarea, { key: 'Enter' });
+    expect(useAppStore.getState().queue).toHaveLength(0);
+    expect(useAppStore.getState().draft).toBe('follow up task');
+    expect(useAppStore.getState().sendUserMessage).not.toHaveBeenCalled();
+  });
+
+  it('queues via the explicit Queue button while running', () => {
+    useAppStore.setState({ running: true });
+    render(<Composer />);
+    const textarea = screen.getByLabelText('Message Helion');
+    fireEvent.change(textarea, { target: { value: 'follow up task' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Queue message' }));
     expect(useAppStore.getState().queue.map((entry) => entry.text)).toEqual(['follow up task']);
     expect(useAppStore.getState().draft).toBe('');
     expect(useAppStore.getState().sendUserMessage).not.toHaveBeenCalled();
@@ -149,29 +167,35 @@ describe('Composer history recall', () => {
 });
 
 describe('QueueEffects drain', () => {
-  it('sends the next queued message when a run ends', async () => {
-    const sendUserMessage = vi.fn().mockResolvedValue(undefined);
+  const completedPassed = { kind: 'completed', reason: 'completed', checks: 'passed' } as const;
+
+  it('sends the next scoped queued message after a completed checked turn', async () => {
+    const sendUserMessage = vi.fn().mockResolvedValue(true);
     useAppStore.setState({
       running: true,
       id: 's1',
+      cwd: '/proj',
+      sessionGeneration: null,
       queuePaused: false,
+      turnOutcome: null,
       queue: [queued('next task')],
       sendUserMessage,
     });
     render(<QueueEffects />);
     await act(async () => {
-      useAppStore.setState({ running: false });
+      useAppStore.setState({ running: false, turnOutcome: completedPassed });
     });
     expect(sendUserMessage).toHaveBeenCalledWith('next task');
     expect(useAppStore.getState().queue).toHaveLength(0);
   });
 
   it('does not drain while the queue is paused', () => {
-    const sendUserMessage = vi.fn().mockResolvedValue(undefined);
+    const sendUserMessage = vi.fn().mockResolvedValue(true);
     useAppStore.setState({
       running: true,
       id: 's1',
       queuePaused: true,
+      turnOutcome: completedPassed,
       queue: [queued('held back')],
       sendUserMessage,
     });
@@ -184,11 +208,12 @@ describe('QueueEffects drain', () => {
   });
 
   it('does not drain after a failed run', () => {
-    const sendUserMessage = vi.fn().mockResolvedValue(undefined);
+    const sendUserMessage = vi.fn().mockResolvedValue(true);
     useAppStore.setState({
       running: true,
       id: 's1',
       error: 'boom',
+      turnOutcome: { kind: 'error', reason: 'error', message: 'boom' },
       queue: [queued('never sent')],
       sendUserMessage,
     });
@@ -197,5 +222,25 @@ describe('QueueEffects drain', () => {
       useAppStore.setState({ running: false });
     });
     expect(sendUserMessage).not.toHaveBeenCalled();
+  });
+
+  it('does not drain into a different session than the entry was queued for', async () => {
+    const sendUserMessage = vi.fn().mockResolvedValue(true);
+    useAppStore.setState({
+      running: true,
+      id: 's2',
+      cwd: '/proj',
+      sessionGeneration: null,
+      queuePaused: false,
+      turnOutcome: completedPassed,
+      queue: [queued('for s1')],
+      sendUserMessage,
+    });
+    render(<QueueEffects />);
+    await act(async () => {
+      useAppStore.setState({ running: false });
+    });
+    expect(sendUserMessage).not.toHaveBeenCalled();
+    expect(useAppStore.getState().queue).toHaveLength(1);
   });
 });

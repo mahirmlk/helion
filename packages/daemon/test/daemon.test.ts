@@ -187,6 +187,17 @@ describe('HelionDaemon — protocol', () => {
     client.close();
   });
 
+  it('does not let a session id move to another canonical workspace', async () => {
+    const client = await connectClient();
+    const otherWorkspace = path.join(tmpDir, 'other-workspace');
+    await fsp.mkdir(otherWorkspace);
+    await client.start('sess_scoped', tmpDir, []);
+    await expect(client.start('sess_scoped', otherWorkspace, [])).rejects.toThrow(
+      'already bound to a different workspace',
+    );
+    client.close();
+  });
+
   it('answers ping and lists active sessions', async () => {
     const client = await connectClient();
     const pong = await client.ping();
@@ -201,7 +212,7 @@ describe('HelionDaemon — protocol', () => {
     const { sink, handler } = makeSink();
     client.onEvent(handler);
     await client.subscribe('sess_1');
-    await client.start('sess_1', '/tmp', [{ role: 'user', content: 'hi' }]);
+    await client.start('sess_1', tmpDir, [{ role: 'user', content: 'hi' }]);
 
     await sink.waitFor((e) => e.type === 'session_end');
     expect(sink.count('session_start')).toBe(1);
@@ -224,7 +235,7 @@ describe('HelionDaemon — protocol', () => {
     const { sink, handler } = makeSink();
     client.onEvent(handler);
     await client.subscribe('sess_1');
-    await client.start('sess_1', '/tmp', [{ role: 'user', content: 'hi' }]);
+    await client.start('sess_1', tmpDir, [{ role: 'user', content: 'hi' }]);
 
     await sink.waitFor((e) => e.type === 'session_end');
     // Give a second terminal event a chance to arrive.
@@ -238,7 +249,7 @@ describe('HelionDaemon — protocol', () => {
     const client = await connectClient();
     const { sink, handler } = makeSink();
     client.onEvent(handler);
-    await client.start('sess_1', '/tmp', [{ role: 'user', content: 'first question' }]);
+    await client.start('sess_1', tmpDir, [{ role: 'user', content: 'first question' }]);
     await sink.waitFor((e) => e.type === 'session_end');
 
     await client.send('sess_1', { type: 'user_message', content: 'second question' });
@@ -258,7 +269,7 @@ describe('HelionDaemon — protocol', () => {
     const client = await connectClient();
     const { sink, handler } = makeSink();
     client.onEvent(handler);
-    await client.start('sess_1', '/tmp', [{ role: 'user', content: 'read a file' }]);
+    await client.start('sess_1', tmpDir, [{ role: 'user', content: 'read a file' }]);
 
     const perm = await sink.waitFor((e) => e.type === 'permission_required');
     const requestId = (perm as { requestId: string }).requestId;
@@ -287,7 +298,7 @@ describe('HelionDaemon — protocol', () => {
     const clientA = await connectClient();
     const { sink: sinkA, handler: handlerA } = makeSink();
     clientA.onEvent(handlerA);
-    await clientA.start('sess_1', '/tmp', [{ role: 'user', content: 'first question' }]);
+    await clientA.start('sess_1', tmpDir, [{ role: 'user', content: 'first question' }]);
     await sinkA.waitFor((e) => e.type === 'session_end');
 
     await clientA.send('sess_1', { type: 'user_message', content: 'second question' });
@@ -333,7 +344,7 @@ describe('HelionDaemon — protocol', () => {
     const client = await connectClient();
     const { sink, handler } = makeSink();
     client.onEvent(handler);
-    await client.start('sess_1', '/tmp', [{ role: 'user', content: 'go' }]);
+    await client.start('sess_1', tmpDir, [{ role: 'user', content: 'go' }]);
 
     const perm = await sink.waitFor((e) => e.type === 'permission_required');
     await client.send('sess_1', {

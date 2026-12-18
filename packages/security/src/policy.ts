@@ -6,6 +6,7 @@ export type SandboxBackend =
   | 'auto'
   | 'macos-seatbelt'
   | 'linux-bubblewrap'
+  | 'windows-job-object'
   | 'windows-appcontainer'
   | 'none';
 
@@ -37,6 +38,7 @@ export type PolicyRule = {
 
 export type Policy = {
   backend: SandboxBackend;
+  allowUnisolatedWindowsShell: boolean;
   allowNetwork: boolean;
   allowProjectWrites: boolean;
   allowOutsideReads: boolean;
@@ -47,7 +49,57 @@ export type Policy = {
   allowWritePaths: string[];
   default: PolicyDecision;
   rules: PolicyRule[];
+  /**
+   * Resource ceilings for sandboxed commands. `maxCpuSeconds` aligns with
+   * the shell executor's 600s wall-time hard cap. Memory/process ceilings
+   * are enforced by the Windows Job Object; on POSIX only the CPU and
+   * per-file-size ceilings are applied (see the shell sandbox planner for
+   * why RLIMIT_AS/RLIMIT_NPROC are not used there), and `maxFileSizeMb`
+   * is a per-file cap, not a total disk quota.
+   */
+  maxCpuSeconds: number;
+  maxProcesses: number;
+  maxProcessMemoryMb: number;
+  maxJobMemoryMb: number;
+  maxFileSizeMb: number;
 };
+
+/** Inclusive bounds for the resource-ceiling policy fields. */
+export const RESOURCE_LIMIT_BOUNDS = {
+  maxCpuSeconds: { min: 1, max: 600 },
+  maxProcesses: { min: 1, max: 1024 },
+  maxProcessMemoryMb: { min: 16, max: 65_536 },
+  maxJobMemoryMb: { min: 16, max: 131_072 },
+  maxFileSizeMb: { min: 1, max: 65_536 },
+} as const;
+
+export type ResourceLimitField = keyof typeof RESOURCE_LIMIT_BOUNDS;
+
+/**
+ * Parse one resource-ceiling value. Anything that is not a plain decimal
+ * integer inside the field's bounds is a hard policy error: silently
+ * clamping or ignoring a typo would leave the operator believing a
+ * ceiling is in force when it is not.
+ */
+export function parseResourceLimit(
+  field: ResourceLimitField,
+  rawValue: string,
+  source: string,
+): number {
+  const bounds = RESOURCE_LIMIT_BOUNDS[field];
+  const trimmed = rawValue.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw new PolicyLoadError(source, `${field} must be a positive integer, got "${rawValue}"`);
+  }
+  const value = Number(trimmed);
+  if (!Number.isSafeInteger(value) || value < bounds.min || value > bounds.max) {
+    throw new PolicyLoadError(
+      source,
+      `${field} must be between ${bounds.min} and ${bounds.max}, got ${value}`,
+    );
+  }
+  return value;
+}
 
 const TOML_LINE = /^\s*(?<key>[a-zA-Z0-9_.\-[\]"]+)\s*=\s*(?<value>[^#\n]*?)\s*(?:#.*)?$/;
 
@@ -56,11 +108,16 @@ const SANDBOX_BACKENDS: readonly SandboxBackend[] = [
   'auto',
   'macos-seatbelt',
   'linux-bubblewrap',
+  'windows-job-object',
   'windows-appcontainer',
   'none',
 ];
 
 const POLICY_DECISIONS: readonly PolicyDecision[] = ['allow', 'deny', 'ask'];
+
+function isSandboxBackend(value: string): value is SandboxBackend {
+  return (SANDBOX_BACKENDS as readonly string[]).includes(value);
+}
 
 function stripQuotes(v: string): string {
   const trimmed = v.trim();
@@ -103,6 +160,7 @@ export function defaultPolicy(): Policy {
     // and is *not* the same thing: the runtime never silently degrades to
     // "no containment" when a mechanism is unavailable.
     backend: 'auto',
+    allowUnisolatedWindowsShell: false,
     allowNetwork: false,
     allowProjectWrites: true,
     allowOutsideReads: false,
@@ -124,6 +182,11 @@ export function defaultPolicy(): Policy {
     allowWritePaths: ['.'],
     default: 'ask',
     rules: [],
+    maxCpuSeconds: 600,
+    maxProcesses: 64,
+    maxProcessMemoryMb: 2048,
+    maxJobMemoryMb: 4096,
+    maxFileSizeMb: 1024,
   };
 }
 
@@ -138,17 +201,22 @@ export function defaultPolicy(): Policy {
  * Callers must fail closed — a policy that cannot be loaded is never
  * replaced by a permissive default.
  */
-export function policyFromEnv(env: NodeJS.ProcessEnv = process.env): Policy {
+export function policyFromEnv(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Policy {
   const policy = defaultPolicy();
-  if (
-    env.HELION_SANDBOX === 'auto' ||
-    env.HELION_SANDBOX === 'macos-seatbelt' ||
-    env.HELION_SANDBOX === 'linux-bubblewrap' ||
-    env.HELION_SANDBOX === 'windows-appcontainer' ||
-    env.HELION_SANDBOX === 'none'
-  ) {
-    policy.backend = env.HELION_SANDBOX;
+  const productBuild = process.env.HELION_PRODUCT_BUILD === '1';
+  if (productBuild && env.HELION_SANDBOX === 'none') {
+    throw new PolicyLoadError(
+      '<environment>',
+      'HELION_SANDBOX=none is unavailable in product builds; refusing uncontained shell execution',
+    );
   }
+  if (env.HELION_SANDBOX !== undefined && !isSandboxBackend(env.HELION_SANDBOX)) {
+    throw new PolicyLoadError('<environment>', `unknown sandbox backend "${env.HELION_SANDBOX}"`);
+  }
+  policy.allowUnisolatedWindowsShell = !productBuild && env.HELION_UNSAFE_WINDOWS_SHELL === '1';
+  if (env.HELION_SANDBOX !== undefined) policy.backend = env.HELION_SANDBOX;
   if (env.HELION_ALLOW_NETWORK === '1') policy.allowNetwork = true;
   if (env.HELION_ALLOW_BIN) {
     policy.allowBinaries = env.HELION_ALLOW_BIN.split(',')
@@ -159,6 +227,18 @@ export function policyFromEnv(env: NodeJS.ProcessEnv = process.env): Policy {
     policy.denyBinaries = env.HELION_DENY_BIN.split(',')
       .map((s) => s.trim())
       .filter(Boolean);
+  }
+  const envLimits: Array<[ResourceLimitField, string | undefined]> = [
+    ['maxCpuSeconds', env.HELION_MAX_CPU_SECONDS],
+    ['maxProcesses', env.HELION_MAX_PROCESSES],
+    ['maxProcessMemoryMb', env.HELION_MAX_PROCESS_MEMORY_MB],
+    ['maxJobMemoryMb', env.HELION_MAX_JOB_MEMORY_MB],
+    ['maxFileSizeMb', env.HELION_MAX_FILE_SIZE_MB],
+  ];
+  for (const [field, raw] of envLimits) {
+    if (raw !== undefined) {
+      policy[field] = parseResourceLimit(field, raw, '<environment>');
+    }
   }
   if (env.HELION_POLICY_FILE) {
     return loadPolicySync(env.HELION_POLICY_FILE, policy);
@@ -201,14 +281,14 @@ export function parsePolicyToml(raw: string, base: Policy = defaultPolicy()): Po
 function applyTomlKey(policy: Policy, key: string, value: string): void {
   switch (key) {
     case 'backend': {
-      const backend = stripQuotes(value) as SandboxBackend;
-      if (!SANDBOX_BACKENDS.includes(backend)) {
+      const valueBackend = stripQuotes(value);
+      if (!isSandboxBackend(valueBackend)) {
         throw new PolicyLoadError(
           '<inline>',
-          `unknown backend "${backend}" (expected one of ${SANDBOX_BACKENDS.join(', ')})`,
+          `unknown backend "${valueBackend}" (expected one of ${SANDBOX_BACKENDS.join(', ')})`,
         );
       }
-      if (backend === 'none') {
+      if (valueBackend === 'none') {
         // A policy file may be inside the directory the agent can write to.
         // If the file could turn the sandbox off, an agent that can write it
         // could turn the sandbox off. Disabling containment is therefore an
@@ -218,7 +298,7 @@ function applyTomlKey(policy: Policy, key: string, value: string): void {
           'a policy file cannot set backend = "none" — use the HELION_SANDBOX environment variable to disable OS-level containment',
         );
       }
-      policy.backend = backend;
+      policy.backend = valueBackend;
       return;
     }
     case 'allowNetwork':
@@ -264,6 +344,30 @@ function applyTomlKey(policy: Policy, key: string, value: string): void {
       policy.default = decision;
       return;
     }
+    case 'maxCpuSeconds':
+    case 'max_cpu_seconds':
+      policy.maxCpuSeconds = parseResourceLimit('maxCpuSeconds', stripQuotes(value), '<inline>');
+      return;
+    case 'maxProcesses':
+    case 'max_processes':
+      policy.maxProcesses = parseResourceLimit('maxProcesses', stripQuotes(value), '<inline>');
+      return;
+    case 'maxProcessMemoryMb':
+    case 'max_process_memory_mb':
+      policy.maxProcessMemoryMb = parseResourceLimit(
+        'maxProcessMemoryMb',
+        stripQuotes(value),
+        '<inline>',
+      );
+      return;
+    case 'maxJobMemoryMb':
+    case 'max_job_memory_mb':
+      policy.maxJobMemoryMb = parseResourceLimit('maxJobMemoryMb', stripQuotes(value), '<inline>');
+      return;
+    case 'maxFileSizeMb':
+    case 'max_file_size_mb':
+      policy.maxFileSizeMb = parseResourceLimit('maxFileSizeMb', stripQuotes(value), '<inline>');
+      return;
     default:
       throw new PolicyLoadError('<inline>', `unknown policy key "${key}"`);
   }

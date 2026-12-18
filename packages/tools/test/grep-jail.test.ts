@@ -6,6 +6,7 @@ import { AutoApprovePermissionEngine, type ToolContext } from '@helion/agent-cor
 import { FileStore, IgnoreMatcher, PathEscapeError } from '@helion/fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createGrepTool } from '../src/index.js';
+import { executeAuthorized } from './authorized-execute.js';
 
 // IMP-053g: grep must search through the jailed FileStore read path. The old
 // implementation resolved each entry lexically and read it with a raw
@@ -37,25 +38,26 @@ describe('grep — jailed read path (IMP-053g)', () => {
   it('finds matches in real files inside the root', async () => {
     await fsp.writeFile(path.join(tmpRoot, 'a.ts'), 'export const needle = 1;\n', 'utf8');
     const tool = createGrepTool(store);
-    const out = await tool.execute({ pattern: 'needle' }, ctx);
+    const out = await executeAuthorized(tool, { pattern: 'needle' }, ctx);
     expect(stringifyToolResult(out!)).toContain('a.ts:1:export const needle = 1;');
   });
 
-  it('cannot read through a symlink pointing outside the root', async (test) => {
-    await fsp.writeFile(path.join(outside, 'secret.ts'), 'needle should never match\n', 'utf8');
-    try {
-      await fsp.symlink(path.join(outside, 'secret.ts'), path.join(tmpRoot, 'link.ts'), 'file');
-    } catch {
-      // Windows without symlink privilege: the probe is unverified, not
-      // passing — report it as skipped.
-      test.skip();
-    }
-    const tool = createGrepTool(store);
-    // The symlink is excluded by the walk, so the grep sees nothing; and the
-    // jailed read would refuse it even if it were listed.
-    const out = await tool.execute({ pattern: 'needle should never match' }, ctx);
-    expect(stringifyToolResult(out!)).toContain('(no matches)');
-    // Direct proof of the jail on the read path the tool now uses.
-    await expect(store.read('link.ts')).rejects.toBeInstanceOf(PathEscapeError);
-  });
+  it.skipIf(process.platform === 'win32')(
+    'cannot read through a symlink pointing outside the root',
+    async () => {
+      await fsp.writeFile(path.join(outside, 'secret.ts'), 'needle should never match\n', 'utf8');
+      try {
+        await fsp.symlink(path.join(outside, 'secret.ts'), path.join(tmpRoot, 'link.ts'), 'file');
+      } catch {
+        throw new Error('symlink creation unexpectedly failed on a supported platform');
+      }
+      const tool = createGrepTool(store);
+      // The symlink is excluded by the walk, so the grep sees nothing; and the
+      // jailed read would refuse it even if it were listed.
+      const out = await executeAuthorized(tool, { pattern: 'needle should never match' }, ctx);
+      expect(stringifyToolResult(out!)).toContain('(no matches)');
+      // Direct proof of the jail on the read path the tool now uses.
+      await expect(store.read('link.ts')).rejects.toBeInstanceOf(PathEscapeError);
+    },
+  );
 });

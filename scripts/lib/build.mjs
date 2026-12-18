@@ -75,6 +75,7 @@ export async function buildBinary(opts) {
     target: opts.target,
     minify: opts.minify === true,
     sourcemap: opts.sourcemap === true,
+    define: { 'process.env.HELION_PRODUCT_BUILD': '"1"' },
   });
 
   // The executable is written inside the scratch directory and copied to its

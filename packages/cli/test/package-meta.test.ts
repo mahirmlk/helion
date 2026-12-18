@@ -14,29 +14,55 @@ type WorkspacePkg = {
   name: string;
   dir: string;
   deps: string[];
+  exports?: unknown;
 };
 
 function workspacePackages(): WorkspacePkg[] {
   const out: WorkspacePkg[] = [];
-  const groups = ['packages', 'apps'];
-  for (const group of groups) {
-    const groupDir = path.join(repoRoot, group);
-    if (!existsSync(groupDir)) continue;
-    for (const entry of readdirSync(groupDir, { withFileTypes: true })) {
+  const visit = (directory: string): void => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
-      const manifest = path.join(groupDir, entry.name, 'package.json');
-      if (!existsSync(manifest)) continue;
+      const packageDirectory = path.join(directory, entry.name);
+      const manifest = path.join(packageDirectory, 'package.json');
+      if (!existsSync(manifest)) {
+        visit(packageDirectory);
+        continue;
+      }
       const pkg = JSON.parse(readFileSync(manifest, 'utf8')) as {
         name: string;
         dependencies?: Record<string, string>;
         devDependencies?: Record<string, string>;
+        exports?: unknown;
       };
       out.push({
         name: pkg.name,
-        dir: path.join(groupDir, entry.name),
+        dir: packageDirectory,
         deps: Object.keys(pkg.dependencies ?? {}),
+        ...(pkg.exports !== undefined ? { exports: pkg.exports } : {}),
       });
     }
+  };
+  const groups = ['packages', 'apps'];
+  for (const group of groups) {
+    const groupDir = path.join(repoRoot, group);
+    if (!existsSync(groupDir)) continue;
+    visit(groupDir);
+  }
+  const evalsDir = path.join(repoRoot, 'evals');
+  const evalsManifest = path.join(evalsDir, 'package.json');
+  if (existsSync(evalsManifest)) {
+    const pkg = JSON.parse(readFileSync(evalsManifest, 'utf8')) as {
+      name: string;
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+      exports?: unknown;
+    };
+    out.push({
+      name: pkg.name,
+      dir: evalsDir,
+      deps: Object.keys(pkg.dependencies ?? {}),
+      ...(pkg.exports !== undefined ? { exports: pkg.exports } : {}),
+    });
   }
   return out;
 }
@@ -71,6 +97,15 @@ function importedWorkspaceDeps(pkg: WorkspacePkg): Set<string> {
   return imports;
 }
 
+function exportTargets(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  if (Array.isArray(value)) return value.flatMap(exportTargets);
+  if (typeof value === 'object' && value !== null) {
+    return Object.values(value).flatMap(exportTargets);
+  }
+  return [];
+}
+
 describe('package meta-tests (IMP-070)', () => {
   it('every imported @helion/* package is declared as a dependency', () => {
     const offenders: string[] = [];
@@ -87,6 +122,31 @@ describe('package meta-tests (IMP-070)', () => {
       }
     }
     expect(offenders).toEqual([]);
+  });
+
+  it('every declared workspace export target exists inside its package', () => {
+    const missing: string[] = [];
+    for (const pkg of pkgs) {
+      for (const target of exportTargets(pkg.exports)) {
+        if (!target.startsWith('./')) {
+          missing.push(`${pkg.name}: export target ${target} is not package-relative`);
+          continue;
+        }
+        const wildcardIndex = target.indexOf('*');
+        const staticTarget = wildcardIndex < 0 ? target : target.slice(0, wildcardIndex);
+        const resolved = path.resolve(pkg.dir, staticTarget);
+        const packageRelative = path.relative(pkg.dir, resolved);
+        if (packageRelative === '..' || packageRelative.startsWith(`..${path.sep}`)) {
+          missing.push(`${pkg.name}: export target ${target} escapes its package`);
+          continue;
+        }
+        const candidate =
+          wildcardIndex < 0 || staticTarget.endsWith(path.sep) ? resolved : path.dirname(resolved);
+        if (!existsSync(candidate))
+          missing.push(`${pkg.name}: export target ${target} has no target at ${candidate}`);
+      }
+    }
+    expect(missing).toEqual([]);
   });
 
   it('the workspace dependency graph has no cycles', () => {

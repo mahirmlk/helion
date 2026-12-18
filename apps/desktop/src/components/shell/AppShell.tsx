@@ -1,71 +1,138 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
+import { perfMark, perfSpan } from '../../lib/perf.js';
+import { loadJson, saveJson } from '../../lib/persist.js';
 import {
   getShortcutsSnapshot,
   isCapturing,
   matchesEvent,
   subscribeShortcuts,
 } from '../../lib/shortcuts.js';
-import { type AppInfo, getAppInfo, ping } from '../../state/ipc.js';
+import { type AppInfo, getAppInfo, getSidecarStatus } from '../../state/ipc.js';
 import type { Route } from '../../state/slices/navigation.js';
 import { useAppStore } from '../../state/store.js';
 import { IconPanelRight } from '../../ui/icons.js';
 import { Drawer, IconButton, ToastHost } from '../../ui/index.js';
 import { PermissionModal } from '../PermissionModal.js';
-import { StatusBar } from '../StatusBar.js';
 import { ActivityView } from '../activity/ActivityView.js';
-import { ArtifactsView } from '../artifacts/ArtifactsView.js';
 import { ChatView } from '../chat/ChatView.js';
-import { FilesWorkspace } from '../files/FilesWorkspace.js';
 import { OverlayHost } from '../overlays/OverlayHost.js';
 import { TasksView } from '../tasks/TasksView.js';
 import { HomeView } from '../views/HomeView.js';
 import { ProjectsView } from '../views/ProjectsView.js';
-import { SettingsView } from '../views/SettingsView.js';
+import { SettingsSectionColumn, SettingsView } from '../views/SettingsView.js';
 import { ContextSidebar } from './ContextSidebar.js';
 import { GlobalHeader } from './GlobalHeader.js';
 import { NavigationRail } from './NavigationRail.js';
+import { UtilityPanel, useUtilityPanelState } from './UtilityPanel.js';
 import {
-  UTILITY_DEFAULT_PCT,
-  UTILITY_MAX_PCT,
-  UTILITY_MIN_PCT,
-  UtilityPanel,
-  useUtilityPanelState,
-} from './UtilityPanel.js';
-import { contextPanelSizes, useLayoutMode } from './layout.js';
+  type SidebarPreferences,
+  contextPanelSizes,
+  parseSidebarPreferences,
+  resolveSidebarCollapsed,
+  useLayoutMode,
+  utilityPanelSizes,
+  withSidebarCollapsed,
+} from './layout.js';
 import './shell.css';
 
-type SidecarStatus = 'checking' | 'ready' | 'missing' | 'unknown';
+const ArtifactsView = lazy(async () => {
+  const module = await import('../artifacts/ArtifactsView.js');
+  return { default: module.ArtifactsView };
+});
+const FilesWorkspace = lazy(async () => {
+  const module = await import('../files/FilesWorkspace.js');
+  return { default: module.FilesWorkspace };
+});
+
+type SidecarStatus = 'checking' | 'ready' | 'starting' | 'missing' | 'unknown';
+
+const SHELL_STORAGE_KEY = 'helion.shell.v1';
+
+function loadSidebarPreferences(): SidebarPreferences {
+  return parseSidebarPreferences(loadJson<unknown>(SHELL_STORAGE_KEY, {}));
+}
+
+function saveSidebarPreferences(prefs: SidebarPreferences): void {
+  saveJson(SHELL_STORAGE_KEY, {
+    sidebarCollapsedByMode: prefs.byMode,
+    ...(prefs.legacy !== undefined ? { sidebarCollapsed: prefs.legacy } : {}),
+  });
+}
 
 export function AppShell(): React.ReactElement {
   const route = useAppStore((s) => s.route);
   const { mode, width } = useLayoutMode();
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [sidecar, setSidecar] = useState<SidecarStatus>('checking');
-  const [contextOpen, setContextOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarPrefs, setSidebarPrefs] = useState<SidebarPreferences>(loadSidebarPreferences);
+  // Collapse is remembered per width range (§6): wide and medium each keep
+  // their own choice; ranges without one inherit the legacy preference.
+  const sidebarCollapsed = resolveSidebarCollapsed(sidebarPrefs, mode);
+  const [sheet, setSheet] = useState<'context' | 'utility' | null>(null);
   const utility = useUtilityPanelState();
   const shortcuts = useSyncExternalStore(subscribeShortcuts, getShortcutsSnapshot);
-  const toggleSidebar = useCallback((): void => {
-    setSidebarCollapsed((collapsed) => !collapsed);
-  }, []);
+
+  const panelsMode = mode === 'wide' || mode === 'medium';
+  const isSettings = route.name === 'settings';
+
+  const setSidebarCollapsed = useCallback(
+    (collapsed: boolean): void => {
+      setSidebarPrefs((prev) => {
+        const next = withSidebarCollapsed(prev, mode, collapsed);
+        saveSidebarPreferences(next);
+        return next;
+      });
+    },
+    [mode],
+  );
+
+  const toggleSessions = useCallback((): void => {
+    if (panelsMode) {
+      setSidebarCollapsed(!sidebarCollapsed);
+    } else {
+      setSheet((current) => (current === 'context' ? null : 'context'));
+    }
+  }, [panelsMode, setSidebarCollapsed, sidebarCollapsed]);
+
+  const toggleUtility = useCallback((): void => {
+    if (mode === 'wide') {
+      utility.toggle();
+    } else {
+      setSheet((current) => (current === 'utility' ? null : 'utility'));
+    }
+  }, [mode, utility.toggle]);
 
   useEffect(() => {
+    perfMark('app_mount');
+    const raf = globalThis.requestAnimationFrame;
+    if (typeof raf === 'function') {
+      raf.call(globalThis, () => perfSpan('mount_to_first_frame', 'app_mount'));
+    }
     let cancelled = false;
     (async () => {
       try {
         const info = await getAppInfo();
-        if (!cancelled) setAppInfo(info);
+        if (!cancelled) {
+          setAppInfo(info);
+          perfSpan('app_info_ready', 'app_mount');
+        }
       } catch (err) {
         if (!cancelled) console.warn('get_app_info failed', err);
       }
       try {
-        await ping();
-        if (!cancelled) setSidecar('ready');
+        // Real sidecar facts, not host ping: missing binary blocks the
+        // banner state; present-but-unacknowledged is "starting" while
+        // a session startup is in flight.
+        const status = await getSidecarStatus();
+        if (!cancelled) {
+          setSidecar(!status.binaryPresent ? 'missing' : status.ready ? 'ready' : 'starting');
+          perfSpan('sidecar_status_ready', 'app_mount');
+        }
       } catch (err) {
         if (!cancelled) {
-          console.warn('ping failed; sidecar missing?', err);
-          setSidecar('missing');
+          console.warn('sidecar status failed', err);
+          setSidecar('unknown');
         }
       }
     })();
@@ -79,66 +146,72 @@ export function AppShell(): React.ReactElement {
       if (isCapturing()) return;
       if (matchesEvent(event, shortcuts.toggleUtilityPanel)) {
         event.preventDefault();
-        utility.toggle();
+        toggleUtility();
         return;
       }
       if (matchesEvent(event, shortcuts.toggleSidebar)) {
         event.preventDefault();
-        if (mode === 'narrow') setContextOpen((open) => !open);
-        else toggleSidebar();
+        toggleSessions();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [shortcuts, mode, utility.toggle, toggleSidebar]);
+  }, [shortcuts, toggleUtility, toggleSessions]);
 
   const ctx = contextPanelSizes(width);
-  const showUtility = mode === 'wide' && !utility.collapsed;
-  const main = <MainWorkspace route={route} />;
+  const util = utilityPanelSizes(width);
+  const showUtilityPanel = mode === 'wide' && !utility.collapsed;
+  const leftColumnOpen = panelsMode && !sidebarCollapsed;
+  const mainDefaultSize =
+    100 - (leftColumnOpen ? ctx.defaultSize : 0) - (showUtilityPanel ? util.defaultSize : 0);
+  const main = <MainWorkspace route={route} externalNav={leftColumnOpen && isSettings} />;
+  const leftColumn = isSettings ? <SettingsSectionColumn /> : <ContextSidebar />;
 
   return (
     <div className="app-shell">
       <GlobalHeader
         appInfo={appInfo}
         sidecar={sidecar}
-        layoutMode={mode}
-        onToggleContext={() => setContextOpen((open) => !open)}
+        sessionsOpen={panelsMode ? !sidebarCollapsed : sheet === 'context'}
+        utilityOpen={mode === 'wide' ? !utility.collapsed : sheet === 'utility'}
+        onToggleSessions={toggleSessions}
+        onToggleUtility={toggleUtility}
       />
       {sidecar === 'missing' ? <SidecarMissingBanner info={appInfo} /> : null}
       <div className="app-body">
         <NavigationRail />
         <div className="app-workspace">
-          {mode === 'narrow' ? (
-            main
-          ) : (
+          {panelsMode ? (
             <>
               <PanelGroup
                 direction="horizontal"
                 autoSaveId={`helion-shell-${mode}`}
                 className="shell-panels"
               >
-                {!sidebarCollapsed ? (
+                {leftColumnOpen ? (
                   <>
                     <Panel
                       defaultSize={ctx.defaultSize}
                       minSize={ctx.minSize}
                       maxSize={ctx.maxSize}
                     >
-                      <ContextSidebar />
+                      {leftColumn}
                     </Panel>
                     <PanelResizeHandle className="subtle-divider" />
                   </>
                 ) : null}
-                <Panel minSize={35}>{main}</Panel>
-                {showUtility ? (
+                <Panel defaultSize={mainDefaultSize} minSize={35}>
+                  {main}
+                </Panel>
+                {showUtilityPanel ? (
                   <>
                     <PanelResizeHandle className="subtle-divider" />
                     <Panel
-                      defaultSize={UTILITY_DEFAULT_PCT}
-                      minSize={UTILITY_MIN_PCT}
-                      maxSize={UTILITY_MAX_PCT}
+                      defaultSize={util.defaultSize}
+                      minSize={util.minSize}
+                      maxSize={util.maxSize}
                     >
                       <UtilityPanel
                         tab={utility.tab}
@@ -160,18 +233,31 @@ export function AppShell(): React.ReactElement {
                 </div>
               ) : null}
             </>
+          ) : (
+            main
           )}
         </div>
       </div>
       <Drawer
-        open={mode === 'narrow' && contextOpen}
-        onClose={() => setContextOpen(false)}
-        title="Context"
+        open={!panelsMode && sheet === 'context'}
+        onClose={() => setSheet(null)}
+        title={isSettings ? 'Settings' : 'Sessions'}
         side="left"
       >
-        <ContextSidebar />
+        {leftColumn}
       </Drawer>
-      <StatusBar />
+      <Drawer
+        open={mode !== 'wide' && sheet === 'utility'}
+        onClose={() => setSheet(null)}
+        title="Utility panel"
+        side="right"
+      >
+        <UtilityPanel
+          tab={utility.tab}
+          onTabChange={utility.setTab}
+          onCollapse={() => setSheet(null)}
+        />
+      </Drawer>
       <PermissionModal />
       <OverlayHost />
       <ToastHost />
@@ -179,25 +265,47 @@ export function AppShell(): React.ReactElement {
   );
 }
 
-function MainWorkspace({ route }: { route: Route }): React.ReactElement {
+function MainWorkspace({
+  route,
+  externalNav,
+}: {
+  route: Route;
+  externalNav: boolean;
+}): React.ReactElement {
   switch (route.name) {
     case 'home':
       return <HomeView />;
     case 'chat':
       return <ChatView />;
     case 'files':
-      return <FilesWorkspace />;
+      return (
+        <Suspense fallback={<WorkspaceLoading label="Loading files…" />}>
+          <FilesWorkspace />
+        </Suspense>
+      );
     case 'settings':
-      return <SettingsView />;
+      return <SettingsView externalNav={externalNav} />;
     case 'projects':
       return <ProjectsView />;
     case 'activity':
       return <ActivityView />;
     case 'artifacts':
-      return <ArtifactsView />;
+      return (
+        <Suspense fallback={<WorkspaceLoading label="Loading artifacts…" />}>
+          <ArtifactsView />
+        </Suspense>
+      );
     case 'tasks':
       return <TasksView />;
   }
+}
+
+function WorkspaceLoading({ label }: { label: string }): React.ReactElement {
+  return (
+    <div className="workspace-loading" role="status">
+      {label}
+    </div>
+  );
 }
 
 function SidecarMissingBanner({ info }: { info: AppInfo | null }): React.ReactElement {
@@ -205,7 +313,7 @@ function SidecarMissingBanner({ info }: { info: AppInfo | null }): React.ReactEl
     <div data-testid="sidecar-missing-banner" className="sidecar-banner">
       <strong>Helion sidecar not found.</strong> Build it with <code>bun run build:sidecar</code>{' '}
       and restart the desktop, or set the <code>HELION_SIDECAR_PATH</code> env var.{' '}
-      {info?.sandboxStatus?.backendName ? `(${info.sandboxStatus.backendName} available.)` : ''}
+      {info?.sandboxStatus?.shellAllowed === false ? '(OS sandbox unavailable.)' : ''}
     </div>
   );
 }

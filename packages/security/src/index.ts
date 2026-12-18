@@ -1,4 +1,5 @@
 export {
+  RESOURCE_LIMIT_BOUNDS,
   defaultPolicy,
   evaluateBinary,
   evaluateNetwork,
@@ -6,11 +7,13 @@ export {
   loadPolicy,
   matchesPattern,
   parsePolicyToml,
+  parseResourceLimit,
   policyFromEnv,
   PolicyLoadError,
   type Policy,
   type PolicyDecision,
   type PolicyRule,
+  type ResourceLimitField,
   type SandboxBackend,
 } from './policy.js';
 
@@ -29,6 +32,10 @@ export {
   type FetchLike,
   type GuardedFetchOptions,
 } from './ssrf.js';
+
+export { pinnedFetch, type PinnedFetchOptions } from './pinned-fetch.js';
+
+export { projectConfigTrustFingerprint } from './project-trust.js';
 
 export {
   isSensitivePath,

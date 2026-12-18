@@ -56,6 +56,17 @@ export function MessageStream({ maxVisible = 200 }: MessageStreamProps) {
   // detached so streaming never pushes the reading position out of view.
   const [position, setPosition] = useState<ScrollPosition>({ mode: 'tail' });
 
+  // One-shot jump (transcript search): anchor on the matched message, then
+  // clear the request so ordinary scrolling owns the position again.
+  const jumpToMessageId = useCliStore((s) => s.jumpToMessageId);
+  useEffect(() => {
+    if (jumpToMessageId === null) return;
+    if (messages.some((m) => m.id === jumpToMessageId)) {
+      setPosition({ mode: 'anchor', anchorId: jumpToMessageId, offsetWithin: 0 });
+    }
+    useCliStore.getState().requestJumpToMessage(null);
+  }, [jumpToMessageId, messages]);
+
   const columns = stdout.columns ?? 80;
   const rows = stdout.rows ?? 40;
   // Mirror the clamped panel widths from the layout so height estimates use
@@ -174,7 +185,7 @@ export function MessageStream({ maxVisible = 200 }: MessageStreamProps) {
   if (messages.length === 0) {
     return (
       <Box flexDirection="column" flexGrow={1} justifyContent="center" alignItems="center">
-        <Text color={theme.dim('')} dimColor>
+        <Text color={theme.ink.dim} dimColor>
           No messages yet
         </Text>
       </Box>
@@ -206,7 +217,7 @@ export function MessageStream({ maxVisible = 200 }: MessageStreamProps) {
       ))}
       {detached && newBelow > 0 && (
         <Box marginLeft={2}>
-          <Text color={theme.accent('')} dimColor>
+          <Text color={theme.ink.accent} dimColor>
             ↓ {newBelow} new · End to jump
           </Text>
         </Box>
@@ -329,7 +340,7 @@ const MessageRow = memo(function MessageRow({ message }: { message: DisplayMessa
       if (!showThinking) {
         return (
           <Box marginLeft={2} marginTop={1}>
-            <Text color={theme.textMuted('')} dimColor>
+            <Text color={theme.ink.textMuted} dimColor>
               {'\u{1F4AD}'} thinking hidden — Alt+T to show
             </Text>
           </Box>

@@ -28,6 +28,7 @@ export class InteractivePermissionEngine implements PermissionEngine {
   private readonly prompt: InteractivePrompt;
   private readonly localStore: PermissionLocalStore | undefined;
   private readonly sessionRules: StaticRuleConfig;
+  private revision = 0;
 
   constructor(options: InteractiveEngineOptions) {
     this.base = new StaticPermissionEngine(options.base);
@@ -40,6 +41,10 @@ export class InteractivePermissionEngine implements PermissionEngine {
     return (await this.explain(action)).decision;
   }
 
+  policyVersion(): string {
+    return `${this.base.policyVersion()}:${this.revision}`;
+  }
+
   async explain(action: PermissionAction): Promise<PermissionExplanation> {
     const base = await this.base.explain(action);
     if (base.decision === 'deny') return base;
@@ -50,10 +55,11 @@ export class InteractivePermissionEngine implements PermissionEngine {
         source: { kind: 'remembered', label: 'session:deny' },
       };
     }
-    if (await this.isAllowedByLocal(action)) {
+    const localDecision = await this.decisionByLocal(action);
+    if (localDecision !== undefined) {
       return {
-        decision: 'allow',
-        source: { kind: 'remembered', label: 'always:allow' },
+        decision: localDecision,
+        source: { kind: 'remembered', label: `always:${localDecision}` },
       };
     }
     if (this.matchesSession(action, 'allow')) {
@@ -100,7 +106,10 @@ export class InteractivePermissionEngine implements PermissionEngine {
     const rule = actionToRuleString(action);
     const list = decision === 'allow' ? this.sessionRules.allow : this.sessionRules.deny;
     if (!list) return;
-    if (!list.includes(rule)) list.push(rule);
+    if (!list.includes(rule)) {
+      list.push(rule);
+      this.revision += 1;
+    }
   }
 
   private async persistDecision(
@@ -108,24 +117,30 @@ export class InteractivePermissionEngine implements PermissionEngine {
     decision: 'allow' | 'deny',
   ): Promise<void> {
     if (!this.localStore) return;
-    // readAll(), not load(): load() suppresses project-scope stores that have
-    // not been opted into, and appending to the suppressed (empty) list would
-    // silently wipe the persisted file.
-    const decisions = await this.localStore.readAll();
+    // Carry forward only decisions that already pass the store's trust gate.
+    // An explicit approval replaces untrusted repository-supplied contents
+    // before the newly saved file is trusted.
+    const decisions = await this.localStore.load();
     const entry: PersistedDecision = {
       rule: actionToRuleString(action),
       decision,
       recorded_at: Date.now(),
     };
     decisions.push(entry);
-    await this.localStore.save(decisions);
+    const contents = await this.localStore.save(decisions);
+    await this.localStore.trustContents(contents);
+    this.revision += 1;
   }
 
-  private async isAllowedByLocal(action: PermissionAction): Promise<boolean> {
-    if (!this.localStore) return false;
+  private async decisionByLocal(action: PermissionAction): Promise<'allow' | 'deny' | undefined> {
+    if (!this.localStore) return undefined;
     const decisions = await this.localStore.load();
     const rule = actionToRuleString(action);
-    return decisions.some((d) => d.decision === 'allow' && matchExact(d.rule, rule));
+    for (let index = decisions.length - 1; index >= 0; index -= 1) {
+      const decision = decisions[index];
+      if (decision && matchExact(decision.rule, rule)) return decision.decision;
+    }
+    return undefined;
   }
 
   private matchesSession(action: PermissionAction, decision: PermissionDecision): boolean {

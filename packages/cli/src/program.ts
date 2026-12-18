@@ -37,6 +37,13 @@ export function buildProgram(opts: ProgramOptions): Command {
       const { runChat } = await import('./commands/chat-runtime.js');
       await runChat({
         ...flags,
+        // Commander camelCases --permissions -> `permissions` and
+        // --mcp-config -> `mcpConfig`; the runtimes name these
+        // permissionsPath/mcpConfigPath. Map explicitly: spreading the
+        // raw flags silently dropped both options (found by the
+        // extracted-CLI edit smoke).
+        ...(flags.permissions !== undefined ? { permissionsPath: flags.permissions } : {}),
+        ...(flags.mcpConfig !== undefined ? { mcpConfigPath: flags.mcpConfig } : {}),
         providerFactory: opts.providerFactory,
         tools: await opts.toolsLoader(),
         systemPrompt: flags.system ?? opts.systemPrompt,
@@ -45,7 +52,9 @@ export function buildProgram(opts: ProgramOptions): Command {
 
   program
     .command('run')
-    .description('Run a single prompt non-interactively and exit')
+    .description(
+      'Run a single prompt non-interactively and exit; actions needing ask approval are denied',
+    )
     .option(
       '-p, --prompt <text>',
       'prompt to send to the agent (required unless --headless, where the prompt arrives over the transport)',
@@ -59,7 +68,7 @@ export function buildProgram(opts: ProgramOptions): Command {
     )
     .option(
       '--persist',
-      'persist messages to the session store (a session id is generated if none is given)',
+      'persist conversation messages to the session store (a session id is generated if none is given)',
       false,
     )
     .option(
@@ -94,6 +103,8 @@ export function buildProgram(opts: ProgramOptions): Command {
       if (resolveRunPrompt(flags) === null) return;
       await runRun({
         ...flags,
+        ...(flags.permissions !== undefined ? { permissionsPath: flags.permissions } : {}),
+        ...(flags.mcpConfig !== undefined ? { mcpConfigPath: flags.mcpConfig } : {}),
         providerFactory: opts.providerFactory,
         tools: await opts.toolsLoader(),
         systemPrompt: flags.system ?? opts.systemPrompt,
@@ -110,6 +121,7 @@ export function buildProgram(opts: ProgramOptions): Command {
       const { runResume } = await import('./commands/chat-runtime.js');
       await runResume({
         ...flags,
+        ...(flags.mcpConfig !== undefined ? { mcpConfigPath: flags.mcpConfig } : {}),
         sessionId: id,
         providerFactory: opts.providerFactory,
         tools: await opts.toolsLoader(),
@@ -184,6 +196,39 @@ export function buildProgram(opts: ProgramOptions): Command {
     });
 
   sessions
+    .command('prune')
+    .description('Delete unpinned sessions not updated within the retention window')
+    .option('--cwd <path>', 'working directory', process.cwd())
+    .option('--data-dir <path>', 'data directory')
+    .option('--older-than-days <n>', 'delete sessions idle longer than this many days', '90')
+    .option('--dry-run', 'report candidates without deleting', false)
+    .option('--json', 'output as JSON', false)
+    .action(async (flags) => {
+      const { runSessionsPrune } = await import('./commands/sessions-runtime.js');
+      await runSessionsPrune({ ...flags, olderThanDays: Number(flags.olderThanDays) });
+    });
+
+  sessions
+    .command('pin <id>')
+    .description('Pin a session so pruning never deletes it')
+    .option('--cwd <path>', 'working directory', process.cwd())
+    .option('--data-dir <path>', 'data directory')
+    .action(async (id, flags) => {
+      const { runSessionsPin } = await import('./commands/sessions-runtime.js');
+      await runSessionsPin({ ...flags, sessionId: id });
+    });
+
+  sessions
+    .command('unpin <id>')
+    .description('Remove the pin from a session')
+    .option('--cwd <path>', 'working directory', process.cwd())
+    .option('--data-dir <path>', 'data directory')
+    .action(async (id, flags) => {
+      const { runSessionsUnpin } = await import('./commands/sessions-runtime.js');
+      await runSessionsUnpin({ ...flags, sessionId: id });
+    });
+
+  sessions
     .command('merge <id>')
     .description('Squash-merge a session branch back into its original branch')
     .option('--cwd <path>', 'working directory', process.cwd())
@@ -219,6 +264,32 @@ export function buildProgram(opts: ProgramOptions): Command {
     .action(async (flags) => {
       const { runSessionsBranches } = await import('./commands/sessions-runtime.js');
       await runSessionsBranches(flags);
+    });
+
+  program
+    .command('project-review')
+    .description(
+      'Print the redacted project review snapshot as JSON (for the desktop Projects pane)',
+    )
+    .requiredOption('--cwd <dir>', 'project directory to review')
+    .action(async (opts) => {
+      const { buildProjectReview } = await import('./lib/project-review.js');
+      const snapshot = await buildProjectReview(opts.cwd);
+      process.stdout.write(`${JSON.stringify(snapshot)}\n`);
+    });
+
+  const permissions = program
+    .command('permissions')
+    .description('Manage remembered project permissions');
+
+  permissions
+    .command('revoke-project')
+    .description('Forget persistent permissions for the current project')
+    .option('--cwd <path>', 'project directory', process.cwd())
+    .option('--config-dir <path>', 'Helion configuration directory')
+    .action(async (flags) => {
+      const { revokeProjectPermissions } = await import('./commands/permissions-runtime.js');
+      await revokeProjectPermissions(flags);
     });
 
   const daemon = program

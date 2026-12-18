@@ -63,6 +63,26 @@ describe('StreamPainter', () => {
     painter.stop();
   });
 
+  it('labels token estimates, cache usage, and catalog cost estimates', () => {
+    const stdout = makeStdout();
+    const painter = new StreamPainter({ stdout, plain: true });
+    painter.onEvent({
+      type: 'usage',
+      input_tokens: 100,
+      output_tokens: 20,
+      cache_read_input_tokens: 10,
+      cache_creation_input_tokens: 5,
+      cost_usd: 0.001,
+      token_source: 'mixed',
+      cost_source: 'catalog_estimate',
+    });
+    painter.flush();
+    expect(stdout.out).toContain('[tokens:mixed]');
+    expect(stdout.out).toContain('cache-read=10 cache-write=5');
+    expect(stdout.out).toContain('estimate');
+    painter.stop();
+  });
+
   it('reports dirty row counts for the buffered hot-path', () => {
     const stdout = makeStdout();
     const painter = new StreamPainter({ stdout, plain: false, fps: 60 });

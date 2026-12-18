@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   Agent,
   AskAllPermissionEngine,
+  CallbackPermissionEngine,
   DenyAllPermissionEngine,
   type PermissionAction,
   type PermissionDecision,
@@ -10,6 +11,24 @@ import {
 } from '../src/index.js';
 import { EchoTool } from './fixtures/echo-tool.js';
 import { NullProvider } from './fixtures/null-provider.js';
+
+describe('CallbackPermissionEngine exact remembered actions', () => {
+  it('does not reuse a remembered MCP grant for a changed descriptor fingerprint', async () => {
+    const engine = new CallbackPermissionEngine(async () => 'ask');
+    const original: PermissionAction = {
+      kind: 'other',
+      tool: 'mcp_demo_write',
+      origin: 'mcp',
+      source: 'demo@schema-v1',
+      argsDigest: 'args-v1',
+    };
+    engine.remember(original, 'allow', 'session');
+
+    expect(await engine.check(original)).toBe('allow');
+    expect(await engine.check({ ...original, source: 'demo@schema-v2' })).toBe('ask');
+    expect(await engine.check({ ...original, argsDigest: 'args-v2' })).toBe('ask');
+  });
+});
 
 async function collect(agent: Agent, input: string) {
   const events: unknown[] = [];
@@ -155,6 +174,50 @@ describe('Agent — write/bash tools default to ask', () => {
     });
     await collect(agent, 'ls');
     expect(prompted).toBe(1);
+  });
+
+  it('authorizes web_read as a network action for its URL', async () => {
+    const provider = new NullProvider({
+      scripts: [
+        {
+          toolCalls: [
+            { id: 'tc_1', name: 'web_read', arguments: { url: 'https://example.com/article' } },
+          ],
+          finishReason: 'tool_use',
+        },
+        { textDeltas: ['done'] },
+      ],
+    });
+    let promptedAction: PermissionAction | undefined;
+    const agent = new Agent({
+      provider,
+      tools: [
+        {
+          name: 'web_read',
+          description: 'Read a public page',
+          parameters: {
+            type: 'object',
+            properties: { url: { type: 'string' } },
+            required: ['url'],
+          },
+          execute: async () => 'article text',
+        },
+      ],
+      systemPrompt: 'x',
+      permissions: new AskAllPermissionEngine(),
+      onPermissionRequest: async (action) => {
+        promptedAction = action;
+        return 'allow';
+      },
+    });
+
+    await collect(agent, 'read this page');
+
+    expect(promptedAction).toMatchObject({
+      kind: 'network',
+      url: 'https://example.com/article',
+      tool: 'web_read',
+    });
   });
 });
 
@@ -693,5 +756,47 @@ describe('Agent — planned permission actions', () => {
       { command: 'bun run typecheck', scope: 'session' },
       { command: 'bun run test', scope: 'session' },
     ]);
+  });
+});
+
+describe('Agent — remembered permission revocation', () => {
+  it('revalidates a remembered grant at the effect boundary', async () => {
+    let revoked = false;
+    let effectAuthorized = false;
+    const permissions: PermissionEngine = {
+      check: async () => 'allow',
+      explain: async () => ({
+        decision: 'allow',
+        source: { kind: 'remembered', label: 'project:allow' },
+      }),
+      revalidate: async () => (revoked ? 'ask' : 'allow'),
+    };
+    const tool: Tool = {
+      name: 'external_action',
+      description: 'performs an external action',
+      parameters: { type: 'object', properties: {}, additionalProperties: false },
+      authorizeEffectAtExecution: true,
+      execute: async (_args, ctx) => {
+        revoked = true;
+        const approved = ctx.approvedActions?.[0];
+        effectAuthorized =
+          approved !== undefined && (await ctx.authorizeEffect?.(approved)) === true;
+        return 'finished';
+      },
+    };
+    const provider = new NullProvider({
+      scripts: [
+        {
+          toolCalls: [{ id: 'tc_1', name: 'external_action', arguments: {} }],
+          finishReason: 'tool_use',
+        },
+        { textDeltas: ['done'] },
+      ],
+    });
+    const agent = new Agent({ provider, tools: [tool], systemPrompt: 'x', permissions });
+
+    await collect(agent, 'run the external action');
+
+    expect(effectAuthorized).toBe(false);
   });
 });

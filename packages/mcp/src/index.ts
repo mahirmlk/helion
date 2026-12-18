@@ -8,10 +8,13 @@ export {
   classifyMcpConfigSource,
   McpConfigError,
   type McpConfig,
+  type McpConfigOrigin,
+  type McpConfigSource,
   type McpServer,
   type McpStdioServer,
   type McpHttpServer,
   type LoadConfigOptions,
+  type LoadMcpConfigResult,
 } from './config.js';
 export { McpClient, type McpClientOptions } from './client.js';
 export {

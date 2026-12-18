@@ -32,6 +32,7 @@ export {
   IconSun,
   IconMoon,
   IconPanelRight,
+  IconPanelLeft,
   IconSplit,
   IconDiff,
   IconHelp,

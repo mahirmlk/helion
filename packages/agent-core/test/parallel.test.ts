@@ -48,11 +48,43 @@ async function collect(
 
 describe('Parallel Safe Tool Execution', () => {
   it('runs independent reads concurrently', async () => {
-    const a = asyncTool('read', 200);
-    const b = asyncTool('grep', 200);
-    const c = asyncTool('glob', 200);
+    let started = 0;
+    let active = 0;
+    let maxConcurrent = 0;
+    let releaseBarrier: (() => void) | undefined;
+    let barrierTimeoutId: NodeJS.Timeout | undefined;
+    const barrier = new Promise<void>((resolve) => {
+      releaseBarrier = resolve;
+    });
+    const barrierTimeout = new Promise<void>((resolve) => {
+      barrierTimeoutId = setTimeout(resolve, 1_000);
+    });
+    const concurrentTool = (name: string): AsyncTool => {
+      let runs = 0;
+      return {
+        name,
+        description: `Test tool ${name}`,
+        parameters: { type: 'object', properties: {} },
+        async execute() {
+          runs += 1;
+          active += 1;
+          maxConcurrent = Math.max(maxConcurrent, active);
+          started += 1;
+          if (started === 3) {
+            if (barrierTimeoutId) clearTimeout(barrierTimeoutId);
+            releaseBarrier?.();
+          }
+          await Promise.race([barrier, barrierTimeout]);
+          active -= 1;
+          return name;
+        },
+        runs: () => runs,
+      };
+    };
+    const a = concurrentTool('read');
+    const b = concurrentTool('grep');
+    const c = concurrentTool('glob');
 
-    const start = Date.now();
     await collect(
       [a, b, c],
       [
@@ -61,15 +93,10 @@ describe('Parallel Safe Tool Execution', () => {
         { id: '3', name: 'glob', arguments: { pattern: '*.ts' } },
       ],
     );
-    const wallClock = Date.now() - start;
-
     expect(a.runs()).toBe(1);
     expect(b.runs()).toBe(1);
     expect(c.runs()).toBe(1);
-    // Three 200ms tools in parallel land near 200-300ms; serial execution
-    // would need ~600ms. The generous cutoff tolerates scheduler jitter on
-    // loaded machines while still proving concurrency.
-    expect(wallClock).toBeLessThan(450);
+    expect(maxConcurrent).toBe(3);
   });
 
   it('emits tool_result events for every call in a parallel batch', async () => {

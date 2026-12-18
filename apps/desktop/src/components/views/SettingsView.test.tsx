@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { SettingsSection } from '../../state/slices/navigation.js';
 import { useAppStore } from '../../state/store.js';
-import { SettingsView } from './SettingsView.js';
+import { SettingsSectionColumn, SettingsView } from './SettingsView.js';
 
 const ALL_SECTIONS: SettingsSection[] = [
   'general',
@@ -87,5 +87,29 @@ describe('SettingsView', () => {
     useAppStore.setState({ route: { name: 'home' } });
     render(<SettingsView />);
     expect(screen.getByRole('heading', { level: 1, name: 'General' })).toBeDefined();
+  });
+
+  it('hides its internal nav when the shell column carries navigation', () => {
+    render(<SettingsView externalNav />);
+    expect(screen.queryByRole('navigation', { name: 'Settings sections' })).toBeNull();
+    expect(screen.getByRole('heading', { level: 1, name: 'General' })).toBeDefined();
+  });
+});
+
+describe('SettingsSectionColumn', () => {
+  it('filters sections by search and navigates on click', () => {
+    render(<SettingsSectionColumn />);
+    const search = screen.getByRole('textbox', { name: 'Search settings sections' });
+    fireEvent.change(search, { target: { value: 'privacy' } });
+    expect(screen.getByRole('button', { name: 'Privacy' })).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Models' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Privacy' }));
+    expect(useAppStore.getState().route).toEqual({ name: 'settings', section: 'privacy' });
+  });
+
+  it('keeps a back path to chat', () => {
+    render(<SettingsSectionColumn />);
+    fireEvent.click(screen.getByRole('button', { name: 'Back to chat' }));
+    expect(useAppStore.getState().route.name).toBe('chat');
   });
 });

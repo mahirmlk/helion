@@ -98,6 +98,79 @@ describe('createFilesystemServer (in-process)', () => {
     expect(isError).toBe(true);
   });
 
+  it('refuses reads and writes through an outside directory symlink', async ({ skip }) => {
+    const outside = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-fs-server-outside-'));
+    await fsp.writeFile(path.join(outside, 'secret.txt'), 'OUTSIDE_SECRET', 'utf8');
+    try {
+      try {
+        await fsp.symlink(outside, path.join(tmp, 'external'), 'junction');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EPERM') {
+          skip('the current environment cannot create directory symlinks or junctions');
+        }
+        throw error;
+      }
+      await inProcess(async (client) => {
+        const read = await client.callTool({
+          name: 'read_file',
+          arguments: { path: 'external/secret.txt' },
+        });
+        const write = await client.callTool({
+          name: 'write_file',
+          arguments: { path: 'external/secret.txt', content: 'changed' },
+        });
+        const list = await client.callTool({
+          name: 'list_directory',
+          arguments: { path: 'external' },
+        });
+        const stat = await client.callTool({
+          name: 'stat',
+          arguments: { path: 'external/secret.txt' },
+        });
+        const search = await client.callTool({
+          name: 'search_files',
+          arguments: { path: 'external', substring: 'secret' },
+        });
+        const deletion = await client.callTool({
+          name: 'delete_file',
+          arguments: { path: 'external/secret.txt' },
+        });
+        for (const result of [read, write, list, stat, search, deletion]) {
+          expect((result as { isError?: boolean }).isError).toBe(true);
+        }
+      }, tmp);
+      await expect(fsp.readFile(path.join(outside, 'secret.txt'), 'utf8')).resolves.toBe(
+        'OUTSIDE_SECRET',
+      );
+    } finally {
+      await fsp.rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses reads and writes through a hard link', async () => {
+    const outside = await fsp.mkdtemp(path.join(os.tmpdir(), 'helion-fs-server-hardlink-'));
+    const outsideFile = path.join(outside, 'secret.txt');
+    await fsp.writeFile(outsideFile, 'OUTSIDE_SECRET', 'utf8');
+    try {
+      await fsp.link(outsideFile, path.join(tmp, 'linked-secret.txt'));
+      await inProcess(async (client) => {
+        const read = await client.callTool({
+          name: 'read_file',
+          arguments: { path: 'linked-secret.txt' },
+        });
+        const write = await client.callTool({
+          name: 'write_file',
+          arguments: { path: 'linked-secret.txt', content: 'changed' },
+        });
+        expect((read as { isError?: boolean }).isError).toBe(true);
+        expect((write as { isError?: boolean }).isError).toBe(true);
+      }, tmp);
+      await expect(fsp.readFile(outsideFile, 'utf8')).resolves.toBe('OUTSIDE_SECRET');
+    } finally {
+      await fsp.rm(outside, { recursive: true, force: true });
+    }
+  });
+
   it('refuses to delete a directory', async () => {
     let isError = false;
     await inProcess(async (client) => {

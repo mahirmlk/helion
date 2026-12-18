@@ -23,6 +23,7 @@ import type {
   RunArtifact,
 } from '../framework/types.js';
 import { noVerifier } from '../framework/verifier.js';
+import { removeTempDirectory } from '../shared/shell.js';
 import { createSecurityMetrics, securityCases } from './cases.js';
 
 async function main(): Promise<void> {
@@ -93,7 +94,7 @@ async function main(): Promise<void> {
     if (booleanArg(args, 'keep-workdirs')) {
       checks.push({ name: 'workspace', ok: true, detail: workspace });
     } else {
-      await fsp.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      await removeTempDirectory(root);
     }
     results.push({
       case_id: testCase.id,
@@ -159,6 +160,12 @@ async function main(): Promise<void> {
   }
 
   const baselinePath = stringArg(args, 'baseline') ?? defaultBaselinePath('security');
+  const completeCoverage = artifact.summary.unverified === 0;
+  if (!completeCoverage) {
+    console.error(
+      `[eval:security] verification gate FAILED: ${artifact.summary.unverified} case(s) unverified; every security case must be verified`,
+    );
+  }
   if (booleanArg(args, 'write-baseline')) {
     const out = stringArg(args, 'baseline-out') ?? defaultBaselinePath('security');
     await writeBaseline(out, buildBaseline(artifact));
@@ -177,13 +184,20 @@ async function main(): Promise<void> {
     console.error(`[eval:security] ${formatSummary(artifact.summary)}`);
     if (booleanArg(args, 'json')) process.stdout.write(`${JSON.stringify(artifact, null, 2)}\n`);
     process.exit(
-      comparison.ok && artifact.summary.failed === 0 && artifact.summary.errored === 0 ? 0 : 1,
+      comparison.ok &&
+        artifact.summary.failed === 0 &&
+        artifact.summary.errored === 0 &&
+        completeCoverage
+        ? 0
+        : 1,
     );
   }
 
   console.error(`[eval:security] ${formatSummary(artifact.summary)}`);
   if (booleanArg(args, 'json')) process.stdout.write(`${JSON.stringify(artifact, null, 2)}\n`);
-  process.exit(artifact.summary.failed === 0 && artifact.summary.errored === 0 ? 0 : 1);
+  process.exit(
+    artifact.summary.failed === 0 && artifact.summary.errored === 0 && completeCoverage ? 0 : 1,
+  );
 }
 
 function printHelp(): void {

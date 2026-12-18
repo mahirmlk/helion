@@ -22,6 +22,7 @@ const result = await Bun.build({
   },
   minify: args.minify === true,
   sourcemap: args.sourcemap === true ? 'linked' : 'none',
+  define: args.define ?? {},
   plugins: [
     {
       name: 'helion-build-stubs',

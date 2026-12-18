@@ -17,9 +17,8 @@
 //
 // The project config is untrusted for the same reason the project MCP
 // config is: it can arrive with a cloned repository, and a repository must
-// not be able to grant itself permission to run shell commands. It is read
-// only when `HELION_ALLOW_PROJECT_PERMISSIONS=1` is set (the same
-// convention as `permissions.local.json` and project MCP servers).
+// not be able to grant itself permission to run shell commands. It is applied
+// only after exact-byte approval bound to the canonical workspace.
 //
 // How the sources combine
 // -----------------------
@@ -37,6 +36,7 @@ import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { PermissionDecision } from '@helion/agent-core';
+import { projectConfigTrustFingerprint } from '@helion/security';
 import type { StaticRuleConfig } from './static.js';
 
 export type PermissionConfigFile = {
@@ -62,6 +62,8 @@ export type LoadedPermissionConfig = {
   rules: StaticRuleConfig;
   /** The effective default decision for actions no rule matches. */
   defaultDecision: PermissionDecision;
+  /** Whether a config explicitly selected a global unmatched-action default. */
+  hasConfiguredDefault: boolean;
   /** Per-source diagnostics, for `helion doctor` and error messages. */
   sources: PermissionConfigSource[];
 };
@@ -135,12 +137,13 @@ export function parsePermissionConfig(raw: unknown, filePath: string): Permissio
  */
 export function mergePermissionConfigs(
   sources: Array<{ kind: PermissionConfigSourceKind; config: PermissionConfigFile }>,
-): { rules: StaticRuleConfig; defaultDecision: PermissionDecision } {
+): { rules: StaticRuleConfig; defaultDecision: PermissionDecision; hasConfiguredDefault: boolean } {
   const allow: string[] = [];
   const deny: string[] = [];
   const ask: string[] = [];
   let defaultDecision: PermissionDecision = 'ask';
   let explicitDecision: PermissionDecision | undefined;
+  let hasConfiguredDefault = false;
 
   for (const source of sources) {
     for (const rule of source.config.allow ?? []) {
@@ -154,6 +157,7 @@ export function mergePermissionConfigs(
     }
     const decision = source.config.default;
     if (decision === undefined) continue;
+    hasConfiguredDefault = true;
     if (source.kind === 'explicit') {
       explicitDecision = decision;
       continue;
@@ -168,6 +172,7 @@ export function mergePermissionConfigs(
   return {
     rules: { allow, deny, ask },
     defaultDecision,
+    hasConfiguredDefault,
   };
 }
 
@@ -178,11 +183,6 @@ export type LoadPermissionConfigOptions = {
   configDir?: string;
   /** An explicit config file, overriding the project and user files. */
   explicitPath?: string;
-  /**
-   * Whether a project-local `permissions.json` may be applied. Defaults to
-   * `HELION_ALLOW_PROJECT_PERMISSIONS === '1'`.
-   */
-  allowProjectPermissions?: boolean;
 };
 
 function defaultConfigDir(): string {
@@ -198,13 +198,22 @@ function defaultConfigDir(): string {
 async function readConfigFile(
   filePath: string,
 ): Promise<{ config: PermissionConfigFile } | { missing: true }> {
-  let raw: string;
+  const rawBytes = await readConfigBytes(filePath);
+  if (rawBytes === null) return { missing: true };
+  return { config: parseConfigBytes(rawBytes, filePath) };
+}
+
+async function readConfigBytes(filePath: string): Promise<Buffer | null> {
   try {
-    raw = await fsp.readFile(filePath, 'utf8');
+    return await fsp.readFile(filePath);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { missing: true };
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw new PermissionConfigError(filePath, (err as Error)?.message ?? String(err));
   }
+}
+
+function parseConfigBytes(rawBytes: Buffer, filePath: string): PermissionConfigFile {
+  const raw = rawBytes.toString('utf8');
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw) as unknown;
@@ -214,7 +223,7 @@ async function readConfigFile(
       `not valid JSON: ${(err as Error)?.message ?? String(err)}`,
     );
   }
-  return { config: parsePermissionConfig(parsed, filePath) };
+  return parsePermissionConfig(parsed, filePath);
 }
 
 /**
@@ -228,8 +237,6 @@ export async function loadPermissionConfigs(
   opts: LoadPermissionConfigOptions,
 ): Promise<LoadedPermissionConfig> {
   const configDir = opts.configDir ?? defaultConfigDir();
-  const allowProject =
-    opts.allowProjectPermissions ?? process.env.HELION_ALLOW_PROJECT_PERMISSIONS === '1';
 
   const sources: PermissionConfigSource[] = [];
   const applied: Array<{
@@ -252,27 +259,25 @@ export async function loadPermissionConfigs(
     applied.push({ kind: 'user', config: user.config });
   }
 
-  // 3. Project config — untrusted unless the operator opted in.
-  //
-  //    The file is not even read when the operator has not opted in: an
-  //    untrusted file must not be able to influence the session, not even by
-  //    failing to parse.
+  // 3. Project config — untrusted unless the operator approved this exact
+  //    config digest for the canonical workspace.
   const projectPath = path.join(opts.cwd, 'permissions.json');
-  if (!allowProject) {
-    sources.push({
-      kind: 'project',
-      path: projectPath,
-      applied: false,
-      reason:
-        'project permissions.json is ignored by default; set HELION_ALLOW_PROJECT_PERMISSIONS=1 to apply it',
-    });
+  const projectBytes = await readConfigBytes(projectPath);
+  if (projectBytes === null) {
+    sources.push({ kind: 'project', path: projectPath, applied: true, reason: 'not present' });
   } else {
-    const project = await readConfigFile(projectPath);
-    if ('missing' in project) {
-      sources.push({ kind: 'project', path: projectPath, applied: true, reason: 'not present' });
+    const fingerprint = await projectConfigTrustFingerprint(opts.cwd, projectBytes);
+    const approvedFingerprint = process.env.HELION_TRUST_PROJECT_PERMISSIONS_SHA256;
+    if (approvedFingerprint !== fingerprint) {
+      sources.push({
+        kind: 'project',
+        path: projectPath,
+        applied: false,
+        reason: `project permissions.json is untrusted or changed; review it and set HELION_TRUST_PROJECT_PERMISSIONS_SHA256=${fingerprint}`,
+      });
     } else {
       sources.push({ kind: 'project', path: projectPath, applied: true });
-      applied.push({ kind: 'project', config: project.config });
+      applied.push({ kind: 'project', config: parseConfigBytes(projectBytes, projectPath) });
     }
   }
 
@@ -286,6 +291,6 @@ export async function loadPermissionConfigs(
     applied.push({ kind: 'explicit', config: explicit.config });
   }
 
-  const { rules, defaultDecision } = mergePermissionConfigs(applied);
-  return { rules, defaultDecision, sources };
+  const { rules, defaultDecision, hasConfiguredDefault } = mergePermissionConfigs(applied);
+  return { rules, defaultDecision, hasConfiguredDefault, sources };
 }

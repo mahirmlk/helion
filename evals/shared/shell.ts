@@ -31,6 +31,26 @@ export type LegacyVerifierResult = {
   stderr: string;
 };
 
+export async function removeTempDirectory(dir: string): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await fsp.rm(dir, { recursive: true, force: true });
+      return;
+    } catch (err) {
+      if (
+        attempt >= 5 ||
+        typeof err !== 'object' ||
+        err === null ||
+        !('code' in err) ||
+        err.code !== 'EBUSY'
+      ) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100 * (attempt + 1)));
+    }
+  }
+}
+
 /**
  * Run a legacy `verify_js` oracle against a copy of the workspace, outside it.
  *
@@ -63,7 +83,7 @@ export async function runLegacyVerifier(
     await fsp.writeFile(verifyFile, `${prelude}${verifyJs}\n`, 'utf8');
     return await runNodeScriptIn(verifyFile, copy);
   } finally {
-    await fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    await removeTempDirectory(dir);
   }
 }
 
@@ -80,7 +100,11 @@ export function runNodeScriptIn(scriptPath: string, cwd: string): Promise<Legacy
   return new Promise((resolve) => {
     const loader = tsxLoader();
     const args = loader ? ['--import', loader, scriptPath] : [scriptPath];
-    const child = spawn(process.execPath, args, {
+    // Evals are often launched with Bun, but the independent verifier relies
+    // on Node's module loader and the `tsx` import hook. Resolve Node from PATH
+    // in that case instead of invoking Bun with Node-only CLI flags.
+    const runtime = typeof Bun === 'undefined' ? process.execPath : 'node';
+    const child = spawn(runtime, args, {
       cwd,
       windowsHide: true,
     });

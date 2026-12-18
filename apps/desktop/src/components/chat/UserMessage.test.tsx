@@ -9,7 +9,7 @@ afterEach(() => cleanup());
 beforeEach(() => {
   useAppStore.setState({
     draft: '',
-    sendUserMessage: vi.fn(async () => undefined),
+    sendUserMessage: vi.fn(async () => true),
   });
 });
 

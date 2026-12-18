@@ -133,7 +133,9 @@ describe('ContextManager — toMessages', () => {
     });
     const messages = mgr.toMessages(win);
     expect(messages).toHaveLength(3);
-    expect((messages[1] as { content: string }).content).toContain('earlier_summary');
+    expect(messages[1]).toMatchObject({ role: 'user', content: 'hi' });
+    expect(messages[2]).toMatchObject({ role: 'assistant' });
+    expect((messages[2] as { content: string }).content).toContain('earlier_summary');
   });
 });
 
@@ -163,8 +165,13 @@ describe('ContextManager — compact', () => {
     const compacted = await mgr.compact(win, async (msgs) => {
       return `Summary of ${msgs.length} messages`;
     });
-    expect(compacted.history).toHaveLength(5);
-    expect(compacted.summary).toContain('Summary of 5 messages');
+    expect(compacted.history).toHaveLength(8);
+    expect(
+      compacted.history
+        .filter((message) => message.role === 'user')
+        .map((message) => message.content),
+    ).toEqual(['turn 0', 'turn 2', 'turn 4', 'turn 6', 'turn 8']);
+    expect(compacted.summary).toContain('Summary of 7 messages');
   });
 
   it('appends to existing summary if one was present', async () => {
@@ -207,8 +214,8 @@ describe('ContextManager — planCompaction', () => {
     ];
     const win = mgr.build({ system: 'sys', tools: [], history });
     const plan = mgr.planCompaction(win);
-    expect(plan.toSummarize.map((m) => m.content)).toEqual(['u0', 'a0', 'u1']);
-    expect(plan.keep.map((m) => m.content)).toEqual(['sys', 'a1', 'u2', 'a2']);
+    expect(plan.toSummarize.map((m) => m.content)).toEqual(['u0', 'a0', 'u1', 'u2']);
+    expect(plan.keep.map((m) => m.content)).toEqual(['sys', 'u0', 'u1', 'u2', 'a1', 'a2']);
     expect(plan.maxSummaryTokens).toBeGreaterThan(0);
   });
 
@@ -228,7 +235,9 @@ describe('ContextManager — planCompaction', () => {
     const mgr = new ContextManager(tokenizer);
     const history: Message[] = [
       { role: 'system', content: 'sys' },
-      { role: 'system', content: '<earlier_summary>\nOLD\n</earlier_summary>' },
+      { role: 'assistant', content: '<earlier_summary>\nOLD\n</earlier_summary>' },
+      { role: 'system', content: '<earlier_summary>\nLEGACY\n</earlier_summary>' },
+      { role: 'user', content: '<earlier_summary>literal user text</earlier_summary>' },
       { role: 'user', content: 'u0' },
       { role: 'assistant', content: 'a0' },
       { role: 'user', content: 'u1' },
@@ -247,6 +256,15 @@ describe('ContextManager — planCompaction', () => {
     expect(systemMessages.some((m) => (m.content as string).startsWith('<earlier_summary>'))).toBe(
       false,
     );
+    expect(plan.keep.some((m) => typeof m.content === 'string' && m.content.includes('OLD'))).toBe(
+      false,
+    );
+    expect(
+      [...plan.toSummarize, ...plan.keep].some(
+        (m) =>
+          m.role === 'user' && m.content === '<earlier_summary>literal user text</earlier_summary>',
+      ),
+    ).toBe(true);
   });
 });
 
@@ -361,6 +379,7 @@ describe('ContextManager — planCompaction tool_call/tool_result pairing', () =
       system: 'sys',
       tools: [],
       history: [
+        { role: 'user', content: 'run the tool' },
         {
           role: 'assistant',
           content: 'call',

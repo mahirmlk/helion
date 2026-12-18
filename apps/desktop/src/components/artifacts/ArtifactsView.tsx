@@ -147,7 +147,7 @@ export function ArtifactsView(): React.ReactElement {
                 <IconButton label="Export artifact (not yet available)" disabled>
                   <IconExternalLink size={16} />
                 </IconButton>
-                <IconButton label="Delete artifact" onClick={() => setDeleting(artifact)}>
+                <IconButton label="Remove from list" onClick={() => setDeleting(artifact)}>
                   <IconTrash size={16} />
                 </IconButton>
               </div>
@@ -158,7 +158,7 @@ export function ArtifactsView(): React.ReactElement {
       <Dialog
         open={deleting !== null}
         onClose={() => setDeleting(null)}
-        title="Delete artifact"
+        title="Remove from list"
         footer={
           <>
             <Button variant="secondary" onClick={() => setDeleting(null)}>
@@ -173,13 +173,15 @@ export function ArtifactsView(): React.ReactElement {
                 }
               }}
             >
-              Delete
+              Remove
             </Button>
           </>
         }
       >
         <p className="artifacts-delete-note">
-          {deleting !== null ? `Delete "${deleting.title}"? This cannot be undone.` : ''}
+          {deleting !== null
+            ? `Remove "${deleting.title}" from the list? The file on disk is unchanged.`
+            : ''}
         </p>
       </Dialog>
     </main>

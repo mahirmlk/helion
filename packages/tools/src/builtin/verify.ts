@@ -16,7 +16,13 @@ import {
   errorResult,
 } from '@helion/agent-core';
 import { type Policy, policyFromEnv } from '@helion/security/policy';
-import { type SandboxPlan, exec, pathDirectories, planSandbox } from '@helion/shell';
+import {
+  type SandboxPlan,
+  detectSandboxBackend,
+  exec,
+  pathDirectories,
+  planSandbox,
+} from '@helion/shell';
 import { assertNotAborted } from '../grounding.js';
 import { type VerificationPlan, planVerification, runVerification } from '../verify.js';
 
@@ -64,6 +70,7 @@ export function createVerifyTool(options: VerifyToolOptions = {}): Tool {
       'Use it after changing code: the result says whether the change is verified, and a failing check says why.',
     parameters: VerifyToolParameters,
     tags: ['shell', 'verification'],
+    authorizeEffectAtExecution: true,
     planPermissionActions: async (_args, ctx) => {
       const plan = await planFor(ctx);
       return plan.checks.map(
@@ -84,7 +91,10 @@ export function createVerifyTool(options: VerifyToolOptions = {}): Tool {
       try {
         policy = options.policy ?? policyFromEnv();
       } catch (err) {
-        return errorResult(`Denied by policy: ${err instanceof Error ? err.message : String(err)}`);
+        return errorResult(
+          `Denied by policy: ${err instanceof Error ? err.message : String(err)}`,
+          'E_POLICY_LOAD',
+        );
       }
 
       const plan = await planFor(ctx);
@@ -99,6 +109,7 @@ export function createVerifyTool(options: VerifyToolOptions = {}): Tool {
                 (action) => action.kind === 'shell' && action.command === check.command,
               ),
             );
+      const attemptedBackend = detectSandboxBackend(policy, process.platform) ?? 'auto';
       if (checks.length === 0) {
         const result: VerificationResult = {
           status: 'tests_not_run',
@@ -109,12 +120,20 @@ export function createVerifyTool(options: VerifyToolOptions = {}): Tool {
         return {
           type: 'json',
           data: result,
+          meta: { backend: attemptedBackend, phase: 'exited' },
         };
       }
+      let observedBackend: string = attemptedBackend;
 
       const result = await runVerification({
         plan: { ...plan, checks },
         exec: async (command) => {
+          const action = ctx.approvedActions?.find(
+            (candidate) =>
+              candidate.kind === 'shell' &&
+              candidate.command === command &&
+              candidate.cwd === ctx.cwd,
+          );
           let sandbox: SandboxPlan;
           try {
             sandbox = planSandbox({
@@ -130,7 +149,17 @@ export function createVerifyTool(options: VerifyToolOptions = {}): Tool {
             return {
               exitCode: null,
               stdout: '',
-              stderr: err instanceof Error ? err.message : String(err),
+              stderr: `E_SANDBOX_SETUP: ${err instanceof Error ? err.message : String(err)}`,
+              durationMs: 0,
+              blocked: true,
+            };
+          }
+          observedBackend = sandbox.backend;
+          if (!action || !ctx.authorizeEffect || !(await ctx.authorizeEffect(action))) {
+            return {
+              exitCode: null,
+              stdout: '',
+              stderr: 'authorization expired or was revoked before the command started',
               durationMs: 0,
               blocked: true,
             };
@@ -142,16 +171,37 @@ export function createVerifyTool(options: VerifyToolOptions = {}): Tool {
             signal: ctx.abortSignal,
             sandbox,
           });
+          if (ran.spawnError !== undefined) {
+            return {
+              exitCode: null,
+              stdout: '',
+              stderr: `E_SANDBOX_SETUP: ${ran.spawnError}`,
+              durationMs: ran.durationMs,
+              blocked: true,
+            };
+          }
           return {
             exitCode: ran.exitCode,
             stdout: ran.stdout,
             stderr: ran.stderr,
             durationMs: ran.durationMs,
+            timedOut: ran.timedOut,
           };
         },
       });
 
-      return { type: 'json', data: result };
+      return {
+        type: 'json',
+        data: result,
+        meta: {
+          backend: observedBackend,
+          phase: result.checks.some((check) => check.summary.startsWith('E_SANDBOX_SETUP:'))
+            ? 'spawn_failed'
+            : result.checks.some((check) => check.summary.startsWith('E_TOOL_TIMEOUT:'))
+              ? 'timeout'
+              : 'exited',
+        },
+      };
     },
   };
 }

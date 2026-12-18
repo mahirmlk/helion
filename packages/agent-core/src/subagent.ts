@@ -1,4 +1,5 @@
 import { Agent } from './agent.js';
+import { permissionArgumentsDigest } from './authorization.js';
 import { ReadonlyPermissionEngine } from './permissions.js';
 import type { ModelProvider } from './provider.js';
 import { errorResult, textResult } from './types.js';
@@ -82,6 +83,21 @@ export async function runSubagent(opts: RunSubagentOptions): Promise<SubagentRes
   return { text, toolCalls, steps };
 }
 
+/**
+ * A named subagent definition (from `.helion/agents/*.json` or a plugin).
+ * When the model spawns a subagent whose `name` matches a definition, the
+ * definition's tool allow/deny lists, system prompt additions, and model
+ * pin are enforced by the subagent tool itself — the model cannot widen
+ * them by rewording the task.
+ */
+export type SubagentDefinitionLike = {
+  name: string;
+  systemPrompt?: string;
+  model?: string;
+  toolAllow?: string[];
+  toolDeny?: string[];
+};
+
 export type SubagentToolOptions = {
   tools: Tool[];
   systemPrompt?: string;
@@ -93,7 +109,31 @@ export type SubagentToolOptions = {
    * while the main loop keeps the big model.
    */
   provider?: ModelProvider;
+  /**
+   * Named definitions keyed by the label the model passes as `name`.
+   * Definitions are matched case-sensitively on the trimmed label.
+   */
+  definitions?: ReadonlyMap<string, SubagentDefinitionLike>;
 };
+
+function filterToolsByDefinition(
+  tools: Tool[],
+  definition: SubagentDefinitionLike,
+): { tools: Tool[]; note: string } {
+  let out = tools;
+  const notes: string[] = [];
+  if (definition.toolAllow && definition.toolAllow.length > 0) {
+    const allow = new Set(definition.toolAllow);
+    out = out.filter((t) => allow.has(t.name));
+    notes.push(`allowlist ${[...allow].join(',')}`);
+  }
+  if (definition.toolDeny && definition.toolDeny.length > 0) {
+    const deny = new Set(definition.toolDeny);
+    out = out.filter((t) => !deny.has(t.name));
+    notes.push(`denylist ${[...deny].join(',')}`);
+  }
+  return { tools: out, note: notes.join('; ') };
+}
 
 export function createSubagentTool(opts: SubagentToolOptions): Tool {
   const systemPrompt = opts.systemPrompt ?? SUBAGENT_SYSTEM_PROMPT;
@@ -114,20 +154,48 @@ export function createSubagentTool(opts: SubagentToolOptions): Tool {
       additionalProperties: false,
     },
     tags: ['subagent'],
+    authorizeEffectAtExecution: true,
     execute: async (args, ctx) => {
       const { task, name } = args as { task?: unknown; name?: unknown };
       if (typeof task !== 'string' || task.trim() === '') {
         return errorResult('Error: subagent requires a non-empty task string');
       }
+      if (!(await authorizeDelegation(ctx, 'subagent', args))) {
+        return errorResult('authorization expired or was revoked before the subagent started');
+      }
       const provider = opts.provider ?? ctx.provider;
       if (!provider) {
         return errorResult('Error: no provider available to spawn a subagent');
       }
+      const label = typeof name === 'string' && name.trim() ? name.trim() : 'subagent';
+      const definition = opts.definitions?.get(label);
+      let childProvider = provider;
+      let childTools = opts.tools;
+      let childSystemPrompt = systemPrompt;
+      let definitionNote = '';
+      if (definition) {
+        const filtered = filterToolsByDefinition(opts.tools, definition);
+        childTools = filtered.tools;
+        if (filtered.note) definitionNote = `definition ${label}: ${filtered.note}`;
+        if (definition.systemPrompt) {
+          childSystemPrompt = `${definition.systemPrompt}\n\n---\n\n${systemPrompt}`;
+        }
+        if (definition.model && definition.model !== provider.model) {
+          const switched = provider.withModel?.(definition.model);
+          if (switched === undefined) {
+            return errorResult(
+              `Error: subagent definition "${label}" pins model "${definition.model}", but the current provider cannot switch models`,
+            );
+          }
+          childProvider = switched;
+          definitionNote = [definitionNote, `model ${definition.model}`].filter(Boolean).join('; ');
+        }
+      }
       const result = await runSubagent({
-        provider,
+        provider: childProvider,
         prompt: task,
-        systemPrompt,
-        tools: opts.tools,
+        systemPrompt: childSystemPrompt,
+        tools: childTools,
         cwd: ctx.cwd,
         env: ctx.env,
         abortSignal: ctx.abortSignal,
@@ -139,8 +207,7 @@ export function createSubagentTool(opts: SubagentToolOptions): Tool {
         ...(opts.defaultMaxSteps !== undefined ? { maxSteps: opts.defaultMaxSteps } : {}),
         ...(opts.defaultMaxTokens !== undefined ? { maxTokens: opts.defaultMaxTokens } : {}),
       });
-      const label = typeof name === 'string' && name.trim() ? name.trim() : 'subagent';
-      return textResult(formatSubagentResult(label, result));
+      return textResult(formatSubagentResult(label, result, definitionNote));
     },
   };
 }
@@ -170,10 +237,14 @@ export function createReviewTool(opts: ReviewToolOptions): Tool {
       additionalProperties: false,
     },
     tags: ['subagent', 'review'],
+    authorizeEffectAtExecution: true,
     execute: async (args, ctx) => {
       const { target } = args as { target?: unknown };
       if (typeof target !== 'string' || target.trim() === '') {
         return errorResult('Error: review requires a non-empty target');
+      }
+      if (!(await authorizeDelegation(ctx, 'review', args))) {
+        return errorResult('authorization expired or was revoked before the reviewer started');
       }
       const provider = opts.provider ?? ctx.provider;
       if (!provider) {
@@ -198,7 +269,19 @@ export function createReviewTool(opts: ReviewToolOptions): Tool {
   };
 }
 
-function formatSubagentResult(label: string, result: SubagentResult): string {
-  const header = `[${label} · ${result.steps} steps · ${result.toolCalls} tool calls]`;
+async function authorizeDelegation(
+  ctx: import('./types.js').ToolContext,
+  tool: 'subagent' | 'review',
+  args: unknown,
+): Promise<boolean> {
+  const digest = permissionArgumentsDigest(args);
+  const approved = ctx.approvedActions?.find(
+    (action) => action.kind === 'subagent' && action.tool === tool && action.argsDigest === digest,
+  );
+  return approved !== undefined && (await (ctx.authorizeEffect?.(approved) ?? false));
+}
+
+function formatSubagentResult(label: string, result: SubagentResult, note?: string): string {
+  const header = `[${label} · ${result.steps} steps · ${result.toolCalls} tool calls${note ? ` · ${note}` : ''}]`;
   return `${header}\n\n${result.text}`;
 }

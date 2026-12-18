@@ -20,7 +20,9 @@ export class SessionMutationJournal implements FileMutationJournal {
     await this.store.appendFileSnapshot(this.sessionId, {
       path: record.path,
       content: record.prevContent ?? '',
-      nextContent: record.nextContent,
+      previousExists: record.prevContent !== null,
+      ...(record.nextContent !== null ? { nextContent: record.nextContent } : {}),
+      nextExists: record.nextContent !== null,
     });
   }
 }

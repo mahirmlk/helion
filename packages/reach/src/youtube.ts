@@ -42,7 +42,7 @@ export function createYoutubeTranscriptTool(): Tool {
       'Extract subtitles/transcript from a YouTube video. Returns the full text of available subtitles. No API key needed.',
     parameters: YoutubeTranscriptParameters,
     tags: ['network', 'read-only'],
-    execute: async (args) => {
+    execute: async (args, toolCtx) => {
       const { url, lang = 'en' } = args as { url: string; lang?: string };
       validateUrl(url, YOUTUBE_HOSTS);
       if (!LANG_RE.test(lang)) {
@@ -62,13 +62,19 @@ export function createYoutubeTranscriptTool(): Tool {
           '-',
           url,
         ],
-        { cwd: process.cwd(), timeoutMs: 30_000, maxOutputBytes: 200_000 },
+        {
+          cwd: process.cwd(),
+          timeoutMs: 30_000,
+          maxOutputBytes: 200_000,
+          signal: toolCtx.abortSignal,
+        },
       );
       if (result.exitCode !== 0 || !result.stdout.trim()) {
         const meta = await runArray('yt-dlp', ['--dump-json', url], {
           cwd: process.cwd(),
           timeoutMs: 15_000,
           maxOutputBytes: 50_000,
+          signal: toolCtx.abortSignal,
         });
         if (meta.exitCode === 0 && meta.stdout) {
           try {
@@ -102,13 +108,18 @@ export function createYoutubeSearchTool(): Tool {
       'Search YouTube for videos. Returns titles, URLs, and descriptions. No API key needed.',
     parameters: YoutubeSearchParameters,
     tags: ['network', 'read-only'],
-    execute: async (args) => {
+    execute: async (args, toolCtx) => {
       const { query, limit = 5 } = args as { query: string; limit?: number };
       const count = clampLimit(limit, 5, 100);
       const result = await runArray(
         'yt-dlp',
         [`ytsearch${count}:${query}`, '--flat-playlist', '--dump-json'],
-        { cwd: process.cwd(), timeoutMs: 20_000, maxOutputBytes: 100_000 },
+        {
+          cwd: process.cwd(),
+          timeoutMs: 20_000,
+          maxOutputBytes: 100_000,
+          signal: toolCtx.abortSignal,
+        },
       );
       if (result.exitCode !== 0) {
         return errorResult(`[error] YouTube search failed: ${result.stderr}`);

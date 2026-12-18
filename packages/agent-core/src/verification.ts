@@ -35,16 +35,17 @@ export type VerificationCheck = {
 /**
  * What a set of checks amounts to.
  *
- * - `verified_success` — every check that ran passed.
+ * - `verified_success` — at least one check ran, all checks that ran
+ *   passed, and no planned check was blocked. Skipped checks are not
+ *   applicable and do not prevent success.
  * - `partial` — some checks passed and some failed. The change may be
  *   right, but something in the project disagrees.
  * - `tests_failed` — a check that ran failed.
  * - `tests_not_run` — nothing was checked. The agent finished without
  *   verifying anything.
- * - `environment_blocked` — a check could not run: no toolchain, no
- *   dependencies, an environment that cannot answer. The change is not
- *   refuted; it is unverified, and no amount of repairing will change
- *   that.
+ * - `environment_blocked` — no check failed, but at least one could not
+ *   run: no toolchain, no dependencies, or an environment that cannot
+ *   answer. The result is unverified.
  */
 export type VerificationStatus =
   | 'verified_success'
@@ -77,13 +78,12 @@ export function classifyVerification(checks: readonly VerificationCheck[]): Veri
     return checks.some((c) => c.status === 'blocked') ? 'environment_blocked' : 'tests_not_run';
   }
   const failed = ran.filter((c) => c.status === 'failed');
-  if (failed.length === 0) {
-    // Everything that ran passed. A check that was skipped does not make
-    // the result partial: it was not applicable.
-    return 'verified_success';
-  }
   const passed = ran.filter((c) => c.status === 'passed');
-  return passed.length > 0 ? 'partial' : 'tests_failed';
+  if (failed.length > 0) return passed.length > 0 ? 'partial' : 'tests_failed';
+  if (checks.some((c) => c.status === 'blocked')) return 'environment_blocked';
+  // Everything that ran passed. A check that was skipped does not make
+  // the result partial: it was not applicable.
+  return 'verified_success';
 }
 
 /** Whether a result says the change was verified. */
@@ -106,7 +106,8 @@ export function isVerificationResult(value: unknown): value is VerificationResul
   return (
     typeof candidate.startedAt === 'number' &&
     typeof candidate.finishedAt === 'number' &&
-    isVerificationStatus(candidate.status)
+    isVerificationStatus(candidate.status) &&
+    classifyVerification(candidate.checks) === candidate.status
   );
 }
 

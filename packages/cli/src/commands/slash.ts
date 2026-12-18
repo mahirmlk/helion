@@ -18,7 +18,22 @@ export type CommandSpec = {
   description: string;
   args?: string;
   category: CommandCategory;
+  /** Dispatch must be previewed and explicitly confirmed before any effect. */
+  confirmBeforeRun?: boolean;
 };
+
+/** True when the declared args are required (`<...>`), not optional (`[...]`). */
+export function requiresArguments(spec: CommandSpec): boolean {
+  return spec.args?.trim().startsWith('<') === true;
+}
+
+/** Commands whose execution mutates state irreversibly enough to require
+ *  an explicit confirmation tied to a preview (HELION_TUI.md §2/§6 C31). */
+const CONFIRM_COMMANDS: ReadonlySet<string> = new Set(['git-commit', 'clear', 'init']);
+
+export function requiresConfirmation(spec: CommandSpec): boolean {
+  return spec.confirmBeforeRun === true || CONFIRM_COMMANDS.has(spec.name);
+}
 
 export const COMMANDS: ReadonlyArray<CommandSpec> = [
   // Session
@@ -216,6 +231,71 @@ export function parseCommand(line: string): ParsedCommand | null {
 export function findCommand(name: string): CommandSpec | undefined {
   const lower = name.toLowerCase();
   return COMMANDS.find((c) => c.name === lower || c.aliases?.some((a) => a === lower));
+}
+
+/**
+ * Full ranked match list for a slash prefix, alias-aware, in deterministic
+ * order: exact name/alias first, then name-prefix matches in registry
+ * order, then alias-prefix matches in registry order (canonical commands
+ * already included are not repeated). The list is never truncated here —
+ * painting slices it; selection identity is by canonical name.
+ */
+export function matchCommands(prefix: string): CommandSpec[] {
+  const lower = prefix.toLowerCase();
+  if (lower.length === 0) return [...COMMANDS];
+  const exact = COMMANDS.filter((c) => c.name === lower || c.aliases?.some((a) => a === lower));
+  const exactSet = new Set(exact.map((c) => c.name));
+  // Ranked deterministically: exact identity first, then alphabetical
+  // name-prefix matches, then alphabetical alias-prefix matches. The full
+  // list is returned; painting slices it and selection stays by ID.
+  const byName = COMMANDS.filter((c) => !exactSet.has(c.name) && c.name.startsWith(lower)).sort(
+    (a, b) => a.name.localeCompare(b.name),
+  );
+  const byNameSet = new Set(byName.map((c) => c.name));
+  const byAlias = COMMANDS.filter(
+    (c) =>
+      !exactSet.has(c.name) &&
+      !byNameSet.has(c.name) &&
+      c.aliases?.some((a) => a.startsWith(lower)),
+  ).sort((a, b) => a.name.localeCompare(b.name));
+  return [...exact, ...byName, ...byAlias];
+}
+
+function editDistance(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const cur = [i];
+    for (let j = 1; j <= n; j++) {
+      cur[j] = Math.min(
+        prev[j]! + 1,
+        cur[j - 1]! + 1,
+        prev[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
+    }
+    prev = cur;
+  }
+  return prev[n]!;
+}
+
+/** Closest known command name for an unknown token, for "Try /x" hints. */
+export function suggestCommand(token: string): string {
+  const lower = token.toLowerCase();
+  let best: string | undefined;
+  let bestScore = Number.POSITIVE_INFINITY;
+  for (const c of COMMANDS) {
+    for (const candidate of [c.name, ...(c.aliases ?? [])]) {
+      const score = editDistance(lower, candidate);
+      if (score < bestScore) {
+        bestScore = score;
+        best = c.name;
+      }
+    }
+  }
+  return bestScore <= 3 && best !== undefined ? best : 'help';
 }
 
 export function autocomplete(line: string): string | null {
