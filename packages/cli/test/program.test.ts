@@ -18,7 +18,7 @@ afterEach(async () => {
   process.chdir(os.homedir());
   if (previousDataDir === undefined) Reflect.deleteProperty(process.env, 'HELION_DATA_DIR');
   else process.env.HELION_DATA_DIR = previousDataDir;
-  await fsp.rm(tmp, { recursive: true, force: true });
+  await fsp.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   vi.restoreAllMocks();
 });
 

@@ -147,7 +147,7 @@ describe('HelionDaemon — protocol', () => {
 
   afterEach(async () => {
     await daemon.close();
-    await fsp.rm(tmpDir, { recursive: true, force: true });
+    await fsp.rm(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   async function connectClient(): Promise<DaemonClient> {

@@ -14,7 +14,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await fsp.rm(tmpRoot, { recursive: true, force: true });
+  await fsp.rm(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 describe('FileStore — read/write', () => {
@@ -298,7 +298,7 @@ describe('FileStore — path jail', () => {
       await expect(store.write('link/evil.txt', 'x')).rejects.toBeInstanceOf(PathEscapeError);
       await expect(store.stat('link')).rejects.toBeInstanceOf(PathEscapeError);
     } finally {
-      await fsp.rm(outside, { recursive: true, force: true });
+      await fsp.rm(outside, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
