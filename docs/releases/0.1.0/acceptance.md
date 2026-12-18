@@ -111,10 +111,10 @@ flush that rewrites only entries past the flushed max sequence.
 ## Pending hosted gates (decision blockers)
 
 | Gate | State | How it clears |
-| Signed Windows MSI/NSIS, macOS DMG (notarized), Linux .deb | pending | Release workflow with signing credentials; verify publisher/timestamps/notarization/Gatekeeper |
-| Clean-machine journeys A01–A12 (install, first launch, upgrade, rollback, uninstall; §10) | pending | Disposable ordinary-user machines, no checkout/toolchain |
-| Attestation verification against downloaded assets | pending | GitHub verification procedure per §10 B |
-| Packaged Desktop timings vs §5 thresholds | pending | Release builds, ≥30 launches/condition per §5 protocol |
+| Signed Windows MSI/NSIS, macOS DMG (notarized), Linux .deb | pending | Pipeline complete and staging-proven unsigned (dispatches `50278380159`, `50282358529`); **blocker: 8 signing secrets unconfigured** (`WINDOWS_CERTIFICATE[_PASSWORD]`, `APPLE_CERTIFICATE[_PASSWORD]`, `APPLE_TEAM_ID`, `APPLE_ID`, `APPLE_PASSWORD`, `KEYCHAIN_PASSWORD`). Add secrets (production environment), then tag `v0.1.0` |
+| Clean-machine journeys A01–A12 (install, first launch, upgrade, rollback, uninstall; §10) | pending | Disposable ordinary-user machines, no checkout/toolchain. Local clean-profile CLI simulation passed (extracted zip in fresh HOME/config, minimal PATH: version + edit journey) — GUI journeys still pending |
+| Attestation verification against downloaded assets | pending | GitHub verification procedure per §10 B (awaits tag-run artifacts) |
+| Packaged Desktop timings vs §5 thresholds | pending | Release builds, ≥30 launches/condition per §5 protocol. Staging indication: launch-to-window cold 1260 ms (n=1, fresh profile), warm 109–120 ms (n=3) |
 
 ## Reviewer sign-off (all pending — decision HOLD)
 
@@ -134,21 +134,27 @@ flush that rewrites only entries past the flushed max sequence.
   `get_git_branch` snapshot (local `.git` parsing, no shell-out);
   the linked-PR chip stays omitted until an authorized metadata
   source exists (hide-when-unavailable per SHIP §6).
-- Home's recent-session rows show title + date only: session metadata
-  does not persist the last turn's typed outcome/checks, so §7.1's
-  "actual outcome" label is not fabricated.
-- Projects lacks the §7.2 pre-session review pane (rule sources,
-  enabled hooks, endpoint, trust state): that data has no typed,
-  redacted bridge snapshot today, and §7 requires implementing data
-  requirements before exposing controls.
+- Closed on the A–D stack: Home rows show the persisted last-turn
+  outcome label (S1 — outcome recorded to session metadata at every
+  `session_end`, surfaced through the typed store→desktop chain), and
+  Projects has the §7.2 review pane fed by the redacted typed snapshot
+  (S2 — rule presence, hook events, endpoint host, trust fingerprint;
+  credentials and file contents never cross the bridge).
 - Command blocks show tool + status + bounded output excerpt +
   duration from `tool_result` (600-char ANSI-stripped cap). Closed at
   `0dbce33`: sidebar collapse persists per width range (legacy single
   preference migrates), and the context row shows ± line totals when
   every confirmed change record carries recorded edit stats (whole-file
   writes without prior content stay count-only).
-- Repo-map warm rebuild remains above the §5 ≤1.5s target; cold
-  budget holds and navigation never blocks on indexing.
+- Repo-map warm target met at `c5519b6` (warm p95 1.26s ≤1.5s on the
+  10k bench; settled files trust metadata, unchanged cache not
+  rewritten; output byte-identical).
+- Protected release tags are unavailable on this repo's plan (private,
+  no GitHub Pro → no rulesets). The release workflow therefore gates
+  production on the `production` environment instead of
+  `ref_protected`, with a loud warning (`5812996`). Residual risk:
+  tag protection reduces to "only maintainers can push tags";
+  revisit if the plan or visibility changes.
 
 ## Environment notes
 

@@ -147,14 +147,24 @@ try {
     $installLogOutput = if (Test-Path -LiteralPath $installerLog) { Get-Content -LiteralPath $installerLog -Tail 80 | Out-String } else { '' }
     throw "MSI install exited with code $($install.ExitCode): $($install.Output)`n$installLogOutput"
   }
-  Write-Output 'MSI installer completed.'
+  Write-Output "MSI installer completed (exit $($install.ExitCode))."
 
   $desktopExecutable = Join-Path $installDirectory 'helion-desktop.exe'
   $sidecarExecutable = Join-Path $installDirectory 'helion.exe'
   $sandboxHelper = Join-Path $installDirectory 'helion-sandbox.exe'
   foreach ($file in @($desktopExecutable, $sidecarExecutable, $sandboxHelper)) {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
-      throw "Installed MSI package is missing $file"
+      $installLogTail = if (Test-Path -LiteralPath $installerLog) { Get-Content -LiteralPath $installerLog -Tail 60 | Out-String } else { '(no installer log)' }
+      $candidates = @(
+        (Join-Path $env:ProgramFiles 'Helion\helion-desktop.exe'),
+        (Join-Path ${env:ProgramFiles(x86)} 'Helion\helion-desktop.exe'),
+        (Join-Path $env:LOCALAPPDATA 'Programs\Helion\helion-desktop.exe'),
+        (Join-Path $installDirectory 'Helion\helion-desktop.exe')
+      ) | ForEach-Object { "$_ exists=$(Test-Path -LiteralPath $_)" }
+      $installDirListing = if (Test-Path -LiteralPath $installDirectory) {
+        (Get-ChildItem -LiteralPath $installDirectory -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object FullName) -join "`n"
+      } else { '(install directory does not exist)' }
+      throw "Installed MSI package is missing $file (msiexec exit $($install.ExitCode)).`nCandidate locations:`n$($candidates -join "`n")`nInstall directory listing:`n$installDirListing`nInstaller log tail:`n$installLogTail"
     }
   }
 

@@ -1,9 +1,9 @@
 # Helion 0.1.0 release acceptance — machine-readable record (see acceptance.md).
 candidate:
   version: 0.1.0
-  sha: d1f4c88fd65f3c2ac31ee88fa1c21879301cd719
+  sha: 58129967e3b85bc122c51fa24fdf1f8924075ea7
   tag: null
-  workflow_run: 50276656448
+  workflow_run: 50282330944
 target:
   os: windows
   version: "11"
@@ -38,14 +38,14 @@ gates:
   - { id: verify-sandbox, required: true, status: pass, evidence: "CI run 50242167155 Linux + Windows Verify jobs green. Local managed-shell spawn still denies the probe (0x80070005, 0 verified / 0 failed) — superseded by CI." }
   - { id: evals-security, required: true, status: pass, evidence: "CI Linux docker suite green in run 50242167155 (11/11 incl. cancellation). Local: 10/10 verified + 1 unverified, 0 violations/escapes." }
   - { id: build-desktop-assets, required: true, status: pass, evidence: "node scripts/build-desktop.mjs — frontend + both external binaries verified (Windows leg)" }
-  - { id: ci-on-final-sha, required: true, status: pass, evidence: "GitHub Actions run 50276656448 on 7d5a29e — success (Rust tests, Verify Linux/Windows/macOS, Desktop lint & test green; 3 tag-gated release jobs skipped). Earlier: run 50260019115 on 81b3774 and run 50242167155 on 5eb1bb6 green. This record update is doc-only on top." }
+  - { id: ci-on-final-sha, required: true, status: pass, evidence: "GitHub Actions run 50282330944 on 5812996 — success after failed-job rerun (first attempt: 4 timing flakes across mcp/chat-routing/daemon suites; rerun green, same SHA). Run 50276656448 on 7d5a29e success. Earlier: run 50260019115 on 81b3774 and run 50242167155 on 5eb1bb6 green. Record updates after are doc/tooling-only on top." }
   - { id: linux-rust-clean-build, required: true, status: pass, evidence: "CI Rust tests job on Linux (desktop crate compiles + tests); local WSL lacks GTK/WebKit (no sudo)" }
-  - { id: extracted-cli-macos-linux, required: true, status: pending, evidence: "candidate workflow archives on macOS/Linux (release workflow, tag-gated)" }
+  - { id: extracted-cli-macos-linux, required: true, status: pending, evidence: "Staging dispatch runs 50278380159 + 50282358529 build CLI archives on all 3 platforms inside desktop-build (extract + version/edit smokes pass in job logs). Production (signed/notarized) archives await the tag run." }
   - { id: native-probes-macos-linux, required: true, status: pass, evidence: "CI run 50242167155: Linux verify:sandbox (bubblewrap) + macOS Verify job green on candidate" }
-  - { id: signed-installers, required: true, status: pending, evidence: "Windows MSI/NSIS, macOS DMG notarized, Linux deb — release workflow with signing credentials" }
-  - { id: clean-machine-journeys-a01-a12, required: true, status: pending, evidence: "SHIP §10 journeys on disposable ordinary-user machines" }
-  - { id: attestation-verification, required: true, status: pending, evidence: "verify subjects against actual downloads" }
-  - { id: packaged-timings, required: true, status: pending, evidence: "release-build measurements vs SHIP §5 thresholds" }
+  - { id: signed-installers, required: true, status: pending, evidence: "Pipeline complete in ci.yml (Windows pfx signing, macOS codesign+notarize, SBOM, attestations, draft release; hard-fails without secrets on tag runs). Staging dispatches 50278380159/50282358529 prove unsigned packaging on all platforms; NSIS smoke passes after uninstall-poll fix (5812996), MSI smoke defect under diagnosis. BLOCKER: zero repo secrets configured (gh secret list empty 2026-12-18); required: WINDOWS_CERTIFICATE, WINDOWS_CERTIFICATE_PASSWORD, APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_TEAM_ID, APPLE_ID, APPLE_PASSWORD, KEYCHAIN_PASSWORD. Environments staging+production created; protected tags unavailable on plan, production-environment gate substituted." }
+  - { id: clean-machine-journeys-a01-a12, required: true, status: pending, evidence: "Local clean-profile simulation only (2026-12-18): extracted CLI zip sha256 5fd96e1b6007280e2a866e6f9acde63a3e74f7bebe4535b665d69602307dd5ae in fresh HOME/config, PATH limited to System32 — version + full edit journey pass (A10-style). Disposable-machine GUI journeys A01-A09/A11/A12 still pending." }
+  - { id: attestation-verification, required: true, status: pending, evidence: "verify subjects against actual downloads (awaits tag-run artifacts)" }
+  - { id: packaged-timings, required: true, status: pending, evidence: "Staging (unsigned local build) measurements: launch to window cold 1260ms n=1 (fresh profile incl. WebView2 provisioning), warm 109-120ms n=3. Release-build protocol (>=30 launches/condition) pending." }
 measurements:
   - { name: cli-cold-start, samples: null, p50_ms: 168, p95_ms: 186, failures: 0 }
   - { name: fs-read-8kib, samples: 25, p50_ms: 3.1, p95_ms: 3.6, failures: 0 }
@@ -56,10 +56,12 @@ measurements:
   - { name: repomap-10k-warm, samples: 5, p50_ms: 1071, p95_ms: 1261, failures: 0 }
   - { name: tui-slash-first-list, samples: 100, p50_ms: 0.03, p95_ms: 0.12, failures: 0 }
   - { name: tui-input-per-keystroke, samples: 500, p50_ms: 0.03, p95_ms: 0.08, failures: 0 }
+  - { name: desktop-launch-staging-cold, samples: 1, p50_ms: 1260, p95_ms: 1260, failures: 0 }
+  - { name: desktop-launch-staging-warm, samples: 3, p50_ms: 118, p95_ms: 120, failures: 0 }
 review:
   - { role: core-maintainer, owner: null, reviewer: null, checked_at_utc: null, remaining_risk: "hosted CI + packaged journeys pending" }
   - { role: security-reviewer, owner: null, reviewer: null, checked_at_utc: null, remaining_risk: "CI probes green on candidate; local managed-shell spawn denial noted; human security sign-off pending" }
   - { role: desktop-maintainer, owner: null, reviewer: null, checked_at_utc: null, remaining_risk: "packaged timings and clean-machine journeys pending" }
-  - { role: release-engineer, owner: null, reviewer: null, checked_at_utc: null, remaining_risk: "no signed artifacts exist yet" }
+  - { role: release-engineer, owner: null, reviewer: null, checked_at_utc: null, remaining_risk: "no signed artifacts exist yet: 8 signing secrets unconfigured; environments created; protected-tag gate substituted with production environment (plan limit)" }
   - { role: product-owner, owner: null, reviewer: null, checked_at_utc: null, remaining_risk: "claims scoped in acceptance.md; downloads not yet published" }
 decision: hold
