@@ -1,5 +1,6 @@
 import type { AgentEvent, PermissionRequest, Tool } from '@helion/agent-core';
 import { type VerificationResult, describeVerification } from '@helion/agent-core/verification';
+import { computeUnifiedDiff } from '@helion/ui';
 import type { StateCreator } from 'zustand';
 import { perfMark, perfSpan } from '../../lib/perf.js';
 import {
@@ -29,6 +30,9 @@ import type { TurnOutcome } from './queue-policy.js';
 
 export type AgentActionStatus = 'running' | 'done' | 'error';
 
+/** Added/removed line counts for one edit, from its recorded old/new text. */
+export type LineStats = { additions: number; deletions: number };
+
 export type AgentAction = {
   id: string;
   toolName: string;
@@ -39,6 +43,8 @@ export type AgentAction = {
   output?: string | undefined;
   /** Actual tool execution time (ms), excluding permission wait. */
   durationMs?: number | undefined;
+  /** ± line counts when the edit's old/new text is recorded (edit tools). */
+  lineStats?: LineStats | undefined;
 };
 
 const ANSI_ESCAPE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
@@ -95,19 +101,43 @@ function argString(args: unknown, keys: string[]): string | null {
   return null;
 }
 
+/**
+ * ± line counts for an edit call, derived from the recorded old/new text
+ * with the shared unified diff. Returns undefined when the call does not
+ * carry both strings (e.g. whole-file writes, whose prior content — and
+ * therefore deletions — this layer never sees).
+ */
+export function editLineStats(args: unknown): LineStats | undefined {
+  if (typeof args !== 'object' || args === null || Array.isArray(args)) return undefined;
+  const record = args as Record<string, unknown>;
+  const oldText = record.old;
+  const newText = record.new;
+  if (typeof oldText !== 'string' || typeof newText !== 'string') return undefined;
+  let additions = 0;
+  let deletions = 0;
+  for (const line of computeUnifiedDiff(oldText, newText)) {
+    if (line.kind === 'add') additions += 1;
+    else if (line.kind === 'del') deletions += 1;
+  }
+  return { additions, deletions };
+}
+
 export function describeToolCall(
   name: string,
   args: unknown,
-): { label: string; target: string | null } {
+): { label: string; target: string | null; lineStats: LineStats | undefined } {
   const lowered = name.toLowerCase();
   const path = argString(args, ['path', 'file_path', 'file', 'relative']);
   const query = argString(args, ['query', 'pattern', 'search', 'term', 'q']);
   const command = argString(args, ['command', 'cmd', 'argv']);
-  if (query !== null) return { label: `Search "${truncate(query, 40)}"`, target: null };
-  if (path !== null && lowered.includes('read')) return { label: `Read ${path}`, target: path };
-  if (path !== null && lowered.includes('write')) return { label: `Write ${path}`, target: path };
+  if (query !== null)
+    return { label: `Search "${truncate(query, 40)}"`, target: null, lineStats: undefined };
+  if (path !== null && lowered.includes('read'))
+    return { label: `Read ${path}`, target: path, lineStats: undefined };
+  if (path !== null && lowered.includes('write'))
+    return { label: `Write ${path}`, target: path, lineStats: undefined };
   if (path !== null && (lowered.includes('edit') || lowered.includes('replace'))) {
-    return { label: `Edit ${path}`, target: path };
+    return { label: `Edit ${path}`, target: path, lineStats: editLineStats(args) };
   }
   if (
     command !== null &&
@@ -116,15 +146,15 @@ export function describeToolCall(
       lowered.includes('terminal') ||
       lowered.includes('run'))
   ) {
-    return { label: `Run ${truncate(command, 48)}`, target: null };
+    return { label: `Run ${truncate(command, 48)}`, target: null, lineStats: undefined };
   }
   if (
     path !== null &&
     (lowered.includes('list') || lowered.includes('dir') || lowered.includes('glob'))
   ) {
-    return { label: `List ${path}`, target: null };
+    return { label: `List ${path}`, target: null, lineStats: undefined };
   }
-  return { label: name, target: null };
+  return { label: name, target: null, lineStats: undefined };
 }
 
 function isFileWriteTool(name: string): boolean {
@@ -400,7 +430,13 @@ export type ChatState = {
   lastVerification: VerificationResult | null;
   lastTerminalEventId: string | null;
   /** Mutations the tools actually confirmed, with their tool-call identity. */
-  changeRecords: Array<{ path: string; toolCallId: string; toolName: string }>;
+  changeRecords: Array<{
+    path: string;
+    toolCallId: string;
+    toolName: string;
+    additions?: number | undefined;
+    deletions?: number | undefined;
+  }>;
   /** Watcher-observed filesystem changes (not agent-confirmed edits). */
   externalChanges: string[];
   /** True while viewing a stored transcript without a live session. */
@@ -908,7 +944,14 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
       const described = describeToolCall(ev.name, ev.arguments);
       set({
         agentActions: get().agentActions.map((a) =>
-          a.id === ev.id ? { ...a, label: described.label, target: described.target } : a,
+          a.id === ev.id
+            ? {
+                ...a,
+                label: described.label,
+                target: described.target,
+                lineStats: described.lineStats,
+              }
+            : a,
         ),
       });
       // Proposed targets are NOT changes: only a successful tool_result
@@ -955,7 +998,20 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
           const records = get().changeRecords;
           if (!records.some((r) => r.toolCallId === ev.id)) {
             set({
-              changeRecords: [...records, { path: pathKey, toolCallId: ev.id, toolName: ev.name }],
+              changeRecords: [
+                ...records,
+                {
+                  path: pathKey,
+                  toolCallId: ev.id,
+                  toolName: ev.name,
+                  ...(action?.lineStats !== undefined
+                    ? {
+                        additions: action.lineStats.additions,
+                        deletions: action.lineStats.deletions,
+                      }
+                    : {}),
+                },
+              ],
               changedFiles: get().changedFiles.includes(pathKey)
                 ? get().changedFiles
                 : [...get().changedFiles, pathKey],

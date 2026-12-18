@@ -22,6 +22,51 @@ const WIDE_BREAKPOINT = 1200;
 const MEDIUM_BREAKPOINT = 950;
 const COMPACT_BREAKPOINT = 671;
 
+/** Width ranges that own a collapsible sessions column (HELION_SHIP §6). */
+export type SidebarPanelMode = 'wide' | 'medium';
+
+export type SidebarPreferences = {
+  byMode: Partial<Record<SidebarPanelMode, boolean>>;
+  /** Pre-per-mode single preference, applied to ranges without a choice. */
+  legacy: boolean | undefined;
+};
+
+function asBoolean(value: unknown): boolean | undefined {
+  return typeof value === 'boolean' ? value : undefined;
+}
+
+/** Parse persisted shell prefs ({sidebarCollapsedByMode, sidebarCollapsed}). */
+export function parseSidebarPreferences(raw: unknown): SidebarPreferences {
+  if (typeof raw !== 'object' || raw === null) return { byMode: {}, legacy: undefined };
+  const record = raw as Record<string, unknown>;
+  const byModeRaw = record.sidebarCollapsedByMode;
+  const byMode: Partial<Record<SidebarPanelMode, boolean>> = {};
+  if (typeof byModeRaw === 'object' && byModeRaw !== null) {
+    const modes = byModeRaw as Record<string, unknown>;
+    const wide = asBoolean(modes.wide);
+    const medium = asBoolean(modes.medium);
+    if (wide !== undefined) byMode.wide = wide;
+    if (medium !== undefined) byMode.medium = medium;
+  }
+  return { byMode, legacy: asBoolean(record.sidebarCollapsed) };
+}
+
+/** Effective collapse for a width range: its own choice, else the legacy one. */
+export function resolveSidebarCollapsed(prefs: SidebarPreferences, mode: LayoutMode): boolean {
+  if (mode !== 'wide' && mode !== 'medium') return false;
+  return prefs.byMode[mode] ?? prefs.legacy ?? false;
+}
+
+/** Record a collapse choice for one width range, keeping other ranges intact. */
+export function withSidebarCollapsed(
+  prefs: SidebarPreferences,
+  mode: LayoutMode,
+  collapsed: boolean,
+): SidebarPreferences {
+  if (mode !== 'wide' && mode !== 'medium') return prefs;
+  return { byMode: { ...prefs.byMode, [mode]: collapsed }, legacy: prefs.legacy };
+}
+
 export function layoutModeForWidth(width: number): LayoutMode {
   if (width >= WIDE_BREAKPOINT) return 'wide';
   if (width >= MEDIUM_BREAKPOINT) return 'medium';
