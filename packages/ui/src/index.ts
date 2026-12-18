@@ -14,6 +14,7 @@ export type {
   ThemeRegistry,
   ThemeRegistryOptions,
   CliTheme,
+  InkPalette,
 } from './theme.js';
 export {
   formatTokens,
