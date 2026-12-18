@@ -1,6 +1,6 @@
 import { Navigation } from "@/components/navigation";
 import { Footer } from "@/components/footer";
-import { Terminal, Copy, Check, ArrowRight, Zap, Shield, Cpu, Layers } from "lucide-react";
+import { Terminal, ArrowRight, Zap, Shield, Cpu, Layers } from "lucide-react";
 import Link from "next/link";
 
 const commands = [

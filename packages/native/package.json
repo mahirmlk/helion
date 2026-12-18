@@ -20,6 +20,6 @@
     "gpt-tokenizer": "^3.4.0"
   },
   "devDependencies": {
-    "vitest": "^2.1.8"
+    "vitest": "^4.1.11"
   }
 }

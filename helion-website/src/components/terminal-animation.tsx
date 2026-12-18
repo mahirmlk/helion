@@ -21,8 +21,12 @@ const terminalLines = [
 export function TerminalAnimation() {
   const [visibleLines, setVisibleLines] = useState<number>(0);
   const [currentText, setCurrentText] = useState("");
-  const [isTyping, setIsTyping] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  const currentLine = terminalLines[visibleLines];
+  const isTyping =
+    visibleLines < terminalLines.length &&
+    (currentLine?.type === "command" || currentLine?.type === "user");
 
   useEffect(() => {
     if (visibleLines >= terminalLines.length) {
@@ -37,7 +41,6 @@ export function TerminalAnimation() {
     if (!line) return;
 
     if (line.type === "command" || line.type === "user") {
-      setIsTyping(true);
       let charIndex = 0;
       const typeInterval = setInterval(() => {
         if (charIndex <= line.text.length) {
@@ -45,7 +48,6 @@ export function TerminalAnimation() {
           charIndex++;
         } else {
           clearInterval(typeInterval);
-          setIsTyping(false);
           setCurrentText("");
           setVisibleLines((prev) => prev + 1);
         }
