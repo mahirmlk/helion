@@ -231,6 +231,7 @@ async function runChatWithLease(flags: ChatFlags): Promise<void> {
         ...(rules ? { rules } : {}),
         cwd: flags.cwd,
         env,
+        gitBranches,
         ...(currentBranch ? { branch: currentBranch } : {}),
         recentSessions,
         ...(flags.plan !== undefined ? { plan: flags.plan } : {}),

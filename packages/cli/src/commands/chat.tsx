@@ -72,6 +72,7 @@ import { mentionSummary, resolveMentions } from '../lib/mentions.js';
 import { getContextWindow } from '../lib/model-context.js';
 import { SessionPermissionEngineCache, engineForAutonomy } from '../lib/permissions.js';
 import { createRelatedFilesProvider } from '../lib/related-files.js';
+import { planNewSwitch, planResumeSwitch } from '../lib/session-switch.js';
 import { menuRowsForHeight, usableCenterWidth } from '../lib/terminal-layout.js';
 import { extractCopyText, parseCopyTarget, renderTranscript } from '../lib/transcript.js';
 import type { UndoRedoState } from '../lib/undo-redo.js';
@@ -278,6 +279,10 @@ export type ChatAppOptions = {
   cwd: string;
   env: Readonly<Record<string, string>>;
   branch?: string;
+  /** Per-session git branches (default true at the entry point): in-app
+   *  resume/new preview + perform the branch switch instead of silently
+   *  staying on the launch branch. */
+  gitBranches?: boolean;
   recentSessions?: WelcomePanelProps['recentSessions'];
   plan?: boolean;
   /** When true, permission prompts are auto-approved (matches --yolo). */
@@ -315,6 +320,7 @@ export function ChatApp(opts: ChatAppOptions) {
   const pendingPlan = useCliStore((s) => s.pendingPlan);
   const executingPlan = useCliStore((s) => s.executingPlan);
   const sessionId = useCliStore((s) => s.sessionId);
+  const [liveBranch, setLiveBranch] = useState<string | undefined>(opts.branch);
   const liveModel = useCliStore((s) => s.model);
   const liveProviderId = useCliStore((s) => s.providerId);
   const exitReason = useCliStore((s) => s.exitReason);
@@ -1896,22 +1902,58 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             pushError(`no session found: ${id}`);
             break;
           }
-          // Attachments belong to the session that collected them: never
-          // carry context files across a switch.
-          setContextFiles([]);
-          st.reset({
-            sessionId: rec.metadata.id,
-            model: st.model,
-            providerId: st.providerId,
-            cwd: opts.cwd,
-          });
-          for (const m of rec.messages) {
-            if (m.role === 'system') continue;
-            st.appendHistory(m);
-            const display = displayFromHistory(m, () => st.newId());
-            if (display) st.pushMessage(display);
+          const doResume = (): void => {
+            // Attachments belong to the session that collected them: never
+            // carry context files across a switch.
+            setContextFiles([]);
+            st.reset({
+              sessionId: rec.metadata.id,
+              model: st.model,
+              providerId: st.providerId,
+              cwd: opts.cwd,
+            });
+            for (const m of rec.messages) {
+              if (m.role === 'system') continue;
+              st.appendHistory(m);
+              const display = displayFromHistory(m, () => st.newId());
+              if (display) st.pushMessage(display);
+            }
+            pushInfo(`resumed ${rec.metadata.id} (${rec.messages.length} messages)`);
+          };
+          // Branch half of the switch (HELION_TUI §5): preview a required
+          // checkout, refuse the whole switch when git refuses (e.g. a
+          // dirty tree), and never leave the session half-moved.
+          if (opts.gitBranches) {
+            const { checkoutSessionBranch, currentBranch, isGitRepo, sessionBranchExists } =
+              await import('../lib/git.js');
+            if (await isGitRepo(opts.cwd)) {
+              const plan = planResumeSwitch({
+                gitBranches: true,
+                isRepo: true,
+                currentBranch: await currentBranch(opts.cwd),
+                branchExists: await sessionBranchExists(opts.cwd, id),
+                sessionId: id,
+              });
+              if (plan.kind === 'checkout') {
+                setPendingConfirm({
+                  summary: `Switch git branch to ${plan.branch} and resume this session?`,
+                  execute: async () => {
+                    const ok = await checkoutSessionBranch(opts.cwd, id);
+                    if (!ok) {
+                      pushError(
+                        `could not switch to ${plan.branch} (dirty tree or missing branch) — staying in ${sessionId}`,
+                      );
+                      return;
+                    }
+                    setLiveBranch(plan.branch);
+                    doResume();
+                  },
+                });
+                break;
+              }
+            }
           }
-          pushInfo(`resumed ${rec.metadata.id} (${rec.messages.length} messages)`);
+          doResume();
           break;
         }
         case 'new': {
@@ -1922,11 +1964,40 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             break;
           }
           const fresh = `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-          setContextFiles([]);
-          undoState = null;
-          undoSessionId = '';
-          st.reset({ sessionId: fresh, model: st.model, providerId: st.providerId, cwd: opts.cwd });
-          pushInfo(`started new session ${fresh}`);
+          const doNew = (): void => {
+            setContextFiles([]);
+            undoState = null;
+            undoSessionId = '';
+            st.reset({
+              sessionId: fresh,
+              model: st.model,
+              providerId: st.providerId,
+              cwd: opts.cwd,
+            });
+            pushInfo(`started new session ${fresh}`);
+          };
+          if (opts.gitBranches) {
+            const { createSessionBranch, isGitRepo } = await import('../lib/git.js');
+            if (await isGitRepo(opts.cwd)) {
+              const plan = planNewSwitch({ gitBranches: true, isRepo: true, sessionId: fresh });
+              if (plan.kind === 'create') {
+                setPendingConfirm({
+                  summary: `Create git branch ${plan.branch} for the new session?`,
+                  execute: async () => {
+                    const created = await createSessionBranch(opts.cwd, fresh);
+                    if (!created) {
+                      pushError(`could not create branch ${plan.branch} — new session cancelled`);
+                      return;
+                    }
+                    setLiveBranch(created);
+                    doNew();
+                  },
+                });
+                break;
+              }
+            }
+          }
+          doNew();
           break;
         }
         case 'rename': {
@@ -2509,7 +2580,7 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
         <WelcomePanel
           cwd={opts.cwd}
           sessionId={sessionId}
-          {...(opts.branch ? { branch: opts.branch } : {})}
+          {...(liveBranch ? { branch: liveBranch } : {})}
           recentSessions={sessionsList}
           toolsCount={opts.tools.length}
           agentsCount={subagents.length}
@@ -2526,7 +2597,7 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
             cwd={opts.cwd}
             sessionId={sessionId}
             model={liveModel}
-            {...(opts.branch ? { branch: opts.branch } : {})}
+            {...(liveBranch ? { branch: liveBranch } : {})}
             contextTokens={stats.inputTokens + stats.outputTokens}
             agentCount={running ? 1 : 0}
             plan={opts.plan ?? false}

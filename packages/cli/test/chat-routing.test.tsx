@@ -67,7 +67,7 @@ function resetStore(cwd: string): void {
   });
 }
 
-function mount(cwd: string) {
+function mount(cwd: string, extraProps: Record<string, unknown> = {}) {
   resetStore(cwd);
   return render(
     React.createElement(ChatApp, {
@@ -77,6 +77,7 @@ function mount(cwd: string) {
       systemPrompt: 'sys',
       cwd,
       env: {},
+      ...extraProps,
     }),
   );
 }
@@ -336,6 +337,53 @@ describe('ChatApp slash routing (HELION_TUI §2/§4)', () => {
       expect(view.lastFrame()).toContain('git-status');
       expect(view.lastFrame()).toContain('untracked.txt');
     });
+    view.unmount();
+  });
+
+  it('resume previews the session branch checkout and switches atomically (C04)', async () => {
+    const { SessionStore } = await import('@helion/sessions');
+    const { ensureProjectSessionsDir } = await import('../src/lib/paths.js');
+    const { sessionBranchName } = await import('../src/lib/git.js');
+    const cwd = await tempWorkspace('helion-switch-');
+    const git = (args: string[]) => execFileAsync('git', args, { cwd });
+    await git(['init', '-q']);
+    await git(['config', 'user.email', 't@example.com']);
+    await git(['config', 'user.name', 't']);
+    await fsp.writeFile(path.join(cwd, 'a.txt'), 'one\n', 'utf8');
+    await git(['add', 'a.txt']);
+    await git(['commit', '-qm', 'init']);
+    const targetId = 'sess_branchy01';
+    const branch = sessionBranchName(targetId);
+    await git(['branch', branch]);
+    // Detached-safe: stay on the initial branch, session branch exists.
+    const store = new SessionStore(ensureProjectSessionsDir(cwd));
+    try {
+      await store.create({ id: targetId, cwd, model: 'echo-1', title: 'Branchy' });
+    } finally {
+      await store.close();
+    }
+    const view = mount(cwd, { gitBranches: true });
+    await typeKeys(view.stdin, `/resume ${targetId}`);
+    view.stdin.write('\r');
+    await vi.waitFor(() => {
+      expect(view.lastFrame()).toContain(`Switch git branch to ${branch}`);
+    });
+    await new Promise((r) => setTimeout(r, 120));
+    view.stdin.write('\u001b'); // cancel: session + branch unchanged
+    await tick();
+    expect(useCliStore.getState().sessionId).toBe('sess-initial');
+    await typeKeys(view.stdin, `/resume ${targetId}`);
+    view.stdin.write('\r');
+    await vi.waitFor(() => {
+      expect(view.lastFrame()).toContain(`Switch git branch to ${branch}`);
+    });
+    await new Promise((r) => setTimeout(r, 120));
+    view.stdin.write('\r');
+    await vi.waitFor(() => {
+      expect(useCliStore.getState().sessionId).toBe(targetId);
+    });
+    const { stdout } = await git(['branch', '--show-current']);
+    expect(stdout.trim()).toBe(branch);
     view.unmount();
   });
 
