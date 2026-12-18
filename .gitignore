@@ -52,9 +52,17 @@ pino-*.log
 # Env
 .env
 .env.local
+.env.*
+!.env.example
 .env.*.local
 .env.production
 .env.development
+.envrc
+
+# Local agent tooling config (may contain tokens; never commit)
+.mcp.json
+.claude
+.gemini
 
 # Sessions and local data
 .helion/
