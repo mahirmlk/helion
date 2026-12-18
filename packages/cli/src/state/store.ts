@@ -88,6 +88,8 @@ export type PendingPermission = {
   id: string;
   tool: string;
   detail: string;
+  workspace?: string;
+  argsJson?: string;
   cwd?: string;
   resolve: (decision: PermissionDecisionLiteral) => void;
 };
@@ -126,7 +128,15 @@ export type CliState = {
   }> | null;
   /** Whether an approved plan is currently executing its steps. */
   executingPlan: boolean;
-  overlay: 'none' | 'command-palette' | 'search' | 'diff' | 'help' | 'workspace';
+  overlay:
+    | 'none'
+    | 'command-palette'
+    | 'search'
+    | 'transcript-search'
+    | 'model-picker'
+    | 'diff'
+    | 'help'
+    | 'workspace';
   /** Inline autocomplete mode: null = off, 'slash' = / commands, 'agent' = @ subagents */
   autocompleteMode: null | 'slash' | 'agent';
   phase: AgentPhase;
@@ -144,6 +154,10 @@ export type CliState = {
   expandedToolCalls: Set<string>;
   /** Follow-up prompts queued while a run is active; auto-sent as each run settles. */
   queuedInputs: string[];
+  /** One-shot transcript jump target (message id) consumed by MessageStream. */
+  jumpToMessageId: string | null;
+  /** Verification status of the current/last turn (outcome persistence). */
+  lastVerificationStatus: string | null;
   /** Whether thinking blocks render inline; collapsed blocks show one marker row. */
   showThinking: boolean;
 
@@ -201,6 +215,8 @@ export type CliState = {
   enqueueInput: (text: string) => void;
   /** Remove and return the newest queued input (Esc peels it back), or null. */
   popQueuedInput: () => string | null;
+  /** Ask MessageStream to anchor on a message (transcript search); null clears. */
+  requestJumpToMessage: (id: string | null) => void;
   /** Remove and return the oldest queued input (auto-submit path), or null. */
   shiftQueuedInput: () => string | null;
   /** Drop every queued input; returns how many were dropped. */
@@ -252,6 +268,8 @@ export const useCliStore = create<CliState>((set, get) => ({
   modelCycle: [],
   expandedToolCalls: new Set<string>(),
   queuedInputs: [],
+  jumpToMessageId: null,
+  lastVerificationStatus: null,
   showThinking: true,
 
   setInput: (s, cursor) =>
@@ -283,7 +301,12 @@ export const useCliStore = create<CliState>((set, get) => ({
   cycleModel: () => {
     const cycle = get().modelCycle;
     if (cycle.length < 2) return null;
-    const idx = cycle.findIndex((e) => e.model === get().model);
+    // Identity is (providerId, model): the same model name on two providers
+    // must not collapse to the first position match.
+    const exactIdx = cycle.findIndex(
+      (e) => e.model === get().model && e.providerId === get().providerId,
+    );
+    const idx = exactIdx === -1 ? cycle.findIndex((e) => e.model === get().model) : exactIdx;
     const next = cycle[(idx + 1 + cycle.length) % cycle.length]!;
     set({ model: next.model, providerId: next.providerId });
     return next;
@@ -601,7 +624,11 @@ export const useCliStore = create<CliState>((set, get) => ({
         set({
           stats: {
             ...get().stats,
-            inputTokens: get().stats.inputTokens + e.input_tokens,
+            inputTokens:
+              get().stats.inputTokens +
+              e.input_tokens +
+              (e.cache_read_input_tokens ?? 0) +
+              (e.cache_creation_input_tokens ?? 0),
             outputTokens: get().stats.outputTokens + e.output_tokens,
             costUsd: get().stats.costUsd + e.cost_usd,
           },
@@ -696,6 +723,7 @@ export const useCliStore = create<CliState>((set, get) => ({
         // not "the loop ended" — it is this.
         const summary = describeVerification(e.result);
         set({
+          lastVerificationStatus: e.result.status,
           messages: [
             ...get().messages,
             {
@@ -751,6 +779,7 @@ export const useCliStore = create<CliState>((set, get) => ({
       bgCount: 0,
       overlay: 'none',
       queuedInputs: [],
+      jumpToMessageId: null,
     });
   },
 
@@ -768,6 +797,7 @@ export const useCliStore = create<CliState>((set, get) => ({
     }),
 
   enqueueInput: (text) => set({ queuedInputs: [...get().queuedInputs, text] }),
+  requestJumpToMessage: (id) => set({ jumpToMessageId: id }),
   popQueuedInput: () => {
     const q = get().queuedInputs;
     if (q.length === 0) return null;

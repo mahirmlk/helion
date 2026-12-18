@@ -2,7 +2,7 @@ import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { FileStore, IgnoreMatcher } from '../src/index.js';
+import { FileStore, IgnoreMatcher, MissingFileMutationJournalError } from '../src/index.js';
 import type { FileMutationRecord } from '../src/index.js';
 
 let tmpRoot: string;
@@ -70,6 +70,22 @@ describe('FileStore — journal-before-mutation (IMP-053c)', () => {
     expect(entries.some((e) => e.includes('helion-tmp'))).toBe(false);
   });
 
+  it('a required but unattached journal vetoes the mutation', async () => {
+    await fsp.writeFile(path.join(tmpRoot, 'guarded.txt'), 'before', 'utf8');
+    const store = new FileStore(tmpRoot, matcher, { requireMutationJournal: true });
+
+    await expect(
+      store.applyEdit({ kind: 'overwrite', path: 'guarded.txt', content: 'after' }),
+    ).rejects.toBeInstanceOf(MissingFileMutationJournalError);
+    expect(await fsp.readFile(path.join(tmpRoot, 'guarded.txt'), 'utf8')).toBe('before');
+
+    const seen: FileMutationRecord[] = [];
+    store.setMutationJournal({ recordPreImage: async (record) => void seen.push(record) });
+    await store.applyEdit({ kind: 'overwrite', path: 'guarded.txt', content: 'after' });
+    expect(seen).toHaveLength(1);
+    expect(await fsp.readFile(path.join(tmpRoot, 'guarded.txt'), 'utf8')).toBe('after');
+  });
+
   it('write() records a null pre-image for a created file', async () => {
     const { seen, journal } = trackingJournal('__missing__');
     const store = new FileStore(tmpRoot, matcher, { mutationJournal: journal });
@@ -77,6 +93,26 @@ describe('FileStore — journal-before-mutation (IMP-053c)', () => {
     expect(seen).toHaveLength(1);
     expect(seen[0]?.prevContent).toBeNull();
     expect(seen[0]?.nextContent).toBe('hello');
+  });
+
+  it('remove() journals the existing pre-image before deleting the file', async () => {
+    await fsp.writeFile(path.join(tmpRoot, 'remove.txt'), 'before', 'utf8');
+    const { seen, journal } = trackingJournal('before');
+    const store = new FileStore(tmpRoot, matcher, { mutationJournal: journal });
+
+    await store.remove('remove.txt', 'before');
+
+    expect(seen).toEqual([
+      expect.objectContaining({
+        path: 'remove.txt',
+        prevContent: 'before',
+        nextContent: null,
+        at: 'before-write',
+      }),
+    ]);
+    await expect(fsp.access(path.join(tmpRoot, 'remove.txt'))).rejects.toMatchObject({
+      code: 'ENOENT',
+    });
   });
 
   it('setMutationJournal attaches after construction (late session wiring)', async () => {

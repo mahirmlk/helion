@@ -1,28 +1,42 @@
 import { useEffect, useRef } from 'react';
 import type React from 'react';
+import { nextEligibleQueued, outcomeAllowsQueueAdvance } from '../../state/slices/queue-policy.js';
 import { useAppStore } from '../../state/store.js';
 import { useNotifier } from './toastBridge.js';
 
 export function QueueEffects(): React.ReactElement | null {
   const running = useAppStore((s) => s.running);
-  const error = useAppStore((s) => s.error);
-  const pendingPermission = useAppStore((s) => s.pendingPermission);
   const notify = useNotifier();
   const prevRunning = useRef(false);
   const prevPermissionId = useRef<string | null>(null);
+  const pendingPermission = useAppStore((s) => s.pendingPermission);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `error` is an intentional re-run trigger — the "did the run end cleanly?" decision is re-evaluated when the error state changes. It is read from the store rather than the closure, but dropping it would stop that re-evaluation.
+  // Advance the follow-up queue only on a typed, eligible outcome:
+  // completed with passing (or no) checks, no pending permission, and an
+  // entry scoped to this exact session/workspace/generation. Aborts,
+  // plans, limits, errors, and failed/blocked checks hold the queue —
+  // the outcome is read from state, never inferred from error/stop flags
+  // (which are reset in the same commit as the terminal event).
   useEffect(() => {
     if (prevRunning.current && !running) {
       const state = useAppStore.getState();
-      const endedNaturally = state.error === null && !state.stopRequested;
-      if (endedNaturally && !state.queuePaused && state.queue.length > 0 && state.id !== null) {
-        const next = state.queue[0];
-        if (next !== undefined) {
+      const eligible =
+        outcomeAllowsQueueAdvance(state.turnOutcome, {
+          pendingPermission: state.pendingPermission !== null,
+        }) &&
+        !state.queuePaused &&
+        state.id !== null;
+      if (eligible) {
+        const next = nextEligibleQueued(state.queue, {
+          sessionId: state.id,
+          cwd: state.cwd,
+          generation: state.sessionGeneration,
+        });
+        if (next !== null) {
           void (async () => {
-            await state.sendUserMessage(next.text);
+            const accepted = await state.sendUserMessage(next.text);
             const after = useAppStore.getState();
-            if (after.error !== null) {
+            if (!accepted) {
               after.recordNotification(
                 'error',
                 'Queued message could not be sent and was kept in the queue',
@@ -35,7 +49,7 @@ export function QueueEffects(): React.ReactElement | null {
       }
     }
     prevRunning.current = running;
-  }, [running, error]);
+  }, [running]);
 
   useEffect(() => {
     const requestId = pendingPermission?.requestId ?? null;

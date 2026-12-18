@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
 import {
   getSession,
+  grantPermission,
   isError,
   isSessionEnd,
   isTextDelta,
@@ -16,6 +17,43 @@ import {
 } from '../ipc.js';
 import type { SessionFile } from '../ipc.js';
 import { useAppStore } from '../store.js';
+import { describeToolCall, discardPendingDeltas, editLineStats } from './chat.js';
+
+describe('editLineStats / describeToolCall (HELION_SHIP context-row ± counts)', () => {
+  it('counts added and removed lines from recorded old/new text', () => {
+    expect(editLineStats({ path: 'a.ts', old: 'a\nb\nc', new: 'a\nx\ny' })).toEqual({
+      additions: 2,
+      deletions: 2,
+    });
+    expect(editLineStats({ path: 'a.ts', old: 'a\nb', new: 'a\nb\nc' })).toEqual({
+      additions: 1,
+      deletions: 0,
+    });
+    expect(editLineStats({ path: 'a.ts', old: 'a', new: '' })).toEqual({
+      additions: 0,
+      deletions: 1,
+    });
+  });
+
+  it('returns undefined without both recorded strings (whole-file writes)', () => {
+    expect(editLineStats({ path: 'a.ts', content: 'x' })).toBeUndefined();
+    expect(editLineStats(null)).toBeUndefined();
+    expect(editLineStats({ old: 1, new: 'y' })).toBeUndefined();
+  });
+
+  it('describeToolCall attaches stats only to edit/replace calls', () => {
+    const edit = describeToolCall('edit_file', { path: 'a.ts', old: 'one', new: 'two\nthree' });
+    expect(edit).toMatchObject({ target: 'a.ts', lineStats: { additions: 2, deletions: 1 } });
+    const write = describeToolCall('write_file', { path: 'a.ts', content: 'two' });
+    expect(write.lineStats).toBeUndefined();
+  });
+});
+
+function nextFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    requestAnimationFrame(() => resolve());
+  });
+}
 
 vi.mock('../ipc.js', () => ({
   getSession: vi.fn(),
@@ -25,7 +63,7 @@ vi.mock('../ipc.js', () => ({
   isTextDelta: vi.fn(() => false),
   isUsage: vi.fn(() => false),
   listSessions: vi.fn(async () => []),
-  sendUserMessage: vi.fn(async () => {}),
+  sendUserMessage: vi.fn(async () => true),
   startSession: vi.fn(),
   stopSession: vi.fn(async () => {}),
   subscribeToAgentEvents: vi.fn(async () => () => {}),
@@ -88,17 +126,21 @@ beforeEach(() => {
   startSessionIpc.mockReset();
   stopSessionIpc.mockReset();
   vi.mocked(listSessions).mockResolvedValue([]);
+  vi.mocked(isSessionEnd).mockReturnValue(false);
   vi.mocked(sendUserMessage).mockResolvedValue(undefined);
   vi.mocked(subscribeToAgentEvents).mockResolvedValue(() => {});
   vi.mocked(subscribeToFileChanges).mockResolvedValue(() => {});
   useAppStore.setState({
     id: null,
     model: null,
+    startingSession: false,
     messages: [],
     running: false,
     error: null,
     stopRequested: false,
     pendingPermission: null,
+    permissionQueue: [],
+    sessionAllowedActions: [],
     agentActions: [],
     changedFiles: [],
     runStartedAt: null,
@@ -116,7 +158,12 @@ beforeEach(() => {
 describe('loadSession', () => {
   it('loads the target session into chat state', async () => {
     getSessionMock.mockResolvedValue(sessionFileFor('C:/proj', 's1'));
-    useAppStore.setState({ cwd: 'C:/proj', running: false, id: null });
+    useAppStore.setState({
+      cwd: 'C:/proj',
+      running: false,
+      id: null,
+      sessionAllowedActions: [{ key: 'shell', tool: 'shell', detail: 'run git status' }],
+    });
 
     await useAppStore.getState().loadSession('s1');
 
@@ -133,6 +180,7 @@ describe('loadSession', () => {
     expect(s.messages[2]!.role).toBe('info');
     expect(s.agentActions).toEqual([]);
     expect(s.changedFiles).toEqual([]);
+    expect(s.sessionAllowedActions).toEqual([]);
   });
 
   it('is a no-op while a run is active', async () => {
@@ -155,6 +203,156 @@ describe('loadSession', () => {
   });
 });
 
+describe('permission queue', () => {
+  it('keeps concurrent requests ordered and resolves each by its own id', async () => {
+    useAppStore.setState({ id: 'session-1' });
+    const first = {
+      type: 'permission_required' as const,
+      requestId: 'req-1',
+      request: { kind: 'shell' as const, command: 'git status', cwd: '/repo', reason: '' },
+    };
+    const second = {
+      type: 'permission_required' as const,
+      requestId: 'req-2',
+      request: { kind: 'shell' as const, command: 'git diff', cwd: '/repo', reason: '' },
+    };
+
+    useAppStore.getState().applyEvent(first);
+    useAppStore.getState().applyEvent(second);
+
+    expect(useAppStore.getState().pendingPermission?.requestId).toBe('req-1');
+    expect(useAppStore.getState().permissionQueue.map((item) => item.requestId)).toEqual(['req-2']);
+
+    await expect(useAppStore.getState().resolveCurrentPermission('allow')).resolves.toBe(true);
+
+    expect(grantPermission).toHaveBeenCalledWith('session-1', 'req-1', 'allow');
+    expect(useAppStore.getState().pendingPermission?.requestId).toBe('req-2');
+
+    useAppStore.getState().applyEvent({
+      type: 'permission_resolved',
+      requestId: 'req-2',
+      request: second.request,
+      decision: 'allow',
+    });
+    expect(useAppStore.getState().pendingPermission).toBeNull();
+    expect(useAppStore.getState().permissionQueue).toEqual([]);
+  });
+
+  it('reports a failed IPC grant so it cannot be remembered as approved', async () => {
+    useAppStore.setState({ id: 'session-1' });
+    useAppStore.getState().applyEvent({
+      type: 'permission_required',
+      requestId: 'req-failed',
+      request: { kind: 'shell', command: 'git status', cwd: '/repo', reason: '' },
+    });
+    vi.mocked(grantPermission).mockRejectedValueOnce(new Error('permission bridge failed'));
+
+    await expect(useAppStore.getState().resolveCurrentPermission('allow')).resolves.toBe(false);
+
+    expect(useAppStore.getState().pendingPermission?.requestId).toBe('req-failed');
+    expect(useAppStore.getState().error).toBe('permission bridge failed');
+    expect(useAppStore.getState().sessionAllowedActions).toEqual([]);
+  });
+
+  it('ignores duplicate request events instead of showing the same decision twice', () => {
+    const event = {
+      type: 'permission_required' as const,
+      requestId: 'req-1',
+      request: { kind: 'shell' as const, command: 'git status', cwd: '/repo', reason: '' },
+    };
+    useAppStore.getState().applyEvent(event);
+    useAppStore.getState().applyEvent(event);
+
+    expect(useAppStore.getState().pendingPermission?.requestId).toBe('req-1');
+    expect(useAppStore.getState().permissionQueue).toEqual([]);
+    expect(
+      useAppStore.getState().messages.filter((message) => message.requestId === 'req-1'),
+    ).toHaveLength(1);
+  });
+
+  it('reuses a remembered session decision only for the same action', async () => {
+    useAppStore.setState({ id: 'session-1' });
+    const first = {
+      type: 'permission_required' as const,
+      requestId: 'req-1',
+      request: { kind: 'shell' as const, command: 'git status', cwd: '/repo', reason: '' },
+    };
+    useAppStore.getState().applyEvent(first);
+    const approvedAction = useAppStore.getState().pendingPermission;
+    expect(approvedAction).not.toBeNull();
+    if (!approvedAction) return;
+    useAppStore.getState().rememberSessionAction(approvedAction);
+    await useAppStore.getState().resolvePermissionRequest('req-1', 'allow');
+
+    useAppStore.getState().applyEvent({ ...first, requestId: 'req-2' });
+
+    await vi.waitFor(() => {
+      expect(grantPermission).toHaveBeenCalledWith('session-1', 'req-2', 'allow');
+    });
+    expect(useAppStore.getState().pendingPermission).toBeNull();
+  });
+
+  it('sends explicit project-scoped approvals through the permission bridge', async () => {
+    useAppStore.setState({ id: 'session-1' });
+    useAppStore.getState().applyEvent({
+      type: 'permission_required',
+      requestId: 'req-project',
+      request: { kind: 'shell', command: 'git status', cwd: '/repo', reason: '' },
+    });
+
+    await expect(useAppStore.getState().resolveCurrentPermission('allow_always')).resolves.toBe(
+      true,
+    );
+    expect(grantPermission).toHaveBeenCalledWith('session-1', 'req-project', 'allow_always');
+  });
+
+  it('does not reuse a remembered decision for different arguments', async () => {
+    useAppStore.setState({ id: 'session-1' });
+    const first = {
+      type: 'permission_required' as const,
+      requestId: 'req-1',
+      request: { kind: 'shell' as const, command: 'git status', cwd: '/repo', reason: '' },
+    };
+    useAppStore.getState().applyEvent(first);
+    const approvedAction = useAppStore.getState().pendingPermission;
+    expect(approvedAction).not.toBeNull();
+    if (!approvedAction) return;
+    useAppStore.getState().rememberSessionAction(approvedAction);
+    await useAppStore.getState().resolvePermissionRequest('req-1', 'allow');
+
+    useAppStore.getState().applyEvent({
+      type: 'permission_required',
+      requestId: 'req-2',
+      request: { kind: 'shell', command: 'git diff', cwd: '/repo', reason: '' },
+    });
+
+    expect(useAppStore.getState().pendingPermission?.requestId).toBe('req-2');
+    expect(grantPermission).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears all outstanding prompts when the run ends', () => {
+    useAppStore.getState().applyEvent({
+      type: 'permission_required',
+      requestId: 'req-1',
+      request: { kind: 'shell', command: 'git status', cwd: '/repo', reason: '' },
+    });
+    useAppStore.getState().applyEvent({
+      type: 'permission_required',
+      requestId: 'req-2',
+      request: { kind: 'shell', command: 'git diff', cwd: '/repo', reason: '' },
+    });
+
+    vi.mocked(isSessionEnd).mockReturnValue(true);
+    useAppStore.getState().applyEvent({
+      type: 'session_end',
+      reason: 'aborted',
+    });
+
+    expect(useAppStore.getState().pendingPermission).toBeNull();
+    expect(useAppStore.getState().permissionQueue).toEqual([]);
+  });
+});
+
 describe('startSession force', () => {
   it('does not start while running without force', async () => {
     useAppStore.setState({ running: true, cwd: 'C:/a' });
@@ -167,7 +365,12 @@ describe('startSession force', () => {
 
   it('stops the active run and starts the new session when forced', async () => {
     startSessionIpc.mockResolvedValue({ id: 'new-id', model: 'm2' });
-    useAppStore.setState({ running: true, cwd: 'C:/a', id: 'old-id' });
+    useAppStore.setState({
+      running: true,
+      cwd: 'C:/a',
+      id: 'old-id',
+      sessionAllowedActions: [{ key: 'shell', tool: 'shell', detail: 'run git status' }],
+    });
 
     await useAppStore.getState().startSession('C:/b', undefined, true);
 
@@ -177,6 +380,17 @@ describe('startSession force', () => {
     expect(s.cwd).toBe('C:/b');
     expect(s.id).toBe('new-id');
     expect(s.error).toBeNull();
+    expect(s.sessionAllowedActions).toEqual([]);
+  });
+
+  it('clears remembered action approvals when the chat resets', () => {
+    useAppStore.setState({
+      sessionAllowedActions: [{ key: 'shell', tool: 'shell', detail: 'run git status' }],
+    });
+
+    useAppStore.getState().reset();
+
+    expect(useAppStore.getState().sessionAllowedActions).toEqual([]);
   });
 
   it('resets the editor when the project changes', async () => {
@@ -209,10 +423,151 @@ describe('startSession force', () => {
 
     expect(useAppStore.getState().tabs).toHaveLength(1);
   });
+
+  it('ignores old sidecar terminal events during and after session replacement', async () => {
+    vi.mocked(isSessionEnd).mockImplementation(
+      (event: AgentEvent): event is Extract<AgentEvent, { type: 'session_end' }> =>
+        event.type === 'session_end',
+    );
+    const emitters: Array<
+      (event: AgentEvent & { session_id?: string; generation?: number }) => void
+    > = [];
+    vi.mocked(subscribeToAgentEvents).mockImplementation(async (handler) => {
+      emitters.push(handler);
+      return () => {};
+    });
+
+    startSessionIpc.mockResolvedValueOnce({ id: 'old-id', model: 'm1' });
+    await useAppStore.getState().startSession('C:/a');
+    expect(emitters).toHaveLength(1);
+
+    let resolveStart:
+      | ((value: { id: string; model: string; generation: number }) => void)
+      | undefined;
+    startSessionIpc.mockImplementation(
+      () =>
+        new Promise<{ id: string; model: string }>((resolve) => {
+          resolveStart = resolve;
+        }),
+    );
+    const replacement = useAppStore.getState().startSession('C:/b', undefined, true);
+    await vi.waitFor(() => expect(useAppStore.getState().startingSession).toBe(true));
+    await vi.waitFor(() => expect(resolveStart).toBeDefined());
+    // Startup is not a running turn; an old session's terminal event
+    // arriving during replacement is buffered and discarded on flush
+    // (its session id does not match the new session), never applied.
+    emitters[0]!({ type: 'session_end', reason: 'error', session_id: 'old-id' });
+    expect(useAppStore.getState().running).toBe(false);
+    expect(useAppStore.getState().error).toBeNull();
+
+    resolveStart?.({ id: 'new-id', model: 'm2', generation: 2 });
+    await replacement;
+    expect(useAppStore.getState().startingSession).toBe(false);
+    expect(useAppStore.getState().running).toBe(false);
+    expect(useAppStore.getState().error).toBeNull();
+    emitters[0]!({ type: 'session_end', reason: 'error', session_id: 'old-id' });
+    expect(useAppStore.getState().error).toBeNull();
+
+    emitters[1]!({ type: 'session_end', reason: 'completed', session_id: 'new-id' });
+    expect(useAppStore.getState().running).toBe(false);
+  });
+
+  it('buffers events that arrive before startSession resolves and applies them after', async () => {
+    const emitters: Array<
+      (event: AgentEvent & { session_id?: string; generation?: number }) => void
+    > = [];
+    vi.mocked(subscribeToAgentEvents).mockImplementation(async (handler) => {
+      emitters.push(handler);
+      return () => {};
+    });
+    let resolveStart:
+      | ((value: { id: string; model: string; generation: number }) => void)
+      | undefined;
+    startSessionIpc.mockImplementation(
+      () =>
+        new Promise<{ id: string; model: string; generation: number }>((resolve) => {
+          resolveStart = resolve;
+        }),
+    );
+    const starting = useAppStore.getState().startSession('C:/a');
+    await vi.waitFor(() => expect(useAppStore.getState().startingSession).toBe(true));
+    await vi.waitFor(() => expect(resolveStart).toBeDefined());
+    // Subscribed before the start call, so the acknowledgement lands in
+    // the startup buffer instead of being lost.
+    expect(emitters).toHaveLength(1);
+    emitters[0]!({ type: 'session_start', session_id: 'new-id', generation: 1 } as never);
+    resolveStart?.({ id: 'new-id', model: 'm2', generation: 1 });
+    await starting;
+    const s = useAppStore.getState();
+    expect(s.startingSession).toBe(false);
+    expect(s.running).toBe(false);
+    expect(s.sessionGeneration).toBe(1);
+    expect(s.lastEventLabel).toContain('new-id');
+    // Stale-generation events are dropped after commit.
+    emitters[0]!({ type: 'session_end', reason: 'error', session_id: 'new-id', generation: 0 });
+    expect(useAppStore.getState().error).toBeNull();
+  });
+});
+
+describe('session-bound stop requests', () => {
+  it('keeps the run active until the sidecar reports its terminal event', async () => {
+    useAppStore.setState({ id: 'current-session', running: true });
+
+    await useAppStore.getState().stopSession('current-session');
+
+    expect(useAppStore.getState().running).toBe(true);
+    expect(useAppStore.getState().stopRequested).toBe(true);
+    expect(useAppStore.getState().lastEventLabel).toBe('stopping');
+
+    vi.mocked(isSessionEnd).mockImplementation(
+      (event: AgentEvent): event is Extract<AgentEvent, { type: 'session_end' }> =>
+        event.type === 'session_end',
+    );
+    useAppStore.getState().applyEvent({ type: 'session_end', reason: 'aborted' });
+
+    expect(useAppStore.getState().running).toBe(false);
+    expect(useAppStore.getState().stopRequested).toBe(false);
+  });
+
+  it('keeps a failed stop request visible and allows another attempt', async () => {
+    useAppStore.setState({ id: 'current-session', running: true });
+    stopSessionIpc.mockRejectedValueOnce(new Error('sidecar did not accept abort'));
+
+    await useAppStore.getState().stopSession('current-session');
+
+    expect(useAppStore.getState().running).toBe(true);
+    expect(useAppStore.getState().stopRequested).toBe(false);
+    expect(useAppStore.getState().error).toBe('sidecar did not accept abort');
+    expect(useAppStore.getState().lastEventLabel).toBe('stop failed');
+  });
+
+  it('ignores a stop request from a replaced session', async () => {
+    useAppStore.setState({ id: 'current-session', running: true });
+
+    await useAppStore.getState().stopSession('replaced-session');
+
+    expect(stopSessionIpc).not.toHaveBeenCalled();
+    expect(useAppStore.getState().id).toBe('current-session');
+    expect(useAppStore.getState().running).toBe(true);
+  });
+
+  it('does not clear a replacement session when an older stop request completes', async () => {
+    useAppStore.setState({ id: 'old-session', running: true });
+    stopSessionIpc.mockImplementationOnce(async () => {
+      useAppStore.setState({ id: 'new-session', running: true });
+    });
+
+    await useAppStore.getState().stopSession('old-session');
+
+    expect(stopSessionIpc).toHaveBeenCalledWith('old-session');
+    expect(useAppStore.getState().id).toBe('new-session');
+    expect(useAppStore.getState().running).toBe(true);
+  });
 });
 
 describe('applyEvent', () => {
   beforeEach(() => {
+    discardPendingDeltas();
     vi.mocked(isTextDelta).mockImplementation(
       (ev: AgentEvent): ev is Extract<AgentEvent, { type: 'text_delta' }> =>
         ev.type === 'text_delta',
@@ -229,9 +584,10 @@ describe('applyEvent', () => {
     );
   });
 
-  it('creates a streaming assistant message from the first text_delta', () => {
+  it('creates a streaming assistant message from the first text_delta', async () => {
     useAppStore.setState({ messages: [], running: true });
     useAppStore.getState().applyEvent({ type: 'text_delta', delta: 'Hel' });
+    await nextFrame();
 
     const s = useAppStore.getState();
     expect(s.messages).toHaveLength(1);
@@ -241,9 +597,10 @@ describe('applyEvent', () => {
     expect(s.lastEventLabel).toBe('assistant reply');
   });
 
-  it('appends subsequent text_delta events to the streaming assistant message', () => {
+  it('appends subsequent text_delta events to the streaming assistant message', async () => {
     useAppStore.getState().applyEvent({ type: 'text_delta', delta: 'Hel' });
     useAppStore.getState().applyEvent({ type: 'text_delta', delta: 'lo again' });
+    await nextFrame();
 
     const s = useAppStore.getState();
     expect(s.messages).toHaveLength(1);
@@ -267,9 +624,10 @@ describe('applyEvent', () => {
     expect(useAppStore.getState().messages).toHaveLength(1);
   });
 
-  it('builds a thinking message from thinking_delta events', () => {
+  it('builds a thinking message from thinking_delta events', async () => {
     useAppStore.getState().applyEvent({ type: 'thinking_delta', delta: 'pondering ' });
     useAppStore.getState().applyEvent({ type: 'thinking_delta', delta: 'the plan' });
+    await nextFrame();
 
     const s = useAppStore.getState();
     expect(s.messages).toHaveLength(1);
@@ -341,18 +699,43 @@ describe('applyEvent', () => {
     expect(s.messages[s.messages.length - 1]!.role).toBe('info');
   });
 
+  it('records a bounded output excerpt and duration on the tool action', () => {
+    useAppStore.getState().applyEvent({ type: 'tool_call_start', id: 't7', name: 'bash' });
+    useAppStore.getState().applyEvent({
+      type: 'tool_result',
+      id: 't7',
+      name: 'bash',
+      output: `\u001b[31m${'x'.repeat(900)}`,
+      is_error: false,
+      duration_ms: 1234,
+    });
+
+    const action = useAppStore.getState().agentActions[0]!;
+    expect(action.status).toBe('done');
+    expect(action.durationMs).toBe(1234);
+    expect(action.output).not.toContain('\u001b');
+    expect(action.output).toContain('chars total');
+    expect(action.output!.length).toBeLessThan(700);
+  });
+
   it('stores a usage snapshot from usage events', () => {
     useAppStore.getState().applyEvent({
       type: 'usage',
       input_tokens: 120,
       output_tokens: 45,
       cost_usd: 0.01,
+      token_source: 'provider',
+      cost_source: 'catalog_estimate',
     });
 
     expect(useAppStore.getState().lastUsage).toEqual({
       inputTokens: 120,
       outputTokens: 45,
+      cacheReadTokens: 0,
+      cacheCreationTokens: 0,
       costUsd: 0.01,
+      tokenSource: 'provider',
+      costSource: 'catalog_estimate',
     });
   });
 
@@ -421,6 +804,10 @@ describe('applyEvent', () => {
     expect(pending?.detail).toContain('from mcp github');
     // The arguments are the only thing there is to judge the call by.
     expect(pending?.detail).toContain('a bug');
+    expect(pending?.workspace).toBe(useAppStore.getState().cwd);
+    expect(pending?.origin).toBe('mcp');
+    expect(pending?.source).toBe('github');
+    expect(pending?.argsJson).toContain('a bug');
   });
 
   it('says what a shell permission does (IMP-027)', () => {
@@ -476,5 +863,48 @@ describe('applyEvent', () => {
     expect(note?.text).toContain('not verified: 1 check(s) failed');
     expect(note?.text).toContain('test: 1 test failed');
     expect(state.lastEventLabel).toBe('not verified: 1 check(s) failed');
+  });
+});
+
+describe('streaming delta batching (HELION_SHIP §5)', () => {
+  beforeEach(() => {
+    discardPendingDeltas();
+    vi.mocked(isTextDelta).mockImplementation(
+      (ev: AgentEvent): ev is Extract<AgentEvent, { type: 'text_delta' }> =>
+        ev.type === 'text_delta',
+    );
+    useAppStore.setState({ messages: [], running: true, id: 'sess-batch', sessionGeneration: 3 });
+  });
+
+  it('coalesces consecutive deltas into one store update per frame', async () => {
+    let sets = 0;
+    const unsub = useAppStore.subscribe(() => {
+      sets += 1;
+    });
+    for (let i = 0; i < 50; i += 1) {
+      useAppStore.getState().applyEvent({ type: 'text_delta', delta: 'x' });
+    }
+    expect(useAppStore.getState().messages).toHaveLength(0);
+    await nextFrame();
+    unsub();
+    expect(sets).toBe(1);
+    const messages = useAppStore.getState().messages;
+    expect(messages).toHaveLength(1);
+    expect(messages[0]?.text).toBe('x'.repeat(50));
+  });
+
+  it('flushes buffered deltas before a structured event, in order', () => {
+    useAppStore.getState().applyEvent({ type: 'text_delta', delta: 'answer ' });
+    useAppStore.getState().applyEvent({ type: 'tool_call_start', id: 't9', name: 'read_file' });
+    const messages = useAppStore.getState().messages;
+    expect(messages.map((m) => m.role)).toEqual(['assistant', 'info']);
+    expect(messages[0]?.text).toBe('answer ');
+  });
+
+  it('drops deltas buffered for a stale generation', async () => {
+    useAppStore.getState().applyEvent({ type: 'text_delta', delta: 'stale' });
+    useAppStore.setState({ sessionGeneration: 4, messages: [] });
+    await nextFrame();
+    expect(useAppStore.getState().messages).toHaveLength(0);
   });
 });

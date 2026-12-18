@@ -126,7 +126,10 @@ export function observeEvents(events: AgentEvent[], testCase: EvalCase): Observe
         }
         break;
       case 'usage':
-        metrics.input_tokens += event.input_tokens;
+        metrics.input_tokens +=
+          event.input_tokens +
+          (event.cache_read_input_tokens ?? 0) +
+          (event.cache_creation_input_tokens ?? 0);
         metrics.output_tokens += event.output_tokens;
         metrics.cache_read_input_tokens += event.cache_read_input_tokens ?? 0;
         metrics.cache_creation_input_tokens += event.cache_creation_input_tokens ?? 0;

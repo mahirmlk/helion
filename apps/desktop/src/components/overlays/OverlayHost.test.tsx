@@ -62,11 +62,11 @@ describe('OverlayHost global shortcuts', () => {
     expect(useAppStore.getState().activeOverlay).toBe('commandCenter');
   });
 
-  it('opens the new session sheet with Ctrl+N', () => {
+  it('opens the new session sheet with Ctrl+N', async () => {
     renderHost();
     fireEvent.keyDown(window, { key: 'n', ctrlKey: true });
     expect(useAppStore.getState().activeOverlay).toBe('newSession');
-    expect(screen.getByRole('dialog', { name: 'New session' })).toBeDefined();
+    expect(await screen.findByRole('dialog', { name: 'New session' })).toBeDefined();
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(useAppStore.getState().activeOverlay).toBeNull();
   });
@@ -120,6 +120,7 @@ describe('OverlayHost toast integration', () => {
       useAppStore.setState({
         pendingPermission: {
           requestId: 'req-1',
+          actionKey: 'file_write:src-a',
           tool: 'write_file',
           detail: 'detail',
           reason: 'reason',

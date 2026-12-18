@@ -1,142 +1,80 @@
 import type React from 'react';
 import { useAppStore } from '../../state/store.js';
-import { Select, Toggle } from '../../ui/index.js';
-import {
-  DisabledControl,
-  NotYetAvailable,
-  SettingsPage,
-  SettingsRow,
-  SettingsSection,
-} from './fields.js';
-import { prefBool, prefString } from './prefs.js';
+import { Button } from '../../ui/index.js';
+import { SettingsPage, SettingsRow, SettingsSection } from './fields.js';
 
-const STARTUP_OPTIONS = [
-  { value: 'lastProject', label: 'Open last project' },
-  { value: 'projectList', label: 'Show project list' },
-  { value: 'home', label: 'Start at Home' },
-];
+function basename(p: string): string {
+  const norm = p.replace(/\\/g, '/').replace(/\/+$/, '');
+  const slash = norm.lastIndexOf('/');
+  return slash === -1 ? norm : norm.slice(slash + 1);
+}
 
-const SESSION_OPTIONS = [
-  { value: 'newSession', label: 'Start a new session' },
-  { value: 'continueLast', label: 'Continue last session' },
-];
-
-const UI_SCALE_OPTIONS = [
-  { value: 'small', label: 'Small' },
-  { value: 'default', label: 'Default' },
-  { value: 'large', label: 'Large' },
-];
-
-const LANGUAGE_OPTIONS = [{ value: 'en', label: 'English' }];
-
+/**
+ * General shows effective state and links only — every row here is real:
+ * there are no startup/autosave/language/scale preference switches in
+ * this build, so none are presented.
+ */
 export function GeneralPage(): React.ReactElement {
-  const prefs = useAppStore((s) => s.prefs);
-  const setPref = useAppStore((s) => s.setPref);
+  const cwd = useAppStore((s) => s.cwd);
+  const navigate = useAppStore((s) => s.navigate);
 
   return (
     <SettingsPage title="General">
       <SettingsSection title="Startup">
-        <SettingsRow title="Startup behavior" description="What Helion opens when it launches.">
-          <DisabledControl reason="Not yet available">
-            <Select
-              aria-label="Startup behavior"
-              options={STARTUP_OPTIONS}
-              value={prefString(prefs, 'startupBehavior', 'lastProject')}
-              disabled
-              onChange={() => undefined}
-            />
-          </DisabledControl>
+        <SettingsRow
+          title="Start behavior"
+          description="Helion opens Home. No session starts automatically and no prompt is sent."
+        >
+          <span>Home first</span>
         </SettingsRow>
         <SettingsRow
-          title="Restore previous workspace"
-          description="Reopen tabs and panels from your last session."
+          title="Current project"
+          description={
+            cwd.length > 0
+              ? 'The workspace the active session is scoped to.'
+              : 'No project open. Pick a folder to begin.'
+          }
         >
-          <Toggle
-            checked={prefBool(prefs, 'restoreWorkspace', true)}
-            onChange={(checked) => setPref('restoreWorkspace', checked)}
-          />
-        </SettingsRow>
-        <SettingsRow title="Session behavior" description="What happens to sessions on launch.">
-          <DisabledControl reason="Not yet available">
-            <Select
-              aria-label="Session behavior"
-              options={SESSION_OPTIONS}
-              value={prefString(prefs, 'sessionBehavior', 'newSession')}
-              disabled
-              onChange={() => undefined}
-            />
-          </DisabledControl>
+          <span title={cwd || undefined}>{cwd.length > 0 ? basename(cwd) : 'None'}</span>
         </SettingsRow>
       </SettingsSection>
 
-      <SettingsSection title="Editing">
-        <SettingsRow title="Auto-save" description="Save file changes as you work.">
-          <Toggle
-            checked={prefBool(prefs, 'autoSave', true)}
-            onChange={(checked) => setPref('autoSave', checked)}
-          />
-        </SettingsRow>
-        <SettingsRow title="Language" description="Interface language.">
-          <DisabledControl reason="Not yet available">
-            <Select
-              aria-label="Language"
-              options={LANGUAGE_OPTIONS}
-              value="en"
-              disabled
-              onChange={() => undefined}
-            />
-          </DisabledControl>
+      <SettingsSection title="Preferences">
+        <SettingsRow
+          title="Appearance"
+          description="Theme, accent, density, font size, and motion apply immediately."
+        >
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => navigate({ name: 'settings', section: 'appearance' })}
+          >
+            Open Appearance
+          </Button>
         </SettingsRow>
         <SettingsRow
-          title="UI scale"
-          description="Overall interface scale. Use the font-size slider in Appearance for text size today."
+          title="Keyboard shortcuts"
+          description="Search, rebind, and reset the app's shortcuts."
         >
-          <Select
-            aria-label="UI scale"
-            options={UI_SCALE_OPTIONS}
-            value={prefString(prefs, 'uiScale', 'default')}
-            onChange={(event) => setPref('uiScale', event.target.value)}
-          />
-        </SettingsRow>
-      </SettingsSection>
-
-      <SettingsSection title="Confirmations">
-        <SettingsRow
-          title="Ask before destructive actions"
-          description="Confirm file deletions, resets, and similar operations."
-        >
-          <Toggle
-            checked={prefBool(prefs, 'confirmDestructive', true)}
-            onChange={(checked) => setPref('confirmDestructive', checked)}
-          />
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => navigate({ name: 'settings', section: 'keyboard' })}
+          >
+            Open Shortcuts
+          </Button>
         </SettingsRow>
         <SettingsRow
-          title="Ask before terminal commands"
-          description="Confirm every shell command the agent wants to run."
+          title="Permissions"
+          description="Exact approval scopes for this chat and project, plus revocation."
         >
-          <Toggle
-            checked={prefBool(prefs, 'confirmTerminal', true)}
-            onChange={(checked) => setPref('confirmTerminal', checked)}
-          />
-        </SettingsRow>
-        <SettingsRow
-          title="Ask before file writes"
-          description="Confirm edits and writes to files."
-        >
-          <Toggle
-            checked={prefBool(prefs, 'confirmFileWrite', true)}
-            onChange={(checked) => setPref('confirmFileWrite', checked)}
-          />
-        </SettingsRow>
-        <p className="settings-hint">
-          The agent always asks for permissions today. These preferences take effect when the
-          permission engine honors them.
-        </p>
-      </SettingsSection>
-
-      <SettingsSection title="Default project">
-        <SettingsRow title="Default project" description="Used when workspace restoration lands.">
-          <NotYetAvailable />
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => navigate({ name: 'settings', section: 'permissions' })}
+          >
+            Open Permissions
+          </Button>
         </SettingsRow>
       </SettingsSection>
     </SettingsPage>

@@ -65,7 +65,7 @@ describe('git session branch integration', () => {
 
   it('round-trips branch metadata through the SessionStore', async () => {
     const branch = await createSessionBranch(repo, 'sess_meta');
-    const store = new SessionStore(projectSessionsDir(repo));
+    const store = new SessionStore(projectSessionsDir(repo, repo));
     await store.init();
     const rec = await store.create({
       id: 'sess_meta',

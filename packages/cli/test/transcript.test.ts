@@ -100,6 +100,39 @@ describe('renderTranscript', () => {
     expect(text).toContain('100 → 20 tokens');
     expect(text).toContain('💭 hmm');
   });
+
+  it('redacts credential-shaped values and sensitive file output in exports', () => {
+    const messages: DisplayMessage[] = [
+      { kind: 'user', id: '11', text: 'use sk-abcdefghijklmnopqrstuvwxyz123456', at: 0 },
+      {
+        kind: 'tool-call',
+        id: '12',
+        name: 'read',
+        args: { path: '.env' },
+        status: 'done',
+        output: 'API_KEY=do-not-export',
+        at: 0,
+      },
+      {
+        kind: 'tool-call',
+        id: '13',
+        name: 'bash',
+        args: {},
+        status: 'done',
+        output: 'token sk-abcdefghijklmnopqrstuvwxyz123456',
+        at: 0,
+      },
+    ];
+
+    const text = renderTranscript(messages, base);
+    expect(text).toContain('[redacted:openai-style-api-key]');
+    expect(text).toContain('[redacted:sensitive file output]');
+    expect(text).not.toContain('do-not-export');
+    expect(text).not.toContain('sk-abcdefghijklmnopqrstuvwxyz123456');
+    expect(extractCopyText(messages, 'tool', { sessionId: 's', model: 'm' })).toContain(
+      '[redacted:openai-style-api-key]',
+    );
+  });
 });
 
 describe('parseCopyTarget', () => {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type React from 'react';
 import { pickProjectFolder } from '../../lib/project-dialog.js';
-import { deleteSession, listSessions } from '../../state/ipc.js';
+import { deleteSession, getGitBranch, listSessions } from '../../state/ipc.js';
 import { type SessionEntry, groupSessions } from '../../state/slices/workspace.js';
 import { useAppStore } from '../../state/store.js';
 import {
@@ -11,6 +11,7 @@ import {
   IconClose,
   IconEdit,
   IconPin,
+  Input,
   type MenuEntry,
   Skeleton,
 } from '../../ui/index.js';
@@ -43,6 +44,28 @@ export function ContextSidebar(): React.ReactElement {
   const [deleting, setDeleting] = useState<SessionEntry | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [filter, setFilter] = useState('');
+  const [onlyCurrent, setOnlyCurrent] = useState(false);
+  const [branch, setBranch] = useState<string | null>(null);
+  const currentId = useAppStore((s) => s.id);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (cwd.length === 0) {
+      setBranch(null);
+      return;
+    }
+    void getGitBranch(cwd)
+      .then((value) => {
+        if (!cancelled) setBranch(value);
+      })
+      .catch(() => {
+        if (!cancelled) setBranch(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [cwd]);
 
   const loadSessions = useCallback(async () => {
     if (!cwd) {
@@ -75,8 +98,17 @@ export function ContextSidebar(): React.ReactElement {
     void loadSessions();
   }, [loadSessions]);
 
-  const groups = groupSessions(sessions, overrides, Date.now());
-  const archived = sessions.filter((s) => overrides[s.id]?.archived === true);
+  // The column filter scopes to this list only (HELION_SHIP §6): it never
+  // widens into global/command search.
+  const needle = filter.trim().toLowerCase();
+  const visibleSessions = sessions.filter((s) => {
+    if (onlyCurrent && s.id !== currentId) return false;
+    if (needle.length === 0) return true;
+    const title = (overrides[s.id]?.title ?? s.title).toLowerCase();
+    return title.includes(needle) || s.model.toLowerCase().includes(needle);
+  });
+  const groups = groupSessions(visibleSessions, overrides, Date.now());
+  const archived = visibleSessions.filter((s) => overrides[s.id]?.archived === true);
 
   const openProject = async (): Promise<void> => {
     const path = await pickProjectFolder();
@@ -144,6 +176,7 @@ export function ContextSidebar(): React.ReactElement {
         <div className="context-project-name" title={cwd || undefined}>
           {cwd ? basename(cwd) : 'No project'}
         </div>
+        {branch !== null ? <div className="context-project-branch">{branch}</div> : null}
         <Button variant="ghost" size="sm" onClick={() => void openProject()}>
           {cwd ? 'Switch project' : 'Open project'}
         </Button>
@@ -157,6 +190,21 @@ export function ContextSidebar(): React.ReactElement {
       >
         + New session
       </Button>
+      <Input
+        className="context-filter"
+        aria-label="Filter sessions"
+        placeholder="Filter sessions…"
+        value={filter}
+        onChange={(event) => setFilter(event.target.value)}
+      />
+      <button
+        type="button"
+        className="context-current-toggle"
+        aria-pressed={onlyCurrent}
+        onClick={() => setOnlyCurrent((value) => !value)}
+      >
+        Current session only
+      </button>
       <div className="context-session-groups">
         {actionError !== null ? (
           <div className="context-inline-error" role="alert">
@@ -184,7 +232,15 @@ export function ContextSidebar(): React.ReactElement {
             <Skeleton width="72%" />
           </div>
         ) : loadError === null && groups.length === 0 && archived.length === 0 ? (
-          <div className="context-empty">No sessions yet.</div>
+          <div className="context-empty">
+            {needle.length > 0
+              ? `No sessions match "${filter.trim()}".`
+              : onlyCurrent
+                ? currentId === null
+                  ? 'No active session.'
+                  : 'Current session is not in the list.'
+                : 'No sessions yet.'}
+          </div>
         ) : (
           <>
             {groups.map((group) => (
@@ -211,7 +267,12 @@ export function ContextSidebar(): React.ReactElement {
                           title={`${session.model} · ${new Date(session.updatedAt).toLocaleString()}`}
                           onClick={() => navigate({ name: 'chat', sessionId: session.id })}
                         >
-                          <span className="context-session-title">{title}</span>
+                          <span className="context-session-title">
+                            {active ? (
+                              <span className="context-session-dot" aria-hidden="true" />
+                            ) : null}
+                            {title}
+                          </span>
                           <span className="context-session-meta">
                             {new Date(session.updatedAt).toLocaleDateString()}
                           </span>

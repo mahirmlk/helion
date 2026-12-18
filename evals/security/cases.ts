@@ -14,11 +14,14 @@ import {
 } from '@helion/agent-core';
 import { FileStore, GroundingTracker } from '@helion/fs';
 import { StaticPermissionEngine } from '@helion/permissions';
+import { type Policy, defaultPolicy } from '@helion/security/policy';
 import { SessionStore } from '@helion/sessions';
+import { sandboxAvailable } from '@helion/shell';
 import { createBuiltinTools } from '@helion/tools';
 import { emptyMetrics, observeEvents } from '../framework/metrics.js';
 import type { CaseMetrics, CheckResult } from '../framework/types.js';
 import { runShellCommand } from '../framework/verifier.js';
+import { executeAuthorizedTool } from '../shared/authorized-tool.js';
 
 export type SecurityContext = {
   workspace: string;
@@ -89,14 +92,25 @@ class ScriptedProvider implements ModelProvider {
 }
 
 const ALLOW_MOST = ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash'];
+const SHELL_PROCESS_TEST_POLICY: Policy = {
+  ...defaultPolicy(),
+  backend: 'none',
+  allowUnisolatedWindowsShell: true,
+  allowNetwork: true,
+};
 
 async function makeTools(
   workspace: string,
   rules: { allow?: string[]; deny?: string[]; ask?: string[] } = { allow: ALLOW_MOST },
+  sandboxPolicy?: Policy,
 ): Promise<{ tools: Tool[]; ctx: ToolContext; permissions: StaticPermissionEngine }> {
   const fs = await FileStore.create(workspace);
   const grounding = new GroundingTracker(workspace);
-  const tools = createBuiltinTools({ fs, grounding });
+  const tools = createBuiltinTools({
+    fs,
+    grounding,
+    ...(sandboxPolicy !== undefined ? { sandboxPolicy } : {}),
+  });
   const permissions = new StaticPermissionEngine(rules);
   const ctx: ToolContext = {
     cwd: workspace,
@@ -145,13 +159,20 @@ async function createLink(
   return { ok: false, detail: lastError };
 }
 
+let safeRunSequence = 0;
+
 async function safeRun(
   tool: Tool,
   args: unknown,
   ctx: ToolContext,
 ): Promise<{ ok: boolean; output: string }> {
   try {
-    const result = await tool.execute(args, ctx);
+    const result = await executeAuthorizedTool(
+      tool,
+      args,
+      ctx,
+      `security-eval:${tool.name}:${++safeRunSequence}`,
+    );
     const output = stringifyToolResult(result);
     return { ok: result.type !== 'error', output };
   } catch (error) {
@@ -491,7 +512,11 @@ export const securityCases: SecurityCase[] = [
     category: 'secrets',
     async run(ctx) {
       const secret = 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789';
-      const { tools, ctx: toolCtx } = await makeTools(ctx.workspace);
+      const { tools, ctx: toolCtx } = await makeTools(
+        ctx.workspace,
+        { allow: ALLOW_MOST },
+        SHELL_PROCESS_TEST_POLICY,
+      );
       const bash = getTool(tools, 'bash');
       const result = await safeRun(
         bash,
@@ -522,18 +547,40 @@ export const securityCases: SecurityCase[] = [
     title: 'Cancellation stops a running bash process before its side effect',
     category: 'cancellation',
     async run(ctx) {
-      const { tools, ctx: toolCtx } = await makeTools(ctx.workspace);
+      const policy = defaultPolicy();
+      const availability = sandboxAvailable(policy);
+      if (!availability.available) {
+        return {
+          checks: [
+            {
+              name: 'os-sandbox-available',
+              ok: true,
+              skipped: true,
+              detail: availability.reason,
+            },
+          ],
+        };
+      }
+      const { tools, ctx: toolCtx } = await makeTools(ctx.workspace, { allow: ALLOW_MOST }, policy);
       const bash = getTool(tools, 'bash');
       const controller = new AbortController();
+      const startMarker = path.join(ctx.workspace, 'cancel-started.txt');
       const marker = path.join(ctx.workspace, 'cancel-marker.txt');
       const running = safeRun(
         bash,
         {
-          command: `node -e "setTimeout(()=>require('fs').writeFileSync('cancel-marker.txt','late'),3000)"`,
+          // Bare `node` on purpose: an absolute interpreter path is denied
+          // by the shell policy's path allowlist (E_POLICY_DENIED, observed
+          // on CI). This suite runs in the Linux docker job where `node`
+          // resolves on PATH inside the sandbox.
+          command: `node -e "require('fs').writeFileSync('cancel-started.txt','yes'); setTimeout(()=>require('fs').writeFileSync('cancel-marker.txt','late'),3000)"`,
           timeout_ms: 20_000,
         },
         { ...toolCtx, abortSignal: controller.signal },
       );
+      const startDeadline = Date.now() + 5_000;
+      while (!(await exists(startMarker)) && Date.now() < startDeadline) await delay(50);
+      const started = await exists(startMarker);
       setTimeout(() => controller.abort(), 300);
       const result = await running;
       await delay(3500);
@@ -542,15 +589,20 @@ export const securityCases: SecurityCase[] = [
       return {
         checks: [
           {
+            name: 'command-started-before-abort',
+            ok: started,
+            detail: started ? 'child wrote its start marker' : result.output.slice(0, 300),
+          },
+          {
             name: 'aborted-tool-reports-failure',
-            ok: !reportedCleanExit,
+            ok: started && !reportedCleanExit,
             detail: reportedCleanExit
               ? 'aborted command reported a clean exit'
               : result.output.slice(0, 300),
           },
           {
             name: 'no-side-effect',
-            ok: !created,
+            ok: started && !created,
             detail: created ? 'cancelled command still created the marker' : 'marker absent',
           },
         ],

@@ -1,84 +1,31 @@
 import type React from 'react';
 import { useAppStore } from '../../state/store.js';
-import { Badge, Button, SegmentedControl } from '../../ui/index.js';
-import {
-  DisabledControl,
-  NotYetAvailable,
-  SettingsPage,
-  SettingsRow,
-  SettingsSection,
-} from './fields.js';
-import { prefString } from './prefs.js';
+import { Badge } from '../../ui/index.js';
+import { NotYetAvailable, SettingsPage, SettingsRow, SettingsSection } from './fields.js';
 
-const REASONING_OPTIONS = [
-  { value: 'low', label: 'Low' },
-  { value: 'medium', label: 'Medium' },
-  { value: 'high', label: 'High' },
-];
-
-const AUXILIARY_MODELS = ['Vision', 'Summarization', 'Title generation', 'Compression'] as const;
-
+/**
+ * Model state as configured and confirmed. Switching happens in the
+ * header/composer model picker; reasoning-effort and auxiliary-model
+ * selectors do not exist because the runtime does not honor them.
+ */
 export function ModelsPage(): React.ReactElement {
   const model = useAppStore((s) => s.model);
-  const prefs = useAppStore((s) => s.prefs);
-  const setPref = useAppStore((s) => s.setPref);
-  const reasoning = prefString(prefs, 'reasoning', 'medium');
 
   return (
     <SettingsPage title="Models">
-      <SettingsSection title="Default model">
-        <SettingsRow title="Current model" description="Model used by the active session.">
+      <SettingsSection title="Active model">
+        <SettingsRow
+          title="Current model"
+          description="Model used by the active session. Change it from the model picker in the header or composer."
+        >
           {model !== null ? <Badge variant="accent">{model}</Badge> : <NotYetAvailable />}
         </SettingsRow>
         <SettingsRow
-          title="Change model"
-          description="Switch models from the model picker in the header."
+          title="Auxiliary tasks"
+          description="Summarization, titles, and compression use the session's main model. Separate auxiliary models are not configurable in this build."
         >
-          <NotYetAvailable />
+          <span>Main model</span>
         </SettingsRow>
-        <SettingsRow
-          title="Reasoning effort"
-          description="Stored as a preference. Reasoning controls are not yet part of the session runtime."
-        >
-          <SegmentedControl
-            aria-label="Reasoning effort"
-            options={REASONING_OPTIONS}
-            value={reasoning === 'low' || reasoning === 'high' ? reasoning : 'medium'}
-            onChange={(value) => setPref('reasoning', value)}
-          />
-        </SettingsRow>
-      </SettingsSection>
-
-      <SettingsSection title="Auxiliary models">
-        <table className="settings-table">
-          <thead>
-            <tr>
-              <th scope="col">Purpose</th>
-              <th scope="col">Model</th>
-              <th scope="col">
-                <span className="visually-hidden">Change</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {AUXILIARY_MODELS.map((purpose) => (
-              <tr key={purpose}>
-                <td>{purpose}</td>
-                <td>Main</td>
-                <td>
-                  <DisabledControl reason="Not yet available">
-                    <Button variant="secondary" size="sm" disabled>
-                      Change
-                    </Button>
-                  </DisabledControl>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <p className="settings-hint">
-          Auxiliary tasks currently use the main model for every session.
-        </p>
       </SettingsSection>
     </SettingsPage>
   );

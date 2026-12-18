@@ -105,6 +105,22 @@ describe('runVerification', () => {
     expect(outcome.checks[0]?.summary).toContain('1 test failed');
   });
 
+  it('reports a timed-out check with a stable timeout code and retained output', async () => {
+    const outcome = await runVerification({
+      plan: { checks: [{ name: 'test', command: 'bun run test' }] },
+      exec: async () =>
+        result({
+          exitCode: null,
+          stdout: 'test suite started',
+          timedOut: true,
+        }),
+    });
+    expect(outcome.status).toBe('tests_failed');
+    expect(outcome.checks[0]?.status).toBe('failed');
+    expect(outcome.checks[0]?.summary).toContain('E_TOOL_TIMEOUT:');
+    expect(outcome.checks[0]?.summary).toContain('test suite started');
+  });
+
   it('reports an environment that could not run the check', async () => {
     const outcome = await runVerification({
       plan: { checks: [{ name: 'test', command: 'bun run test' }] },
@@ -112,6 +128,41 @@ describe('runVerification', () => {
     });
     expect(outcome.status).toBe('environment_blocked');
     expect(outcome.checks[0]?.status).toBe('blocked');
+  });
+
+  it('keeps a passing subset unverified when another planned check is blocked', async () => {
+    const outcomes = [
+      result(),
+      result({ exitCode: null, stderr: 'test toolchain missing', blocked: true }),
+    ];
+    const outcome = await runVerification({
+      plan: {
+        checks: [
+          { name: 'typecheck', command: 'bun run typecheck' },
+          { name: 'test', command: 'bun run test' },
+        ],
+      },
+      exec: async () => outcomes.shift() ?? result(),
+    });
+
+    expect(outcome.status).toBe('environment_blocked');
+    expect(outcome.checks.map((check) => check.status)).toEqual(['passed', 'blocked']);
+  });
+
+  it('preserves the sandbox setup code on a blocked check', async () => {
+    const outcome = await runVerification({
+      plan: { checks: [{ name: 'test', command: 'bun run test' }] },
+      exec: async () =>
+        result({
+          exitCode: null,
+          stdout: '',
+          stderr: 'E_SANDBOX_SETUP: bwrap is unavailable',
+          blocked: true,
+        }),
+    });
+
+    expect(outcome.status).toBe('environment_blocked');
+    expect(outcome.checks[0]?.summary).toBe('E_SANDBOX_SETUP: bwrap is unavailable');
   });
 
   it('does not run anything when the permission is refused', async () => {

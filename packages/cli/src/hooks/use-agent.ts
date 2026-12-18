@@ -49,6 +49,7 @@ export function useAgent(options: RunAgentOptions): AgentController {
     if (runningRef.current) return;
     runningRef.current = true;
     setError(null);
+    useCliStore.setState({ lastVerificationStatus: null });
     setRunning(true);
     abortRef.current = new AbortController();
     const signal = abortRef.current.signal;

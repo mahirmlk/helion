@@ -18,6 +18,7 @@ export interface SqliteStatement {
   run(...params: unknown[]): number;
   get(...params: unknown[]): SqliteRow | null;
   all(...params: unknown[]): SqliteRow[];
+  finalize?(): void;
 }
 
 export interface SqliteDatabase {

@@ -12,6 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@helion/fs": "0.1.0",
     "@modelcontextprotocol/sdk": "^1.0.0",
     "zod": "^3.23.8"
   },

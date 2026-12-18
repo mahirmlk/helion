@@ -1,6 +1,4 @@
-// The RenderCore contract — the Rust napi-rs addon implements this and the
-// TypeScript fallback (`./ts-render.ts`) satisfies the same interface, so
-// callers never depend on which backend is loaded.
+// The RenderCore contract implemented by the supported TypeScript runtime.
 
 import { AnimationClock, SPINNER_FRAMES, type Spinner } from './animation.js';
 import type { RenderCache } from './cache.js';

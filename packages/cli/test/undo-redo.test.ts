@@ -47,9 +47,59 @@ describe('undo/redo', () => {
     pushUndo(state, entry(1, file, 'first', 'second'));
     await fsp.writeFile(file, 'second', 'utf8');
     const result = await undo(state, fs);
-    expect(result.restored?.path).toBe(file);
+    // Legacy absolute entries normalize to the store-relative path.
+    expect(result.restored?.path).toBe('a.txt');
     const after = await fsp.readFile(file, 'utf8');
     expect(after).toBe('first');
+  });
+
+  it('restores a legacy absolute entry carrying a device prefix', async ({ skip }) => {
+    if (process.platform !== 'win32') {
+      skip('device paths are a Windows form');
+      return;
+    }
+    const file = path.join(tmp, 'a.txt');
+    await fsp.writeFile(file, 'second', 'utf8');
+    const state = newUndoRedoState();
+    pushUndo(state, entry(1, `\\\\?\\${file}`, 'first', 'second'));
+    const result = await undo(state, fs);
+    expect(result.restored?.path).toBe('a.txt');
+    expect(await fsp.readFile(file, 'utf8')).toBe('first');
+  });
+
+  it('restores through a symlinked alias of the workspace root', async ({ skip }) => {
+    const alias = path.join(path.dirname(tmp), `${path.basename(tmp)}-alias`);
+    try {
+      await fsp.symlink(tmp, alias, 'junction');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EPERM') {
+        skip('link creation denied for this account');
+      }
+      throw error;
+    }
+    try {
+      const aliasedFile = path.join(alias, 'a.txt');
+      await fsp.writeFile(path.join(tmp, 'a.txt'), 'second', 'utf8');
+      const state = newUndoRedoState();
+      pushUndo(state, entry(1, aliasedFile, 'first', 'second'));
+      const result = await undo(state, fs);
+      expect(result.restored?.path).toBe('a.txt');
+      expect(await fsp.readFile(path.join(tmp, 'a.txt'), 'utf8')).toBe('first');
+    } finally {
+      await fsp.rm(alias, { recursive: true, force: true });
+    }
+  });
+
+  it('fails closed with the real reason when current state cannot be read', async () => {
+    const file = path.join(tmp, 'a.txt');
+    await fsp.mkdir(file);
+    const state = newUndoRedoState();
+    pushUndo(state, entry(1, 'a.txt', 'first', 'second'));
+    const result = await undo(state, fs);
+    expect(result.restored).toBeNull();
+    expect(result.reason).toContain('cannot be verified');
+    // The entry stays on the stack for a later retry.
+    expect(state.undoStack).toHaveLength(1);
   });
 
   it('redo reapplies a change undone by undo', async () => {
@@ -64,6 +114,43 @@ describe('undo/redo', () => {
     await redo(state, fs);
     const finalContent = await fsp.readFile(file, 'utf8');
     expect(finalContent).toBe('second');
+  });
+
+  it('undo removes a created file and redo recreates it', async () => {
+    const file = path.join(tmp, 'created.txt');
+    await fsp.writeFile(file, 'created content', 'utf8');
+    const state = newUndoRedoState();
+    pushUndo(state, {
+      ...entry(1, file, '', 'created content'),
+      previousExists: false,
+      nextExists: true,
+    });
+
+    const undone = await undo(state, fs);
+    expect(undone.restored).toEqual({ path: 'created.txt', content: null });
+    await expect(fsp.access(file)).rejects.toMatchObject({ code: 'ENOENT' });
+
+    const redone = await redo(state, fs);
+    expect(redone.restored).toEqual({ path: 'created.txt', content: 'created content' });
+    await expect(fsp.readFile(file, 'utf8')).resolves.toBe('created content');
+  });
+
+  it('undo recreates a deleted file and redo removes it again', async () => {
+    const file = path.join(tmp, 'deleted.txt');
+    const state = newUndoRedoState();
+    pushUndo(state, {
+      ...entry(1, file, 'original content'),
+      previousExists: true,
+      nextExists: false,
+    });
+
+    const undone = await undo(state, fs);
+    expect(undone.restored).toEqual({ path: 'deleted.txt', content: 'original content' });
+    await expect(fsp.readFile(file, 'utf8')).resolves.toBe('original content');
+
+    const redone = await redo(state, fs);
+    expect(redone.restored).toEqual({ path: 'deleted.txt', content: null });
+    await expect(fsp.access(file)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('returns a reason when there is nothing to undo', async () => {
@@ -106,7 +193,11 @@ describe('undo/redo', () => {
     const state = newUndoRedoState();
     pushUndo(state, entry(1, file, 'v1', 'v2'));
     await fsp.writeFile(file, 'v2', 'utf8');
-    const seen: Array<{ path: string; prevContent: string | null; nextContent: string }> = [];
+    const seen: Array<{
+      path: string;
+      prevContent: string | null;
+      nextContent: string | null;
+    }> = [];
     fs.setMutationJournal({
       recordPreImage: async (record) => {
         seen.push(record);

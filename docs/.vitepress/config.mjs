@@ -49,6 +49,7 @@ export default defineConfig({
         text: 'CLI',
         items: [
           { text: 'Commands', link: '/cli/commands' },
+          { text: 'TUI', link: '/cli/tui' },
           { text: 'Slash Commands', link: '/cli/slash-commands' },
           { text: 'Custom Commands', link: '/cli/custom-commands' },
         ],

@@ -14,7 +14,13 @@ import type { Message } from './types.js';
 export type AuditEventInput = {
   category: 'permission' | 'sandbox' | 'extension' | 'file' | 'session' | 'system';
   action: string;
-  outcome: 'allow' | 'deny' | 'ask' | 'success' | 'failure' | 'observed';
+  outcome: 'allow' | 'deny' | 'ask' | 'success' | 'failure' | 'observed' | 'planned';
+  run_id?: string;
+  trace_id?: string;
+  event_id?: string;
+  step_id?: string;
+  step_index?: number;
+  model_call_id?: string;
   /** Small, redacted, machine-readable details. Never raw tool output. */
   subject?: Record<string, string | number | boolean | null>;
   /** Redacted, human-readable context. */
@@ -42,6 +48,11 @@ export interface AgentSessionStore {
     expected: readonly Message[],
     messages: Message[],
   ): Promise<unknown>;
+  replaceMessagesIfUnchanged?(
+    id: string,
+    expected: readonly Message[],
+    messages: Message[],
+  ): Promise<boolean>;
   appendCompaction(id: string, event: CompactionInput): Promise<unknown>;
   appendReplayLine(id: string, line: string): Promise<void>;
   appendAuditEvent(id: string, event: AuditEventInput): Promise<unknown>;

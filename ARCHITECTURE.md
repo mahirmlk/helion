@@ -100,7 +100,7 @@ helion/
 │   ├── native/                  ← tokenizer, streaming tool-call parser, repo map, render engine
 │   ├── mcp/                     ← MCP client + adapter
 │   ├── security/                ← sandbox policy + escape-test definitions
-│   ├── sandbox-helper/          ← Windows Job Object helper (Rust)
+│   ├── sandbox-helper/          ← Windows AppContainer + Job Object helper (Rust)
 
 │   ├── subagents/               ← user-defined @-invoked subagents
 │   ├── skills/                  ← reusable procedures (markdown) — library, not wired into any surface
@@ -202,8 +202,16 @@ export type JSONSchema = {
 export type Tool = {
   name: string;             // globally unique
   description: string;      // what the model sees
-  parameters: JSONSchema;   // validated with ajv before execution
+  parameters: JSONSchema;   // validated with Ajv before execution
   execute: (args: unknown, ctx: ToolContext) => Promise<ToolResult>;
+  tags?: ReadonlyArray<string>;
+  origin?: ToolOrigin;      // defaults to 'builtin'
+  source?: string;          // e.g. MCP server id or plugin name
+  authorizeEffectAtExecution?: boolean;
+  planPermissionActions?: (
+    args: unknown,
+    ctx: ToolContext,
+  ) => Promise<ReadonlyArray<PermissionAction>> | ReadonlyArray<PermissionAction>;
 };
 
 export type ToolContext = {
@@ -223,6 +231,8 @@ export type ToolContext = {
    *  tool declared `planPermissionActions`; a tool that runs commands must
    *  run these and nothing else. */
   approvedActions?: ReadonlyArray<PermissionAction>;
+  /** Consume short-lived authorization for the exact effect before it runs. */
+  authorizeEffect?: (action: PermissionAction) => Promise<boolean>;
 };
 
 export type ToolResult =
@@ -232,7 +242,7 @@ export type ToolResult =
   | { type: 'error'; message: string; code?: string };
 ```
 
-**Key invariant:** `args` passed to `execute` is **always validated** against `parameters` by the registry. Tools can trust the shape. If the model emits invalid args, the registry returns an error result and the model gets a chance to retry.
+**Key invariant:** before calling `execute`, the agent validates `args` against `parameters` with Ajv. There is no `ToolRegistry` on the execution path. Invalid arguments produce an error tool result and the model may retry.
 
 The agent loop calls `stringifyToolResult(result)` to convert `ToolResult` into a string before inserting it into `Message` history. Providers never see the raw `ToolResult` union in the message log; UIs can render the structured form directly (or via `renderToolResult` from `@helion/tools` for the string form).
 
@@ -299,7 +309,7 @@ export interface PermissionEngine {
 }
 ```
 
-The engine is composed in layers: a `StaticPermissionEngine` reads from `permissions.json`, wrapped by an `InteractivePermissionEngine` that prompts on `ask`. The shell tool, file tool, and network calls all go through this engine.
+The CLI loads built-in defaults, user rules, trusted project rules, and an optional explicit rules file, then merges them into the permission engine. Rule lists combine with `deny` taking precedence over `allow`, then `ask`; an explicit file controls the unmatched-action default, while other sources can only make that default more restrictive. Project `permissions.json` rules are untrusted until their exact contents are approved for the canonical workspace. One-off `allow` decisions are not persisted; `allow_session` decisions remain in memory for the active chat. Interactive `allow_always` decisions are stored separately in `.helion/permissions.local.json` as project-scoped exact-action decisions, and the exact saved bytes must be trusted in user-local metadata before they can take effect. Remembered decisions are revalidated at the effect boundary, so changed policy or lost trust revokes an in-flight approval. When the engine returns `ask`, the agent emits a `permission_required` event and waits for the CLI or Desktop host to resolve it; noninteractive `helion run` denies actions that require a prompt. The shell, file, network, and extension actions use the same permission and authorization flow.
 
 ---
 
@@ -407,8 +417,10 @@ export class Agent {
 
 ### 4.1 The self-regulation layer
 
-The loop is wrapped in small, opt-in guardrails that keep it resumable, bounded,
-and honest:
+The loop is wrapped in small guardrails that keep it resumable, bounded,
+and honest. The shared product builder (`buildAgent`, used by CLI/Desktop/
+daemon) enables loop detection and a per-tool execution timeout by default;
+direct `Agent` embeddings opt into each guardrail individually:
 
 - **Tool-output truncation** (`agent-core/src/tool-output.ts`, on by default): each
   tool result is capped at `maxToolOutputTokens` (default 2000); oversized output is
@@ -418,9 +430,16 @@ and honest:
   results that predate a later write/edit of the same file are replaced with a
   stale-content notice before the next request, so the model never reasons from an
   outdated snapshot.
-- **Loop circuit breaker** (`agent-core/src/loop-detector.ts`, opt-in via
-  `loopDetector`): learns failed tool calls; a repeat attempt is intercepted with a
+- **Loop circuit breaker** (`agent-core/src/loop-detector.ts`, on by default in
+  the shared product builder, opt-in via `loopDetector` for direct embeddings):
+  learns failed tool calls; a repeat attempt is intercepted with a
   system admonition and a third identical attempt hard-stops the run.
+- **Per-tool execution timeout** (`toolTimeoutMs`, 10-minute product default in
+  the shared builder, bounded by the shell executor's 10-minute hard cap):
+  an approved tool execution that overruns ends with `E_TOOL_TIMEOUT`. The
+  timeout covers execution after permission approval; the operator's prompt
+  wait is bounded only by the decision or a run abort, so a parked approval
+  never consumes the execution budget.
 - **Dynamic tool selection** (`agent-core/src/tool-select.ts`, opt-in via
   `dynamicToolSelection`): while the agent is still planning, execution tools
   (`write`/`edit`/`bash`/network/subagents) are hidden from the advertised schema to
@@ -432,7 +451,9 @@ and honest:
   surface a distinct `tool call timed out.` reason vs the run-abort
   `Process interrupted by user.`.
 - **Episodic project memory** (`Agent.rules`): rules loaded from `.helion/rules.md`
-  (or `AGENTS.md`) are composed at the top of the system prompt, and the
+  (or `AGENTS.md`) are composed after operator instructions as untrusted context
+  with source digest provenance. Neither source is trusted solely because it is
+  git-ignored; a digest-bound operator trust flow is not implemented yet. The
   `update_project_rules` tool persists new conventions to that file — so lessons from
   one session carry into the next. See [Rules & Episodic Memory](./docs/concepts/rules).
 - **Small-model delegation** (`agent-core/src/subagent.ts`): `createSubagentTool` and
@@ -442,10 +463,15 @@ and honest:
 
 ### 4.4 Concurrency
 
-Concurrent agent sessions editing the same project are **not supported in V1**.
-SQLite WAL mode supports concurrent reads, but file mutations assume a single
-writer. Running multiple agent instances against the same working tree risks
-data races on `FileStore` journals and on the filesystem itself.
+Concurrent agent sessions editing the same project remain **unsupported in V1**.
+Interactive CLI, one-shot CLI, headless, and daemon runs acquire a cross-process
+lease in Helion's user state directory, keyed by the canonical workspace path.
+The lease uses exclusive creation, a random ownership token, and dead-owner
+recovery; it refuses to displace a live PID or malformed metadata. SQLite WAL
+mode supports concurrent reads, but file mutations assume a single writer. The
+lease makes overlapping Helion runs fail closed; it does not prevent edits from
+external applications, and PID reuse can conservatively leave a stale lease
+requiring operator cleanup.
 
 ---
 
@@ -510,12 +536,13 @@ Agent: tools.execute('bash', {command: 'npm test'})
             │   yield { type: 'permission_required', request: {...} }
             │       │
             │       ▼
-            │   UI renders modal, user presses 'y'
+            │   UI renders prompt; user allows once, for session, or persistently
             │       │
             │       ▼
-            │   ui → agent.grant(requestId, 'allow', 'session')
+            │   UI resolves permission_required with the selected decision
             │       │
-            │       └── remember() persists to permissions.local.json
+            │       └── Agent records the exact action for session or persistent scope
+            │               └── Persistent scope is project-local and requires project trust
             │
             └── rule "deny: Bash(rm -rf:*)" matches → DENY
                     │
@@ -645,7 +672,7 @@ Lives in `packages/context/`. Operates in three modes:
 2. **Check** — estimates total tokens; if `> budget.historyMax`, mark for compaction
 3. **Compact** — calls the `small` model to summarize the older history into a `<summary>` block; replaces old messages with the summary
 
-The summary is itself a `Message` of role `system` with a `<summary>...</summary>` body, so it can be re-summarized or expanded later.
+The generated summary is an assistant-role `Message` with a `<summary>...</summary>` body. It remains below the original operator/system instructions and cannot replace them; legacy system-role summaries are removed when sessions load.
 
 **Wiring:** every surface constructs its agent through one shared builder — `buildAgent()` in `@helion/context` — which derives the budget from the provider's real `maxContextTokens` (with a 5% margin), wires a summarizer backed by the run's own provider, and passes the manager to the agent. Interactive chat, `helion run`, the headless sidecar (Desktop), and the daemon all get the same compaction behavior; there is no per-surface context configuration to drift. A compaction applied at one step gets a one-step grace period before another may start, so the fresh summary is never filtered back out of the live request.
 
@@ -653,43 +680,49 @@ The summary is itself a `Message` of role `system` with a `<summary>...</summary
 
 ### 6.3 Repo Map
 
-A graph of code symbols, ranked by relevance to the "currently relevant" set.
+A code-symbol index, ranked by a deterministic heuristic using name/kind repetition, recently relevant files, an optional per-file recency boost, and a small class/interface bonus. It does not build a symbol-reference graph or run PageRank.
 
-`packages/repo-map` is a thin facade over the implementation in `@helion/native` (`packages/native/src/repomap.ts`): parallel symbol extraction, PageRank-style ranking, and an mtime-based cache (SCALING.md item 1's TS-fast-path, delivered as a TypeScript core — the Rust `napi-rs` addon was cancelled). The output is a tag-style summary (~1k tokens) that can be prepended to the system prompt.
+`packages/repo-map` is a thin facade over the implementation in `@helion/native` (`packages/native/src/repomap.ts`): bounded-parallel symbol extraction, the heuristic described above, and a metadata cache checked against a SHA-256 content digest. The supported implementation is TypeScript; the Rust napi-rs source is deferred and is neither built nor loaded in product runs. The output is a tag-style summary (~1k tokens) that can be prepended to the system prompt.
 
 **Key files:**
-- `packages/native/src/repomap.ts` — parallel, mtime-cached build
+- `packages/native/src/repomap.ts` — parallel scan with metadata/content-digest cache
 - `packages/native/src/core.ts` — bounded-concurrency primitives
 - `packages/repo-map/src/index.ts` — public facade (`buildRepoMap`, `rankSymbols`, `formatRepoMap`)
 
 ### 6.4 File Store
 
-The single source of truth for project files. All path operations are relative to the project root and jail-checked.
+The shared source for agent project-file reads and mutations. Requested paths are resolved against the canonical project root, and existing symlinks and multiply-linked files are rejected by the default policy.
 
-**Atomic writes:** every mutation goes through `tmpfile → fsync → rename`. The agent cannot leave a half-written file even if the process is killed mid-write.
+**Writes and deletes:** file writes use a same-directory temporary file, sync its contents, then publish it; a new file is published with an exclusive hard link. Existing-file replacement and removal are conditional commits, not check-then-rename: in the compiled product the native mutation broker (`helion-sandbox --mutate-stdio`, via `runMutationBroker`) holds the parent directory through handle-relative operations (`openat` per component with `O_NOFOLLOW` on Unix, `NtCreateFile` relative to the held parent on Windows) and publishes only if the target still holds the fingerprinted version at the instant of the swap. On Unix the broker exchanges the temporary and target names atomically (`renameat2(RENAME_EXCHANGE)` on Linux, `renameatx_np` on macOS), fingerprints the previous target at the temporary name, and swaps an external writer's content back untouched on mismatch (swap-back is identity-guarded; if a further replacement makes it unsafe, both versions are preserved and the failure is loud). Removal exchanges the target with an empty stage file and unlinks the stage identity only after a rename-to-trash identity check, restoring any external replacement. Filesystems without name exchange fall back to a hard-link backup verified before and after a plain rename, restoring the backup inode on mismatch. Windows has no rename-exchange, so the broker uses the same hard-link backup protocol (backup created by `CreateHardLinkW` from final paths of the held handles, verified through the held parent before and after the rename, restored on mismatch); a rename-*replacing* external writer in the final window on Windows can still be lost undetected, which is the documented residual. The TypeScript fallback used when no broker binary is present (source/dev runs and tests) implements the same backup-link protocol. Deletes sync the parent directory where supported. Parent swapping cannot redirect the broker, because every component is opened relative to the previously held directory handle and reparse points are rejected.
 
 **Journaling:** every mutation records its pre-image — the previous content, with the post-image beside it — to the session's file journal *before* the disk write commits, and a journal failure vetoes the mutation: a change that cannot be made recoverable does not happen. Undo restores the pre-image through the same jailed atomic path and refuses the restore when the file no longer matches the recorded post-image (a conflict, reported — never clobbered). Under rapid edits the journal is an append-only JSONL log that is batch-flushed into SQLite (see §6.6); old entries are GC'd with the session.
 
-**Edit engine:** the `applyEdit()` function is the *only* way the agent modifies a file. It implements the validated search/replace algorithm (see `docs/archived-plans/02-phase-1-tooling.md`).
+**Edit engine:** built-in write, edit, project-rules, and undo/redo paths use `FileStore.applyEdit()` for grounded, journaled mutations. It implements the validated search/replace algorithm (see `docs/archived-plans/02-phase-1-tooling.md`). The direct `FileStore.write()` and `remove()` methods remain lower-level APIs and must retain the same journal, jail, and conflict checks.
 
 ### 6.5 Permission Engine
 
 Three layers, composed:
 
 1. **Path jail** — a hard lower layer that rejects any file action outside the project root. Cannot be disabled.
-2. **Static rules** — read from `permissions.json`. Three lists: `allow`, `deny`, `ask`. Patterns: `ToolName` or `ToolName(pattern)`.
-3. **Interactive prompts** — wraps the static engine; on `ask`, yields a `permission_required` event and waits for the host to call `grant()`.
+2. **Static rules** — merged from built-in defaults, user `permissions.json`, a trusted project `permissions.json`, and an optional explicit `--permissions` file. Three lists: `allow`, `deny`, `ask`. Deny wins over allow, which wins over ask; defaults follow source trust and explicit-override rules described in `packages/permissions/src/config.ts`.
+3. **Interactive prompts** — when the engine returns `ask`, the Agent emits a `permission_required` event and waits for the host to resolve it. Session approvals remember the exact approved action in memory for the active chat and reset when a new chat session starts.
 
-Decisions at the interactive level are recorded in `permissions.local.json` (gitignored) with their scope (`session` or `always`).
+Interactive CLI and Desktop approvals offer `allow_always` for one exact action in the current project. After the user explicitly approves that choice, Helion stores the decision in `.helion/permissions.local.json` and records its digest in a per-user trust record bound to the canonical workspace. Repo-seeded decisions are ignored; the approval replaces untrusted contents before trust is recorded, and later edits invalidate trust. Persistent decisions include the action digest, so a different argument set or origin requires a separate approval. The trust record lives outside the project; the decision file stays project-local. The noninteractive `helion run` surface does not prompt: actions that resolve to `ask` are denied unless explicit permission configuration allows them.
+
+Before a tool uses a remembered grant at an effect boundary, the agent rechecks the current permission decision without prompting. If a project decision was edited, removed, or is no longer trusted, the effect is denied even when its grant was issued earlier in the run.
+
+The CLI command `helion permissions revoke-project` clears the current workspace's persisted decision list and removes its user-local trust record. This does not clear in-memory approvals for the active chat.
+
+Desktop also retains a canonical key for an action approved for the active chat and clears those in-memory approvals when a new chat starts, a saved chat loads, or chat state resets. Persistent project approvals are separate from this session cache. See Q-005 in `UPDATE.md`, which records the selected project-scoped exact-action policy.
 
 ### 6.6 Session Store
 
-A **hybrid** store in `packages/sessions/`: SQLite + an append-only JSONL journal. One DB file per project at `~/.local/share/helion/<project-hash>/helion.db` (Linux/macOS) or `%APPDATA%\helion\...` (Windows).
+A **hybrid** store in `packages/sessions/`: SQLite + an append-only JSONL journal. By default, one DB file per project lives at `~/.local/share/helion/sessions/<project-hash>/helion.db` (Linux/macOS) or `%APPDATA%\helion\sessions\<project-hash>\helion.db` (Windows). `HELION_DATA_DIR` overrides the data root; `XDG_DATA_HOME` controls the Linux/macOS default.
 
 **Two write paths:**
 
 - **Messages, compaction, session metadata** go straight into SQLite (WAL mode, `synchronous = NORMAL`, one writer).
-- **File snapshots (the high-frequency edit path)** go to an append-only journal file `<dir>/<id>.journal` — a cheap sequential write — and are batch-inserted into the `file_journal` table on flush (SCALING.md item 10). Flushes are **proactive**: either when 50 entries are buffered or when entries have sat in the journal for 100ms (`journalFlushThreshold` / `journalFlushIntervalMs`, both configurable). `load()` / `list()` / `save()` also flush first. A deferred `touch` batched into the same flush cycle avoids a SQLite write per snapshot. The journal is the durable write path; SQLite is the queryable snapshot — a flush never loses data because the log is truncated only after a successful batch insert.
+- **File snapshots (the high-frequency edit path)** go to an append-only journal file `<dir>/<id>.journal` — a cheap sequential write — and are batch-inserted into the `file_journal` table on flush (SCALING.md item 10). Flushes are **proactive**: at 50 buffered entries or on a 100ms timer while entries are pending (`journalFlushThreshold` / `journalFlushIntervalMs`, both configurable; `0` disables the timer). The timer is armed when entries are buffered and stops when the queue is empty. `load()` / `list()` / `save()` / `close()` also flush pending entries. A deferred `touch` batched into the same flush cycle avoids a SQLite write per snapshot. SQLite rows are committed before the journal is truncated, so a failed insert preserves the append log for recovery.
 
 Schema (`schema_version`, plus):
 - `sessions` — id, title, cwd, model, timestamps, summary
@@ -699,13 +732,20 @@ Schema (`schema_version`, plus):
 
 **Performance:** WAL mode; one writer, many readers; sessions are typically <10 MB even after 100 turns. The hot snapshot path stays O(1) per append via an in-memory sequence cache.
 
+**Project identity and migration:** the `<project-hash>` directory is the first 16 hex chars of SHA-256 over the normalized absolute workspace path (64-bit; the previous 32-bit hash collided readily and could share a directory between unrelated workspaces). Opening a store through `ensureProjectSessionsDir` migrates a legacy-only directory by rename; when both directories exist the new store is authoritative and the legacy directory is left on disk untouched (stores are never merged). `helion doctor` reports a retained legacy directory.
+
+**Retention:** local by default and unbounded until pruned. `helion sessions prune --older-than-days <n>` (default 90, `--dry-run` to preview) deletes unpinned sessions idle past the window; deleting a session removes its transcript, file journal, replay, and audit log together. `helion sessions pin <id>` exempts a session. There is no automatic background deletion and no upload: traces/audits never leave the machine except through explicit user export commands (which redact credential shapes).
+
+**Delivery semantics:** tool execution is **at-least-once**, not exactly-once. A crash between a tool's filesystem commit and the transcript record that answers its call leaves an orphaned call on resume; `repairTranscript` answers it with an explicit interrupted result without replaying the side effect, so the run is recoverable but the uncertain effect is reported rather than silently re-executed. File mutations themselves are journaled before commit (see §6.4), which is what makes undo/redo reconciliation possible after a crash.
+
 ### 6.7 MCP Client
 
 A thin wrapper around `@modelcontextprotocol/sdk` that:
-- Loads `mcp.json` (project + user)
+- In the CLI, loads the first existing config in this order: `--mcp-config`, `<cwd>/mcp.json`, `<cwd>/.helion/mcp.json`. The CLI does not load a user-wide MCP config or merge config files; an embedding caller may supply a user config path to the loader.
+- Requires an exact-byte, workspace-bound trust fingerprint before project-config servers start
 - Spawns stdio servers or connects to HTTP+SSE servers
 - On `listTools()`, converts MCP `Tool` schemas to Helion `Tool` (prefixed with `mcp_<server>_`)
-- On disconnect the client's status moves to `error` and its tools stop being advertised. **There is no `mcp_server_crashed` `AgentEvent`** — no producer emits one; status changes surface through `/mcp` and the registry summary, and an event variant is the right mechanism only when a consumer needs it, which is why it remains planned rather than half-wired. Reconnection is likewise not automatic: a crashed server stays down until the surface restarts it.
+- On disconnect the client's status moves to `error` and its tools stop being advertised. **There is no `mcp_server_crashed` `AgentEvent`** — disconnects surface through `/mcp` and MCP status callbacks. The supervisor retries failed connections up to three times with exponential backoff; the attempt counter resets after a successful connection. An agent event remains planned until a consumer needs it.
 
 **The MCP layer is *not* a separate tool type** — its tools go into the same registry and are indistinguishable from built-in tools. This is the whole point of normalizing at the boundary.
 
@@ -777,10 +817,10 @@ double-buffered `Screen` with incremental `CellPatch` diffs, unicode width/measu
 ANSI/SGR styling, the LRU `RenderCache`, the `FrameScheduler` (idle/streaming/animation/
 none), motion primitives (`Tween`/`Spring`/easing), and time-driven animations
 (`Spinner`/`Blink`/`Pulse`/`Typewriter` on a shared `AnimationClock`). The engine ships
-twice with one contract (`RenderCore`): a **Rust napi-rs addon**
-(`@helion/native/native/`, built by `bun run build:native`) and an identical
-**TypeScript fallback** (`TsRenderCore`); `loadRenderCore()`/`getRenderCore()` select
-the addon when present. The CLI consumes the engine through a single `AnimationLoop`
+through one contract (`RenderCore`): the supported **TypeScript implementation**
+(`TsRenderCore`). The Rust napi-rs source under `@helion/native/native/` is deferred;
+product loaders always select TypeScript and CI does not build the addon. The CLI
+consumes the engine through a single `AnimationLoop`
 singleton (`packages/cli/src/render/runtime.ts`) plus React hooks
 (`packages/cli/src/render/hooks.ts`), and `/perf` reports backend, fps, frame latency,
 dirty rows and cache hit-rate.
@@ -805,35 +845,48 @@ Built on **Tauri 2** with React + Vite frontend. Three-pane layout:
 - Frontend calls Rust via Tauri commands (`send_user_message`, `grant_permission`, `switch_model`)
 - Rust pushes `AgentEvent`s to the frontend via Tauri events (`agent://event`)
 - The agent loop runs in a **Sidecar process** (a compiled `bun build --compile` binary of `agent-core`, built by `scripts/build-sidecar.mjs`, speaking the headless MessagePack protocol over UDS / Named Pipes). Tauri spawns and manages this process via `tauri-plugin-shell`, ensuring the UI thread is never blocked by LLM streaming or tool execution.
-- The sidecar socket path is **not** treated as a secret: it carries a random component and, on POSIX, lives in a `0700` directory. The handshake is authenticated with a 32-byte shared secret that the host generates and passes to the sidecar through `HELION_IPC_TOKEN` (never through argv, which every local process can read). A client must present that secret in its first frame; until it does, the sidecar routes nothing to it and does not release the buffered event backlog. A client that fails to authenticate is dropped, and a second connector is rejected.
+- The sidecar socket path is **not** treated as a secret: it carries a random component and, on POSIX, lives in a `0700` directory. The handshake is authenticated with protocol version 1 and a 32-byte shared secret that the host generates and passes to the sidecar through `HELION_IPC_TOKEN` (never through argv, which every local process can read). A client must present that secret in its first frame; until it does, the sidecar routes nothing to it and does not release the buffered event backlog. A client that fails to authenticate is dropped, and a second connector is rejected. Windows pipe ACL enforcement and stricter per-message native schema validation remain incomplete.
 
 **Sandbox:**
 - The shell executor (`packages/shell/src/sandbox.ts`) plans an OS-enforced
   sandbox and launches the command through it. The permission engine decides
   *whether* a command may run; the sandbox decides *what it can reach* once it
   does. They are separate controls and neither replaces the other.
-- **macOS:** `sandbox-exec` with a generated seatbelt profile — the
-  filesystem is read-only outside the project, writes are limited to the
-  project root, and the network is denied unless the policy allows it.
-- **Linux:** `bwrap` (bubblewrap) with an explicit mount set and namespaces:
-  the filesystem is mounted read-only with the project root mounted
-  read-write, `/proc` and `/dev` are private, `/tmp` is a fresh tmpfs, and
-  the pid, ipc, uts and cgroup namespaces are unshared.
-- **Windows:** a Job Object created by `packages/sandbox-helper` — the command
-  and its whole process tree are contained, killed when the run ends, and
-  bounded by process-count and memory limits. The Job Object does **not**
-  isolate the filesystem or the network; those need an AppContainer, which
-  this build does not create. The Windows backend is therefore *process
-  containment*, and the filesystem/network escape probes are reported as
-  unverified on Windows rather than as passing.
-- Reads are not restricted by the OS sandbox on any platform: the
-  filesystem is mounted read-only rather than hidden, because a read
-  allowlist narrow enough to be meaningful does not let a shell start. Reads
-  remain the business of the permission engine and the path jail.
+- **macOS:** `sandbox-exec` with a generated seatbelt profile — reads are
+  allowed from the workspace, approved runtime/toolchain paths and selected
+  system configuration files; writes are scoped to workspace and temporary
+  storage; network follows policy.
+- **Linux:** `bwrap` (bubblewrap) with explicit mounts and namespaces:
+  approved runtime/toolchain paths are read-only, other top-level host paths
+  are masked, the workspace is writable, `/proc` and `/dev` are private,
+  `/tmp` is a fresh tmpfs, and pid, ipc, uts and cgroup namespaces are
+  unshared.
+- **Windows:** `packages/sandbox-helper` creates a workspace-scoped
+  AppContainer profile, grants access to the canonical workspace, and enables
+  network capability only when policy permits it. The normal AppContainer
+  retains Windows-default readable resources and private profile storage while
+  denying sibling user files. It starts the command
+  suspended under a Job Object for process-tree cleanup, process-count, and
+  memory limits. Failure to create the profile or configure capabilities
+  refuses the command. The AppContainer profile is probed before shell is
+  enabled, and Windows release CI runs filesystem and network canaries.
+- macOS and Linux expose reduced filesystem views. Native Seatbelt/Bubblewrap
+  probes passed in CI run `eefa7c8`; rerun them against the release candidate.
+  Linux/macOS payloads run under `RLIMIT_CPU` (policy `maxCpuSeconds`) and a
+  per-file `RLIMIT_FSIZE` cap via a `/bin/sh` ulimit wrapper; memory,
+  process-count, and total-disk limits are not enforced on POSIX (see the
+  sandbox planner for why RLIMIT_AS/RLIMIT_NPROC are deliberately unused).
+- Windows uses AppContainer to grant the workspace, deny sibling user files,
+  and enforce the selected network capability; Windows-default readable
+  resources and private profile storage remain available. The Job Object
+  controls descendants, process count, memory, and CPU time (per-process and
+  per-job user-time limits from policy). Helper setup fails closed,
+  and the release gate requires Windows boundary probes.
 - The sandbox is planned per command from the policy, and a failure to plan or
-  create it **fails closed**: the command does not run. The only way to run
-  without containment is an explicit `backend = "none"` in the policy, which
-  the status reports.
+  create it **fails closed**: the command does not run. Uncontained execution
+  is available only through an explicit `HELION_SANDBOX=none` opt-out in a
+  non-product development build; product builds reject it, and policy files
+  cannot select `backend = "none"`. The status reports the selected backend.
 - `apps/desktop/src-tauri/src/sandbox.rs` holds the desktop's own status
   reporting for the sandbox configuration.
 
@@ -1005,6 +1058,10 @@ models:
 3. User config: `~/.config/helion/`
 4. Defaults baked into the binary
 
+This general config summary does not describe MCP file discovery; see §6.7 and
+[`docs/mcp/configuration.md`](./docs/mcp/configuration.md). The CLI uses one
+MCP config file and does not implicitly load or merge a user-wide MCP file.
+
 ### 9.5 Telemetry
 
 **Telemetry is not implemented.** `packages/telemetry` is a tested library, but no product surface constructs a `TelemetryClient` — the CLI, the Desktop, the daemon, and `helion run` never instantiate it, no event leaves the device, and there is no `telemetry:` config key or `HELION_TELEMETRY` build flag. The intended contract (opt-in only, strict payload allowlist, HTTPS-only endpoints) is documented in [`TELEMETRY.md`](./TELEMETRY.md); that file flips to present tense in the PR that wires a surface.
@@ -1019,7 +1076,7 @@ These are the rules every PR must respect. Violations are blocking.
 2. **No `any`, no `as unknown as X` casts in `agent-core`**. All type narrowing happens at the boundary.
 3. **Every file mutation goes through `FileStore.applyEdit()`** and is journaled before disk write. No `fs.writeFile` in tool implementations.
 4. **Every tool call is validated against its JSON Schema** before execution.
-5. **Every shell command runs inside the OS sandbox.** No raw `child_process.exec`, and no path that runs a command without a sandbox plan. This covers the shell tool, the project hooks, and the slash-command shell snippets. When the platform's mechanism is unavailable the command is refused — it never falls back to running unrestricted. What each platform's mechanism actually enforces is listed in §7.2; the Windows backend contains the process tree but does not isolate the filesystem or the network.
+5. **Every product shell command goes through the platform containment planner.** No raw `child_process.exec`, and no product path runs a command without a sandbox plan. When the platform's supported mechanism is unavailable, the command is refused. Windows uses AppContainer for filesystem/network isolation and a Job Object for process limits; helper setup failure refuses the command. What each platform actually enforces is listed in §7.2.
 6. **Every `AgentEvent` is a tagged union variant.** Adding a new variant is a single-file change but the compiler enforces exhaustive handling.
 7. **The CLI and Desktop consume the same `AsyncIterable<AgentEvent>`.** No UI-specific events in the stream.
 8. **Surface parity, with explicit bounded exceptions.** Both surfaces share the agent core, the permission contract, the session store, abort, and the event stream; the Desktop's sidecar receives the same project rules and repository map the CLI builds. The deliberate exceptions, each CLI-only today: **MCP servers** (the sidecar does not start them — wiring them means sidecar lifecycle management for server processes), **retrieval `@`-mentions** (an interactive-input feature), and the **slash-command surface** (`/undo`, `/diff`, sessions, workspaces — CLI host commands, not agent capabilities). A capability joins this list only with a written reason; it is not a place to park work.
@@ -1047,7 +1104,14 @@ These are the rules every PR must respect. Violations are blocking.
 
 ---
 
-## 12. Open Questions
+## 12. Release status
+
+The 0.1.0 acceptance record (gate evidence and decision state) lives in
+[`docs/releases/0.1.0/acceptance.md`](./docs/releases/0.1.0/acceptance.md).
+It currently records local evidence on the tested SHA with the release
+decision at HOLD pending hosted gates.
+
+## 13. Open Questions
 
 These are intentionally unresolved. They need user research or in-the-wild experience.
 
@@ -1055,11 +1119,11 @@ These are intentionally unresolved. They need user research or in-the-wild exper
 2. **Should context compaction be visible to the user?** Currently it emits a `compaction` event but the summary isn't shown by default. Some users may want to see it.
 3. **Should the CLI be the default or the Desktop?** TBD based on Phase 4–6 feedback.
 4. **How aggressive should the sandbox be by default?** Currently a moderate policy. May need per-OS tuning based on real-world usage.
-5. **What's the right eval-case mix?** The deterministic suites currently hold 15 v1 + 10 v2 + 4 v3 + 2 v4 cases, the security suite holds 11 direct checks, and the real-model suite starts with 6 cases. The benchmark adapters add Aider Polyglot and SWE-bench Verified subsets on demand. May need domain-specific subsets (frontend, backend, ML).
+5. **What's the right eval-case mix?** The deterministic suites currently hold 15 v1 + 10 v2 + 4 v3 + 2 v4 cases; the security suite has 11 direct checks, and the real-model suite has 6 cases. These cases have no maintained easy/medium/hard distribution. The benchmark adapters add Aider Polyglot and SWE-bench Verified subsets on demand. May need domain-specific subsets (frontend, backend, ML).
 
 ---
 
-## 13. External specifications
+## 14. External specifications
 
 The implementation is informed by a small number of open specifications, not by other agent products:
 

@@ -34,7 +34,7 @@ function messagesFixture(): ChatMessage[] {
 
 describe('MessageList retry', () => {
   beforeEach(() => {
-    useAppStore.setState({ sendUserMessage: vi.fn(async () => undefined) });
+    useAppStore.setState({ sendUserMessage: vi.fn(async () => true) });
   });
 
   it('retries by resending the last user message from the assistant actions', () => {

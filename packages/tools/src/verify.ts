@@ -120,6 +120,8 @@ export type VerificationExecResult = {
   stdout: string;
   stderr: string;
   durationMs: number;
+  /** The shell executor stopped the check after its time limit. */
+  timedOut?: boolean;
   /** The check could not run: the toolchain is missing, the environment cannot answer. */
   blocked?: boolean;
   /** The check was not applicable and was not run. */
@@ -222,6 +224,18 @@ export async function runVerification(opts: {
         status: 'skipped',
         durationMs: result.durationMs,
         summary: 'not applicable',
+      });
+      continue;
+    }
+    if (result.timedOut) {
+      const partialOutput = summarizeOutput(result);
+      checks.push({
+        name: entry.name,
+        command: entry.command,
+        status: 'failed',
+        ...(result.exitCode !== null ? { exitCode: result.exitCode } : {}),
+        durationMs: result.durationMs,
+        summary: `E_TOOL_TIMEOUT: check exceeded its time limit${partialOutput ? `. Partial output: ${partialOutput}` : ''}`,
       });
       continue;
     }

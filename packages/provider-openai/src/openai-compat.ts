@@ -6,6 +6,7 @@ import {
   type ProviderId,
   isRetryableProviderMessage,
   isRetryableProviderStatus,
+  retryAfterMsFromHeaders,
 } from '@helion/agent-core';
 import { type NativeTokenizer, type TokenizerEncoding, createTokenizer } from '@helion/native';
 import { DEFAULT_AGENT, type PooledAgent } from '@helion/provider-shared';
@@ -58,8 +59,10 @@ export class OpenAICompatProvider implements ModelProvider {
   private readonly tokenizer: NativeTokenizer;
   /** True when the model returns its thinking in a separate field. */
   private readonly reasoning: boolean;
+  private readonly providerOptions: OpenAICompatProviderOptions;
 
   constructor(options: OpenAICompatProviderOptions) {
+    this.providerOptions = options;
     if (options.toolCalling === 'prompted') {
       // This adapter speaks the native tool-calling protocol. The prompted
       // protocol is a different one — the tool definitions go into the
@@ -91,6 +94,10 @@ export class OpenAICompatProvider implements ModelProvider {
       ...(options.organization ? { organization: options.organization } : {}),
       ...(isHttps ? { httpAgent: options.httpAgent ?? DEFAULT_AGENT } : {}),
     });
+  }
+
+  withModel(model: string): ModelProvider {
+    return new OpenAICompatProvider({ ...this.providerOptions, model });
   }
 
   async *complete(req: CompletionRequest): AsyncIterable<CompletionChunk> {
@@ -394,12 +401,14 @@ function parseToolArguments(text: string): unknown | undefined {
 
 function toErrorChunk(err: unknown): CompletionChunk {
   if (err instanceof OpenAI.APIError) {
+    const retryAfterMs = retryAfterMsFromHeaders(err.headers);
     return {
       type: 'error',
       error: {
         message: err.message,
         code: String(err.status),
         retryable: isRetryableProviderStatus(err.status),
+        ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
       },
     };
   }

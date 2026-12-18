@@ -18,6 +18,12 @@ export type {
   ToolContext,
   ToolResult,
 } from './types.js';
+export {
+  ActionAuthorizationLedger,
+  permissionArgumentsDigest,
+  permissionActionDigest,
+  type ActionGrant,
+} from './authorization.js';
 export type {
   AgentSessionStore,
   AuditEventInput,
@@ -70,9 +76,12 @@ export {
   ProviderError,
   isRetryableProviderMessage,
   isRetryableProviderStatus,
+  parseRetryAfterMs,
+  retryAfterMsFromHeaders,
 } from './provider.js';
 
-export { messageOf } from './errors.js';
+export { errorCodeOf, messageOf } from './errors.js';
+export { mergeSummary } from './summary.js';
 
 export {
   CacheStrategy,
@@ -154,6 +163,7 @@ export {
   REVIEW_SYSTEM_PROMPT,
   type RunSubagentOptions,
   type SubagentResult,
+  type SubagentDefinitionLike,
   type SubagentToolOptions,
   type ReviewToolOptions,
 } from './subagent.js';

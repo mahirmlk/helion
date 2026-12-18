@@ -1,8 +1,4 @@
-// TypeScript fallback implementation of RenderCore.
-//
-// Used when the Rust napi-rs addon is not built (the default on this machine
-// until the MSVC linker is present). It is functionally equivalent to the Rust
-// addon and is what the TUI runs against today.
+// TypeScript implementation of RenderCore, the supported product backend.
 
 import { AnimationClock, Spinner } from './animation.js';
 import { RenderCache } from './cache.js';

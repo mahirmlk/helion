@@ -1,3 +1,4 @@
+import { isSensitivePath, redactSecrets } from '@helion/security';
 import type { DisplayMessage } from '../state/store.js';
 
 /**
@@ -51,17 +52,19 @@ export function extractCopyText(
     for (let i = messages.length - 1; i >= 0; i--) {
       const m = messages[i]!;
       if (m.kind === 'tool-call' && (m.output ?? '').trim().length > 0) {
-        return m.output ?? null;
+        return isSensitiveFileTool(m) ? '[redacted:sensitive file output]' : redact(m.output ?? '');
       }
     }
     return null;
   }
   if (target === 'user') {
     const m = lastOf(messages, 'user');
-    return m?.kind === 'user' ? m.text : null;
+    return m?.kind === 'user' ? redact(m.text) : null;
   }
   const m = lastOf(messages, 'assistant-complete') ?? lastOf(messages, 'assistant-streaming');
-  if (m && (m.kind === 'assistant-complete' || m.kind === 'assistant-streaming')) return m.text;
+  if (m && (m.kind === 'assistant-complete' || m.kind === 'assistant-streaming')) {
+    return redact(m.text);
+  }
   return null;
 }
 
@@ -75,6 +78,28 @@ function fence(body: string): string {
 function toolStatusMark(status: 'running' | 'done' | 'error'): string {
   if (status === 'running') return '…';
   return status === 'error' ? '✗' : '✓';
+}
+
+function redact(value: string): string {
+  return redactSecrets(value).text;
+}
+
+function isSensitiveFileTool(message: Extract<DisplayMessage, { kind: 'tool-call' }>): boolean {
+  if (message.name !== 'read' && message.name !== 'grep') return false;
+  return isSensitivePath(toolPath(message.parsedArgs ?? message.args));
+}
+
+function toolPath(value: unknown): string {
+  let args = value;
+  if (typeof args === 'string') {
+    try {
+      args = JSON.parse(args) as unknown;
+    } catch {
+      return '';
+    }
+  }
+  if (typeof args !== 'object' || args === null || !('path' in args)) return '';
+  return typeof args.path === 'string' ? args.path : '';
 }
 
 export function renderTranscript(
@@ -95,23 +120,26 @@ export function renderTranscript(
   for (const m of messages) {
     switch (m.kind) {
       case 'user':
-        lines.push('## you', '', m.text, '');
+        lines.push('## you', '', redact(m.text), '');
         break;
       case 'assistant-streaming':
       case 'assistant-complete':
-        lines.push('## helion', '', m.text || '*(no content)*', '');
+        lines.push('## helion', '', redact(m.text) || '*(no content)*', '');
         break;
       case 'tool-call': {
         const head = `\`${toolStatusMark(m.status)} ${m.name}\`${m.durationMs ? ` — ${m.durationMs}ms` : ''}`;
-        const output = (m.output ?? '').slice(0, MAX_TOOL_OUTPUT_CHARS);
+        const rawOutput = isSensitiveFileTool(m)
+          ? '[redacted:sensitive file output]'
+          : redact(m.output ?? '');
+        const output = rawOutput.slice(0, MAX_TOOL_OUTPUT_CHARS);
         lines.push(head, output.length > 0 ? fence(output) : '', '');
         break;
       }
       case 'error':
-        lines.push(`> ⚠ error: ${m.message}`, '');
+        lines.push(`> ⚠ error: ${redact(m.message)}`, '');
         break;
       case 'info':
-        lines.push(`> ${m.text}`, '');
+        lines.push(`> ${redact(m.text)}`, '');
         break;
       case 'compaction':
         lines.push(`> ⤓ compacted ${m.beforeTokens} → ${m.afterTokens} tokens`, '');
@@ -121,11 +149,11 @@ export function renderTranscript(
         for (const s of m.steps) {
           lines.push(`- [${s.status === 'done' ? 'x' : ' '}] ${s.tool} — ${s.rationale}`);
         }
-        lines.push('', m.text, '');
+        lines.push('', redact(m.text), '');
         break;
       }
       case 'thinking':
-        lines.push(`> 💭 ${m.text}`, '');
+        lines.push(`> 💭 ${redact(m.text)}`, '');
         break;
     }
   }

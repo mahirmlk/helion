@@ -15,6 +15,8 @@ export type StoreMetadata = {
   createdAt: number;
   updatedAt: number;
   summary?: string | null;
+  lastOutcome?: string | null;
+  lastChecks?: string | null;
 };
 
 export type StoreToolCall = {
@@ -47,6 +49,8 @@ export function toSessionMetadata(raw: StoreMetadata): SessionMetadata {
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
     summary: raw.summary ?? null,
+    lastOutcome: raw.lastOutcome ?? null,
+    lastChecks: raw.lastChecks ?? null,
   };
 }
 

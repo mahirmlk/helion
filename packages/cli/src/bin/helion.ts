@@ -3,7 +3,18 @@ import process from 'node:process';
 import type { ModelProvider, Tool } from '@helion/agent-core';
 import type { ConfigSource, ProviderConfig, ProvidersConfig } from '../lib/models-config.js';
 import { defaultSystemPrompt } from '../lib/system-prompt.js';
-import { buildProgram } from '../program.js';
+import { version } from '../version.js';
+
+// Fast path: `helion --version` / `-V` as the sole argument answers without
+// loading the program (commander, ink, every command module). Cold-start
+// probes and package managers hit this path constantly; importing the
+// whole CLI to print one line measured ~240ms p50. Anything else takes
+// the normal path with full argument validation.
+const fastVersionOnly =
+  process.argv.length === 3 && (process.argv[2] === '--version' || process.argv[2] === '-V');
+if (fastVersionOnly) {
+  process.stdout.write(`${version}\n`);
+}
 
 type ProviderOptions = Record<string, unknown>;
 type ResolvedConfig = Awaited<
@@ -68,6 +79,7 @@ async function main(): Promise<void> {
   };
 
   const systemPrompt = defaultSystemPrompt();
+  const { buildProgram } = await import('../program.js');
   const program = buildProgram({ providerFactory, toolsLoader, systemPrompt });
   await program.parseAsync(process.argv);
 }
@@ -148,8 +160,10 @@ export async function resolveEnvInterpolation(
 
 export type { ProviderConfig, ProvidersConfig };
 
-main().catch((err) => {
-  const msg = err instanceof Error ? (err.stack ?? err.message) : String(err);
-  process.stderr.write(`helion: ${msg}\n`);
-  process.exitCode = 1;
-});
+if (!fastVersionOnly) {
+  main().catch((err) => {
+    const msg = err instanceof Error ? (err.stack ?? err.message) : String(err);
+    process.stderr.write(`helion: ${msg}\n`);
+    process.exitCode = 1;
+  });
+}

@@ -44,6 +44,7 @@ export type { ParsedDiagnostic } from './builtin/index.js';
 export {
   GroundingTracker,
   assertNotAborted,
+  authorizeEffect,
   isAborted,
   requiresRead,
   recordRead,

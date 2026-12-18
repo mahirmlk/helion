@@ -1,3 +1,5 @@
+import { type ToolContext, stringifyToolResult } from '@helion/agent-core';
+import type { FetchLike } from '@helion/security';
 import { describe, expect, it } from 'vitest';
 import { createReachTools } from '../src/index.js';
 import {
@@ -10,16 +12,9 @@ import {
 import { buildWebReadArgs, createWebReadTool } from '../src/web-read.js';
 
 describe('reach tools', () => {
-  it('createReachTools returns all 6 tools', () => {
+  it('createReachTools exposes only guarded web reading', () => {
     const tools = createReachTools();
-    expect(tools.length).toBe(6);
-    const names = tools.map((t) => t.name);
-    expect(names).toContain('web_read');
-    expect(names).toContain('github_repo');
-    expect(names).toContain('github_search');
-    expect(names).toContain('twitter_read');
-    expect(names).toContain('twitter_search');
-    expect(names).toContain('reddit_search');
+    expect(tools.map((t) => t.name)).toEqual(['web_read']);
   });
 
   it('each tool has required fields', () => {
@@ -67,6 +62,66 @@ describe('reach tools', () => {
     expect(() =>
       buildWebReadArgs('https://example.com/doc', { selector: 'a'.repeat(201) }),
     ).toThrow(/invalid selector/);
+  });
+
+  it('web_read pins the Reader connection and preserves extraction headers', async () => {
+    let requestedUrl = '';
+    let requestedHeaders = new Headers();
+    const fetchImpl: FetchLike = async (input, init) => {
+      requestedUrl = typeof input === 'string' ? input : input.toString();
+      requestedHeaders = new Headers(init?.headers);
+      return new Response('reader result');
+    };
+    const tool = createWebReadTool({ fetchImpl });
+    const ctx: ToolContext = {
+      cwd: process.cwd(),
+      env: {},
+      abortSignal: new AbortController().signal,
+      permissions: { check: async () => 'allow' },
+    };
+    const result = await tool.execute(
+      { url: 'https://example.com/doc?part=1', format: 'text', selector: '#main' },
+      ctx,
+    );
+    expect(stringifyToolResult(result)).toBe('reader result');
+    expect(requestedUrl).toBe('https://r.jina.ai/https://example.com/doc?part=1');
+    expect(requestedHeaders.get('x-return-format')).toBe('text');
+    expect(requestedHeaders.get('x-target-selector')).toBe('#main');
+  });
+
+  it('web_read rejects a private DNS answer before connecting', async () => {
+    const tool = createWebReadTool({
+      resolve: async () => [{ address: '127.0.0.1', family: 4 }],
+    });
+    const ctx: ToolContext = {
+      cwd: process.cwd(),
+      env: {},
+      abortSignal: new AbortController().signal,
+      permissions: { check: async () => 'allow' },
+    };
+    const result = await tool.execute({ url: 'https://example.com/doc' }, ctx);
+    expect(stringifyToolResult(result)).toContain('DNS target for r.jina.ai is not allowed');
+  });
+
+  it('web_read refuses redirects to private destinations', async () => {
+    let requests = 0;
+    const fetchImpl: FetchLike = async () => {
+      requests += 1;
+      return new Response(null, {
+        status: 302,
+        headers: { location: 'http://127.0.0.1/internal' },
+      });
+    };
+    const tool = createWebReadTool({ fetchImpl });
+    const ctx: ToolContext = {
+      cwd: process.cwd(),
+      env: {},
+      abortSignal: new AbortController().signal,
+      permissions: { check: async () => 'allow' },
+    };
+    const result = await tool.execute({ url: 'https://example.com/doc' }, ctx);
+    expect(stringifyToolResult(result)).toContain('redirect target is not allowed');
+    expect(requests).toBe(1);
   });
 
   it('github_repo has correct parameters', () => {

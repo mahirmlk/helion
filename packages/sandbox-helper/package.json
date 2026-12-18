@@ -2,7 +2,7 @@
   "name": "@helion/sandbox-helper",
   "version": "0.1.0",
   "private": true,
-  "description": "Windows sandbox helper: Job Object containment for sandboxed shell commands",
+  "description": "Native sandbox and filesystem mutation helper",
   "type": "module",
   "main": "./bin/helion-sandbox.exe",
   "scripts": {

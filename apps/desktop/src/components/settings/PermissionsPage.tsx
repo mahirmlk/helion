@@ -1,69 +1,65 @@
 import { useState } from 'react';
 import type React from 'react';
+import { revokeProjectPermissions } from '../../state/ipc.js';
 import { useAppStore } from '../../state/store.js';
-import { Button, Dialog, SegmentedControl } from '../../ui/index.js';
-import { SettingsPage, SettingsSection } from './fields.js';
-import { prefString } from './prefs.js';
+import { Button, Dialog } from '../../ui/index.js';
+import { SettingsPage, SettingsRow, SettingsSection } from './fields.js';
 
-const CATEGORIES = ['Files', 'Terminal', 'Network', 'Browser', 'System'] as const;
-
-type Category = (typeof CATEGORIES)[number];
-
-const LEVEL_OPTIONS = [
-  { value: 'always-allow', label: 'Always allow' },
-  { value: 'ask', label: 'Ask' },
-  { value: 'always-deny', label: 'Always deny' },
-] as const;
-
-function prefKey(category: Category): string {
-  return `perm:${category.toLowerCase()}`;
-}
-
+/**
+ * Approval scopes as they actually work: exact decisions come from the
+ * configured permission rules (permissions.json) and the approval
+ * prompts. There are no per-category level switches in this build —
+ * earlier saved category preferences were never enforced and have been
+ * removed rather than presented as policy.
+ */
 export function PermissionsPage(): React.ReactElement {
-  const prefs = useAppStore((s) => s.prefs);
-  const setPref = useAppStore((s) => s.setPref);
-  const clearPrefs = useAppStore((s) => s.clearPrefs);
-  const alwaysAllowTools = useAppStore((s) => s.alwaysAllowTools);
+  const sessionAllowedActions = useAppStore((s) => s.sessionAllowedActions);
+  const cwd = useAppStore((s) => s.cwd);
+  const running = useAppStore((s) => s.running);
 
-  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [revokeOpen, setRevokeOpen] = useState(false);
+  const [revoking, setRevoking] = useState(false);
+  const [revokeStatus, setRevokeStatus] = useState<string | null>(null);
 
-  const resetPermissions = (): void => {
-    clearPrefs('perm:');
-    setConfirmOpen(false);
+  const revokeWorkspacePermissions = async (): Promise<void> => {
+    setRevoking(true);
+    setRevokeStatus(null);
+    try {
+      const result = await revokeProjectPermissions(cwd);
+      setRevokeStatus(result.trim() || 'Persistent project approvals were cleared.');
+    } catch (error) {
+      setRevokeStatus(
+        `Could not clear project approvals: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    } finally {
+      setRevoking(false);
+      setRevokeOpen(false);
+    }
   };
 
   return (
     <SettingsPage title="Permissions">
-      <SettingsSection title="Categories">
-        {CATEGORIES.map((category) => {
-          const current = prefString(prefs, prefKey(category), 'ask');
-          return (
-            <div className="settings-row" key={category}>
-              <div className="settings-row-text">
-                <span className="settings-row-title">{category}</span>
-              </div>
-              <div className="settings-row-control">
-                <SegmentedControl
-                  aria-label={`${category} permission level`}
-                  options={[...LEVEL_OPTIONS]}
-                  value={current === 'always-allow' || current === 'always-deny' ? current : 'ask'}
-                  onChange={(value) => setPref(prefKey(category), value)}
-                />
-              </div>
-            </div>
-          );
-        })}
-        <p className="settings-hint">
-          Levels are stored now. Enforcement applies when the permission engine reads them.
-        </p>
+      <SettingsSection title="Approval scopes">
+        <SettingsRow
+          title="Once / this chat / this project"
+          description="One-time approvals expire after the operation. Chat approvals end with the session. Project approvals persist only the exact action you reviewed, bound to this workspace."
+        >
+          <span>Exact actions</span>
+        </SettingsRow>
+        <SettingsRow
+          title="Rules"
+          description="Automatic allow/deny/ask decisions come from permissions.json (deny wins over allow over ask), not from switches here."
+        >
+          <span>permissions.json</span>
+        </SettingsRow>
       </SettingsSection>
 
       <SettingsSection title="Recent decisions">
-        {alwaysAllowTools.length > 0 ? (
+        {sessionAllowedActions.length > 0 ? (
           <ul className="settings-ignore-list">
-            {alwaysAllowTools.map((tool) => (
-              <li className="settings-ignore-row" key={tool}>
-                Always allowed: {tool}
+            {sessionAllowedActions.map((action) => (
+              <li className="settings-ignore-row" key={action.key}>
+                Allowed for this chat: {action.tool} - {action.detail}
               </li>
             ))}
           </ul>
@@ -73,30 +69,42 @@ export function PermissionsPage(): React.ReactElement {
       </SettingsSection>
 
       <SettingsSection title="Danger zone">
-        <Button variant="danger" onClick={() => setConfirmOpen(true)}>
-          Reset permissions
+        <Button
+          variant="danger"
+          disabled={!cwd || running || revoking}
+          onClick={() => setRevokeOpen(true)}
+        >
+          Forget project approvals
         </Button>
+        <p className="settings-hint">
+          Clears persistent approvals for the open project. Approvals for this chat remain until the
+          chat ends. Stop an active run before revoking project approvals.
+        </p>
+        {revokeStatus ? <p role="status">{revokeStatus}</p> : null}
       </SettingsSection>
 
       <Dialog
-        open={confirmOpen}
-        onClose={() => setConfirmOpen(false)}
-        onConfirm={resetPermissions}
-        title="Reset permissions"
+        open={revokeOpen}
+        onClose={() => setRevokeOpen(false)}
+        title="Forget project approvals"
         footer={
           <>
-            <Button variant="ghost" onClick={() => setConfirmOpen(false)}>
+            <Button variant="ghost" onClick={() => setRevokeOpen(false)} disabled={revoking}>
               Cancel
             </Button>
-            <Button variant="danger" onClick={resetPermissions}>
-              Reset
+            <Button
+              variant="danger"
+              onClick={() => void revokeWorkspacePermissions()}
+              loading={revoking}
+            >
+              Forget approvals
             </Button>
           </>
         }
       >
         <p className="settings-prose">
-          This clears every category back to Ask. Stored decisions in the current session are not
-          changed.
+          This clears every persistent permission approval for {cwd || 'the current project'} and
+          removes its trust record. Session approvals remain active until this chat ends.
         </p>
       </Dialog>
     </SettingsPage>

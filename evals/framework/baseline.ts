@@ -1,7 +1,7 @@
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import { repoRoot } from './git.js';
-import { p50 } from './metrics.js';
+import { isUnverified, p50 } from './metrics.js';
 import type {
   Baseline,
   BaselineCase,
@@ -26,6 +26,11 @@ export function defaultBaselinePath(suite: string): string {
 }
 
 export function buildBaseline(artifact: RunArtifact): Baseline {
+  if (artifact.summary.unverified > 0) {
+    throw new Error(
+      `cannot write an evaluation baseline with ${artifact.summary.unverified} unverified case(s)`,
+    );
+  }
   const groups = new Map<string, CaseResult[]>();
   for (const result of artifact.cases) {
     const group = groups.get(result.case_id) ?? [];
@@ -168,8 +173,18 @@ export function compareBaseline(
       }
       continue;
     }
-    const passes = current.filter((r) => r.status === 'pass').length;
-    const currentRate = passes / current.length;
+    const verified = current.filter((result) => !isUnverified(result));
+    if (verified.length === 0) {
+      warnings.push(`baseline case "${baselineCase.case_id}" is unverified in the current run`);
+      continue;
+    }
+    if (verified.length < current.length) {
+      warnings.push(
+        `baseline case "${baselineCase.case_id}" has ${current.length - verified.length} unverified run(s); comparing verified runs only`,
+      );
+    }
+    const passes = verified.filter((r) => r.status === 'pass').length;
+    const currentRate = passes / verified.length;
     if (currentRate + caseTolerance < baselineCase.pass_rate) {
       regressions.push({
         case_id: baselineCase.case_id,
@@ -180,7 +195,9 @@ export function compareBaseline(
     }
   }
 
-  if (artifact.summary.pass_rate + maxDrop < baseline.summary.pass_rate) {
+  if (artifact.summary.verified === 0) {
+    warnings.push('suite has no verified cases; suite pass rate not compared');
+  } else if (artifact.summary.pass_rate + maxDrop < baseline.summary.pass_rate) {
     // The per-case checks already identify which case moved. This adds the
     // suite-level budget so a broad, small regression is still visible.
     if (regressions.length === 0) {
