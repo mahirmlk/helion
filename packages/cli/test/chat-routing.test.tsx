@@ -235,6 +235,30 @@ describe('ChatApp slash routing (HELION_TUI §2/§4)', () => {
     view.unmount();
   });
 
+  it('first milestone: /help → Esc → /status with no provider call (HELION_TUI §1)', async () => {
+    const cwd = await tempWorkspace('helion-milestone-');
+    const view = mount(cwd);
+    await typeKeys(view.stdin, '/help');
+    view.stdin.write('\r');
+    await vi.waitFor(() => {
+      expect(useCliStore.getState().overlay).toBe('help');
+    });
+    await new Promise((r) => setTimeout(r, 150));
+    view.stdin.write('\u001b');
+    await vi.waitFor(() => {
+      expect(useCliStore.getState().overlay).toBe('none');
+    });
+    expect(useCliStore.getState().input).toBe('');
+    await typeKeys(view.stdin, '/status');
+    view.stdin.write('\r');
+    await vi.waitFor(() => {
+      expect(view.lastFrame()).toContain('session:');
+    });
+    expect(providerCalls).toBe(0);
+    expect(useCliStore.getState().exitReason).toBeNull();
+    view.unmount();
+  });
+
   it('/git-commit previews, and Escape stages nothing', async () => {
     const cwd = await tempWorkspace('helion-git-');
     execFileSync('git', ['init', '-q'], { cwd });
