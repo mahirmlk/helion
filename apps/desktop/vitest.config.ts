@@ -28,7 +28,7 @@ export default defineConfig({
     environment: 'jsdom',
     // The suite gets its own temporary directory, under `.test-temp/`, and
     // removes it when the run ends. See scripts/vitest-global-setup.mjs.
-    globalSetup: [resolve(repoRoot, 'scripts/vitest-global-setup.mjs')],
+    globalSetup: [path.resolve(repoRoot, 'scripts/vitest-global-setup.mjs')],
     include: ['test/**/*.test.{ts,tsx}', 'src/**/*.test.{ts,tsx}'],
     exclude: ['src-tauri', 'node_modules', 'dist'],
   },
