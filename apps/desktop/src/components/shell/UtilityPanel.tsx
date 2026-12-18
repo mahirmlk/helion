@@ -1,7 +1,8 @@
 import { formatTokens } from '@helion/ui';
-import { Suspense, lazy, useCallback, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import type React from 'react';
 import { loadJson, saveJson } from '../../lib/persist.js';
+import { getGitBranch, getSandboxStatus } from '../../state/ipc.js';
 import type { AgentAction } from '../../state/slices/chat.js';
 import { useAppStore } from '../../state/store.js';
 import { IconPanelRight } from '../../ui/icons.js';
@@ -131,7 +132,10 @@ function OutputsTab(): React.ReactElement {
             title={`Open ${record.path}`}
             onClick={() => openConfirmedFile(record.path)}
           >
-            <span>{record.path}</span>
+            <span>
+              {record.path}
+              <span className="utility-output-sub">{`${record.toolName} · Confirmed change`}</span>
+            </span>
           </button>
         </li>
       ))}
@@ -198,6 +202,42 @@ function elapsedLabel(ms: number): string {
 }
 
 function RunTab(): React.ReactElement {
+  const cwd = useAppStore((s) => s.cwd);
+  const [branch, setBranch] = useState<string | null>(null);
+  const [allowNetwork, setAllowNetwork] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (cwd.length === 0) {
+      setBranch(null);
+      return;
+    }
+    void getGitBranch(cwd)
+      .then((value) => {
+        if (!cancelled) setBranch(value);
+      })
+      .catch(() => {
+        if (!cancelled) setBranch(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [cwd]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getSandboxStatus()
+      .then((status) => {
+        if (!cancelled) setAllowNetwork(status.allowNetwork);
+      })
+      .catch(() => {
+        if (!cancelled) setAllowNetwork(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const running = useAppStore((s) => s.running);
   const error = useAppStore((s) => s.error);
   const turnOutcome = useAppStore((s) => s.turnOutcome);
@@ -228,7 +268,12 @@ function RunTab(): React.ReactElement {
   const facts: Array<[string, string]> = [
     ['Status', status],
     ['Mode', sessionMode ?? '—'],
+    ...(branch !== null ? ([['Branch', branch]] as Array<[string, string]>) : []),
     ['Model', model ?? '—'],
+    [
+      'Network',
+      allowNetwork === null ? '—' : allowNetwork ? 'Allowed by policy' : 'Shell network disabled',
+    ],
     ['Started', runStartedAt !== null ? new Date(runStartedAt).toLocaleTimeString() : '—'],
     ['Duration', duration],
     ['Tokens', tokens],

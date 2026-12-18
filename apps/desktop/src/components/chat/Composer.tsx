@@ -24,6 +24,7 @@ import {
   SegmentedControl,
 } from '../../ui/index.js';
 import { useNotifier } from '../overlays/toastBridge.js';
+import { SwitchModelDialog } from '../shell/SwitchModelDialog.js';
 import { ComposerSuggestMenu, useComposerSuggest } from './ComposerSuggest.js';
 
 const COMMANDS = ['/review', '/fix', '/test', '/explain', '/search', '/commit'];
@@ -41,6 +42,7 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
   const running = useAppStore((s) => s.running);
   const stopRequested = useAppStore((s) => s.stopRequested);
   const sessionId = useAppStore((s) => s.id);
+  const model = useAppStore((s) => s.model);
   const cwd = useAppStore((s) => s.cwd);
   const sendUserMessage = useAppStore((s) => s.sendUserMessage);
   const startSession = useAppStore((s) => s.startSession);
@@ -62,6 +64,7 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
   const viewingHistory = useAppStore((s) => s.viewingHistory);
   const sessionMode = useAppStore((s) => s.sessionMode);
   const [modeChoice, setModeChoice] = useState<'build' | 'plan'>('build');
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [sendNotice, setSendNotice] = useState<string | null>(null);
 
   // The toggle edits the mode for the NEXT session; the active session's
@@ -522,6 +525,17 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
               value={modeChoice}
               onChange={(value) => setModeChoice(value)}
             />
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={sessionId === null}
+              title={sessionId === null ? 'Start a session to switch models' : undefined}
+              aria-label="Switch model"
+              onClick={() => setModelPickerOpen(true)}
+            >
+              {model ?? 'Model'}
+              <IconChevronDown size={16} />
+            </Button>
           </span>
           <span id="chat-composer-hint" className="composer-hint">
             {hint}
@@ -591,6 +605,11 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
         entries={commandEntries}
         aria-label="Commands"
         style={commandMenu.fixedStyle}
+      />
+      <SwitchModelDialog
+        open={modelPickerOpen}
+        onClose={() => setModelPickerOpen(false)}
+        currentModel={model}
       />
     </div>
   );

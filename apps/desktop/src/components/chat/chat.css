@@ -350,10 +350,54 @@
 
 .agent-activity-item {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   font-size: var(--text-metadata);
   color: var(--hl-text-secondary);
+}
+
+.agent-activity-detail-toggle {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--hl-text-tertiary);
+  font: inherit;
+  font-size: var(--text-micro);
+  cursor: pointer;
+}
+
+.agent-activity-detail-toggle:hover {
+  color: var(--hl-text);
+  text-decoration: underline;
+}
+
+.agent-activity-detail {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.agent-activity-detail-meta {
+  color: var(--hl-text-tertiary);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+}
+
+.agent-activity-detail-output {
+  margin: 0;
+  max-height: 160px;
+  overflow: auto;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--hl-border);
+  border-radius: var(--radius-xs);
+  background: var(--hl-bg-muted);
+  color: var(--hl-text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-code);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .agent-activity-item-done .agent-activity-glyph {

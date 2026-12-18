@@ -59,6 +59,19 @@ describe('Composer', () => {
     expect(useAppStore.getState().sendUserMessage).not.toHaveBeenCalled();
   });
 
+  it('opens the shared model picker from the composer footer', async () => {
+    render(<Composer />);
+    fireEvent.click(screen.getByRole('button', { name: 'Switch model' }));
+    expect(await screen.findByRole('dialog', { name: 'Switch model' })).toBeDefined();
+    expect(screen.getByLabelText('Model id')).toBeDefined();
+  });
+
+  it('disables the composer model picker without an active session', () => {
+    useAppStore.setState({ id: null });
+    render(<Composer />);
+    expect(screen.getByRole('button', { name: 'Switch model' })).toHaveProperty('disabled', true);
+  });
+
   it('clears the draft after sending', async () => {
     render(<Composer />);
     const textarea = screen.getByLabelText('Message Helion');

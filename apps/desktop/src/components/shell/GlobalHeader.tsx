@@ -3,7 +3,6 @@ import { useEffect, useState } from 'react';
 import type React from 'react';
 import { useMenuAnchor } from '../../lib/menu-anchor.js';
 import { pickProjectFolder } from '../../lib/project-dialog.js';
-import { getRecentModels, pushRecentModel } from '../../lib/recent-models.js';
 import { type AppInfo, deleteSession } from '../../state/ipc.js';
 import { deriveAgentStatus, sessionDisplayTitle } from '../../state/slices/workspace.js';
 import { useAppStore } from '../../state/store.js';
@@ -27,7 +26,6 @@ import {
   IconPanelRight,
   IconSearch,
   IconSettings,
-  Input,
   Menu,
   type MenuEntry,
   Popover,
@@ -36,6 +34,7 @@ import {
 } from '../../ui/index.js';
 import { useNotifier } from '../overlays/toastBridge.js';
 import { RenameDialog } from './RenameDialog.js';
+import { SwitchModelDialog } from './SwitchModelDialog.js';
 
 type SidecarStatus = 'checking' | 'ready' | 'starting' | 'missing' | 'unknown';
 
@@ -92,7 +91,7 @@ export function GlobalHeader({
   const lastEventLabel = useAppStore((s) => s.lastEventLabel);
   const navigate = useAppStore((s) => s.navigate);
   const startSession = useAppStore((s) => s.startSession);
-  const switchToModel = useAppStore((s) => s.switchToModel);
+
   const renameSession = useAppStore((s) => s.renameSession);
   const togglePin = useAppStore((s) => s.togglePin);
   const archiveSession = useAppStore((s) => s.archiveSession);
@@ -108,8 +107,6 @@ export function GlobalHeader({
   const [quickSettingsOpen, setQuickSettingsOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [switchModelOpen, setSwitchModelOpen] = useState(false);
-  const [switchModelValue, setSwitchModelValue] = useState('');
-  const [recentModels, setRecentModels] = useState<string[]>(() => getRecentModels());
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [pendingSwitch, setPendingSwitch] = useState<string | null>(null);
@@ -166,15 +163,6 @@ export function GlobalHeader({
     } finally {
       setDeleteBusy(false);
     }
-  };
-
-  const confirmSwitchModel = (value: string): void => {
-    const trimmed = value.trim();
-    if (trimmed.length === 0) return;
-    pushRecentModel(trimmed);
-    setRecentModels(getRecentModels());
-    void switchToModel(trimmed);
-    setSwitchModelOpen(false);
   };
 
   const identityEntries: MenuEntry[] = [
@@ -262,10 +250,7 @@ export function GlobalHeader({
     {
       id: 'switch-model',
       label: 'Switch model\u2026',
-      onSelect: () => {
-        setSwitchModelValue(model ?? '');
-        setSwitchModelOpen(true);
-      },
+      onSelect: () => setSwitchModelOpen(true),
     },
   ];
 
@@ -465,41 +450,11 @@ export function GlobalHeader({
         onClose={() => setRenameOpen(false)}
       />
 
-      <Dialog
+      <SwitchModelDialog
         open={switchModelOpen}
         onClose={() => setSwitchModelOpen(false)}
-        title="Switch model"
-        onConfirm={() => confirmSwitchModel(switchModelValue)}
-        footer={
-          <Button variant="secondary" onClick={() => setSwitchModelOpen(false)}>
-            Cancel
-          </Button>
-        }
-      >
-        {recentModels.length > 0 ? (
-          <div className="model-recent">
-            <span className="model-recent-label">Recent</span>
-            <div className="model-recent-list">
-              {recentModels.map((entry) => (
-                <button
-                  key={entry}
-                  type="button"
-                  className="model-recent-item"
-                  onClick={() => confirmSwitchModel(entry)}
-                >
-                  {entry}
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : null}
-        <Input
-          value={switchModelValue}
-          onChange={(e) => setSwitchModelValue(e.target.value)}
-          label="Model id"
-          placeholder="e.g. claude-sonnet-4-5"
-        />
-      </Dialog>
+        currentModel={model}
+      />
 
       <Dialog
         open={confirmDelete}

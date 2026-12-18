@@ -669,6 +669,25 @@ describe('applyEvent', () => {
     expect(s.messages[s.messages.length - 1]!.role).toBe('info');
   });
 
+  it('records a bounded output excerpt and duration on the tool action', () => {
+    useAppStore.getState().applyEvent({ type: 'tool_call_start', id: 't7', name: 'bash' });
+    useAppStore.getState().applyEvent({
+      type: 'tool_result',
+      id: 't7',
+      name: 'bash',
+      output: `\u001b[31m${'x'.repeat(900)}`,
+      is_error: false,
+      duration_ms: 1234,
+    });
+
+    const action = useAppStore.getState().agentActions[0]!;
+    expect(action.status).toBe('done');
+    expect(action.durationMs).toBe(1234);
+    expect(action.output).not.toContain('\u001b');
+    expect(action.output).toContain('chars total');
+    expect(action.output!.length).toBeLessThan(700);
+  });
+
   it('stores a usage snapshot from usage events', () => {
     useAppStore.getState().applyEvent({
       type: 'usage',

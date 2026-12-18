@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type React from 'react';
+import { statFile } from '../../state/ipc.js';
 import { useAppStore } from '../../state/store.js';
 import { Button, Input } from '../../ui/index.js';
 import { SettingsPage, SettingsRow, SettingsSection } from './fields.js';
@@ -23,6 +24,30 @@ export function WorkspacePage(): React.ReactElement {
   const setIgnoredPaths = useAppStore((s) => s.setIgnoredPaths);
 
   const [draft, setDraft] = useState('');
+  const [instructions, setInstructions] = useState<string[] | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (cwd.length === 0) {
+      setInstructions(null);
+      return;
+    }
+    void Promise.all(
+      ['AGENTS.md', 'rules.md'].map(async (name) => {
+        try {
+          const stat = await statFile(cwd, name);
+          return stat.isFile ? name : null;
+        } catch {
+          return null;
+        }
+      }),
+    ).then((found) => {
+      if (!cancelled) setInstructions(found.filter((name): name is string => name !== null));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [cwd]);
 
   const addIgnoredPath = (): void => {
     const trimmed = draft.trim();
@@ -45,6 +70,24 @@ export function WorkspacePage(): React.ReactElement {
           }
         >
           <span title={cwd || undefined}>{cwd.length > 0 ? basename(cwd) : 'None'}</span>
+        </SettingsRow>
+        <SettingsRow
+          title="Project instructions"
+          description={
+            instructions !== null && instructions.length > 0
+              ? 'Present in this workspace. Untrusted · Read as context only, after the operator instructions.'
+              : 'AGENTS.md / rules.md at the project root are included as untrusted context when present.'
+          }
+        >
+          <span>
+            {cwd.length === 0
+              ? 'None'
+              : instructions === null
+                ? 'Checking…'
+                : instructions.length > 0
+                  ? instructions.join(', ')
+                  : 'None found'}
+          </span>
         </SettingsRow>
       </SettingsSection>
 

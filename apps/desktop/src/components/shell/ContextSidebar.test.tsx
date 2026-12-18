@@ -1,6 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type SessionMetadata, deleteSession, listSessions } from '../../state/ipc.js';
+import {
+  type SessionMetadata,
+  deleteSession,
+  getGitBranch,
+  listSessions,
+} from '../../state/ipc.js';
 import { startOfDay } from '../../state/slices/workspace.js';
 import { useAppStore } from '../../state/store.js';
 import { ContextSidebar } from './ContextSidebar.js';
@@ -11,11 +16,13 @@ vi.mock('../../state/ipc.js', async (importOriginal) => {
     ...actual,
     listSessions: vi.fn(async () => []),
     deleteSession: vi.fn(async () => true),
+    getGitBranch: vi.fn(async () => null),
   };
 });
 
 const listSessionsMock = vi.mocked(listSessions);
 const deleteSessionMock = vi.mocked(deleteSession);
+const getGitBranchMock = vi.mocked(getGitBranch);
 
 function entry(id: string, updatedAt: number, title?: string): SessionMetadata {
   return {
@@ -40,6 +47,8 @@ beforeEach(() => {
   listSessionsMock.mockResolvedValue([]);
   deleteSessionMock.mockReset();
   deleteSessionMock.mockResolvedValue(true);
+  getGitBranchMock.mockReset();
+  getGitBranchMock.mockResolvedValue(null);
   useAppStore.setState({
     cwd: '/proj',
     sessions: [],
@@ -158,5 +167,27 @@ describe('ContextSidebar', () => {
       expect(useAppStore.getState().route.name).toBe('home');
     });
     expect(await screen.findByText('No sessions yet.')).toBeDefined();
+  });
+
+  it('shows the workspace branch under the project name when reported', async () => {
+    getGitBranchMock.mockResolvedValue('feat/branch-chip');
+    render(<ContextSidebar />);
+    expect(await screen.findByText('feat/branch-chip')).toBeDefined();
+    expect(getGitBranchMock).toHaveBeenCalledWith('/proj');
+  });
+
+  it('filters to the current session only when toggled', async () => {
+    const now = Date.now();
+    listSessionsMock.mockResolvedValue([entry('s1', now), entry('s2', now)]);
+    useAppStore.setState({ id: 's2' });
+    render(<ContextSidebar />);
+    expect(await screen.findByText('Session s1')).toBeDefined();
+    expect(screen.getByText('Session s2')).toBeDefined();
+
+    const toggle = screen.getByRole('button', { name: 'Current session only' });
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByText('Session s1')).toBeNull();
+    expect(screen.getByText('Session s2')).toBeDefined();
   });
 });

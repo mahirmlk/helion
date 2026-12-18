@@ -86,6 +86,15 @@ describe('HomeView', () => {
     expect(screen.getByRole('button', { name: 'New session on proj' })).toBeDefined();
   });
 
+  it('inserts sample prompts as editable draft text without sending', () => {
+    useAppStore.setState({ cwd: '/proj', draft: '' });
+    render(<HomeView />);
+    fireEvent.click(screen.getByRole('button', { name: 'Try a sample edit' }));
+    expect(useAppStore.getState().draft).toContain('focused edit');
+    fireEvent.click(screen.getByRole('button', { name: 'Review a plan' }));
+    expect(useAppStore.getState().draft).toContain('step by step');
+  });
+
   it('renders the no-session empty state when there is no recent work', () => {
     useAppStore.setState({ cwd: '/proj', sessions: [] });
     render(<HomeView />);

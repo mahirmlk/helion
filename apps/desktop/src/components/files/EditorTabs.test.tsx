@@ -113,9 +113,9 @@ describe('EditorTabs', () => {
 
   it('toggles diff mode from the toolbar', () => {
     render(<EditorTabs />);
-    fireEvent.click(screen.getByRole('button', { name: 'Diff' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Changes' }));
     expect(useAppStore.getState().diffMode).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Exit diff' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Source' }));
     expect(useAppStore.getState().diffMode).toBe(false);
   });
 

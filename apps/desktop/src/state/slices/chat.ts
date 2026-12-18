@@ -35,7 +35,21 @@ export type AgentAction = {
   label: string;
   target: string | null;
   status: AgentActionStatus;
+  /** Bounded, ANSI-stripped output excerpt from the tool_result event. */
+  output?: string | undefined;
+  /** Actual tool execution time (ms), excluding permission wait. */
+  durationMs?: number | undefined;
 };
+
+const ANSI_ESCAPE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
+const OUTPUT_EXCERPT_MAX = 600;
+
+/** Bounded excerpt for expandable command blocks; never throws. */
+export function excerptToolOutput(output: string): string {
+  const clean = output.replace(ANSI_ESCAPE, '').trim();
+  if (clean.length <= OUTPUT_EXCERPT_MAX) return clean;
+  return `${clean.slice(0, OUTPUT_EXCERPT_MAX)}\n… (${clean.length} chars total)`;
+}
 
 function removePermissionFromQueue(
   pending: PendingPermission | null,
@@ -923,7 +937,14 @@ export const createChatSlice: StateCreator<AppStore, [], [], ChatState> = (set, 
     if (ev.type === 'tool_result') {
       set({
         agentActions: get().agentActions.map((a) =>
-          a.id === ev.id ? { ...a, status: ev.is_error ? 'error' : 'done' } : a,
+          a.id === ev.id
+            ? {
+                ...a,
+                status: ev.is_error ? 'error' : 'done',
+                output: excerptToolOutput(ev.output),
+                durationMs: ev.duration_ms,
+              }
+            : a,
         ),
       });
       if (!ev.is_error && isFileWriteTool(ev.name)) {
