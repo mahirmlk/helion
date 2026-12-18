@@ -9,19 +9,18 @@ credentials appear in this evidence.
 | Field | Value |
 |---|---|
 | Version | 0.1.0 (developer preview) |
-| Tested code SHA | `d1f4c88fd65f3c2ac31ee88fa1c21879301cd719` (merge into `update/rc-integration`; local gates ran on tree-identical `c5519b6`; hosted CI run `50276656448` on this SHA green); `81b3774b817c77a75d69c0241e996ef83034ac64` hosted-green (TUI merge tip); `0dbce3313497d747a2622552502ff69c22653830` locally verified on top (desktop residuals, `update/rc-desktop-residuals`). Earlier verified SHA `5eb1bb67900bf35fdd00a29ddf3e5c3857f28116` remains the pre-TUI evidence base. |
+| Tested code SHA | `968913640fff9d94d99d13829e75ceb2c83ca70b` (`main` after fast-forwarding `update/rc-integration` and merging PRs #14–#19; hosted CI run `50299033568` green). Earlier: `d1f4c88…` (rc-integration merge, tree-identical to gated `c5519b6`), `81b3774…` hosted-green (TUI merge tip), `0dbce33…` locally verified (desktop residuals), `5eb1bb6…` pre-TUI evidence base. |
 | Integration line | `update/rc-integration`; rc-01…rc-08 + rc-ci-fixes + rc-desktop-prototype-finish + TUI branches preserved |
 | Tag | none (no release tag cut) |
-| Workflow run | [`50276656448`](https://github.com/mahirmlk/helion/actions/runs/50276656448) — **success** on `7d5a29e` (Rust tests, Verify Linux/Windows/macOS, Desktop lint & test green; tag-gated release jobs skipped); [`50260019115`](https://github.com/mahirmlk/helion/actions/runs/50260019115) green on `81b3774`; [`50242167155`](https://github.com/mahirmlk/helion/actions/runs/50242167155) green on `5eb1bb6`. This record's follow-up edits are doc-only on top. |
+| Workflow run | [`50299033568`](https://github.com/mahirmlk/helion/actions/runs/50299033568) — **success** on `9689136` (main after PR merges); staging dispatch [`50292956137`](https://github.com/mahirmlk/helion/actions/runs/50292956137) — **success** all platforms incl. MSI/NSIS smokes, artifacts uploaded; [`50276656448`](https://github.com/mahirmlk/helion/actions/runs/50276656448) success on `7d5a29e`; [`50260019115`](https://github.com/mahirmlk/helion/actions/runs/50260019115) green on `81b3774`. This record's follow-up edits are doc-only on top. |
 | Test host | Windows 11, managed agent shell (see environment notes) |
 | Target of local gates | Windows x64 (native); macOS/Linux evidence pending hosted runs |
 
 ## Decision
 
-**HOLD.** All local gates pass on the candidate SHA `d1f4c88` (tree
-verified identical to gated `c5519b6`), and the full hosted CI battery
-passes on `7d5a29e` (run `50276656448`, success), as it did on the
-earlier candidate SHAs (runs `50242167155` and `50260019115`). The decision stays HOLD until the
+**HOLD.** All local gates pass on the candidate lineage through
+`9689136`, and the full hosted CI battery passes there (run
+`50299033568`, success), as it did on the earlier candidate SHAs. The decision stays HOLD until the
 remaining release gates pass: signed installers, clean-machine
 install/upgrade/rollback/uninstall journeys (SHIP §10 A01–A12),
 extracted-CLI archives on macOS/Linux from the release workflow,
@@ -74,6 +73,13 @@ machines and are pending below.
 
 ## Hosted CI evidence
 
+Run [`50299033568`](https://github.com/mahirmlk/helion/actions/runs/50299033568)
+on `9689136` (main after PR merges #14–#19) — conclusion **success**:
+Rust tests, Verify (Linux/Windows/macOS), Desktop lint & test green.
+Staging dispatch [`50292956137`](https://github.com/mahirmlk/helion/actions/runs/50292956137)
+on `98a4cac` — conclusion **success**: unsigned packaging + NSIS/MSI
+install/uninstall smokes green on Windows, DMG (staging) on macOS,
+deb on Linux; 8 artifacts uploaded (desktop ×3, CLI ×3, bench, security).
 Run [`50276656448`](https://github.com/mahirmlk/helion/actions/runs/50276656448)
 on `7d5a29e` — conclusion **success**: Rust tests, Verify (Linux),
 Verify (Windows), Verify (macOS), and Desktop lint & test all green;
@@ -111,7 +117,7 @@ flush that rewrites only entries past the flushed max sequence.
 ## Pending hosted gates (decision blockers)
 
 | Gate | State | How it clears |
-| Signed Windows MSI/NSIS, macOS DMG (notarized), Linux .deb | pending | Pipeline complete and staging-proven unsigned (dispatches `50278380159`, `50282358529`); **blocker: 8 signing secrets unconfigured** (`WINDOWS_CERTIFICATE[_PASSWORD]`, `APPLE_CERTIFICATE[_PASSWORD]`, `APPLE_TEAM_ID`, `APPLE_ID`, `APPLE_PASSWORD`, `KEYCHAIN_PASSWORD`). Add secrets (production environment), then tag `v0.1.0` |
+| Signed Windows MSI/NSIS, macOS DMG (notarized), Linux .deb | pending | Pipeline complete; staging dispatch `50292956137` proves packaging + installer smokes on all platforms with artifacts uploaded. **Blocker: 8 signing secrets unconfigured** (`WINDOWS_CERTIFICATE[_PASSWORD]`, `APPLE_CERTIFICATE[_PASSWORD]`, `APPLE_TEAM_ID`, `APPLE_ID`, `APPLE_PASSWORD`, `KEYCHAIN_PASSWORD`). Add secrets (production environment), then tag `v0.1.0` |
 | Clean-machine journeys A01–A12 (install, first launch, upgrade, rollback, uninstall; §10) | pending | Disposable ordinary-user machines, no checkout/toolchain. Local clean-profile CLI simulation passed (extracted zip in fresh HOME/config, minimal PATH: version + edit journey) — GUI journeys still pending |
 | Attestation verification against downloaded assets | pending | GitHub verification procedure per §10 B (awaits tag-run artifacts) |
 | Packaged Desktop timings vs §5 thresholds | pending | Release builds, ≥30 launches/condition per §5 protocol. Staging indication: launch-to-window cold 1260 ms (n=1, fresh profile), warm 109–120 ms (n=3) |
@@ -149,12 +155,17 @@ flush that rewrites only entries past the flushed max sequence.
 - Repo-map warm target met at `c5519b6` (warm p95 1.26s ≤1.5s on the
   10k bench; settled files trust metadata, unchanged cache not
   rewritten; output byte-identical).
-- Protected release tags are unavailable on this repo's plan (private,
-  no GitHub Pro → no rulesets). The release workflow therefore gates
-  production on the `production` environment instead of
-  `ref_protected`, with a loud warning (`5812996`). Residual risk:
-  tag protection reduces to "only maintainers can push tags";
-  revisit if the plan or visibility changes.
+- Protected release tags: the repo went public on 2026-12-18 and the
+  "Protected release tags" ruleset (id 29899329, `refs/tags/v*`:
+  no deletion/update/non-fast-forward) is now active, restoring the
+  workflow's `ref_protected` gate. The earlier environment-gate
+  substitution (`5812996`, warning path) remains dormant. Environment
+  required-reviewer protection could not be set via API (422) — tag
+  ruleset is the operative control.
+- Public-repo hardening (2026-12-18): vulnerability alerts and
+  automated security fixes enabled; `.envrc`, `.mcp.json`, `.claude`,
+  `.gemini` gitignored (local agent config must never be committed);
+  tracked-tree secret scan found only synthetic test fixtures.
 
 ## Environment notes
 
