@@ -133,7 +133,14 @@ async function runChatWithLease(flags: ChatFlags): Promise<void> {
   // The mutation journal makes every file mutation durably recorded before
   // it commits — write, edit, and rules updates all restore from it — and
   // drops the stale retrieval index when the tree changes.
-  attachSessionJournal(builtInFileStore(), store, sessionId, flags.cwd);
+  // Getter, not the launch ID: in-app resume/new must journal under the
+  // active session, never the session the process started with.
+  attachSessionJournal(
+    builtInFileStore(),
+    store,
+    () => useCliStore.getState().sessionId,
+    flags.cwd,
+  );
 
   let recentSessions: SessionMetadata[] = [];
   try {
@@ -148,6 +155,17 @@ async function runChatWithLease(flags: ChatFlags): Promise<void> {
     providerId: provider?.id ?? 'none',
     cwd: flags.cwd,
   });
+
+  // Populate the Ctrl+N model cycle at boot (it was never set, so cycling
+  // always reported "only one model configured"). Best-effort: a malformed
+  // config already failed fast in the entry point's provider resolution.
+  try {
+    const { buildModelCycle, loadModelsConfig } = await import('../lib/models-config.js');
+    const loaded = await loadModelsConfig();
+    useCliStore.getState().setModelCycle(buildModelCycle(loaded.config));
+  } catch {
+    useCliStore.getState().setModelCycle([]);
+  }
 
   const events: McpEvent[] = [];
   const registry = new McpRegistry({
