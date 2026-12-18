@@ -205,6 +205,9 @@ type CacheFile = {
 
 const CACHE_VERSION = 3;
 
+/** Files modified within this window still get a content-digest check. */
+const RECENT_WRITE_MS = 2_000;
+
 function defaultCacheDir(root: string): string {
   const base = path.join(os.tmpdir(), 'helion-repomap');
   return path.join(base, stableHash(root));
@@ -267,8 +270,12 @@ export async function buildRepoMap(opts: RepoMapOptions): Promise<SymbolInfo[]> 
     return !isSensitivePath(relative) && !isGitIgnored(gitignore, relative);
   });
   const currentFiles = new Set(files);
+  let cacheDirty = false;
   for (const cachedFile of cache.keys()) {
-    if (!currentFiles.has(cachedFile)) cache.delete(cachedFile);
+    if (!currentFiles.has(cachedFile)) {
+      cache.delete(cachedFile);
+      cacheDirty = true;
+    }
   }
 
   // Metadata avoids reparsing ordinary changes; a content digest catches
@@ -284,6 +291,14 @@ export async function buildRepoMap(opts: RepoMapOptions): Promise<SymbolInfo[]> 
         entry.size !== stat.size
       ) {
         return { stale: {} } as const;
+      }
+      // Metadata match is conclusive except for files modified within the
+      // filesystem timestamp-resolution window, where a same-size edit can
+      // keep the old mtime. Those recent files still get the digest check;
+      // older unchanged files skip the read+hash entirely — that is what
+      // makes the warm path faster than cold.
+      if (Date.now() - stat.mtimeMs > RECENT_WRITE_MS) {
+        return { fresh: entry.symbols } as const;
       }
       const content = await fsp.readFile(file, 'utf8');
       const contentHash = createHash('sha256').update(content).digest('hex');
@@ -324,6 +339,7 @@ export async function buildRepoMap(opts: RepoMapOptions): Promise<SymbolInfo[]> 
       const symbols = extractSymbols(file, content);
       try {
         const latestStat = await fsp.stat(file);
+        cacheDirty = true;
         cache.set(file, {
           mtimeMs: latestStat.mtimeMs,
           ctimeMs: latestStat.ctimeMs,
@@ -339,7 +355,7 @@ export async function buildRepoMap(opts: RepoMapOptions): Promise<SymbolInfo[]> 
   );
 
   const allSymbols = [...freshSymbols, ...parsed.flat()];
-  if (useCache) await saveCache(cachePath, root, cache);
+  if (useCache && cacheDirty) await saveCache(cachePath, root, cache);
 
   // Preserve the legacy behavior of capping the number of source files scanned.
   const fileOrder = [...new Set(allSymbols.map((s) => s.file))];
