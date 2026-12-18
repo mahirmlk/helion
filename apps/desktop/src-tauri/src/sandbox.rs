@@ -107,9 +107,39 @@ pub fn assert_within_root(root: &Path, target: &Path) -> Result<(), String> {
     } else {
         root_canon.join(target)
     };
-    let target_canon = target_abs
-        .canonicalize()
-        .map_err(|e| format!("canonicalize target: {e}"))?;
+    // canonicalize() fails when the target does not exist yet (write_file
+    // creates it inside root). Walk up to the nearest existing ancestor and
+    // canonicalize that, so a not-yet-created file inside the root passes
+    // while anything escaping the root (symlink, `..`, absolute elsewhere)
+    // is still caught.
+    let mut probe = target_abs.clone();
+    let mut suffix: Vec<std::ffi::OsString> = Vec::new();
+    let target_canon = loop {
+        match probe.canonicalize() {
+            Ok(canon) => {
+                let mut full = canon;
+                for part in suffix.iter().rev() {
+                    full.push(part);
+                }
+                break full;
+            }
+            Err(_) => {
+                let name = probe.file_name().map(|s| s.to_os_string());
+                match (name, probe.parent()) {
+                    (Some(name), Some(parent)) if !parent.as_os_str().is_empty() => {
+                        suffix.push(name);
+                        probe = parent.to_path_buf();
+                    }
+                    _ => {
+                        return Err(format!(
+                            "canonicalize target: {} does not exist and has no readable ancestor",
+                            target_abs.display()
+                        ));
+                    }
+                }
+            }
+        }
+    };
     if target_canon.starts_with(&root_canon) {
         Ok(())
     } else {
@@ -405,22 +435,36 @@ mod tests {
     #[test]
     fn assert_within_root_blocks_outside() {
         let dir = tempdir();
-        let outside = std::env::temp_dir().join(format!("__escape_test_{}", std::process::id()));
+        // Canonicalise first: when tempdir() falls back to the relative
+        // target/ path, the parent-derived sibling would also be relative —
+        // and assert_within_root would (correctly) treat a relative target as
+        // relative-to-root. Absolute paths keep this test about the jail,
+        // not about path relativity.
+        let dir_abs = std::fs::canonicalize(&dir).unwrap();
+        let outside = dir_abs
+            .parent()
+            .map(|p| p.join(format!("__escape_test_{}", std::process::id())))
+            .unwrap_or_else(|| PathBuf::from(format!("/__escape_test_{}", std::process::id())));
         std::fs::write(&outside, "x").unwrap();
-        let result = assert_within_root(&dir, &outside);
+        let result = assert_within_root(&dir_abs, &outside);
         let _ = std::fs::remove_file(&outside);
         assert!(result.is_err());
     }
 
     fn tempdir() -> std::path::PathBuf {
-        let p = std::env::temp_dir().join(format!(
-            "helion_sandbox_test_{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&p).unwrap();
-        p
+        let base = std::env::temp_dir();
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let p = base.join(format!("helion_sandbox_test_{stamp}"));
+        if std::fs::create_dir_all(&p).is_ok() {
+            return p;
+        }
+        // System temp dir not writable (e.g. under the DSH sandbox): fall back
+        // to a temp dir under the crate's target dir.
+        let fallback = PathBuf::from(format!("target/test-temp-{stamp}"));
+        std::fs::create_dir_all(&fallback).unwrap();
+        fallback
     }
 }
