@@ -64,6 +64,8 @@ export type AgentRules = {
   source: string;
   /** False for repository-authored rules. */
   trusted: boolean;
+  /** Digest of the exact source bytes used to produce this context. */
+  digest?: string;
 };
 
 export type ToolContext = {
@@ -93,6 +95,8 @@ export type ToolContext = {
    * the approval and the execution.
    */
   approvedActions?: ReadonlyArray<PermissionAction>;
+  /** Consume a short-lived authorization for the exact effect before running it. */
+  authorizeEffect?: (action: PermissionAction) => Promise<boolean>;
 };
 
 /**
@@ -102,24 +106,36 @@ export type ToolContext = {
  * while the UI can render the structured form.
  */
 export type ToolResult =
-  | { type: 'text'; content: string }
-  | { type: 'json'; data: unknown }
+  | { type: 'text'; content: string; meta?: Readonly<Record<string, string>> }
+  | { type: 'json'; data: unknown; meta?: Readonly<Record<string, string>> }
   | { type: 'image'; base64: string; mime_type: string }
-  | { type: 'error'; message: string; code?: string };
+  | {
+      type: 'error';
+      message: string;
+      code?: string;
+      meta?: Readonly<Record<string, string>>;
+    };
 
 /** Convenience constructor for the common plain-text result. */
-export function textResult(content: string): ToolResult {
-  return { type: 'text', content };
+export function textResult(content: string, meta?: Readonly<Record<string, string>>): ToolResult {
+  return meta ? { type: 'text', content, meta } : { type: 'text', content };
 }
 
 /** Convenience constructor for a structured JSON result. */
-export function jsonResult(data: unknown): ToolResult {
-  return { type: 'json', data };
+export function jsonResult(data: unknown, meta?: Readonly<Record<string, string>>): ToolResult {
+  return meta ? { type: 'json', data, meta } : { type: 'json', data };
 }
 
 /** Convenience constructor for an error result (no throw needed). */
-export function errorResult(message: string, code?: string): ToolResult {
-  return code ? { type: 'error', message, code } : { type: 'error', message };
+export function errorResult(
+  message: string,
+  code?: string,
+  meta?: Readonly<Record<string, string>>,
+): ToolResult {
+  const base: Extract<ToolResult, { type: 'error' }> = code
+    ? { type: 'error', message, code }
+    : { type: 'error', message };
+  return meta ? { ...base, meta } : base;
 }
 
 /**
@@ -169,6 +185,8 @@ export type Tool = {
    * Together with the tool name this identifies the provider of a call.
    */
   source?: string;
+  /** The tool consumes its grant immediately before each external effect. */
+  authorizeEffectAtExecution?: boolean;
   /**
    * The actions this call will perform, when they cannot be derived from the
    * call's arguments.
@@ -202,11 +220,38 @@ export type Tool = {
  * default: it has to be named explicitly.
  */
 export type PermissionAction =
-  | { kind: 'file_read'; path: string; tool?: string; sensitive?: boolean; origin?: ToolOrigin }
-  | { kind: 'file_write'; path: string; tool?: string; sensitive?: boolean; origin?: ToolOrigin }
-  | { kind: 'shell'; command: string; cwd: string; tool?: string; origin?: ToolOrigin }
-  | { kind: 'network'; url: string; tool?: string; origin?: ToolOrigin }
-  | { kind: 'subagent'; tool: string; task: string; origin?: ToolOrigin }
+  | {
+      kind: 'file_read';
+      path: string;
+      tool?: string;
+      sensitive?: boolean;
+      origin?: ToolOrigin;
+      argsDigest?: string;
+    }
+  | {
+      kind: 'file_write';
+      path: string;
+      tool?: string;
+      sensitive?: boolean;
+      origin?: ToolOrigin;
+      argsDigest?: string;
+    }
+  | {
+      kind: 'shell';
+      command: string;
+      cwd: string;
+      tool?: string;
+      origin?: ToolOrigin;
+      argsDigest?: string;
+    }
+  | { kind: 'network'; url: string; tool?: string; origin?: ToolOrigin; argsDigest?: string }
+  | {
+      kind: 'subagent';
+      tool: string;
+      task: string;
+      origin?: ToolOrigin;
+      argsDigest?: string;
+    }
   | {
       kind: 'other';
       tool: string;
@@ -220,6 +265,7 @@ export type PermissionAction =
        * part of the request.
        */
       args?: unknown;
+      argsDigest?: string;
     };
 
 export type PermissionDecision = 'allow' | 'deny' | 'ask';
@@ -254,6 +300,10 @@ export type PermissionExplanation = {
 
 export interface PermissionEngine {
   check(action: PermissionAction): Promise<PermissionDecision>;
+  /** Recheck current policy without prompting before a remembered grant is used. */
+  revalidate?(action: PermissionAction): Promise<PermissionDecision>;
+  /** Changes whenever the engine's effective policy changes. */
+  policyVersion?(): string;
   /**
    * Optional richer form of `check`. Engines that can identify the rule or
    * remembered decision should implement this so the run trace and audit log

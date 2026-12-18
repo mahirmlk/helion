@@ -11,13 +11,22 @@
 // drift away from it.
 
 use serde_json::Value;
-use tauri::AppHandle;
+use tauri::{AppHandle, State};
 
+use crate::bridge::{assert_selected_workspace, BridgeState};
 use crate::sidecar;
 
 /// The sessions of a project, as the store knows them.
 #[tauri::command]
-pub async fn list_sessions(app: AppHandle, cwd: String) -> Result<Value, String> {
+pub async fn list_sessions(
+    app: AppHandle,
+    state: State<'_, BridgeState>,
+    cwd: String,
+) -> Result<Value, String> {
+    let cwd = assert_selected_workspace(&state, &cwd)
+        .await?
+        .to_string_lossy()
+        .into_owned();
     let out = sidecar::run_helion(
         &app,
         &[
@@ -32,13 +41,45 @@ pub async fn list_sessions(app: AppHandle, cwd: String) -> Result<Value, String>
     serde_json::from_str(&out).map_err(|e| format!("the session list is not JSON: {e}"))
 }
 
+/// The redacted pre-session review snapshot for a project (HELION_SHIP
+/// §7.2): rule-file presence, hook events, endpoint host, trust state.
+/// Built by the CLI from the same loaders the runtime uses; the desktop
+/// only renders it. No credentials or file contents ever cross here.
+#[tauri::command]
+pub async fn get_project_review(
+    app: AppHandle,
+    state: State<'_, BridgeState>,
+    cwd: String,
+) -> Result<Value, String> {
+    let cwd = assert_selected_workspace(&state, &cwd)
+        .await?
+        .to_string_lossy()
+        .into_owned();
+    let out = sidecar::run_helion(
+        &app,
+        &[
+            "project-review".to_string(),
+            "--cwd".to_string(),
+            cwd,
+        ],
+    )
+    .await?;
+    serde_json::from_str(&out).map_err(|e| format!("the project review is not JSON: {e}"))
+}
+
 /// One session's record, or `null` when there is no such session.
 #[tauri::command]
 pub async fn get_session(
     app: AppHandle,
+    state: State<'_, BridgeState>,
     cwd: String,
     id: String,
 ) -> Result<Option<Value>, String> {
+    let cwd = assert_selected_workspace(&state, &cwd)
+        .await?
+        .to_string_lossy()
+        .into_owned();
+    assert_session_id(&id)?;
     let out = sidecar::run_helion(
         &app,
         &[
@@ -66,7 +107,17 @@ fn session_or_none(out: String) -> Result<Option<Value>, String> {
 
 /// Delete a session. Returns whether it was there.
 #[tauri::command]
-pub async fn delete_session(app: AppHandle, cwd: String, id: String) -> Result<bool, String> {
+pub async fn delete_session(
+    app: AppHandle,
+    state: State<'_, BridgeState>,
+    cwd: String,
+    id: String,
+) -> Result<bool, String> {
+    let cwd = assert_selected_workspace(&state, &cwd)
+        .await?
+        .to_string_lossy()
+        .into_owned();
+    assert_session_id(&id)?;
     let out = sidecar::run_helion(
         &app,
         &[
@@ -84,9 +135,28 @@ pub async fn delete_session(app: AppHandle, cwd: String, id: String) -> Result<b
     Ok(value.as_bool().unwrap_or(false))
 }
 
+fn assert_session_id(id: &str) -> Result<(), String> {
+    if id.is_empty()
+        || id.len() > 64
+        || !id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+    {
+        return Err("invalid session id".to_string());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_id_validation_rejects_path_syntax() {
+        assert!(assert_session_id("sess_01-az").is_ok());
+        assert!(assert_session_id("../outside").is_err());
+        assert!(assert_session_id(&"x".repeat(65)).is_err());
+    }
 
     /// A session that does not exist is `null`, not an error.
     #[test]
@@ -109,7 +179,10 @@ mod tests {
         assert!(metadata.get("createdAt").is_some());
         assert!(metadata.get("created_at").is_none());
         assert_eq!(
-            record.get("messages").and_then(Value::as_array).map(Vec::len),
+            record
+                .get("messages")
+                .and_then(Value::as_array)
+                .map(Vec::len),
             Some(1)
         );
     }

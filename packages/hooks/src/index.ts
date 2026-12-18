@@ -66,10 +66,13 @@ export class HookRunner {
     return typeof this.hooks[event] === 'string' && (this.hooks[event] as string).length > 0;
   }
 
-  async run(event: HookEvent): Promise<HookResult> {
+  async run(event: HookEvent, signal?: AbortSignal): Promise<HookResult> {
     const cmd = this.hooks[event.type];
     if (!cmd) return { exitCode: 0, stdout: '', stderr: '' };
-    return runShell(cmd, event.cwd, hookEnv(event), this.timeoutMs, this.maxOutputBytes);
+    if (signal?.aborted) {
+      return { exitCode: -1, stdout: '', stderr: '[hook aborted before start]\n' };
+    }
+    return runShell(cmd, event.cwd, hookEnv(event), this.timeoutMs, this.maxOutputBytes, signal);
   }
 }
 
@@ -79,6 +82,7 @@ function runShell(
   env: Record<string, string>,
   timeoutMs: number,
   maxOutputBytes: number,
+  signal?: AbortSignal,
 ): Promise<HookResult> {
   return new Promise((resolve) => {
     const isWin = process.platform === 'win32';
@@ -132,12 +136,24 @@ function runShell(
     child.stderr.on('data', onData('stderr'));
 
     let settled = false;
+    const onAbort = (): void => {
+      killProcessTree(child, isWin);
+      settle({
+        exitCode: -1,
+        stdout,
+        stderr: `${stderr}[hook aborted]\n`,
+      });
+    };
     const settle = (result: HookResult): void => {
       if (settled) return;
       settled = true;
       clearTimeout(killer);
+      signal?.removeEventListener('abort', onAbort);
       resolve(result);
     };
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
     const killer = setTimeout(() => {
       // On timeout we cannot wait for 'close': a grandchild holding our stdout
       // (e.g. ping) would keep the stream open. Kill the tree and resolve now.

@@ -6,6 +6,45 @@ import { Badge, Button, EmptyState, IconChat, IconLogoMark } from '../../ui/inde
 import { Composer } from '../chat/Composer.js';
 import { basename, formatModified } from '../files/format.js';
 
+/** Persisted last-turn outcome label (SHIP §7.1); null when unrecorded. */
+export function outcomeLabel(session: {
+  lastOutcome?: string | null;
+  lastChecks?: string | null;
+}): string | null {
+  switch (session.lastOutcome) {
+    case 'completed':
+      return session.lastChecks === 'passed'
+        ? 'Completed · checks passed'
+        : session.lastChecks === 'failed'
+          ? 'Completed · checks failed'
+          : session.lastChecks === 'blocked'
+            ? 'Completed · checks blocked'
+            : 'Completed';
+    case 'plan':
+      return 'Plan proposed';
+    case 'aborted':
+      return 'Stopped';
+    case 'limit':
+      return 'Limit reached';
+    case 'error':
+      return 'Error';
+    default:
+      return null;
+  }
+}
+
+function outcomeVariant(session: { lastOutcome?: string | null; lastChecks?: string | null }):
+  | 'success'
+  | 'warning'
+  | 'error'
+  | 'neutral' {
+  if (session.lastOutcome === 'completed' && session.lastChecks !== 'failed') return 'success';
+  if (session.lastOutcome === 'completed') return 'warning';
+  if (session.lastOutcome === 'error') return 'error';
+  if (session.lastOutcome === 'limit') return 'warning';
+  return 'neutral';
+}
+
 function greetingFor(hour: number): string {
   if (hour < 12) return 'Good morning';
   if (hour < 18) return 'Good afternoon';
@@ -20,6 +59,7 @@ export function HomeView(): React.ReactElement {
   const changedFiles = useAppStore((s) => s.changedFiles);
   const startSession = useAppStore((s) => s.startSession);
   const navigate = useAppStore((s) => s.navigate);
+  const setDraft = useAppStore((s) => s.setDraft);
 
   const openProject = async (): Promise<void> => {
     const path = await pickProjectFolder();
@@ -98,6 +138,24 @@ export function HomeView(): React.ReactElement {
             Review changes
           </Button>
         </div>
+        <div className="home-actions" aria-label="Sample prompts">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() =>
+              setDraft('Make a small, focused edit to the code above and describe the change.')
+            }
+          >
+            Try a sample edit
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setDraft('Review the plan above step by step before making changes.')}
+          >
+            Review a plan
+          </Button>
+        </div>
         {recent.length === 0 ? (
           <EmptyState
             className="home-empty"
@@ -120,6 +178,12 @@ export function HomeView(): React.ReactElement {
                     <span className="home-recent-session">
                       {overrides[session.id]?.title ?? session.title}
                     </span>
+                    {(() => {
+                      const label = outcomeLabel(session);
+                      return label ? (
+                        <Badge variant={outcomeVariant(session)}>{label}</Badge>
+                      ) : null;
+                    })()}
                     <Badge>{new Date(session.updatedAt).toLocaleDateString()}</Badge>
                   </button>
                 </li>

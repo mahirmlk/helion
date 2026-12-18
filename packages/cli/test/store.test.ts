@@ -203,14 +203,26 @@ describe('CliState.applyEvent', () => {
   });
 
   it('usage events accumulate token counts', () => {
-    useCliStore
-      .getState()
-      .applyEvent({ type: 'usage', input_tokens: 10, output_tokens: 5, cost_usd: 0.01 });
-    useCliStore
-      .getState()
-      .applyEvent({ type: 'usage', input_tokens: 3, output_tokens: 2, cost_usd: 0.005 });
+    useCliStore.getState().applyEvent({
+      type: 'usage',
+      input_tokens: 10,
+      output_tokens: 5,
+      cost_usd: 0.01,
+      token_source: 'provider',
+      cost_source: 'catalog_estimate',
+    });
+    useCliStore.getState().applyEvent({
+      type: 'usage',
+      input_tokens: 3,
+      output_tokens: 2,
+      cache_read_input_tokens: 2,
+      cache_creation_input_tokens: 1,
+      cost_usd: 0.005,
+      token_source: 'estimated',
+      cost_source: 'catalog_estimate',
+    });
     const s = useCliStore.getState().stats;
-    expect(s.inputTokens).toBe(13);
+    expect(s.inputTokens).toBe(16);
     expect(s.outputTokens).toBe(7);
     expect(s.costUsd).toBeCloseTo(0.015, 6);
   });

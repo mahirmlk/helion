@@ -91,6 +91,10 @@ describe('file journal post-image (IMP-053b)', () => {
       ['', 'created'],
       ['created', 'edited'],
     ]);
+    expect(rec?.fileJournal.map((e) => [e.previousExists, e.nextExists])).toEqual([
+      [false, true],
+      [true, true],
+    ]);
     await store.close();
   });
 });

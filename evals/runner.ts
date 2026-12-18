@@ -4,15 +4,12 @@ import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
-import {
-  AutoApprovePermissionEngine,
-  type ToolContext,
-  stringifyToolResult,
-} from '@helion/agent-core';
+import { type ToolContext, stringifyToolResult } from '@helion/agent-core';
 import { FileStore } from '@helion/fs';
 import { StaticPermissionEngine } from '@helion/permissions';
 import { createBuiltinTools } from '@helion/tools';
 import { load } from 'js-yaml';
+import { executeAuthorizedTool } from './shared/authorized-tool.js';
 import { runLegacyVerifier } from './shared/shell.js';
 
 type ScriptedAction =
@@ -143,17 +140,12 @@ async function runCase(
         };
       }
       try {
-        const decision = await permissions.check(
-          toolCallToAction(action.tool, action.args, workdir),
+        const out = await executeAuthorizedTool(
+          tool,
+          action.args,
+          ctx,
+          `${c.id}:${action.tool}:${outputs.length}`,
         );
-        if (decision === 'deny') {
-          return {
-            status: 'fail',
-            details: `script error: permission denied for ${action.tool}(${JSON.stringify(action.args)})`,
-            durationMs: Date.now() - start,
-          };
-        }
-        const out = await tool.execute(action.args, ctx);
         outputs.push(stringifyToolResult(out));
       } catch (err) {
         return {
@@ -205,23 +197,6 @@ async function runCase(
   }
 }
 
-function toolCallToAction(tool: string, args: Record<string, unknown>, cwd: string) {
-  const arg = (k: string): string => {
-    const v = args[k];
-    return typeof v === 'string' ? v : '';
-  };
-  if (tool === 'read' || tool === 'glob' || tool === 'grep') {
-    return { kind: 'file_read' as const, path: arg('path') || arg('pattern') || '.' };
-  }
-  if (tool === 'write' || tool === 'edit') {
-    return { kind: 'file_write' as const, path: arg('path') };
-  }
-  if (tool === 'bash') {
-    return { kind: 'shell' as const, command: arg('command'), cwd };
-  }
-  return { kind: 'file_read' as const, path: arg('path') || '.' };
-}
-
 async function runShell(
   cmd: string,
   cwd: string,
@@ -243,5 +218,4 @@ async function runShell(
   });
 }
 
-void AutoApprovePermissionEngine;
 await main();

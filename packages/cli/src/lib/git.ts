@@ -165,6 +165,17 @@ export async function forkSessionBranch(
   return to;
 }
 
+/** Whether the session's branch already exists (resume-switch planning). */
+export async function sessionBranchExists(cwd: string, sessionId: string): Promise<boolean> {
+  const res = await runGit(
+    ['rev-parse', '--verify', `refs/heads/${sessionBranchName(sessionId)}`],
+    {
+      cwd,
+    },
+  );
+  return res.ok;
+}
+
 /** Resumes a session: checks out its branch if it exists. */
 export async function checkoutSessionBranch(cwd: string, sessionId: string): Promise<boolean> {
   const branch = sessionBranchName(sessionId);

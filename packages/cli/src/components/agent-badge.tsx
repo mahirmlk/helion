@@ -37,7 +37,7 @@ export function AgentBadge({ status, name }: Props): React.ReactElement {
   return (
     <Box flexDirection="row">
       <Text color={color}>{STATUS_ICON[status]}</Text>
-      {name ? <Text color={theme.textSecondary('')}> {name}</Text> : null}
+      {name ? <Text color={theme.ink.textSecondary}> {name}</Text> : null}
       <Text color={color}> {STATUS_LABEL[status]}</Text>
     </Box>
   );

@@ -22,6 +22,25 @@ describe('StaticPermissionEngine — precedence', () => {
     const e = new StaticPermissionEngine({ allow: ['Read'] });
     expect(await e.check({ kind: 'shell', command: 'npm test', cwd: '/' })).toBe('ask');
   });
+
+  it('remembers an approved action for the session without broadening it', async () => {
+    const action = { kind: 'shell' as const, command: 'npm test', cwd: '/' };
+    const engine = new StaticPermissionEngine({ ask: ['Bash'] });
+
+    engine.remember(action, 'allow', 'session');
+
+    expect(await engine.check(action)).toBe('allow');
+    expect(await engine.check({ ...action, command: 'npm publish' })).toBe('ask');
+  });
+
+  it('keeps explicit denies above remembered session approvals', async () => {
+    const action = { kind: 'shell' as const, command: 'npm test', cwd: '/' };
+    const engine = new StaticPermissionEngine({ deny: ['Bash'] });
+
+    engine.remember(action, 'allow', 'session');
+
+    expect(await engine.check(action)).toBe('deny');
+  });
 });
 
 describe('StaticPermissionEngine — default policies', () => {
@@ -43,6 +62,26 @@ describe('StaticPermissionEngine — default policies', () => {
   it('defaults network to ask', async () => {
     const e = new StaticPermissionEngine({});
     expect(await e.check({ kind: 'network', url: 'https://example.com' })).toBe('ask');
+  });
+
+  it('uses a configured default for unmatched actions', async () => {
+    const e = new StaticPermissionEngine({}, 'deny');
+    expect(await e.check({ kind: 'shell', command: 'npm test', cwd: '/' })).toBe('deny');
+    expect(await e.check({ kind: 'file_read', path: 'src/a.ts' })).toBe('deny');
+  });
+
+  it('changes the policy version when the configured default changes', () => {
+    const allowByDefault = new StaticPermissionEngine({}, 'allow');
+    const denyByDefault = new StaticPermissionEngine({}, 'deny');
+    expect(allowByDefault.policyVersion()).not.toBe(denyByDefault.policyVersion());
+  });
+
+  it('keeps explicit rules and sensitive-file prompts above the configured default', async () => {
+    const e = new StaticPermissionEngine({ allow: ['Read'] }, 'allow');
+    expect(await e.check({ kind: 'shell', command: 'sudo reboot', cwd: '/' })).toBe('allow');
+    expect(await e.check({ kind: 'file_read', path: '.env', sensitive: true })).toBe('ask');
+    const denied = new StaticPermissionEngine({ deny: ['Bash'] }, 'allow');
+    expect(await denied.check({ kind: 'shell', command: 'ls', cwd: '/' })).toBe('deny');
   });
 });
 

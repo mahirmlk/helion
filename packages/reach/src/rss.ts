@@ -19,7 +19,7 @@ export function createRssReadTool(): Tool {
       'Read an RSS or Atom feed and return the latest entries. Works with any RSS/Atom URL including blogs, news sites, podcasts, and GitHub releases.',
     parameters: RssReadParameters,
     tags: ['network', 'read-only'],
-    execute: async (args) => {
+    execute: async (args, toolCtx) => {
       const { url, limit = 10 } = args as { url: string; limit?: number };
       validateUrl(url);
       const count = clampLimit(limit, 10, 100);
@@ -27,6 +27,7 @@ export function createRssReadTool(): Tool {
         cwd: process.cwd(),
         timeoutMs: 15_000,
         maxOutputBytes: 500_000,
+        signal: toolCtx.abortSignal,
       });
       if (result.exitCode !== 0 || !result.stdout.trim()) {
         return errorResult(`[error] Failed to fetch RSS feed: ${result.stderr}`);

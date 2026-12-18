@@ -26,6 +26,7 @@ import { ConversationTimeline } from './ConversationTimeline.js';
 import { MessageList } from './MessageList.js';
 import { PlanProgress } from './PlanProgress.js';
 import { RunHeader } from './RunHeader.js';
+import './chat.css';
 import './chat-power.css';
 
 const STATUS_LABEL = {
@@ -63,6 +64,11 @@ export function ChatView(): React.ReactElement {
   const clearMessages = useAppStore((s) => s.clearMessages);
   const startSession = useAppStore((s) => s.startSession);
   const loadSession = useAppStore((s) => s.loadSession);
+  const resumeSession = useAppStore((s) => s.resumeSession);
+  const viewingHistory = useAppStore((s) => s.viewingHistory);
+  const turnOutcome = useAppStore((s) => s.turnOutcome);
+  const pendingPermission = useAppStore((s) => s.pendingPermission);
+  const setDraft = useAppStore((s) => s.setDraft);
   const sendUserMessage = useAppStore((s) => s.sendUserMessage);
   const route = useAppStore((s) => s.route);
   const notify = useNotifier();
@@ -76,7 +82,11 @@ export function ChatView(): React.ReactElement {
     }
   }, [route, id, running, loadSession]);
 
-  const status = deriveAgentStatus({ running, error, hasPendingPermission: false });
+  const status = deriveAgentStatus({
+    running,
+    error,
+    hasPendingPermission: pendingPermission !== null,
+  });
   const title = sessionDisplayTitle({ sessionId: id, messages, sessions, overrides });
   const pinned = id !== null && overrides[id]?.pinned === true;
   const lastUserText = messages.findLast((m) => m.role === 'user')?.text ?? '';
@@ -199,6 +209,45 @@ export function ChatView(): React.ReactElement {
       <AgentActivity />
       <PlanProgress />
       <RunHeader />
+      {viewingHistory ? (
+        <div className="chat-history-banner" role="status">
+          <span>Viewing history — read-only. Nothing sent here reaches a model.</span>
+          <span className="chat-history-actions">
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={id === null}
+              onClick={() => {
+                if (id !== null) void resumeSession(id);
+              }}
+            >
+              Resume session
+            </Button>
+            <Button size="sm" onClick={() => void startSession(cwd)}>
+              New session
+            </Button>
+          </span>
+        </div>
+      ) : null}
+      {!viewingHistory && turnOutcome?.kind === 'plan' ? (
+        <div className="chat-history-banner" role="status">
+          <span>
+            Plan ready — no changes were made. Review the steps, then start Build explicitly.
+          </span>
+          <span className="chat-history-actions">
+            <Button
+              size="sm"
+              onClick={() => {
+                void startSession(cwd, model ?? undefined, true, { plan: false }).then(() => {
+                  setDraft('Implement the plan above. ');
+                });
+              }}
+            >
+              Start Build
+            </Button>
+          </span>
+        </div>
+      ) : null}
       <ContextStack />
       <Composer />
       <RenameDialog

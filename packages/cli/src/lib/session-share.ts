@@ -3,7 +3,9 @@ import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
+import { isSensitivePath, redactSecrets } from '@helion/security';
 import type { SessionRecord } from '@helion/sessions';
+import { redactSessionMessages } from './session-redaction.js';
 
 export const SHARE_FORMAT_VERSION = 1;
 
@@ -38,16 +40,27 @@ export function buildShareFile(record: SessionRecord, helionVersion: string): Sh
       generatedAt: Date.now(),
     },
     metadata: {
-      id: record.metadata.id,
-      model: record.metadata.model,
-      cwd: record.metadata.cwd,
+      id: redactSecrets(record.metadata.id).text,
+      model: redactSecrets(record.metadata.model).text,
+      cwd: redactSecrets(record.metadata.cwd).text,
       createdAt: record.metadata.createdAt,
       updatedAt: record.metadata.updatedAt,
       helionVersion,
     },
-    messages: record.messages,
-    journal: record.fileJournal,
-    compactions: record.compactionEvents,
+    messages: redactSessionMessages(record.messages),
+    journal: record.fileJournal
+      .filter((entry) => !isSensitivePath(entry.path))
+      .map((entry) => ({
+        ...entry,
+        content: redactSecrets(entry.content).text,
+        ...(entry.nextContent !== undefined
+          ? { nextContent: redactSecrets(entry.nextContent).text }
+          : {}),
+      })),
+    compactions: record.compactionEvents.map((event) => ({
+      ...event,
+      summary: redactSecrets(event.summary).text,
+    })),
   };
 }
 

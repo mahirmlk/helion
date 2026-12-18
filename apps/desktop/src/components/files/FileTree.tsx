@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { type DirEntry, listDir } from '../../state/ipc.js';
 import { IconChevronDown, IconChevronRight } from '../../ui/icons.js';
 import { formatModified } from './format.js';
@@ -12,7 +12,21 @@ export type FileTreeProps = {
   collapseToken?: number | undefined;
   changedPaths?: string[] | undefined;
   showMeta?: boolean | undefined;
+  /** Workspace-relative exclusions hidden from the tree (Files only). */
+  ignoredPaths?: string[] | undefined;
 };
+
+/** Stable empty default: a fresh `[]` per render would retrigger effects keyed on it. */
+const EMPTY_PATHS: string[] = [];
+
+/** True when `rel` is at or under an ignored entry (separator-normalized). */
+export function isIgnoredPath(rel: string, ignoredPaths: readonly string[]): boolean {
+  const norm = rel.replace(/\\/g, '/');
+  return ignoredPaths.some((raw) => {
+    const p = raw.replace(/\\/g, '/').replace(/\/+$/, '');
+    return p.length > 0 && (norm === p || norm.startsWith(`${p}/`));
+  });
+}
 
 export type NodeState = 'collapsed' | 'expanded' | 'loading';
 
@@ -45,6 +59,7 @@ type TreeNodeProps = {
   collapseToken: number;
   changedPaths: string[];
   showMeta: boolean;
+  ignoredPaths: string[];
 };
 
 function TreeNode(props: TreeNodeProps): React.ReactElement {
@@ -60,15 +75,18 @@ function TreeNode(props: TreeNodeProps): React.ReactElement {
     collapseToken,
     changedPaths,
     showMeta,
+    ignoredPaths,
   } = props;
   const name = entry.name;
   const rel = parentPath ? `${parentPath}/${name}` : name;
   const [state, setState] = useState<NodeState>('collapsed');
   const [children, setChildren] = useState<DirEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const previousCollapseToken = useRef(collapseToken);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `collapseToken` is an intentional re-run trigger — it collapses the node when the parent asks it to. It is not read in the body, but dropping it would stop the collapse.
   useEffect(() => {
+    if (previousCollapseToken.current === collapseToken) return;
+    previousCollapseToken.current = collapseToken;
     setState('collapsed');
   }, [collapseToken]);
 
@@ -80,7 +98,14 @@ function TreeNode(props: TreeNodeProps): React.ReactElement {
       try {
         const entries = await listDir(root, rel);
         if (!cancelled) {
-          setChildren(sortEntries(entries, sort));
+          setChildren(
+            sortEntries(
+              entries.filter(
+                (entry) => !isIgnoredPath(rel ? `${rel}/${entry.name}` : entry.name, ignoredPaths),
+              ),
+              sort,
+            ),
+          );
           setError(null);
           setState('expanded');
         }
@@ -94,7 +119,7 @@ function TreeNode(props: TreeNodeProps): React.ReactElement {
     return () => {
       cancelled = true;
     };
-  }, [state, root, rel, sort, refreshToken]);
+  }, [state, root, rel, sort, refreshToken, ignoredPaths]);
 
   const isSelected = selectedPath === rel;
   const changed = changedPaths.includes(rel);
@@ -146,6 +171,7 @@ function TreeNode(props: TreeNodeProps): React.ReactElement {
                   collapseToken={collapseToken}
                   changedPaths={changedPaths}
                   showMeta={showMeta}
+                  ignoredPaths={ignoredPaths}
                 />
               ) : (
                 <FileLeaf
@@ -209,8 +235,9 @@ export function FileTree(props: FileTreeProps): React.ReactElement {
     sort = 'name',
     refreshToken = 0,
     collapseToken = 0,
-    changedPaths = [],
+    changedPaths = EMPTY_PATHS,
     showMeta = false,
+    ignoredPaths = EMPTY_PATHS,
   } = props;
   const [entries, setEntries] = useState<DirEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -218,12 +245,17 @@ export function FileTree(props: FileTreeProps): React.ReactElement {
   const refresh = useCallback(async () => {
     try {
       const e = await listDir(root, undefined);
-      setEntries(sortEntries(e, sort));
+      setEntries(
+        sortEntries(
+          e.filter((entry) => !isIgnoredPath(entry.name, ignoredPaths)),
+          sort,
+        ),
+      );
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
-  }, [root, sort]);
+  }, [root, sort, ignoredPaths]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `refreshToken` is an intentional re-run trigger — it re-lists the root directory when the tree is refreshed. It is not read in the body, but dropping it would stop the refresh.
   useEffect(() => {
@@ -248,6 +280,7 @@ export function FileTree(props: FileTreeProps): React.ReactElement {
             collapseToken={collapseToken}
             changedPaths={changedPaths}
             showMeta={showMeta}
+            ignoredPaths={ignoredPaths}
           />
         ) : (
           <FileLeaf

@@ -42,7 +42,7 @@ export function formatEvent(ev: AgentEvent): string {
     case 'run_metrics':
       return `⏱ run ${ev.metrics.duration_ms}ms · model ${ev.metrics.model.duration_ms}ms · tools ${ev.metrics.tools.duration_ms}ms`;
     case 'usage':
-      return `$ tokens in=${ev.input_tokens} out=${ev.output_tokens} cost=$${ev.cost_usd.toFixed(4)}`;
+      return `$ tokens (${ev.token_source}) in=${ev.input_tokens} cache-read=${ev.cache_read_input_tokens ?? 0} cache-write=${ev.cache_creation_input_tokens ?? 0} out=${ev.output_tokens} cost=${ev.cost_source === 'catalog_estimate' ? `~$${ev.cost_usd.toFixed(4)}` : 'unavailable'}`;
     case 'compaction':
       return `⇄ compacted ${ev.before_tokens} → ${ev.after_tokens}`;
     case 'message_end':

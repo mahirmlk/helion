@@ -17,7 +17,7 @@ import { type McpClient, mcpToolToHelion } from '@helion/mcp';
 import { StaticPermissionEngine } from '@helion/permissions';
 import { SessionStore } from '@helion/sessions';
 import { load } from 'js-yaml';
-import { runLegacyVerifier } from '../shared/shell.js';
+import { removeTempDirectory, runLegacyVerifier } from '../shared/shell.js';
 
 type SetupFile = { path: string; content: string };
 
@@ -293,7 +293,7 @@ async function runCase(
     };
   } finally {
     await sessionStore?.close();
-    await fsp.rm(workdir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    await removeTempDirectory(workdir);
   }
 }
 

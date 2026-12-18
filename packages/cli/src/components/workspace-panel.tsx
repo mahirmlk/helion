@@ -53,13 +53,13 @@ export function WorkspacePanel({ onDismiss }: WorkspacePanelProps): React.ReactE
   return (
     <Box flexDirection="column" padding={1} width="100%">
       <Box marginBottom={1}>
-        <Text color={theme.brand('')} bold>
+        <Text color={theme.ink.brand} bold>
           Workspaces
         </Text>
       </Box>
 
       <Box marginBottom={1}>
-        <Text color={theme.dim('')} dimColor>
+        <Text color={theme.ink.dim} dimColor>
           Current: {sessionsWidth}x{contextWidth}
         </Text>
       </Box>
@@ -77,7 +77,7 @@ export function WorkspacePanel({ onDismiss }: WorkspacePanelProps): React.ReactE
       </Box>
 
       <Box marginTop={1}>
-        <Text color={theme.dim('')} dimColor>
+        <Text color={theme.ink.dim} dimColor>
           Enter to load | Esc to close
         </Text>
       </Box>
@@ -98,18 +98,18 @@ function WorkspaceRow({
 }): React.ReactElement {
   return (
     <Box>
-      <Text color={selected ? theme.accent('') : theme.dim('')} bold={selected}>
+      <Text color={selected ? theme.ink.accent : theme.ink.dim} bold={selected}>
         {selected ? '\u25B6 ' : '  '}
       </Text>
-      <Text color={active ? theme.brand('') : theme.dim('')} bold={active}>
+      <Text color={active ? theme.ink.brand : theme.ink.dim} bold={active}>
         {workspace.name}
       </Text>
-      <Text color={theme.dim('')} dimColor>
+      <Text color={theme.ink.dim} dimColor>
         {' '}
         {workspace.sessionsWidth}x{workspace.contextWidth}
       </Text>
       {active && (
-        <Text color={theme.brand('')} dimColor>
+        <Text color={theme.ink.brand} dimColor>
           {' '}
           (active)
         </Text>

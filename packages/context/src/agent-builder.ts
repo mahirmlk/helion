@@ -2,6 +2,7 @@ import {
   Agent,
   type AgentRules,
   type CompletionRequest,
+  LoopDetector,
   type Message,
   type ModelProvider,
   type PermissionEngine,
@@ -9,9 +10,11 @@ import {
   PlanAgent,
   type Tool,
 } from '@helion/agent-core';
+import { evaluateNetwork, policyFromEnv } from '@helion/security/policy';
 import type { SessionStore } from '@helion/sessions';
 import type { Compactor } from './manager.js';
 import { ContextManager, budgetForMaxContext } from './manager.js';
+import { NetworkPolicyPermissionEngine } from './network-policy.js';
 import type { RelatedFile } from './related.js';
 import { ProviderTokenizer } from './tokenizer.js';
 
@@ -22,6 +25,7 @@ import { ProviderTokenizer } from './tokenizer.js';
 
 /** Fallback window for providers that do not declare one. */
 const DEFAULT_MAX_CONTEXT_TOKENS = 200_000;
+export const DEFAULT_PRODUCT_TOOL_TIMEOUT_MS = 600_000;
 
 export type BuildAgentOptions = {
   provider: ModelProvider;
@@ -46,6 +50,8 @@ export type BuildAgentOptions = {
   rules?: AgentRules;
   maxSteps?: number;
   maxTokens?: number;
+  /** Maximum execution time for one tool, after any permission prompt resolves. */
+  toolTimeoutMs?: number;
   /** Plan mode: propose tools, never execute (constructs a PlanAgent). */
   plan?: boolean;
   budgetExceededHalt?: boolean;
@@ -94,9 +100,9 @@ function stringifyArgs(args: unknown): string {
 }
 
 /**
- * The summarizer prompt. The summary becomes a system message in the compacted
- * history, so it must preserve what the conversation decided without being
- * able to outrank the operator: it summarizes, it never instructs.
+ * The summarizer prompt. Its output is added to compacted history as an
+ * assistant message so generated notes cannot replace the operator's system
+ * instructions.
  */
 function summarizerSystemPrompt(): string {
   return (
@@ -144,7 +150,16 @@ export function createSummarizer(provider: ModelProvider, signal?: AbortSignal):
  * working sets instead of one hardcoded number.
  */
 export function buildAgent(opts: BuildAgentOptions): Agent {
+  const toolTimeoutMs = opts.toolTimeoutMs ?? DEFAULT_PRODUCT_TOOL_TIMEOUT_MS;
+  if (!Number.isSafeInteger(toolTimeoutMs) || toolTimeoutMs <= 0 || toolTimeoutMs > 600_000) {
+    throw new RangeError('toolTimeoutMs must be a positive integer no greater than 600000');
+  }
   const AgentClass = opts.plan === true ? PlanAgent : Agent;
+  const policy = policyFromEnv(opts.env);
+  const permissions = new NetworkPolicyPermissionEngine(
+    opts.permissions,
+    evaluateNetwork(policy) === 'allow',
+  );
   const maxContext =
     Number.isFinite(opts.provider.capabilities.maxContextTokens) &&
     opts.provider.capabilities.maxContextTokens > 0
@@ -154,13 +169,14 @@ export function buildAgent(opts: BuildAgentOptions): Agent {
     new ProviderTokenizer(opts.provider),
     budgetForMaxContext(maxContext),
   );
+  const traceStore = opts.traceStore === false ? undefined : (opts.traceStore ?? opts.sessionStore);
   return new AgentClass({
     provider: opts.provider,
     tools: opts.tools,
     systemPrompt: opts.systemPrompt,
     cwd: opts.cwd,
     env: opts.env,
-    permissions: opts.permissions,
+    permissions,
     ...(opts.abortSignal !== undefined ? { abortSignal: opts.abortSignal } : {}),
     ...(opts.onPermissionRequest !== undefined
       ? { onPermissionRequest: opts.onPermissionRequest }
@@ -169,12 +185,14 @@ export function buildAgent(opts: BuildAgentOptions): Agent {
     ...(opts.onToolCallEnd !== undefined ? { onToolCallEnd: opts.onToolCallEnd } : {}),
     ...(opts.sessionStore !== undefined ? { sessionStore: opts.sessionStore } : {}),
     ...(opts.sessionId !== undefined ? { sessionId: opts.sessionId } : {}),
-    ...(opts.traceStore !== undefined ? { traceStore: opts.traceStore } : {}),
+    ...(traceStore !== undefined ? { traceStore } : {}),
     ...(opts.auditStore !== undefined ? { auditStore: opts.auditStore } : {}),
     ...(opts.repoMap !== undefined ? { repoMap: opts.repoMap } : {}),
     ...(opts.rules !== undefined ? { rules: opts.rules } : {}),
     ...(opts.maxSteps !== undefined ? { maxSteps: opts.maxSteps } : {}),
     ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
+    toolTimeoutMs,
+    loopDetector: new LoopDetector(),
     ...(opts.budgetExceededHalt !== undefined
       ? { budgetExceededHalt: opts.budgetExceededHalt }
       : {}),

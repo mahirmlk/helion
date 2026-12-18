@@ -4,7 +4,7 @@
   "private": true,
   "description": "Dual-interface (CLI + Desktop) AI agent harness for cloud and local models",
   "type": "module",
-  "workspaces": ["packages/*", "apps/*", "evals"],
+  "workspaces": ["packages/*", "packages/mcp-servers/*", "apps/*", "evals"],
   "engines": {
     "node": ">=20.0.0"
   },
@@ -16,6 +16,7 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "typecheck:evals": "tsc --noEmit -p tsconfig.evals.json",
+    "check:boundaries": "node scripts/check-package-boundaries.mjs",
     "test": "bunx vitest run",
     "test:desktop": "vitest run --config apps/desktop/vitest.config.ts",
     "test:watch": "vitest",
@@ -42,7 +43,9 @@
     "connect": "node --import tsx packages/cli/src/bin/helion.ts connect",
     "build:cli": "bun scripts/build-cli.mjs",
     "bench:cold-start": "node scripts/bench-cold-start.mjs",
+    "bench:workloads": "node --import tsx scripts/bench-workloads.mjs",
     "bench:repomap-10k": "bun run --cwd packages/native bench:repomap-10k",
+    "bench:input": "node --import tsx scripts/bench-input.mjs",
     "build:sidecar": "bun scripts/build-sidecar.mjs",
     "build:sidecar:all": "bun scripts/build-sidecar.mjs --target bun-darwin-arm64 && bun scripts/build-sidecar.mjs --target bun-darwin-x64 && bun scripts/build-sidecar.mjs --target bun-linux-x64 && bun scripts/build-sidecar.mjs --target bun-linux-arm64 && bun scripts/build-sidecar.mjs --target bun-windows-x64",
     "clean": "node -e \"import('node:fs').then((fs) => { const targets = ['dist', '.tsbuildinfo']; if (fs.existsSync('packages')) { for (const d of fs.readdirSync('packages')) { targets.push('packages/' + d + '/dist', 'packages/' + d + '/.tsbuildinfo'); } } for (const p of targets) { fs.rmSync(p, { recursive: true, force: true }); } })\""

@@ -5,6 +5,7 @@ import type {
   ProviderId,
   Tool,
 } from '@helion/agent-core';
+import { Agent, AutoApprovePermissionEngine } from '@helion/agent-core';
 import { describe, expect, it } from 'vitest';
 import { PromptedProvider } from '../src/provider.js';
 
@@ -19,8 +20,10 @@ class ScriptedTextProvider implements ModelProvider {
     supportsPromptCache: false,
   };
   public callCount = 0;
+  public requests: CompletionRequest[] = [];
   constructor(private readonly responses: string[]) {}
-  async *complete(_req: CompletionRequest): AsyncIterable<CompletionChunk> {
+  async *complete(req: CompletionRequest): AsyncIterable<CompletionChunk> {
+    this.requests.push(req);
     const text = this.responses[this.callCount] ?? '';
     this.callCount += 1;
     yield { type: 'message_start' };
@@ -174,10 +177,86 @@ describe('PromptedProvider — re-prompts on invalid tool call', () => {
     const provider = new PromptedProvider({ inner, maxReprompts: 2 });
     const events = await collect(provider);
     const end = events[events.length - 1];
-    if (end?.type === 'message_end') {
-      expect(end.finish_reason).toBe('stop');
-    }
+    expect(end).toMatchObject({ type: 'error', error: { code: 'reprompt_failed' } });
     expect(inner.callCount).toBe(3);
+  });
+
+  it('re-prompts on a complete tool-call block with malformed JSON', async () => {
+    const inner = new ScriptedTextProvider([
+      '<tool_call>{ invalid json }</tool_call>',
+      '<tool_call>{"name":"echo","arguments":{"message":"recovered"}}</tool_call>',
+    ]);
+    const provider = new PromptedProvider({ inner, maxReprompts: 1 });
+    const events = await collect(provider);
+
+    expect(inner.callCount).toBe(2);
+    expect(inner.requests[1]?.messages.at(-1)?.content).toContain('invalid JSON');
+    expect(
+      events.filter((event) => (event as { type: string }).type === 'tool_call_end'),
+    ).toHaveLength(1);
+    expect(events.at(-1)).toMatchObject({ type: 'message_end', finish_reason: 'tool_use' });
+  });
+
+  it('does not emit valid calls from a response that also has a malformed call', async () => {
+    const inner = new ScriptedTextProvider([
+      '<tool_call>{"name":"echo","arguments":{"message":"first"}}</tool_call>' +
+        '<tool_call>{ invalid json }</tool_call>',
+      '<tool_call>{"name":"echo","arguments":{"message":"recovered"}}</tool_call>',
+    ]);
+    const provider = new PromptedProvider({ inner, maxReprompts: 1 });
+    const events = await collect(provider);
+
+    expect(inner.callCount).toBe(2);
+    expect(
+      events.filter((event) => (event as { type: string }).type === 'tool_call_end'),
+    ).toHaveLength(1);
+    expect(
+      events.find((event) => (event as { type: string }).type === 'tool_call_end'),
+    ).toMatchObject({
+      arguments: { message: 'recovered' },
+    });
+  });
+
+  it('returns a typed error when malformed tool-call JSON persists after retries', async () => {
+    const malformed = '<tool_call>{ invalid json }</tool_call>';
+    const inner = new ScriptedTextProvider([malformed, malformed]);
+    const provider = new PromptedProvider({ inner, maxReprompts: 1 });
+    const events = await collect(provider);
+
+    expect(inner.callCount).toBe(2);
+    expect(events.at(-1)).toMatchObject({ type: 'error', error: { code: 'reprompt_failed' } });
+    expect(events.some((event) => (event as { type: string }).type === 'tool_call_end')).toBe(
+      false,
+    );
+  });
+
+  it('does not execute a tool when malformed calls exhaust the retry limit', async () => {
+    let executions = 0;
+    const sideEffectTool: Tool = {
+      ...echoTool,
+      execute: async () => {
+        executions += 1;
+        return 'executed';
+      },
+    };
+    const inner = new ScriptedTextProvider([
+      '<tool_call>{ invalid json }</tool_call>',
+      '<tool_call>{ invalid json }</tool_call>',
+    ]);
+    const agent = new Agent({
+      provider: new PromptedProvider({ inner, maxReprompts: 1 }),
+      tools: [sideEffectTool],
+      systemPrompt: 'Use tools only for valid requests.',
+      permissions: new AutoApprovePermissionEngine(),
+    });
+    const events: unknown[] = [];
+    for await (const event of agent.run([{ role: 'user', content: 'run it' }])) {
+      events.push(event);
+    }
+
+    expect(executions).toBe(0);
+    expect(events.some((event) => (event as { type: string }).type === 'tool_result')).toBe(false);
+    expect(events.some((event) => (event as { type: string }).type === 'error')).toBe(true);
   });
 });
 

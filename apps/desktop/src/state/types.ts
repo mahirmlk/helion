@@ -52,6 +52,10 @@ export type SessionMetadata = {
   createdAt: number;
   updatedAt: number;
   summary: string | null;
+  /** Persisted last-turn outcome (completed|plan|aborted|limit|error). */
+  lastOutcome?: string | null;
+  /** Persisted verification summary for a completed turn. */
+  lastChecks?: string | null;
 };
 
 export type ChatMessageRecord = {
@@ -65,10 +69,15 @@ export type ChatMessageRecord = {
 
 export type PendingPermission = {
   requestId: string;
+  actionKey: string;
   tool: string;
   detail: string;
   reason: string;
   receivedAt: number;
+  workspace?: string | undefined;
+  origin?: 'builtin' | 'mcp' | 'plugin' | 'skill' | 'subagent' | 'external' | undefined;
+  source?: string | undefined;
+  argsJson?: string | undefined;
   command?: string | undefined;
   cwd?: string | undefined;
   path?: string | undefined;
@@ -78,7 +87,11 @@ export type PendingPermission = {
 export type UsageSnapshot = {
   inputTokens: number;
   outputTokens: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
   costUsd: number;
+  tokenSource: 'provider' | 'estimated' | 'mixed';
+  costSource: 'catalog_estimate' | 'unavailable';
 };
 
 export type OpenFile = {

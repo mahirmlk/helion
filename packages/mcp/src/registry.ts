@@ -58,13 +58,13 @@ export class McpRegistry {
     this.supervisors.set(serverId, supervisor);
     try {
       await supervisor.start();
+      this.indexTools(serverId, supervisor.getClient());
     } catch (err) {
-      // Don't leave a stuck error-state supervisor registered — a later
-      // startAll would throw "already registered" forever.
+      await supervisor.stop().catch(() => undefined);
+      this.removeTools(serverId);
       this.supervisors.delete(serverId);
       throw err;
     }
-    this.indexTools(serverId, supervisor.getClient());
   }
 
   async stopAll(): Promise<void> {
@@ -74,27 +74,13 @@ export class McpRegistry {
   }
 
   list(): RegisteredMcpServer[] {
-    return Array.from(this.supervisors.values()).map((sup) => ({
-      serverId: sup.serverId,
-      status: sup.getClient().getStatus(),
-      info: sup.getClient().getServerInfo(),
-      tools: sup.getClient().getTools(),
-      client: sup.getClient(),
-      supervisor: sup,
-    }));
+    return Array.from(this.supervisors.values()).map((sup) => this.toRegisteredServer(sup));
   }
 
   get(serverId: string): RegisteredMcpServer | undefined {
     const sup = this.supervisors.get(serverId);
     if (!sup) return undefined;
-    return {
-      serverId,
-      status: sup.getClient().getStatus(),
-      info: sup.getClient().getServerInfo(),
-      tools: sup.getClient().getTools(),
-      client: sup.getClient(),
-      supervisor: sup,
-    };
+    return this.toRegisteredServer(sup);
   }
 
   getClient(serverId: string): McpClient | undefined {
@@ -125,20 +111,67 @@ export class McpRegistry {
   }
 
   private indexTools(serverId: string, client: McpClient): void {
-    for (const [name, entry] of this.toolMap.entries()) {
-      if (entry.serverId === serverId) this.toolMap.delete(name);
+    const candidates = client.getTools().map((descriptor) => ({
+      descriptor,
+      tool: mcpToolToHelion({ client, descriptor, serverId }),
+    }));
+    const candidateNames = new Set<string>();
+    for (const { tool } of candidates) {
+      if (candidateNames.has(tool.name)) {
+        throw new Error(`mcp tool name collision: "${tool.name}" within server "${serverId}"`);
+      }
+      candidateNames.add(tool.name);
+      const existing = this.toolMap.get(tool.name);
+      if (existing && existing.serverId !== serverId) {
+        throw new Error(
+          `mcp tool name collision: "${tool.name}" from server "${serverId}" conflicts with server "${existing.serverId}"`,
+        );
+      }
     }
-    for (const descriptor of client.getTools()) {
-      const tool = mcpToolToHelion({ client, descriptor, serverId });
+
+    this.removeTools(serverId);
+    for (const { descriptor, tool } of candidates) {
       this.toolMap.set(tool.name, { serverId, tool, descriptor });
     }
   }
 
+  private removeTools(serverId: string): void {
+    for (const [name, entry] of this.toolMap.entries()) {
+      if (entry.serverId === serverId) this.toolMap.delete(name);
+    }
+  }
+
+  private toRegisteredServer(supervisor: McpSupervisor): RegisteredMcpServer {
+    const client = supervisor.getClient();
+    const status = client.getStatus();
+    return {
+      serverId: supervisor.serverId,
+      status,
+      info: client.getServerInfo(),
+      tools: status === 'connected' ? client.getTools() : [],
+      client,
+      supervisor,
+    };
+  }
+
   private handleEvent(event: McpEvent): void {
-    this.options.onEvent?.(event);
     if (event.type === 'status' && event.status === 'connected') {
       const sup = this.supervisors.get(event.serverId);
-      if (sup) this.indexTools(event.serverId, sup.getClient());
+      if (sup) {
+        try {
+          this.indexTools(event.serverId, sup.getClient());
+        } catch (err) {
+          this.removeTools(event.serverId);
+          this.options.onEvent?.({
+            type: 'crash',
+            serverId: event.serverId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    } else if (event.type === 'status') {
+      this.removeTools(event.serverId);
     }
+    this.options.onEvent?.(event);
   }
 }

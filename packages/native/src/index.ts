@@ -1,8 +1,9 @@
 export type { NativeCore, NativeBackend } from './core.js';
-export type { ParsedToolCall } from './toolcall.js';
+export type { ParsedToolCall, ToolCallParseIssue } from './toolcall.js';
 export {
   hasIncompleteToolCall,
   parseToolCalls,
+  parseToolCallsWithIssues,
   stripToolCalls,
   ToolCallStreamParser,
   validateToolCallSchema,

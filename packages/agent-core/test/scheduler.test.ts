@@ -49,13 +49,13 @@ describe('executionBatches', () => {
     expect(batches[1]![0]!.id).toBe('2');
   });
 
-  it('parallelizes whitelisted shell commands', () => {
+  it('keeps shell commands sequential even when they resemble a read-only command', () => {
     const batches = executionBatches([
-      call({ id: '1', name: 'bash', arguments: { command: 'git status' } }),
+      call({ id: '1', name: 'bash', arguments: { command: 'git status; touch marker' } }),
       call({ id: '2', name: 'read', arguments: { path: 'a.ts' } }),
     ]);
-    expect(batches.length).toBe(1);
-    expect(batches[0]).toHaveLength(2);
+    expect(batches.length).toBe(2);
+    expect(batches[0]![0]!.id).toBe('1');
   });
 
   it('treats unknown tools as sequential', () => {
@@ -66,13 +66,13 @@ describe('executionBatches', () => {
     expect(batches.length).toBe(2);
   });
 
-  it('empty parallelBashPatterns disables shell parallelization', () => {
+  it('does not let caller-supplied command patterns authorize shell parallelization', () => {
     const batches = executionBatches(
       [
         call({ id: '1', name: 'bash', arguments: { command: 'git status' } }),
         call({ id: '2', name: 'read', arguments: { path: 'a.ts' } }),
       ],
-      { parallelBashPatterns: [] },
+      { parallelBashPatterns: [/^git\s+status/] },
     );
     expect(batches.length).toBe(2);
   });

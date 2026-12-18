@@ -1,6 +1,10 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { listSessions, startSession as startSessionIpc } from '../../state/ipc.js';
+import {
+  getProjectReview,
+  listSessions,
+  startSession as startSessionIpc,
+} from '../../state/ipc.js';
 import { useAppStore } from '../../state/store.js';
 import type { SidebarProject } from '../../state/types.js';
 import { ProjectsView } from './ProjectsView.js';
@@ -19,6 +23,33 @@ vi.mock('../../state/ipc.js', async (importOriginal) => {
     subscribeToAgentEvents: vi.fn(async () => () => undefined),
     subscribeToFileChanges: vi.fn(async () => () => undefined),
     listSessions: vi.fn(async () => []),
+    getProjectReview: vi.fn(async () => ({
+      cwd: '/work/helion',
+      rules: {
+        sources: [{ path: '.helion/rules.md', present: true }],
+        active: {
+          source: '.helion/rules.md',
+          trusted: false,
+          digestShort: 'abc123def456',
+          truncated: false,
+        },
+      },
+      hooks: {
+        user: { present: false, events: [] },
+        project: { present: true, allowed: false, events: [] },
+      },
+      endpoint: {
+        providerId: 'openai',
+        model: 'gpt-test',
+        host: 'api.example.test',
+        source: 'config file',
+        sourcePath: 'models.yaml',
+      },
+      permissions: {
+        sources: [{ kind: 'project', applied: false, file: 'permissions.local.json' }],
+      },
+      trust: { state: 'untrusted' as const, fingerprintShort: 'abc123def456' },
+    })),
   };
 });
 
@@ -124,6 +155,24 @@ describe('ProjectsView', () => {
     fireEvent.click(screen.getByText('Copy path'));
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledWith('/work/helion');
+    });
+  });
+
+  it('shows the redacted review pane from the overflow menu', async () => {
+    useAppStore.setState({
+      projects: [project({ path: '/work/helion', name: 'helion' })],
+    });
+    render(<ProjectsView />);
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for helion' }));
+    fireEvent.click(screen.getByText('Review configuration'));
+    await waitFor(() => {
+      expect(vi.mocked(getProjectReview)).toHaveBeenCalledWith('/work/helion');
+      expect(screen.getByText('Rules')).toBeDefined();
+      expect(screen.getByText('Hooks')).toBeDefined();
+      expect(screen.getByText('Endpoint')).toBeDefined();
+      expect(screen.getByText('Permissions')).toBeDefined();
+      expect(screen.getByText(/api\.example\.test/)).toBeDefined();
+      expect(screen.getByText(/present but blocked/)).toBeDefined();
     });
   });
 

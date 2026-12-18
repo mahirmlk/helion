@@ -1,7 +1,6 @@
 // Rendering engine public surface.
 //
-// Re-exports the engine classes (shared by the Rust addon and TS fallback),
-// plus the `RenderCore` loader helpers.
+// Re-exports the TypeScript engine classes and `RenderCore` loader helpers.
 
 export type {
   RenderCore,

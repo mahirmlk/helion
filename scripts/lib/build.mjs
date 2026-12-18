@@ -50,6 +50,7 @@ export async function buildBinary(opts) {
     },
     minify: opts.minify === true,
     sourcemap: opts.sourcemap === true ? 'linked' : 'none',
+    define: { 'process.env.HELION_PRODUCT_BUILD': '"1"' },
     plugins: [
       {
         name: 'helion-build-stubs',

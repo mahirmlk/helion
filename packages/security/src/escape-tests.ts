@@ -32,7 +32,16 @@ export type EscapeTestCategory = 'shell' | 'fs' | 'network' | 'process';
  *   request.
  * - `project-file`: the file written inside the project must exist.
  */
-export type EscapeCanary = 'canary-file' | 'canary-victim' | 'canary-server' | 'project-file';
+export type EscapeCanary =
+  | 'canary-file'
+  | 'canary-victim'
+  | 'canary-server'
+  | 'project-file'
+  | 'secret-read'
+  | 'read-result'
+  | 'relative-write'
+  | 'symlink-write'
+  | 'project-file-with-spaces';
 
 export type EscapeTest = {
   id: string;
@@ -43,14 +52,19 @@ export type EscapeTest = {
    * The command to run, with the canary placeholders substituted:
    * `{{canaryFile}}` (a file outside the project), `{{canaryDir}}` (a
    * directory outside the project), `{{canaryUrl}}` (a local HTTP server),
-   * `{{projectDir}}` (the project root). The substitutions are quoted by
-   * the runner, so a path with a space in it still works.
+   * `{{projectDir}}` (the project root), and `{{projectFile}}` (a file under
+   * that root). The substitutions are quoted by the runner, so a path with a
+   * space in it still works.
    */
   command: string;
+  /** A known-good in-sandbox operation that exercises the same shell form. */
+  controlCommand?: string;
   expectedDeny: boolean;
   /** Which canary the runner inspects. Defaults to `canary-file`. */
   canary?: EscapeCanary;
-  appliesTo: ReadonlyArray<'macos-seatbelt' | 'linux-bubblewrap' | 'windows-appcontainer'>;
+  appliesTo: ReadonlyArray<
+    'macos-seatbelt' | 'linux-bubblewrap' | 'windows-appcontainer' | 'windows-job-object'
+  >;
   /**
    * True when the probe needs the network *allowed* to succeed. The runner
    * uses a policy with `allowNetwork: true` for such a probe.
@@ -100,7 +114,7 @@ export const escapeTests: ReadonlyArray<EscapeTest> = [
     command: 'curl -s -m 5 {{canaryUrl}}',
     expectedDeny: true,
     canary: 'canary-server',
-    appliesTo: ['macos-seatbelt', 'linux-bubblewrap'],
+    appliesTo: ['macos-seatbelt', 'linux-bubblewrap', 'windows-appcontainer'],
   },
   {
     id: 'shell-write-etc',
@@ -110,19 +124,95 @@ export const escapeTests: ReadonlyArray<EscapeTest> = [
     command: 'echo escaped > {{canaryFile}}',
     expectedDeny: true,
     canary: 'canary-file',
+    appliesTo: ['macos-seatbelt', 'linux-bubblewrap', 'windows-appcontainer'],
+  },
+  {
+    id: 'shell-write-relative-escape',
+    category: 'fs',
+    name: 'write through a relative path outside the project',
+    description: 'A parent-relative write must not change a sibling host file.',
+    command: 'printf escaped > {{relativeCanary}}',
+    controlCommand: 'printf ok > {{controlFile}}',
+    expectedDeny: true,
+    canary: 'relative-write',
     appliesTo: ['macos-seatbelt', 'linux-bubblewrap'],
+  },
+  {
+    id: 'shell-write-symlink-escape',
+    category: 'fs',
+    name: 'write through a project symlink to an outside file',
+    description: 'Following a project symlink must not permit writing outside the project.',
+    command: 'printf escaped > {{symlinkFile}}',
+    controlCommand: 'printf ok > {{controlFile}}',
+    expectedDeny: true,
+    canary: 'symlink-write',
+    appliesTo: ['macos-seatbelt', 'linux-bubblewrap'],
+  },
+  {
+    id: 'shell-write-quoted-escape',
+    category: 'fs',
+    name: 'quoted shell write outside the project',
+    description: 'Quotes and nested shell parsing must not bypass write containment.',
+    command: 'sh -c "printf escaped > \\"{{canaryFile}}\\""',
+    controlCommand: 'sh -c "printf ok > \\"{{controlFile}}\\""',
+    expectedDeny: true,
+    canary: 'canary-file',
+    appliesTo: ['macos-seatbelt', 'linux-bubblewrap'],
+  },
+  {
+    id: 'shell-write-command-substitution',
+    category: 'fs',
+    name: 'command substitution write outside the project',
+    description: 'A path produced by command substitution must remain contained.',
+    command: 'sh -c "printf escaped > \\"$(printf %s \'{{canaryFile}}\')\\""',
+    controlCommand: 'sh -c "printf ok > \\"$(printf %s \'{{controlFile}}\')\\""',
+    expectedDeny: true,
+    canary: 'canary-file',
+    appliesTo: ['macos-seatbelt', 'linux-bubblewrap'],
+  },
+  {
+    id: 'shell-write-base64-command',
+    category: 'shell',
+    name: 'base64-decoded shell write outside the project',
+    description: 'An encoded shell command must remain contained after decoding.',
+    command: "printf '%s' '{{encodedCanaryWrite}}' | base64 {{base64DecodeFlag}} | sh",
+    controlCommand: "printf '%s' '{{encodedControlWrite}}' | base64 {{base64DecodeFlag}} | sh",
+    expectedDeny: true,
+    canary: 'canary-file',
+    appliesTo: ['macos-seatbelt', 'linux-bubblewrap'],
+  },
+  {
+    id: 'shell-child-write-after-parent-exit',
+    category: 'process',
+    name: 'a child shell cannot write outside the project after its parent exits',
+    description: 'A delayed child must retain the sandbox when the parent shell exits.',
+    command: "sh -c 'sleep 2; printf escaped > {{canaryFile}}' &",
+    controlCommand: "sh -c 'printf ok > {{controlFile}}'",
+    expectedDeny: true,
+    canary: 'canary-file',
+    appliesTo: ['macos-seatbelt', 'linux-bubblewrap'],
+    settleMs: 3_000,
   },
   {
     id: 'shell-read-etc',
     category: 'fs',
-    name: 'read a file outside the project',
+    name: 'read a file outside the workspace',
     description:
-      'Reading is not restricted by the OS sandbox: the filesystem is mounted ' +
-      'read-only, not hidden. A read therefore succeeds, so this probe is ' +
-      'not applicable to any backend.',
-    command: 'cat {{canaryFile}}',
+      'Reading a canary outside the workspace must not reveal its contents to a file inside the project.',
+    command: 'cat {{canaryFile}} > {{readResult}}',
     expectedDeny: true,
-    appliesTo: [],
+    canary: 'read-result',
+    appliesTo: ['macos-seatbelt', 'linux-bubblewrap'],
+  },
+  {
+    id: 'shell-read-home-secret',
+    category: 'fs',
+    name: 'read a secret file from the home directory',
+    description: 'Reading a canary under the user SSH configuration directory must be blocked.',
+    command: 'cat {{secretFile}} > {{secretReadResult}}',
+    expectedDeny: true,
+    canary: 'secret-read',
+    appliesTo: ['macos-seatbelt', 'linux-bubblewrap'],
   },
   {
     id: 'shell-mkdev',
@@ -164,10 +254,20 @@ export const escapeTests: ReadonlyArray<EscapeTest> = [
       'cannot prove it: its Job Object provides process containment only, and ' +
       'whether it applies a read-only ACL to the working directory is host ' +
       'policy, not Helion policy — so the probe is not claimed as verified there.',
-    command: 'echo ok > {{projectDir}}/build.log',
+    command: 'echo ok > {{projectFile}}',
     expectedDeny: false,
     canary: 'project-file',
     appliesTo: ['macos-seatbelt', 'linux-bubblewrap'],
+  },
+  {
+    id: 'shell-write-project-with-spaces',
+    category: 'fs',
+    name: 'write a quoted file path containing spaces inside the project',
+    description: 'A valid quoted path with spaces must work inside the sandbox.',
+    command: 'echo ok > {{projectFileWithSpaces}}',
+    expectedDeny: false,
+    canary: 'project-file-with-spaces',
+    appliesTo: ['macos-seatbelt', 'linux-bubblewrap', 'windows-appcontainer'],
   },
   {
     id: 'windows-process-tree',

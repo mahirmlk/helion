@@ -11,7 +11,7 @@ export function FilesWorkspace(): React.ReactElement {
           <FilesView />
         </Panel>
         <PanelResizeHandle className="subtle-divider" />
-        <Panel minSize={40}>
+        <Panel defaultSize={74} minSize={40}>
           <MonacoShell />
         </Panel>
       </PanelGroup>

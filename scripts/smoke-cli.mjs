@@ -10,7 +10,7 @@
 // Usage: node scripts/smoke-cli.mjs [path-to-binary]
 
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 
@@ -22,6 +22,20 @@ const binary =
 if (!existsSync(binary)) {
   console.error(`cli binary not found: ${binary}`);
   console.error('build it first with: bun run build:cli');
+  process.exit(1);
+}
+
+// The packaged CLI is a pair: the adjacent native helper is its mutation
+// broker (and Windows sandbox launcher). A binary that only prints its
+// version but cannot mutate files must not pass the smoke gate — staged
+// archives are checked with this same script after extraction.
+const helperName = process.platform === 'win32' ? 'helion-sandbox.exe' : 'helion-sandbox';
+const helperPath = path.join(path.dirname(path.resolve(binary)), helperName);
+if (!existsSync(helperPath) || !statSync(helperPath).isFile() || statSync(helperPath).size === 0) {
+  console.error(`cli smoke test failed: adjacent sandbox helper missing or empty: ${helperPath}`);
+  console.error(
+    'stage the helper next to the CLI (bun run build:cli does this) or extract the full archive',
+  );
   process.exit(1);
 }
 

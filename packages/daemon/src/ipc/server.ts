@@ -25,6 +25,15 @@ import { createFrameStream, encodeFrame } from './frame.js';
 
 /** Max pre-connect frames to buffer; oldest are dropped beyond this. */
 export const MAX_BACKLOG_FRAMES = 1000;
+/** Max bytes retained before a client authenticates, in addition to the frame-count cap. */
+export const MAX_BACKLOG_BYTES = 16 * 1024 * 1024;
+const MAX_CLIENT_BUFFER_BYTES = 16 * 1024 * 1024;
+/** Maximum frames accepted from one client during a quota window. */
+export const MAX_CLIENT_INBOUND_FRAMES = 1_000;
+/** Maximum bytes accepted from one client during a quota window. */
+export const MAX_CLIENT_INBOUND_BYTES = 4 * 1024 * 1024;
+/** Quota window for authenticated client requests. */
+export const CLIENT_INBOUND_QUOTA_WINDOW_MS = 10_000;
 
 /** Default time a client has to authenticate before it is dropped. */
 export const DEFAULT_AUTH_TIMEOUT_MS = 5_000;
@@ -47,8 +56,8 @@ export type IpcServerOptions = {
 };
 
 /** The frame a client must send first to authenticate. */
-export function authFrame(token: string): { type: 'auth'; token: string } {
-  return { type: 'auth', token };
+export function authFrame(token: string): { type: 'auth'; protocol_version: 1; token: string } {
+  return { type: 'auth', protocol_version: 1, token };
 }
 
 /** Constant-time comparison; a length mismatch fails fast. */
@@ -65,10 +74,21 @@ export class IpcServer {
   private client: Socket | null = null;
   private clientAuthenticated = false;
   private authTimer: NodeJS.Timeout | null = null;
+  private inboundWindowStartedAt = 0;
+  private inboundFrameCount = 0;
+  private inboundByteCount = 0;
+  private inboundQuotaExceeded = false;
   /** Frames queued before a client connects (e.g. session_start). */
   private backlog: Buffer[] = [];
+  private backlogBytes = 0;
   private backlogDropped = 0;
-  private connectHandler = createFrameStream((value) => this.onFrame(value));
+  private connectHandler = createFrameStream(
+    (value) => this.onFrame(value),
+    (error) => {
+      this.opts.onError?.(error);
+      this.client?.destroy();
+    },
+  );
 
   constructor(private readonly opts: IpcServerOptions) {
     this.server = createServer((socket) => this.onSocket(socket));
@@ -84,6 +104,10 @@ export class IpcServer {
       if (this.client === socket) this.dropClient();
     });
     socket.on('close', () => {
+      // After a quota disconnect the partial oversized frame is already
+      // reported by the quota error; ending the frame stream would add a
+      // spurious "frame ended early" error and misclassify the failure.
+      if (this.client === socket && !this.inboundQuotaExceeded) this.connectHandler.end();
       if (this.client === socket) {
         this.dropClient();
         this.opts.onDisconnect?.();
@@ -112,7 +136,20 @@ export class IpcServer {
     this.client = socket;
     this.clientAuthenticated = false;
     this.connectHandler.reset();
-    socket.on('data', (chunk: Buffer) => this.connectHandler.push(chunk));
+    this.inboundWindowStartedAt = Date.now();
+    this.inboundFrameCount = 0;
+    this.inboundByteCount = 0;
+    this.inboundQuotaExceeded = false;
+    socket.on('data', (chunk: Buffer) => {
+      if (this.inboundQuotaExceeded) return;
+      if (!this.consumeInboundBytes(chunk.length)) {
+        this.inboundQuotaExceeded = true;
+        this.opts.onError?.(new Error('IPC client exceeded the inbound byte quota'));
+        socket.destroy();
+        return;
+      }
+      this.connectHandler.push(chunk);
+    });
     // An unauthenticated socket is not allowed to linger.
     this.authTimer = setTimeout(() => {
       if (this.client === socket && !this.clientAuthenticated) {
@@ -131,12 +168,28 @@ export class IpcServer {
    * message from an unauthenticated peer.
    */
   private onFrame(value: unknown): void {
+    if (this.inboundQuotaExceeded) return;
+    if (!this.consumeInboundFrame()) {
+      this.inboundQuotaExceeded = true;
+      this.opts.onError?.(new Error('IPC client exceeded the inbound frame quota'));
+      this.client?.destroy();
+      return;
+    }
     if (!this.clientAuthenticated) {
       const presented =
         typeof value === 'object' && value !== null
-          ? (value as { type?: unknown; token?: unknown })
+          ? (value as { type?: unknown; protocol_version?: unknown; token?: unknown })
           : null;
-      if (presented?.type !== 'auth' || !tokenMatches(presented.token, this.opts.authToken)) {
+      const hasUnexpectedAuthFields =
+        typeof value === 'object' &&
+        value !== null &&
+        Object.keys(value).some((key) => !['type', 'protocol_version', 'token'].includes(key));
+      if (
+        presented?.type !== 'auth' ||
+        hasUnexpectedAuthFields ||
+        presented.protocol_version !== 1 ||
+        !tokenMatches(presented.token, this.opts.authToken)
+      ) {
         this.opts.onError?.(new Error('IPC client failed to authenticate'));
         this.client?.destroy();
         return;
@@ -148,13 +201,37 @@ export class IpcServer {
       }
       // Only now may the buffered backlog be released.
       if (this.backlog.length > 0) {
-        for (const frame of this.backlog) this.client?.write(frame);
+        for (const frame of this.backlog) this.writeToClient(frame);
         this.backlog = [];
+        this.backlogBytes = 0;
       }
       this.opts.onClient?.();
       return;
     }
     this.opts.onMessage(value);
+  }
+
+  private resetInboundWindowIfElapsed(now: number): void {
+    if (now - this.inboundWindowStartedAt < CLIENT_INBOUND_QUOTA_WINDOW_MS) return;
+    this.inboundWindowStartedAt = now;
+    this.inboundFrameCount = 0;
+    this.inboundByteCount = 0;
+  }
+
+  private consumeInboundBytes(bytes: number): boolean {
+    const now = Date.now();
+    this.resetInboundWindowIfElapsed(now);
+    if (this.inboundByteCount + bytes > MAX_CLIENT_INBOUND_BYTES) return false;
+    this.inboundByteCount += bytes;
+    return true;
+  }
+
+  private consumeInboundFrame(): boolean {
+    const now = Date.now();
+    this.resetInboundWindowIfElapsed(now);
+    if (this.inboundFrameCount >= MAX_CLIENT_INBOUND_FRAMES) return false;
+    this.inboundFrameCount += 1;
+    return true;
   }
 
   private dropClient(): void {
@@ -177,10 +254,20 @@ export class IpcServer {
     }
     return new Promise((resolve, reject) => {
       this.server.once('error', reject);
-      this.server.listen(this.opts.path, () => {
-        this.server.removeListener('error', reject);
-        resolve();
-      });
+      this.server.listen(
+        {
+          path: this.opts.path,
+          // Keep Windows IPC unavailable to other users. These are Node's
+          // defaults, but spelling them out makes the pipe access policy
+          // explicit at the creation boundary.
+          readableAll: false,
+          writableAll: false,
+        },
+        () => {
+          this.server.removeListener('error', reject);
+          resolve();
+        },
+      );
     });
   }
 
@@ -192,16 +279,38 @@ export class IpcServer {
   send(value: unknown): void {
     const frame = encodeFrame(value);
     if (this.client && this.clientAuthenticated) {
-      this.client.write(frame);
+      this.writeToClient(frame);
     } else {
-      // Cap the pre-connect backlog so a long session with no subscriber
-      // cannot grow memory without bound — drop oldest first.
-      if (this.backlog.length >= MAX_BACKLOG_FRAMES) {
-        this.backlog.shift();
+      // Cap both frame count and bytes so large snapshots cannot exhaust
+      // memory while no authenticated host is connected.
+      while (
+        this.backlog.length > 0 &&
+        (this.backlog.length >= MAX_BACKLOG_FRAMES ||
+          this.backlogBytes + frame.length > MAX_BACKLOG_BYTES)
+      ) {
+        const dropped = this.backlog.shift();
+        if (dropped) this.backlogBytes -= dropped.length;
         this.backlogDropped += 1;
       }
+      if (frame.length > MAX_BACKLOG_BYTES) {
+        this.backlogDropped += 1;
+        return;
+      }
       this.backlog.push(frame);
+      this.backlogBytes += frame.length;
     }
+  }
+
+  private writeToClient(frame: Buffer): void {
+    const client = this.client;
+    if (!client || !this.clientAuthenticated) return;
+    if (client.writableLength + frame.length > MAX_CLIENT_BUFFER_BYTES) {
+      this.opts.onError?.(new Error('IPC client exceeded the outbound buffer limit'));
+      this.clientAuthenticated = false;
+      client.destroy();
+      return;
+    }
+    client.write(frame);
   }
 
   close(): Promise<void> {
@@ -209,6 +318,8 @@ export class IpcServer {
       const client = this.client;
       this.client = null;
       this.clientAuthenticated = false;
+      this.backlog = [];
+      this.backlogBytes = 0;
       if (this.authTimer) {
         clearTimeout(this.authTimer);
         this.authTimer = null;
