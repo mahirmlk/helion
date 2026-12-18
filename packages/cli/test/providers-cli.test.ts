@@ -24,7 +24,7 @@ beforeEach(async () => {
 afterEach(async () => {
   process.env = savedEnv;
   process.stdout.write = originalStdoutWrite;
-  await fsp.rm(tmp, { recursive: true, force: true });
+  await fsp.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 describe('runProvidersCli', () => {

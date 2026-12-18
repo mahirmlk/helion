@@ -21,7 +21,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await fsp.rm(dir, { recursive: true, force: true });
+  await fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 function historyWithToolCall(pathArg: string): Message[] {

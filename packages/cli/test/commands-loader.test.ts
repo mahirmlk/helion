@@ -22,7 +22,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   process.env = savedEnv;
-  await fsp.rm(tmp, { recursive: true, force: true });
+  await fsp.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 describe('parseCommandFile', () => {
@@ -83,7 +83,7 @@ hi $1`,
     const { commands, conflicts } = await loadCustomCommands({ cwd: process.cwd() });
     expect(commands.has('greet')).toBe(true);
     expect(conflicts).toEqual([]);
-    await fsp.rm(dir, { recursive: true, force: true });
+    await fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   it('detects conflicts with built-in command names', async () => {
@@ -101,7 +101,7 @@ help body`,
     );
     const { conflicts } = await loadCustomCommands({ cwd: process.cwd() });
     expect(conflicts).toContain('help');
-    await fsp.rm(dir, { recursive: true, force: true });
+    await fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   it('loads inline commands from the inline option', async () => {
@@ -215,8 +215,8 @@ subtask: false
       expect(rendered.text).toContain('[outside workspace]');
       expect(rendered.text).not.toContain('SECRET OUTSIDE');
     } finally {
-      await fsp.rm(outside, { force: true });
-      await fsp.rm(workspace, { recursive: true, force: true });
+      await fsp.rm(outside, { force: true, maxRetries: 5, retryDelay: 50 });
+      await fsp.rm(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -260,8 +260,8 @@ subtask: false
       expect(rendered.text).toContain('[sensitive file omitted]');
       expect(rendered.text).not.toContain('OUTSIDE_SECRET_SENTINEL');
     } finally {
-      await fsp.rm(outside, { force: true });
-      await fsp.rm(workspace, { recursive: true, force: true });
+      await fsp.rm(outside, { force: true, maxRetries: 5, retryDelay: 50 });
+      await fsp.rm(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 

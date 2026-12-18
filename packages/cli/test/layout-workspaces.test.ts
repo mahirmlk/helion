@@ -17,7 +17,7 @@ beforeEach(async () => {
 afterEach(async () => {
   if (prevConfigDir === undefined) unsetEnv('HELION_CONFIG_DIR');
   else process.env.HELION_CONFIG_DIR = prevConfigDir;
-  await fsp.rm(tmpCfg, { recursive: true, force: true });
+  await fsp.rm(tmpCfg, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 describe('named workspaces', () => {
