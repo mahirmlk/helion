@@ -1,7 +1,7 @@
 # Helion 0.1.0 release acceptance — machine-readable record (see acceptance.md).
 candidate:
   version: 0.1.0
-  sha: 81b3774b817c77a75d69c0241e996ef83034ac64
+  sha: d1f4c88fd65f3c2ac31ee88fa1c21879301cd719
   tag: null
   workflow_run: 50260019115
 target:
@@ -17,13 +17,13 @@ asset:
 gates:
   - { id: release-asset-validator, required: true, status: pass, evidence: "node --test scripts/validate-release-assets.test.mjs (2/2)" }
   - { id: package-boundaries, required: true, status: pass, evidence: "bun run check:boundaries" }
-  - { id: biome-check, required: true, status: pass, evidence: "bun run check (816 files at 5eb1bb6); scoped re-check 397 files at 0dbce33" }
+  - { id: biome-check, required: true, status: pass, evidence: "bun run check (816 files at 5eb1bb6); scoped re-check 41 files changed by A-D stack at c5519b6 (merge-base 5d25da0)" }
   - { id: typecheck-root, required: true, status: pass, evidence: "bun run typecheck" }
   - { id: typecheck-evals, required: true, status: pass, evidence: "bun run typecheck:evals" }
   - { id: typecheck-desktop, required: true, status: pass, evidence: "tsc -p apps/desktop (via bunx)" }
   - { id: build-sandbox-helper, required: true, status: pass, evidence: "bun run build:sandbox-helper" }
-  - { id: test-root, required: true, status: pass, evidence: "bun run test — 2243 passed, 32 skipped (platform-gated), 210 files at 0dbce33" }
-  - { id: test-desktop, required: true, status: pass, evidence: "bun run test:desktop — 554 passed, 69 files at 0dbce33; frontend build pass" }
+  - { id: test-root, required: true, status: pass, evidence: "bun run test — 2270 passed, 32 skipped (platform-gated), 212 files at c5519b6" }
+  - { id: test-desktop, required: true, status: pass, evidence: "bun run test:desktop — 557 passed, 69 files at c5519b6; frontend build pass" }
   - { id: cargo-desktop, required: true, status: pass, evidence: "cargo test apps/desktop/src-tauri — 54 passed" }
   - { id: cargo-sandbox-helper, required: true, status: pass, evidence: "cargo test packages/sandbox-helper/native — 25 passed" }
   - { id: build-cli, required: true, status: pass, evidence: "bun run build:cli" }
@@ -38,7 +38,7 @@ gates:
   - { id: verify-sandbox, required: true, status: pass, evidence: "CI run 50242167155 Linux + Windows Verify jobs green. Local managed-shell spawn still denies the probe (0x80070005, 0 verified / 0 failed) — superseded by CI." }
   - { id: evals-security, required: true, status: pass, evidence: "CI Linux docker suite green in run 50242167155 (11/11 incl. cancellation). Local: 10/10 verified + 1 unverified, 0 violations/escapes." }
   - { id: build-desktop-assets, required: true, status: pass, evidence: "node scripts/build-desktop.mjs — frontend + both external binaries verified (Windows leg)" }
-  - { id: ci-on-final-sha, required: true, status: pass, evidence: "GitHub Actions run 50260019115 on 81b3774 — all jobs green; run 50242167155 on 5eb1bb6 green; hosted rerun on residuals tip 0dbce33 pending push (record updates after are doc-only)" }
+  - { id: ci-on-final-sha, required: true, status: pending, evidence: "GitHub Actions run 50260019115 on 81b3774 — all jobs green; run 50242167155 on 5eb1bb6 green. Hosted CI for d1f4c88 pending push (local gates ran on c5519b6; merge tree verified identical). Record updates after are doc-only." }
   - { id: linux-rust-clean-build, required: true, status: pass, evidence: "CI Rust tests job on Linux (desktop crate compiles + tests); local WSL lacks GTK/WebKit (no sudo)" }
   - { id: extracted-cli-macos-linux, required: true, status: pending, evidence: "candidate workflow archives on macOS/Linux (release workflow, tag-gated)" }
   - { id: native-probes-macos-linux, required: true, status: pass, evidence: "CI run 50242167155: Linux verify:sandbox (bubblewrap) + macOS Verify job green on candidate" }
@@ -52,8 +52,10 @@ measurements:
   - { name: fs-edit-10k-lines, samples: 15, p50_ms: 19.5, p95_ms: 26.5, failures: 0 }
   - { name: journal-append-2kib, samples: 50, p50_ms: 2.3, p95_ms: 4.4, failures: 0 }
   - { name: sidecar-spawn-to-session, samples: 5, p50_ms: 813, p95_ms: 1024, failures: 0 }
-  - { name: repomap-10k-cold, samples: null, p50_ms: 3103, p95_ms: 3730, failures: 0 }
-  - { name: repomap-10k-warm, samples: null, p50_ms: 2803, p95_ms: 2836, failures: 0 }
+  - { name: repomap-10k-cold, samples: 5, p50_ms: 3991, p95_ms: 4066, failures: 0 }
+  - { name: repomap-10k-warm, samples: 5, p50_ms: 1071, p95_ms: 1261, failures: 0 }
+  - { name: tui-slash-first-list, samples: 100, p50_ms: 0.03, p95_ms: 0.12, failures: 0 }
+  - { name: tui-input-per-keystroke, samples: 500, p50_ms: 0.03, p95_ms: 0.08, failures: 0 }
 review:
   - { role: core-maintainer, owner: null, reviewer: null, checked_at_utc: null, remaining_risk: "hosted CI + packaged journeys pending" }
   - { role: security-reviewer, owner: null, reviewer: null, checked_at_utc: null, remaining_risk: "CI probes green on candidate; local managed-shell spawn denial noted; human security sign-off pending" }

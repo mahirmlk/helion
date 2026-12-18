@@ -9,17 +9,19 @@ credentials appear in this evidence.
 | Field | Value |
 |---|---|
 | Version | 0.1.0 (developer preview) |
-| Tested code SHA | `81b3774b817c77a75d69c0241e996ef83034ac64` hosted-green (TUI merge tip); `0dbce3313497d747a2622552502ff69c22653830` locally verified on top (desktop residuals, `update/rc-desktop-residuals`). Earlier verified SHA `5eb1bb67900bf35fdd00a29ddf3e5c3857f28116` remains the pre-TUI evidence base. |
+| Tested code SHA | `d1f4c88fd65f3c2ac31ee88fa1c21879301cd719` (merge into `update/rc-integration`; local gates ran on tree-identical `c5519b6`, hosted CI pending push); `81b3774b817c77a75d69c0241e996ef83034ac64` hosted-green (TUI merge tip); `0dbce3313497d747a2622552502ff69c22653830` locally verified on top (desktop residuals, `update/rc-desktop-residuals`). Earlier verified SHA `5eb1bb67900bf35fdd00a29ddf3e5c3857f28116` remains the pre-TUI evidence base. |
 | Integration line | `update/rc-integration`; rc-01…rc-08 + rc-ci-fixes + rc-desktop-prototype-finish + TUI branches preserved |
 | Tag | none (no release tag cut) |
-| Workflow run | [`50260019115`](https://github.com/mahirmlk/helion/actions/runs/50260019115) — **green** on `81b3774` (full battery incl. TUI suites); [`50242167155`](https://github.com/mahirmlk/helion/actions/runs/50242167155) green on `5eb1bb6`. Hosted rerun on the residuals tip pending push. This record's follow-up edits are doc-only on top. |
+| Workflow run | [`50260019115`](https://github.com/mahirmlk/helion/actions/runs/50260019115) — **green** on `81b3774` (full battery incl. TUI suites); [`50242167155`](https://github.com/mahirmlk/helion/actions/runs/50242167155) green on `5eb1bb6`. Hosted CI for `d1f4c88` pending push. This record's follow-up edits are doc-only on top. |
 | Test host | Windows 11, managed agent shell (see environment notes) |
 | Target of local gates | Windows x64 (native); macOS/Linux evidence pending hosted runs |
 
 ## Decision
 
-**HOLD.** All local gates and the full hosted CI battery pass on the
-candidate SHAs (runs `50242167155` and `50260019115`). The decision stays HOLD until the
+**HOLD.** All local gates pass on the candidate SHA `d1f4c88` (tree
+verified identical to gated `c5519b6`); the full hosted CI battery
+passes on the earlier candidate SHAs (runs `50242167155` and
+`50260019115`), with hosted CI for `d1f4c88` pending push. The decision stays HOLD until the
 remaining release gates pass: signed installers, clean-machine
 install/upgrade/rollback/uninstall journeys (SHIP §10 A01–A12),
 extracted-CLI archives on macOS/Linux from the release workflow,
@@ -32,11 +34,11 @@ timings. No downloadable build is approved by this record.
 |---|---|---|
 | Release-asset validator (`node --test scripts/validate-release-assets.test.mjs`) | pass (2/2) | §9 verification list |
 | Package boundaries (`bun run check:boundaries`) | pass (31 packages, acyclic) | |
-| Biome (`bun run check`) | pass (816 files at `5eb1bb6`); scoped re-check pass at `0dbce33` (397 files: `packages/cli`, `packages/ui`, `apps/desktop/src`) | |
+| Biome (`bun run check`) | pass (816 files at `5eb1bb6`); scoped re-check pass at `c5519b6` (41 files changed by the A–D stack) | |
 | TypeScript: root, evals, desktop (`tsc --noEmit` ×3) | pass | |
 | Sandbox helper build (`bun run build:sandbox-helper`) | pass | |
-| Root test suite (`bun run test`) | pass — 2243 passed, 32 skipped (platform-gated), 210 files at `0dbce33` (2175 passed at `5eb1bb6`) | Skips are platform-gated cases; each needs its matching positive evidence on the applicable platform (§9) |
-| Desktop suite (`bun run test:desktop`) | pass — 554 passed, 69 files at `0dbce33` (547 at `5eb1bb6`); frontend build (`bun run build`) pass | |
+| Root test suite (`bun run test`) | pass — 2270 passed, 32 skipped (platform-gated), 212 files at `c5519b6` (2243 at `0dbce33`, 2175 at `5eb1bb6`) | Skips are platform-gated cases; each needs its matching positive evidence on the applicable platform (§9) |
+| Desktop suite (`bun run test:desktop`) | pass — 557 passed, 69 files at `c5519b6` (554 at `0dbce33`, 547 at `5eb1bb6`); frontend build (`bun run build`) pass | |
 | Rust desktop crate (`cargo test src-tauri`) | pass — 52 passed | incl. session-owner, SEC-07 scope guard, watcher coalescing |
 | Rust sandbox helper (`cargo test native`) | pass — 25 passed | |
 | CLI build (`bun run build:cli`) | pass | |
@@ -62,7 +64,8 @@ timings. No downloadable build is approved by this record.
 | fs-edit 10k-line replace | p95 26.5 ms | retain ≤55 ms — within |
 | Journal append 2 KiB | p95 4.4 ms | retain ≤5 ms — within |
 | Sidecar spawn→session (`ipc-sidecar-startup`) | p50 813 ms, p95 1024 ms (n=5) | p50 ≤900 ms, p95 ≤1.5 s — within |
-| Repo map 10k files (`bench:repomap-10k`) | cold p95 3.73 s, warm p95 2.84 s | cold ≤5 s — within; warm ≤1.5 s target — **not yet met** (incremental warm indexing is §5 step 5, future work) |
+| Repo map 10k files (`bench:repomap-10k`) | cold p50 3.99 s / p95 4.07 s, warm p50 1.07 s / p95 1.26 s (n=5 each, at `c5519b6`; output unchanged: 800 symbols, 21050 bytes) | cold ≤5 s — within; warm ≤1.5 s target — **met** (settled files now trust metadata instead of read+hash; full cache rewrite skipped when unchanged) |
+| TUI slash input path (`bench:input`) | first list p95 0.12 ms (n=100), per-keystroke filter+select p95 0.08 ms (n=500), 49 built-in commands | HELION_TUI §332: first list ≤75 ms, selection ≤33 ms — within (filtering only; key-to-paint needs a real terminal) |
 | Streaming deltas (rc-07 harness, deleted after measurement) | 1000 deltas: 1000 store updates → 1 per frame | event-receipt→visible-text p95 ≤50 ms — packaged measurement pending |
 
 Benchmarks are informational CI steps; packaged-app launch and
