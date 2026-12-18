@@ -9,10 +9,10 @@ credentials appear in this evidence.
 | Field | Value |
 |---|---|
 | Version | 0.1.0 (developer preview) |
-| Tested code SHA | `568d26e064960276d4ebaf6d4d962614fc95b5db` (`update/rc-integration`, merge of `update/rc-ci-fixes`) |
+| Tested code SHA | `6a03d541333d2ccefe66e4f472d1b9c2c04688b3` (`update/rc-integration`, incl. the two-phase journal-flush race fix) |
 | Integration line | `update/rc-integration`; rc-01…rc-08 + rc-ci-fixes branches preserved |
 | Tag | none (no release tag cut) |
-| Workflow run | [`49809551607`](https://github.com/mahirmlk/helion/actions/runs/49809551607) — **green** on the tested SHA (Verify Linux, Verify Windows, Verify macOS, Rust tests, Desktop lint & test). This record's follow-up edits are doc-only on top. |
+| Workflow run | [`49812615580`](https://github.com/mahirmlk/helion/actions/runs/49812615580) — **green** on the tested SHA (Verify Linux, Verify Windows, Verify macOS, Rust tests, Desktop lint & test; macOS job needed two re-runs to acquire a runner — capacity, not failures). This record's follow-up edits are doc-only on top. |
 | Test host | Windows 11, managed agent shell (see environment notes) |
 | Target of local gates | Windows x64 (native); macOS/Linux evidence pending hosted runs |
 
@@ -48,8 +48,8 @@ timings. No downloadable build is approved by this record.
 | Evals v3 | pass — 4/4 | |
 | Evals v4 | pass — 2/2 | |
 | Windows release isolation gate (`verify-windows-appcontainer.ps1` + `require-windows-release-isolation.mjs`, default TEMP) | pass — profile create/remove, workspace write allowed, sibling read/write denied, hard-link escape refused, loopback denied without network capability | |
-| `bun run verify:sandbox` | pass on CI (Linux + Windows jobs, run `49809551607`). Locally under the managed shell the AppContainer probe is denied (0x80070005) when spawned through bun/node — 0 verified / 18 unverified / 0 failed here — while the dedicated isolation gate above passes; superseded by CI evidence on the candidate | |
-| Security eval (`bun run evals:security`) | pass on CI (Linux docker suite in run `49809551607`, all 11 cases verified incl. cancellation). Locally 10/10 verified + 1 unverified (same probe-spawn limitation), 0 violations, 0 escapes | |
+| `bun run verify:sandbox` | pass on CI (Linux + Windows jobs, run `49812615580`). Locally under the managed shell the AppContainer probe is denied (0x80070005) when spawned through bun/node — 0 verified / 18 unverified / 0 failed here — while the dedicated isolation gate above passes; superseded by CI evidence on the candidate | |
+| Security eval (`bun run evals:security`) | pass on CI (Linux docker suite in run `49812615580`, all 11 cases verified incl. cancellation). Locally 10/10 verified + 1 unverified (same probe-spawn limitation), 0 violations, 0 escapes | |
 | Desktop build prep (`node scripts/build-desktop.mjs`) | pass — frontend build + both Tauri external binaries staged and verified (triple, executable, size) | R1 (Windows leg) |
 | `git diff --check` | pass | |
 
@@ -71,7 +71,7 @@ machines and are pending below.
 
 ## Hosted CI evidence
 
-Run [`49809551607`](https://github.com/mahirmlk/helion/actions/runs/49809551607)
+Run [`49812615580`](https://github.com/mahirmlk/helion/actions/runs/49812615580)
 on the tested SHA — all jobs green:
 
 - **Verify (Linux)**: release-asset validation, boundaries, bubblewrap
@@ -94,7 +94,10 @@ Windows timeout-clamp test uses a cmd builtin (external interpreters do
 not launch reliably in the CI AppContainer); sessions journal-flush test
 pins the proactive interval off (100ms timer raced the assertion);
 AppContainer verifier gained an explicit `exit 0` (pwsh 7 propagated the
-isolated curl's exit code after all PASS lines).
+isolated curl's exit code after all PASS lines). A real race found by the
+battery — the journal flush could erase a concurrent cross-process append
+between COMMIT and truncate (15/16 entries) — is fixed with a two-phase
+flush that rewrites only entries past the flushed max sequence.
 
 ## Pending hosted gates (decision blockers)
 
