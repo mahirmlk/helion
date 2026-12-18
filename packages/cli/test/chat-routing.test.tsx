@@ -1,0 +1,202 @@
+import { execFileSync } from 'node:child_process';
+import { promises as fsp } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { Message, ModelProvider } from '@helion/agent-core';
+import { render } from 'ink-testing-library';
+import React from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ChatApp } from '../src/commands/chat.js';
+import { useCliStore } from '../src/state/store.js';
+
+let providerCalls = 0;
+
+function echoProvider(): ModelProvider {
+  return {
+    id: 'test',
+    model: 'echo-1',
+    capabilities: {
+      toolCalling: 'native',
+      streaming: 'sse',
+      maxContextTokens: 4096,
+      supportsImages: false,
+      supportsPromptCache: false,
+    },
+    async *complete(req: { messages: Message[] }) {
+      providerCalls += 1;
+      const last = req.messages[req.messages.length - 1];
+      const text = last && typeof last.content === 'string' ? last.content : '';
+      yield { type: 'text_delta', text: `echo: ${text}` };
+      yield { type: 'message_end', finish_reason: 'stop' };
+      yield { type: 'session_end', reason: 'completed' };
+    },
+    estimateTokens: () => 0,
+    async countTokens() {
+      return 0;
+    },
+  } as unknown as ModelProvider;
+}
+
+function resetStore(cwd: string): void {
+  // The store is a process singleton shared across tests in this file:
+  // reset every field the app gates input on, or a previous test's overlay
+  // leaks in and silently disables the keyboard listener.
+  useCliStore
+    .getState()
+    .reset({ sessionId: 'sess-initial', model: 'echo-1', providerId: 'test', cwd });
+  useCliStore.setState({
+    running: false,
+    input: '',
+    cursorPos: 0,
+    autocompleteMode: null,
+    autocompleteSelectedIdx: 0,
+    exitReason: null,
+    pendingPermission: null,
+    pendingPlan: null,
+    executingPlan: false,
+    overlay: 'none',
+    showSessions: false,
+    showExplorer: false,
+    showContext: false,
+    planMode: false,
+  });
+}
+
+function mount(cwd: string) {
+  resetStore(cwd);
+  return render(
+    React.createElement(ChatApp, {
+      initialMessages: [],
+      provider: echoProvider(),
+      tools: [],
+      systemPrompt: 'sys',
+      cwd,
+      env: {},
+    }),
+  );
+}
+
+// ink-testing-library stdin delivers one write per event; send one
+// printable key per event like a real terminal. The app registers its
+// keyboard listeners in effects after first paint, so settle first —
+// keys sent immediately after mount are dropped.
+async function typeKeys(stdin: { write(s: string): void }, text: string): Promise<void> {
+  await new Promise((r) => setTimeout(r, 50));
+  for (const ch of text) {
+    stdin.write(ch);
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
+const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 30));
+
+let workspaces: string[] = [];
+
+async function tempWorkspace(prefix: string): Promise<string> {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), prefix));
+  workspaces.push(dir);
+  return dir;
+}
+
+beforeEach(() => {
+  providerCalls = 0;
+  workspaces = [];
+});
+
+afterEach(async () => {
+  for (const dir of workspaces) {
+    await fsp.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+});
+
+describe('ChatApp slash routing (HELION_TUI §2/§4)', () => {
+  it('/n + Enter creates exactly one new session and does not exit', async () => {
+    const cwd = await tempWorkspace('helion-route-');
+    const view = mount(cwd);
+    await typeKeys(view.stdin, '/n');
+    view.stdin.write('\r');
+    await vi.waitFor(() => {
+      expect(useCliStore.getState().sessionId).not.toBe('sess-initial');
+    });
+    expect(useCliStore.getState().exitReason).toBeNull();
+    expect(view.lastFrame()).toContain('new session');
+    view.unmount();
+  });
+
+  it('/ca is a menu candidate and Tab fills the canonical command', async () => {
+    const cwd = await tempWorkspace('helion-route-');
+    const view = mount(cwd);
+    await typeKeys(view.stdin, '/ca');
+    await tick();
+    expect(view.lastFrame()).toContain('context-add');
+    view.stdin.write('\t');
+    await tick();
+    expect(useCliStore.getState().input).toBe('/context-add ');
+    view.unmount();
+  });
+
+  it('/HELP + Enter opens help; Escape restores the prompt', async () => {
+    const cwd = await tempWorkspace('helion-route-');
+    const view = mount(cwd);
+    await typeKeys(view.stdin, '/HELP');
+    view.stdin.write('\r');
+    await vi.waitFor(() => {
+      expect(useCliStore.getState().overlay).toBe('help');
+      expect(view.lastFrame()).toContain('Shortcuts');
+    });
+    view.stdin.write('\u001b');
+    await tick();
+    expect(useCliStore.getState().input).toBe('');
+    expect(providerCalls).toBe(0);
+    view.unmount();
+  });
+
+  it('lone slash + Enter never calls the model', async () => {
+    const cwd = await tempWorkspace('helion-route-');
+    const view = mount(cwd);
+    await typeKeys(view.stdin, '/');
+    view.stdin.write('\r');
+    await tick();
+    await tick();
+    expect(providerCalls).toBe(0);
+    expect(useCliStore.getState().input).toBe('/');
+    view.unmount();
+  });
+
+  it('unknown command keeps the draft and explains', async () => {
+    const cwd = await tempWorkspace('helion-route-');
+    const view = mount(cwd);
+    await typeKeys(view.stdin, '/hepl');
+    view.stdin.write('\r');
+    await vi.waitFor(() => {
+      expect(view.lastFrame()).toContain('Unknown command /hepl');
+    });
+    expect(useCliStore.getState().input).toBe('/hepl');
+    expect(providerCalls).toBe(0);
+    view.unmount();
+  });
+
+  it('/git-commit previews, and Escape stages nothing', async () => {
+    const cwd = await tempWorkspace('helion-git-');
+    execFileSync('git', ['init', '-q'], { cwd });
+    execFileSync('git', ['config', 'user.email', 't@example.com'], { cwd });
+    execFileSync('git', ['config', 'user.name', 'T'], { cwd });
+    await fsp.writeFile(path.join(cwd, 'a.txt'), 'hello\n', 'utf8');
+
+    const view = mount(cwd);
+    await typeKeys(view.stdin, '/git-commit add a');
+    view.stdin.write('\r');
+    await vi.waitFor(() => {
+      expect(view.lastFrame()).toContain('Stage all changes');
+    });
+    view.stdin.write('\u001b');
+    await tick();
+    const staged = execFileSync('git', ['diff', '--cached', '--name-only'], {
+      cwd,
+      encoding: 'utf8',
+    });
+    expect(staged.trim()).toBe('');
+    expect(useCliStore.getState().input).toBe('/git-commit add a');
+    view.unmount();
+  });
+});
