@@ -509,15 +509,19 @@ mod tests {
     use super::*;
 
     fn tempdir() -> std::path::PathBuf {
-        let p = std::env::temp_dir().join(format!(
-            "helion_fs_test_{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&p).unwrap();
-        p
+        // Under the DSH sandbox the system temp dir may not be writable by
+        // test binaries; fall back to a temp dir under the crate's target dir.
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let p = std::env::temp_dir().join(format!("helion_fs_test_{stamp}"));
+        if std::fs::create_dir_all(&p).is_ok() {
+            return p;
+        }
+        let fallback = PathBuf::from(format!("target/test-temp-{stamp}"));
+        std::fs::create_dir_all(&fallback).unwrap();
+        fallback
     }
 
     #[tokio::test]
@@ -662,16 +666,24 @@ mod tests {
     #[tokio::test]
     async fn path_escape_blocked() {
         let dir = tempdir();
-        let outside = std::env::temp_dir().join(format!(
-            "outside_{}.txt",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        // Canonicalise first so the `../` in the relative path really leaves
+        // the jail (a relative dir would keep `..` inside it).
+        let dir_abs = std::fs::canonicalize(&dir).unwrap();
+        let outside = dir_abs
+            .parent()
+            .map(|p| {
+                p.join(format!(
+                    "outside_{}.txt",
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap()
+                        .as_nanos()
+                ))
+            })
+            .unwrap();
         std::fs::write(&outside, "nope").unwrap();
         let result = read_file_in_root(
-            dir.display().to_string(),
+            dir_abs.display().to_string(),
             format!("../{}", outside.file_name().unwrap().to_string_lossy()),
         )
         .await;
