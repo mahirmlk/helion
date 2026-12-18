@@ -9,16 +9,20 @@ describe('<WelcomePanel />', () => {
       React.createElement(WelcomePanel, {
         cwd: '/workspace/helion',
         sessionId: 'sess_1234567890',
+        model: 'test-model',
+        providerId: 'test-provider',
+        width: 108,
+        rows: 28,
       }),
     );
     const frame = lastFrame();
-    // Half-block wordmark: "hel" (muted) + "ion" (bold), with
-    // the logo accent dot pushed right so it sits above the final letter.
-    expect(frame).toContain('█▄▄█');
-    expect(frame).toContain('█▀▀█');
-    expect(frame).toContain('Sessions');
-    expect(frame).toContain('Project     helion');
-    // the old pixelated block logo is gone
-    expect(frame).not.toContain('████');
+    // HELION_TUI §3: the foreground lion mask replaces the old shadowed
+    // wordmark; workspace context sits beside it, prompt below.
+    expect(frame).toContain('▄');
+    expect(frame).toContain('test-model');
+    expect(frame).toContain('Workspace');
+    expect(frame).toContain('Saved sessions will appear here.');
+    expect(frame).not.toContain('█▄▄█'); // old pixel wordmark is gone
+    expect(frame).not.toContain('Memory'); // no fake health line
   });
 });

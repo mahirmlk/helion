@@ -13,6 +13,39 @@ const PC_MAP: Record<ThemeColorName, (s: string) => string> = {
   gray: pc.gray,
 };
 
+/**
+ * Valid Ink color values (ANSI color names or hex) per semantic token.
+ * Ink components must pass these to `color`/`backgroundColor` — never a
+ * picocolors-formatted string such as `theme.textPrimary('')`, which is an
+ * ANSI escape sequence, not a color (HELION_TUI.md §2/§3).
+ */
+export type InkPalette = {
+  brand: string;
+  user: string;
+  assistant: string;
+  tool: string;
+  read: string;
+  write: string;
+  shell: string;
+  network: string;
+  error: string;
+  success: string;
+  warn: string;
+  dim: string;
+  accent: string;
+  accentSecondary: string;
+  border: string;
+  panelBg: string;
+  panelBorder: string;
+  panelHighlight: string;
+  footerBg: string;
+  footerFg: string;
+  footerAccent: string;
+  textPrimary: string;
+  textSecondary: string;
+  textMuted: string;
+};
+
 export type CliTheme = {
   brand: (s: string) => string;
   user: (s: string) => string;
@@ -40,6 +73,8 @@ export type CliTheme = {
   textPrimary: (s: string) => string;
   textSecondary: (s: string) => string;
   textMuted: (s: string) => string;
+  /** Raw Ink colors per token (see InkPalette). Resolved once per theme. */
+  ink: InkPalette;
   userTag: string;
   assistantTag: string;
   toolTag: string;
@@ -76,6 +111,32 @@ export function toCliTheme(theme: HelionTheme): CliTheme {
     textPrimary: PC_MAP[c.textPrimary],
     textSecondary: PC_MAP[c.textSecondary],
     textMuted: PC_MAP[c.textMuted],
+    ink: {
+      brand: c.brand,
+      user: c.user,
+      assistant: c.assistant,
+      tool: c.tool,
+      read: c.read,
+      write: c.write,
+      shell: c.shell,
+      network: c.network,
+      error: c.error,
+      success: c.success,
+      warn: c.warn,
+      dim: c.dim,
+      accent: c.accent,
+      accentSecondary: c.accentSecondary,
+      border: c.border,
+      panelBg: c.panelBg,
+      panelBorder: c.panelBorder,
+      panelHighlight: c.panelHighlight,
+      footerBg: c.footerBg,
+      footerFg: c.footerFg,
+      footerAccent: c.footerAccent,
+      textPrimary: c.textPrimary,
+      textSecondary: c.textSecondary,
+      textMuted: c.textMuted,
+    },
     userTag: theme.tags.userTag,
     assistantTag: theme.tags.assistantTag,
     toolTag: theme.tags.toolTag,

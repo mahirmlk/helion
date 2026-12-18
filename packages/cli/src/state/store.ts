@@ -128,7 +128,15 @@ export type CliState = {
   }> | null;
   /** Whether an approved plan is currently executing its steps. */
   executingPlan: boolean;
-  overlay: 'none' | 'command-palette' | 'search' | 'diff' | 'help' | 'workspace';
+  overlay:
+    | 'none'
+    | 'command-palette'
+    | 'search'
+    | 'transcript-search'
+    | 'model-picker'
+    | 'diff'
+    | 'help'
+    | 'workspace';
   /** Inline autocomplete mode: null = off, 'slash' = / commands, 'agent' = @ subagents */
   autocompleteMode: null | 'slash' | 'agent';
   phase: AgentPhase;
@@ -285,7 +293,12 @@ export const useCliStore = create<CliState>((set, get) => ({
   cycleModel: () => {
     const cycle = get().modelCycle;
     if (cycle.length < 2) return null;
-    const idx = cycle.findIndex((e) => e.model === get().model);
+    // Identity is (providerId, model): the same model name on two providers
+    // must not collapse to the first position match.
+    const exactIdx = cycle.findIndex(
+      (e) => e.model === get().model && e.providerId === get().providerId,
+    );
+    const idx = exactIdx === -1 ? cycle.findIndex((e) => e.model === get().model) : exactIdx;
     const next = cycle[(idx + 1 + cycle.length) % cycle.length]!;
     set({ model: next.model, providerId: next.providerId });
     return next;
