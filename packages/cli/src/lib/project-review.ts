@@ -51,9 +51,7 @@ async function hookEvents(file: string): Promise<{ present: boolean; events: str
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
       return { present: true, events: [] };
     }
-    const events = Object.keys(parsed).filter((k) =>
-      (HOOK_KEYS as readonly string[]).includes(k),
-    );
+    const events = Object.keys(parsed).filter((k) => (HOOK_KEYS as readonly string[]).includes(k));
     return { present: true, events: events.sort() };
   } catch {
     return { present: true, events: [] };
@@ -97,7 +95,7 @@ export async function buildProjectReview(cwd: string): Promise<ProjectReviewSnap
   const projectAllowed = process.env.HELION_ALLOW_PROJECT_HOOKS === '1';
 
   const loaded = await loadModelsConfig();
-  const resolved = resolveEnvInterpolation(loaded.config);
+  const resolved = resolveEnvInterpolation(loaded.config, loaded.providers);
   const defaultSlot = resolved.config.default;
   const providerEntry = resolved.providers[defaultSlot.providerId];
   const host = endpointHost(providerEntry?.baseURL);

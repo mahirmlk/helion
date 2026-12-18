@@ -173,6 +173,34 @@ export async function getSession(cwd: string, id: string): Promise<SessionFile |
   };
 }
 
+/** Redacted pre-session review snapshot (HELION_SHIP §7.2). */
+export type ProjectReviewSnapshot = {
+  cwd: string;
+  rules: {
+    sources: Array<{ path: string; present: boolean }>;
+    active: { source: string; trusted: boolean; digestShort: string; truncated: boolean } | null;
+  };
+  hooks: {
+    user: { present: boolean; events: string[] };
+    project: { present: boolean; allowed: boolean; events: string[] };
+  };
+  endpoint: {
+    providerId: string;
+    model: string;
+    host: string | null;
+    source: string;
+    sourcePath: string | null;
+  };
+  permissions: {
+    sources: Array<{ kind: string; applied: boolean; file: string | null }>;
+  };
+  trust: { state: 'trusted' | 'untrusted' | 'not-configured'; fingerprintShort: string | null };
+};
+
+export async function getProjectReview(cwd: string): Promise<ProjectReviewSnapshot> {
+  return invoke<ProjectReviewSnapshot>('get_project_review', { cwd });
+}
+
 export async function deleteSession(cwd: string, id: string): Promise<boolean> {
   return invoke<boolean>('delete_session', { cwd, id });
 }

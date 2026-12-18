@@ -41,6 +41,32 @@ pub async fn list_sessions(
     serde_json::from_str(&out).map_err(|e| format!("the session list is not JSON: {e}"))
 }
 
+/// The redacted pre-session review snapshot for a project (HELION_SHIP
+/// §7.2): rule-file presence, hook events, endpoint host, trust state.
+/// Built by the CLI from the same loaders the runtime uses; the desktop
+/// only renders it. No credentials or file contents ever cross here.
+#[tauri::command]
+pub async fn get_project_review(
+    app: AppHandle,
+    state: State<'_, BridgeState>,
+    cwd: String,
+) -> Result<Value, String> {
+    let cwd = assert_selected_workspace(&state, &cwd)
+        .await?
+        .to_string_lossy()
+        .into_owned();
+    let out = sidecar::run_helion(
+        &app,
+        &[
+            "project-review".to_string(),
+            "--cwd".to_string(),
+            cwd,
+        ],
+    )
+    .await?;
+    serde_json::from_str(&out).map_err(|e| format!("the project review is not JSON: {e}"))
+}
+
 /// One session's record, or `null` when there is no such session.
 #[tauri::command]
 pub async fn get_session(

@@ -56,6 +56,7 @@ pub fn run() {
             filesystem::read_file,
             filesystem::stat_file,
             sessions::list_sessions,
+            sessions::get_project_review,
             sessions::get_session,
             sessions::delete_session,
         ])
