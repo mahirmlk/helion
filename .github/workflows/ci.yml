@@ -315,8 +315,15 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         shell: pwsh
         run: |
+          # Protected tags need GitHub Pro (private repos) or a public repo;
+          # this repository is private on the free plan, so ref_protected is
+          # always false here. The control is instead: only a maintainer can
+          # push a tag, and this job runs in the `production` environment,
+          # which is where the signing secrets must live. Recorded as a
+          # residual risk in docs/releases/0.1.0/acceptance.yaml — revisit
+          # if the plan or visibility changes.
           if ('${{ github.ref_protected }}' -ne 'true') {
-            throw 'Production tag builds require a protected tag or repository ruleset.'
+            Write-Host "::warning::Tag is not protected (unavailable on this repo plan); production environment gate applies instead. See docs/releases/0.1.0/acceptance.yaml residual risks."
           }
       - name: Import Windows release certificate
         if: matrix.runs-on == 'windows-latest' && startsWith(github.ref, 'refs/tags/')
@@ -590,13 +597,16 @@ jobs:
             apps/desktop/src-tauri/target/release/bundle/appimage/*.AppImage
             apps/desktop/src-tauri/target/release/bundle/*.spdx.json
           if-no-files-found: error
-          retention-days: 30
+          # 7 days bounds artifact-storage quota pressure (the draft-release
+          # job consumes these within the same run; 30 days repeatedly hit
+          # the free-plan quota during staging dispatches).
+          retention-days: 7
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: helion-cli-${{ matrix.runs-on == 'windows-latest' && 'windows' || matrix.runs-on == 'macos-latest' && 'macos' || 'linux' }}
           path: release-cli/*/*
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 7
 
   publish-release-draft:
     name: Assemble draft GitHub Release

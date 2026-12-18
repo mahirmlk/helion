@@ -47,6 +47,21 @@ function Invoke-SmokeProcess {
   }
 }
 
+function Assert-RemovedSoon {
+  param(
+    [Parameter(Mandatory)][string]$Path,
+    [Parameter(Mandatory)][string]$Label,
+    [int]$TimeoutSeconds = 15
+  )
+  # Uninstallers delete the main executable asynchronously (and AV scanners
+  # can hold fresh binaries briefly), so poll instead of asserting instantly.
+  $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+  while (Test-Path -LiteralPath $Path) {
+    if ([DateTime]::UtcNow -ge $deadline) { throw $Label }
+    Start-Sleep -Milliseconds 100
+  }
+}
+
 if ([string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) {
   throw 'RUNNER_TEMP is required so the installer uses a disposable location.'
 }
@@ -136,30 +151,26 @@ try {
   Write-Output 'NSIS uninstaller completed.'
   $installationMayExist = $false
 
-  if (Test-Path -LiteralPath $desktopExecutable) {
-    throw 'Uninstall left the Desktop executable behind.'
-  }
-  if (Test-Path -LiteralPath $sidecarExecutable) {
-    throw 'Uninstall left the CLI sidecar behind.'
-  }
-  if (Test-Path -LiteralPath $sandboxHelper) {
-    throw 'Uninstall left the Windows sandbox helper behind.'
-  }
+  Assert-RemovedSoon -Path $desktopExecutable -Label 'Uninstall left the Desktop executable behind.'
+  Assert-RemovedSoon -Path $sidecarExecutable -Label 'Uninstall left the CLI sidecar behind.'
+  Assert-RemovedSoon -Path $sandboxHelper -Label 'Uninstall left the Windows sandbox helper behind.'
   if (Test-Path -LiteralPath $installDirectory) {
-    $leftoverFiles = @(
-      Get-ChildItem -LiteralPath $installDirectory -File -Force -Recurse -ErrorAction Stop
-    )
+    $deadline = [DateTime]::UtcNow.AddSeconds(15)
+    $leftoverFiles = @()
+    while ([DateTime]::UtcNow -lt $deadline) {
+      $leftoverFiles = @(
+        Get-ChildItem -LiteralPath $installDirectory -File -Force -Recurse -ErrorAction Stop
+      )
+      if ($leftoverFiles.Count -eq 0) { break }
+      Start-Sleep -Milliseconds 100
+    }
     if ($leftoverFiles.Count -gt 0) {
       throw "Uninstall left files in the install directory: $($leftoverFiles.FullName -join ', ')"
     }
   }
-  if (Test-Path $uninstallKey) {
-    throw 'Uninstall left the Add/Remove Programs entry behind.'
-  }
+  Assert-RemovedSoon -Path $uninstallKey -Label 'Uninstall left the Add/Remove Programs entry behind.'
   foreach ($shortcut in @($desktopShortcut, $startMenuShortcut, $startMenuFolderShortcut)) {
-    if (Test-Path -LiteralPath $shortcut) {
-      throw "Uninstall left a shortcut behind: $shortcut"
-    }
+    Assert-RemovedSoon -Path $shortcut -Label "Uninstall left a shortcut behind: $shortcut"
   }
 } finally {
   if ($installationMayExist) {

@@ -47,6 +47,21 @@ function Invoke-SmokeProcess {
   }
 }
 
+function Assert-RemovedSoon {
+  param(
+    [Parameter(Mandatory)][string]$Path,
+    [Parameter(Mandatory)][string]$Label,
+    [int]$TimeoutSeconds = 15
+  )
+  # Uninstallers can defer deletion of locked fresh binaries, so poll
+  # instead of asserting instantly after the uninstaller exits.
+  $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+  while (Test-Path -LiteralPath $Path) {
+    if ([DateTime]::UtcNow -ge $deadline) { throw $Label }
+    Start-Sleep -Milliseconds 100
+  }
+}
+
 if ([string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) {
   throw 'RUNNER_TEMP is required so the MSI smoke uses a disposable location.'
 }
@@ -170,16 +185,12 @@ try {
 }
 
 foreach ($file in @($desktopExecutable, $sidecarExecutable, $sandboxHelper)) {
-  if (Test-Path -LiteralPath $file) {
-    throw "MSI uninstall left an installed binary behind: $file"
-  }
+  Assert-RemovedSoon -Path $file -Label "MSI uninstall left an installed binary behind: $file"
 }
 foreach ($root in $uninstallRoots) {
   if (Test-Path $root) {
     $productRegistration = Join-Path $root $productCode
-    if (Test-Path -LiteralPath $productRegistration) {
-      throw "MSI uninstall left its product registration behind: $productRegistration"
-    }
+    Assert-RemovedSoon -Path $productRegistration -Label "MSI uninstall left its product registration behind: $productRegistration"
     $remainingHelion = Get-ChildItem $root | ForEach-Object {
       $entry = Get-ItemProperty -LiteralPath $_.PSPath -ErrorAction SilentlyContinue
       if ($entry.DisplayName -like 'Helion*') { $entry.DisplayName }
@@ -190,11 +201,17 @@ foreach ($root in $uninstallRoots) {
   }
 }
 if (Test-Path -LiteralPath $installDirectory) {
-  $leftoverFiles = @(
-    Get-ChildItem -LiteralPath $installDirectory -File -Force -Recurse -ErrorAction Stop
-  )
+  $deadline = [DateTime]::UtcNow.AddSeconds(15)
+  $leftoverFiles = @()
+  while ([DateTime]::UtcNow -lt $deadline) {
+    $leftoverFiles = @(
+      Get-ChildItem -LiteralPath $installDirectory -File -Force -Recurse -ErrorAction Stop
+    )
+    if ($leftoverFiles.Count -eq 0) { break }
+    Start-Sleep -Milliseconds 100
+  }
   if ($leftoverFiles.Count -gt 0) {
     throw "MSI uninstall left files in the install directory: $($leftoverFiles.FullName -join ', ')"
   }
-  throw "MSI uninstall left the install directory behind: $installDirectory"
+  Assert-RemovedSoon -Path $installDirectory -Label "MSI uninstall left the install directory behind: $installDirectory"
 }
