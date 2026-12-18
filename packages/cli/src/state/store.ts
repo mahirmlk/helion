@@ -128,7 +128,15 @@ export type CliState = {
   }> | null;
   /** Whether an approved plan is currently executing its steps. */
   executingPlan: boolean;
-  overlay: 'none' | 'command-palette' | 'search' | 'diff' | 'help' | 'workspace';
+  overlay:
+    | 'none'
+    | 'command-palette'
+    | 'search'
+    | 'transcript-search'
+    | 'model-picker'
+    | 'diff'
+    | 'help'
+    | 'workspace';
   /** Inline autocomplete mode: null = off, 'slash' = / commands, 'agent' = @ subagents */
   autocompleteMode: null | 'slash' | 'agent';
   phase: AgentPhase;

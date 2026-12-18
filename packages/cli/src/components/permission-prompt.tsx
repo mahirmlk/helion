@@ -26,10 +26,13 @@ export function PermissionPrompt({ onResolved }: PermissionPromptProps) {
   const theme = useTheme();
   const pending = useCliStore((s) => s.pendingPermission);
   const resolve = useCliStore((s) => s.resolvePermission);
-  const [selected, setSelected] = useState<0 | 1 | 2 | 3>(0);
+  // Deny (index 2) is the pre-selected choice: a buffered Enter from the
+  // previous screen must never approve anything by default.
+  const [selected, setSelected] = useState<0 | 1 | 2 | 3>(2);
 
   useInput((raw, key) => {
     if (!pending) return;
+    if (key.escape) return resolveDecision(2);
     const keyChar = raw.toLowerCase();
     const shortcutIndex = permissionIndexForShortcut(keyChar);
     if (shortcutIndex !== null) return resolveDecision(shortcutIndex);
@@ -44,7 +47,7 @@ export function PermissionPrompt({ onResolved }: PermissionPromptProps) {
 
   const pendingId = pending?.id;
   useEffect(() => {
-    if (pendingId !== undefined) setSelected(0);
+    if (pendingId !== undefined) setSelected(2);
   }, [pendingId]);
 
   if (!pending) return null;

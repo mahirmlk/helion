@@ -142,7 +142,7 @@ describe('ChatApp slash routing (HELION_TUI §2/§4)', () => {
     view.stdin.write('\r');
     await vi.waitFor(() => {
       expect(useCliStore.getState().overlay).toBe('help');
-      expect(view.lastFrame()).toContain('Shortcuts');
+      expect(view.lastFrame()).toContain('Toggle / dismiss');
     });
     view.stdin.write('\u001b');
     await tick();
@@ -194,6 +194,43 @@ describe('ChatApp slash routing (HELION_TUI §2/§4)', () => {
     view.stdin.write('\r');
     await vi.waitFor(() => {
       expect(view.lastFrame()).toContain('no context files');
+    });
+    view.unmount();
+  });
+
+  it('/clear asks first; Escape keeps the session (C03)', async () => {
+    const cwd = await tempWorkspace('helion-clear-');
+    const view = mount(cwd);
+    await typeKeys(view.stdin, '/clear');
+    view.stdin.write('\r');
+    await vi.waitFor(() => {
+      expect(view.lastFrame()).toContain('Run /clear?');
+    });
+    view.stdin.write('\u001b');
+    await tick();
+    expect(useCliStore.getState().sessionId).toBe('sess-initial');
+    view.unmount();
+  });
+
+  it('Ctrl+F opens transcript search, Ctrl+O opens the model picker', async () => {
+    const cwd = await tempWorkspace('helion-keys-');
+    const view = mount(cwd);
+    await tick();
+    view.stdin.write('\u0006'); // Ctrl+F
+    await vi.waitFor(() => {
+      expect(useCliStore.getState().overlay).toBe('transcript-search');
+    });
+    // Let the overlay component commit + register its keyboard listener
+    // before sending Escape, or the keypress lands in the commit gap.
+    await new Promise((r) => setTimeout(r, 150));
+    view.stdin.write('\u001b');
+    await vi.waitFor(() => {
+      expect(useCliStore.getState().overlay).toBe('none');
+    });
+    view.stdin.write('\u000f'); // Ctrl+O
+    await vi.waitFor(() => {
+      expect(useCliStore.getState().overlay).toBe('model-picker');
+      expect(view.lastFrame()).toContain('Switch model');
     });
     view.unmount();
   });

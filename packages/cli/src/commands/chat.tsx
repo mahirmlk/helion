@@ -42,6 +42,7 @@ import { HelpOverlay } from '../components/help-overlay.jsx';
 import { InputBox } from '../components/input-box.jsx';
 import { ThreePanelLayout } from '../components/layout.jsx';
 import { MessageStream } from '../components/message-stream.jsx';
+import { ModelPicker } from '../components/model-picker.jsx';
 import {
   describePermission,
   describePermissionArguments,
@@ -49,6 +50,7 @@ import {
 import { PermissionPrompt } from '../components/permission-prompt.jsx';
 import { PlanPrompt } from '../components/plan-prompt.jsx';
 import { SessionsPanel } from '../components/sessions-panel.jsx';
+import { TranscriptSearch } from '../components/transcript-search.jsx';
 import { WelcomePanel, type WelcomePanelProps } from '../components/welcome-panel.jsx';
 import { WorkspacePanel } from '../components/workspace-panel.jsx';
 import { useAgent } from '../hooks/use-agent.js';
@@ -336,6 +338,17 @@ export function ChatApp(opts: ChatAppOptions) {
   const clearDiffs = useCliStore((s) => s.clearDiffs);
   const [historyNav, setHistoryNav] = useState<HistoryNav>({ list: [], idx: null, draft: '' });
   const [doctorOutput, setDoctorOutput] = useState<string | null>(null);
+  const [resultTitle, setResultTitle] = useState('result');
+  const [resultOffset, setResultOffset] = useState(0);
+  const [sessionsList, setSessionsList] = useState<
+    readonly { id: string; title: string; updatedAt: number; pinned?: boolean | undefined }[]
+  >(opts.recentSessions ?? []);
+  const modelCycle = useCliStore((s) => s.modelCycle);
+  const showResult = (title: string, text: string): void => {
+    setResultTitle(title);
+    setResultOffset(0);
+    setDoctorOutput(text);
+  };
   const [pendingConfirm, setPendingConfirm] = useState<{
     summary: string;
     execute: () => Promise<void>;
@@ -514,6 +527,7 @@ export function ChatApp(opts: ChatAppOptions) {
       'searchConversation',
       'showDiff',
       'switchWorkspace',
+      'switchModel',
       'interrupt',
       'exit',
     ]);
@@ -527,12 +541,19 @@ export function ChatApp(opts: ChatAppOptions) {
         setOverlay('command-palette');
         break;
       case 'globalSearch':
-      case 'searchConversation':
         if (overlay !== 'none') {
           setOverlay('none');
           break;
         }
         setOverlay('search');
+        break;
+      case 'searchConversation':
+        // Ctrl+F scopes to this transcript; Ctrl+K above stays global.
+        if (overlay !== 'none') {
+          setOverlay('none');
+          break;
+        }
+        setOverlay('transcript-search');
         break;
       case 'showDiff':
         if (overlay !== 'none') {
@@ -599,7 +620,7 @@ export function ChatApp(opts: ChatAppOptions) {
           pushInfo('cannot switch sessions while a run is in progress');
           break;
         }
-        const list = opts.recentSessions ?? [];
+        const list = sessionsList;
         if (list.length === 0) {
           pushInfo('no recent sessions to switch to');
           break;
@@ -623,11 +644,9 @@ export function ChatApp(opts: ChatAppOptions) {
         // Clear the transcript view; session history and context are kept.
         useCliStore.getState().returnHome();
         break;
-      case 'switchModel': {
-        const st = useCliStore.getState();
-        pushInfo(`model: ${st.model} (${st.providerId}) — use /model <name> or /models to switch`);
+      case 'switchModel':
+        setOverlay(overlay === 'model-picker' ? 'none' : 'model-picker');
         break;
-      }
       case 'newSession':
         void runSlashCommand('new', '');
         break;
@@ -711,6 +730,33 @@ export function ChatApp(opts: ChatAppOptions) {
       const st = useCliStore.getState();
       const text = st.input;
       const cursor = st.cursorPos;
+      // A paged result (doctor/mcp) owns scrolling keys while visible.
+      if (doctorOutput && (key.pageUp || key.pageDown || key.upArrow || key.downArrow)) {
+        const total = doctorOutput.split('\n').length;
+        const page = Math.max(3, (termStdout.rows ?? 24) - 14);
+        const delta = key.pageUp ? -page : key.pageDown ? page : key.upArrow ? -1 : 1;
+        setResultOffset((prev) => Math.min(Math.max(0, total - page), Math.max(0, prev + delta)));
+        return;
+      }
+      // The sessions panel owns navigation keys while the composer is empty.
+      if (
+        st.showSessions &&
+        st.overlay === 'none' &&
+        text.length === 0 &&
+        (key.upArrow ||
+          key.downArrow ||
+          key.return ||
+          chunk === 'j' ||
+          chunk === 'k' ||
+          chunk === 'p' ||
+          chunk === 'd' ||
+          chunk === 'J' ||
+          chunk === 'K' ||
+          chunk === 'P' ||
+          chunk === 'D')
+      ) {
+        return;
+      }
       const acMode = st.autocompleteMode;
       // Ink's exported Key type omits home/end; the keybinding layer's
       // InkKeyLike covers them.
@@ -1058,6 +1104,46 @@ export function ChatApp(opts: ChatAppOptions) {
     }
   };
 
+  /** Reload the session list (panel open, pin/delete, resume landing). */
+  const refreshSessions = async (): Promise<void> => {
+    try {
+      setSessionsList(await withStore((s) => s.list()));
+    } catch {
+      // Keep the last known list; /sessions surfaces real read errors.
+    }
+  };
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: panel-open edge is the intentional trigger
+  useEffect(() => {
+    if (showSessions) void refreshSessions();
+  }, [showSessions]);
+
+  const resumeSessionById = (id: string): void => {
+    void runSlashCommand('resume', id);
+  };
+
+  const toggleSessionPin = async (id: string, pinned: boolean): Promise<void> => {
+    try {
+      await withStore((s) => s.setPinned(id, pinned));
+      pushInfo(pinned ? 'session pinned' : 'session unpinned');
+      await refreshSessions();
+    } catch (err) {
+      pushError(messageOf(err));
+    }
+  };
+
+  const deleteSessionById = async (id: string): Promise<void> => {
+    if (id === sessionId) return;
+    try {
+      const removed = await withStore((s) => s.delete(id));
+      if (removed) pushInfo(`deleted session ${id}`);
+      else pushError(`no session found: ${id}`);
+      await refreshSessions();
+    } catch (err) {
+      pushError(messageOf(err));
+    }
+  };
+
   async function handleSubmit(text: string): Promise<boolean> {
     if (exitingRef.current) return false;
     setHistoryNav({ list: [text, ...historyNav.list], idx: null, draft: '' });
@@ -1372,12 +1458,12 @@ export function ChatApp(opts: ChatAppOptions) {
       case 'doctor': {
         const fn = opts.doctorFn ?? (() => runDoctor({ cwd: opts.cwd }));
         const r = await fn();
-        setDoctorOutput(formatReport(r));
+        showResult('doctor', formatReport(r));
         break;
       }
       case 'mcp': {
         const summaries = opts.mcpSummariesProvider ? opts.mcpSummariesProvider() : [];
-        setDoctorOutput(formatMcpList(summaries));
+        showResult('mcp', formatMcpList(summaries));
         break;
       }
       case 'perf': {
@@ -2286,6 +2372,10 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
     showSessions: showSessions || showExplorer,
     showContext,
   });
+  const resultLines = doctorOutput ? doctorOutput.split('\n') : [];
+  const resultPageSize = Math.max(3, termRows - 14);
+  const resultStart = Math.min(resultOffset, Math.max(0, resultLines.length - resultPageSize));
+  const visibleResultLines = resultLines.slice(resultStart, resultStart + resultPageSize);
   const slashMenuItems =
     autocompleteMode === 'slash' ? acCandidates('slash', input, subagents, opts.cwd) : [];
   const menuHint =
@@ -2317,7 +2407,7 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
           cwd={opts.cwd}
           sessionId={sessionId}
           {...(opts.branch ? { branch: opts.branch } : {})}
-          {...(opts.recentSessions ? { recentSessions: opts.recentSessions } : {})}
+          recentSessions={sessionsList}
           toolsCount={opts.tools.length}
           agentsCount={subagents.length}
           disabled={running}
@@ -2344,9 +2434,17 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
       {doctorOutput && (
         <Box flexDirection="column" paddingX={1} marginY={1}>
           <Text color={theme.ink.textPrimary} bold>
-            doctor
+            {resultTitle}
           </Text>
-          <Text color={theme.ink.textSecondary}>{doctorOutput}</Text>
+          {visibleResultLines.map((line, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: paged static lines; index is stable within the page
+            <Text key={i} color={theme.ink.textSecondary}>
+              {line || ' '}
+            </Text>
+          ))}
+          <Text color={theme.ink.textMuted} dimColor>
+            {`PgUp/PgDn scroll · Esc close · ${resultStart + 1}–${resultStart + visibleResultLines.length} of ${resultLines.length}`}
+          </Text>
         </Box>
       )}
       <PermissionPrompt onResolved={() => undefined} />
@@ -2383,7 +2481,11 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
     sessions: showSessions ? (
       <SessionsPanel
         width={panels.sessions}
-        {...(opts.recentSessions ? { sessions: opts.recentSessions } : {})}
+        sessions={sessionsList}
+        focused={overlay === 'none'}
+        onResume={resumeSessionById}
+        onTogglePin={(id, pinned) => void toggleSessionPin(id, pinned)}
+        onDelete={(id) => void deleteSessionById(id)}
       />
     ) : (
       <ExplorerPanel cwd={opts.cwd} width={panels.sessions} interactive={explorerNavActive()} />
@@ -2441,6 +2543,33 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
           }
         }}
         onDismiss={() => setOverlay('none')}
+      />,
+    );
+  }
+
+  if (overlay === 'transcript-search') {
+    return renderLayout(
+      <TranscriptSearch
+        messages={messages}
+        onDismiss={() => setOverlay('none')}
+        onSelect={(match) => {
+          setOverlay('none');
+          pushInfo(`match ${match.index + 1} of ${match.total}: ${match.snippet}`);
+        }}
+      />,
+    );
+  }
+
+  if (overlay === 'model-picker') {
+    return renderLayout(
+      <ModelPicker
+        entries={modelCycle}
+        current={{ model: liveModel, providerId: liveProviderId }}
+        onDismiss={() => setOverlay('none')}
+        onSelect={(entry) => {
+          setOverlay('none');
+          void applyModel(`${entry.providerId}:${entry.model}`);
+        }}
       />,
     );
   }
