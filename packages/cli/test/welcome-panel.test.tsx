@@ -1,14 +1,74 @@
 import { render } from 'ink-testing-library';
 import React from 'react';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { standardLion, tallLion } from '../src/components/brand/lion.js';
+import { Footer } from '../src/components/footer.jsx';
 import { WelcomePanel } from '../src/components/welcome-panel.jsx';
+import { displayWidth } from '../src/lib/display-cells.js';
+import { supportsTruecolor } from '../src/lib/terminal-colors.js';
 import { useCliStore } from '../src/state/store.js';
 
 beforeEach(() => {
-  useCliStore.setState({ input: '', cursorPos: 0, queuedInputs: [] });
+  useCliStore.setState({ input: '', cursorPos: 0, queuedInputs: [], model: 'none' });
 });
 
 describe('WelcomePanel (HELION_TUI §3)', () => {
+  it.each([standardLion, tallLion])(
+    'preserves the right-facing profile and transparent cutouts at $width columns',
+    (lion) => {
+      for (const { mask, runs } of lion.rows) {
+        const rendered = runs.map((run) => run.text).join('');
+        expect(displayWidth(rendered)).toBe(displayWidth(mask));
+        expect(displayWidth(rendered)).toBeLessThanOrEqual(lion.width);
+        for (const run of runs) {
+          if (run.text.trim()) expect(run.color).toBeDefined();
+          if (run.background)
+            expect(mask.slice(run.start, run.start + run.text.length)).toMatch(/^█+$/);
+        }
+      }
+      expect(lion.rows.some((row) => row.mask.trimEnd().length === lion.width)).toBe(true);
+      expect(lion.rows.at(-1)?.mask.trim().length).toBeLessThanOrEqual(2);
+      expect(lion.rows.some((row) => row.runs.some((run) => run.color === '#fff0c8'))).toBe(true);
+    },
+  );
+  it.each([26, 32, 36])('fits the full profile, draft and footer into %i rows', (rows) => {
+    const view = render(
+      <>
+        <WelcomePanel cwd="/proj" sessionId="test" width={120} rows={rows} />
+        <Footer />
+      </>,
+    );
+    const frame = view.lastFrame() ?? '';
+    expect(frame.split('\n').length).toBeLessThanOrEqual(rows);
+    expect(frame).toContain('Ask Helion');
+    expect(frame).toContain('Draft');
+    view.unmount();
+  });
+
+  it('detects Windows Terminal without COLORTERM, honoring monochrome requests', () => {
+    expect(supportsTruecolor({ WT_SESSION: 'wt' })).toBe(true);
+    expect(supportsTruecolor({ WT_SESSION: 'wt', NO_COLOR: '1' })).toBe(false);
+    expect(supportsTruecolor({ COLORTERM: '24bit' })).toBe(true);
+    expect(supportsTruecolor({})).toBe(false);
+  });
+
+  it('hides unused model and token counters while a draft is editable', () => {
+    const view = render(React.createElement(Footer));
+    expect(view.lastFrame()).toContain('Draft');
+    expect(view.lastFrame()).not.toMatch(/none|0 tokens/i);
+    view.unmount();
+  });
+
+  it('keeps the queue count visible on one line with a wide model name', () => {
+    useCliStore.setState({ model: '模型'.repeat(40), queuedInputs: ['hello'] });
+    const view = render(React.createElement(Footer));
+    const frame = view.lastFrame() ?? '';
+    expect(frame).toContain('1 queued');
+    expect(frame).not.toContain('\n');
+    expect(displayWidth(frame)).toBeLessThanOrEqual(100);
+    view.unmount();
+  });
+
   it('full tier shows the lion, live model, branch suffix and stable prompt', () => {
     const view = render(
       React.createElement(WelcomePanel, {
@@ -26,7 +86,7 @@ describe('WelcomePanel (HELION_TUI §3)', () => {
         rows: 28,
       }),
     );
-    const frame = view.lastFrame();
+    const frame = view.lastFrame() ?? '';
     expect(frame).toContain('▄'); // lion half-block glyphs
     expect(frame).toContain('GPT-5.5');
     expect(frame).toContain('Welcome back');
@@ -37,7 +97,7 @@ describe('WelcomePanel (HELION_TUI §3)', () => {
     expect(frame).not.toContain('Describe your mission');
     expect(frame).not.toContain('Memory');
     // Caret precedes the placeholder example.
-    expect(frame.indexOf('█')).toBeLessThan(frame.indexOf('Ask Helion'));
+    expect(frame).toContain('❯ █ Ask Helion');
     view.unmount();
   });
 

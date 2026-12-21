@@ -53,19 +53,22 @@ export function useKeyBindings(onAction: ActionHandler) {
   useInput(handler);
 }
 
+export function shortcutHint(action: string, label: string): string {
+  const binding = getKeyBindingRegistry()
+    .bindings()
+    .find((b) => b.action === action);
+  return binding ? `${formatBinding(binding)} ${label}` : '';
+}
+
 export function useFooterHints(): string[] {
-  const showExplorer = useCliStore((s) => s.showExplorer);
   const overlay = useCliStore((s) => s.overlay);
-  const bindings = getKeyBindingRegistry().bindings();
-
-  const hint = (action: string): string => {
-    const binding = bindings.find((b) => b.action === action);
-    const name = ACTION_LABELS[action] ?? action;
-    return binding ? `${formatBinding(binding)} ${name}` : name;
-  };
-
-  const hints: string[] = [hint('commandPalette'), hint('globalSearch'), hint('switchWorkspace')];
-  if (!showExplorer) hints.push(hint('toggleExplorer'));
-  if (overlay !== 'none') hints.push('Esc Close');
-  return hints;
+  const running = useCliStore((s) => s.running);
+  if (overlay !== 'none') return ['Esc Close'];
+  return [
+    running ? shortcutHint('interrupt', 'Stop') : '',
+    shortcutHint('commandPalette', 'Commands'),
+    shortcutHint('globalSearch', 'Search'),
+    shortcutHint('switchWorkspace', 'Layouts'),
+    shortcutHint('toggleExplorer', 'Files'),
+  ].filter(Boolean);
 }

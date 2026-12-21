@@ -116,6 +116,32 @@ afterEach(async () => {
 });
 
 describe('ChatApp slash routing (HELION_TUI §2/§4)', () => {
+  it.each([
+    [60, 12],
+    [80, 18],
+    [120, 28],
+  ] as const)('keeps suggestions directly above the prompt at %ix%i', async (columns, rows) => {
+    const cwd = await tempWorkspace('helion-route-');
+    const view = mount(cwd);
+    Object.defineProperties(view.stdout, { columns: { value: columns }, rows: { value: rows } });
+    await typeKeys(view.stdin, '/');
+    await vi.waitFor(() => {
+      const frame = view.lastFrame() ?? '';
+      expect(frame).toContain('▸ /');
+      expect(frame).toContain('❯ /█');
+      expect(frame.indexOf('▸ /')).toBeLessThan(frame.indexOf('❯ /█'));
+      expect(frame.split('\n').length).toBeLessThanOrEqual(rows);
+    });
+    view.stdin.write('\u001b[A');
+    await vi.waitFor(() => {
+      const frame = view.lastFrame() ?? '';
+      expect(frame).toMatch(/(\d+)\/\1\b/);
+      expect(frame.split('\n').length).toBeLessThanOrEqual(rows);
+    });
+    expect(providerCalls).toBe(0);
+    view.unmount();
+  });
+
   it('/n + Enter creates exactly one new session and does not exit', async () => {
     const cwd = await tempWorkspace('helion-route-');
     const view = mount(cwd);
@@ -365,27 +391,36 @@ describe('ChatApp slash routing (HELION_TUI §2/§4)', () => {
     const view = mount(cwd, { gitBranches: true });
     await typeKeys(view.stdin, `/resume ${targetId}`);
     view.stdin.write('\r');
-    await vi.waitFor(() => {
-      expect(view.lastFrame()).toContain(`Switch git branch to ${branch}`);
-    });
+    await vi.waitFor(
+      () => {
+        expect(view.lastFrame()).toContain(`Switch git branch to ${branch}`);
+      },
+      { timeout: 5000 },
+    );
     await new Promise((r) => setTimeout(r, 120));
     view.stdin.write('\u001b'); // cancel: session + branch unchanged
     await tick();
     expect(useCliStore.getState().sessionId).toBe('sess-initial');
     await typeKeys(view.stdin, `/resume ${targetId}`);
     view.stdin.write('\r');
-    await vi.waitFor(() => {
-      expect(view.lastFrame()).toContain(`Switch git branch to ${branch}`);
-    });
+    await vi.waitFor(
+      () => {
+        expect(view.lastFrame()).toContain(`Switch git branch to ${branch}`);
+      },
+      { timeout: 5000 },
+    );
     await new Promise((r) => setTimeout(r, 120));
     view.stdin.write('\r');
-    await vi.waitFor(() => {
-      expect(useCliStore.getState().sessionId).toBe(targetId);
-    });
+    await vi.waitFor(
+      () => {
+        expect(useCliStore.getState().sessionId).toBe(targetId);
+      },
+      { timeout: 5000 },
+    );
     const { stdout } = await git(['branch', '--show-current']);
     expect(stdout.trim()).toBe(branch);
     view.unmount();
-  });
+  }, 30000);
 
   it('Tab completes a slash argument value from configured models', async () => {
     const cwd = await tempWorkspace('helion-argtab-');

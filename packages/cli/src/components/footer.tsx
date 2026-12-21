@@ -2,12 +2,12 @@ import { formatTokens } from '@helion/ui';
 import { Box, Text, useStdout } from 'ink';
 import { useFooterHints } from '../hooks/use-keybindings.js';
 import { useTheme } from '../hooks/use-theme.js';
-import { displayWidth } from '../lib/display-cells.js';
+import { displayWidth, truncateToWidth } from '../lib/display-cells.js';
 import { usePulse } from '../render/hooks.js';
 import { useCliStore } from '../state/store.js';
 
 export function Footer(): React.ReactElement {
-  const theme = useTheme();
+  const { ink } = useTheme();
   const stats = useCliStore((s) => s.stats);
   const running = useCliStore((s) => s.running);
   const planMode = useCliStore((s) => s.planMode);
@@ -15,50 +15,50 @@ export function Footer(): React.ReactElement {
   const queuedCount = useCliStore((s) => s.queuedInputs.length);
   const hints = useFooterHints();
   const totalTokens = stats.inputTokens + stats.outputTokens;
-  const active = running || planMode;
-  // The pulse only subscribes to the AnimationLoop while a run is active;
-  // when idle the dot is static so the loop can shut down.
-  const pulse = usePulse(1400, active);
-  const statusText = running ? 'running' : planMode ? 'planner active' : 'idle';
-  const pulseDot = active ? (PULSE_FRAMES[Math.floor(pulse * PULSE_FRAMES.length)] ?? '●') : '●';
-  const statusColor = active ? theme.ink.accent : theme.ink.dim;
-  // Drop right-side hints that don't fit instead of wrapping the footer.
-  // Budget in display cells, not string length (wide model names count 2).
+  const pulse = usePulse(1400, running);
+  const noModel = !model || model === 'none' || model === 'unknown';
+  const status = running ? 'Running' : planMode ? 'Planning' : noModel ? 'Draft' : 'Ready';
+  const dot = running ? (PULSE_FRAMES[Math.floor(pulse * PULSE_FRAMES.length)] ?? '●') : '●';
   const { stdout } = useStdout();
-  const columns = stdout.columns ?? 80;
-  let used =
-    displayWidth(model) +
-    displayWidth(formatTokens(totalTokens)) +
-    displayWidth(statusText) +
-    10 +
-    (queuedCount > 0 ? 12 : 0);
+  const width = Math.max(1, (stdout.columns ?? 80) - 2);
+  const activity = `${dot} ${status}${queuedCount > 0 ? ` · ${queuedCount} queued` : ''}`;
+  let available = width - displayWidth(activity);
   const visibleHints: string[] = [];
-  for (const h of hints) {
-    if (used + displayWidth(h) + 3 > columns) break;
-    visibleHints.push(h);
-    used += displayWidth(h) + 3;
+  function takeHint(hint: string): void {
+    const cells = displayWidth(hint) + 3;
+    if (cells > available) return;
+    visibleHints.push(hint);
+    available -= cells;
   }
+  if (hints[0]) takeHint(hints[0]);
+  const tokens = totalTokens > 0 ? ` · ${formatTokens(totalTokens)} tokens` : '';
+  const usage = displayWidth(tokens) <= available ? tokens : '';
+  available -= displayWidth(usage);
+  const label =
+    !noModel && available > 9 ? ` · ${truncateToWidth(model, Math.min(32, available - 3))}` : '';
+  available -= displayWidth(label);
+  for (const hint of hints.slice(1)) takeHint(hint);
 
   return (
-    <Box paddingX={1} flexDirection="row" justifyContent="space-between">
-      <Box flexDirection="row">
-        <Text color={theme.ink.brand}>{model}</Text>
-        <Text color={theme.ink.dim}> · </Text>
-        <Text color={theme.ink.dim}>{formatTokens(totalTokens)} Tokens</Text>
-        {queuedCount > 0 && <Text color={theme.ink.accent}> · {queuedCount} queued</Text>}
-        <Text color={theme.ink.dim}> · </Text>
-        <Text color={statusColor}>
-          {pulseDot} {statusText}
+    <Box paddingX={1} justifyContent="space-between">
+      <Text color={ink.textMuted} wrap="truncate-end">
+        <Text color={running || planMode ? ink.accent : ink.textSecondary}>
+          {truncateToWidth(activity, width)}
         </Text>
-      </Box>
-      <Box flexDirection="row">
-        {visibleHints.map((h, i) => (
-          <Text key={h} color={theme.ink.dim}>
-            {i > 0 ? ' · ' : ''}
-            <Text color={theme.ink.accent}>{h.split(' ')[0]}</Text>
-            {` ${h.split(' ').slice(1).join(' ')}`}
-          </Text>
-        ))}
+        {label}
+        {usage}
+      </Text>
+      <Box>
+        {visibleHints.map((hint, i) => {
+          const split = hint.indexOf(' ');
+          return (
+            <Text key={hint} color={ink.textMuted}>
+              {i > 0 ? '   ' : ''}
+              <Text color={ink.footerAccent}>{hint.slice(0, split)}</Text>
+              {hint.slice(split)}
+            </Text>
+          );
+        })}
       </Box>
     </Box>
   );

@@ -1,6 +1,6 @@
 import { Box, Text, useStdout } from 'ink';
 import { useTheme } from '../hooks/use-theme.js';
-import { codePointWidth } from '../lib/display-cells.js';
+import { codePointWidth, truncateToWidth } from '../lib/display-cells.js';
 import { useCliStore } from '../state/store.js';
 
 export type InputBoxProps = {
@@ -25,7 +25,6 @@ export function InputBox({
   const ink = theme.ink;
   const input = useCliStore((s) => s.input);
   const cursorPos = useCliStore((s) => s.cursorPos);
-  const queued = useCliStore((s) => s.queuedInputs.length);
   const { stdout } = useStdout();
   const chars = Array.from(input);
   const cursor = Math.min(Math.max(cursorPos, 0), chars.length);
@@ -33,7 +32,7 @@ export function InputBox({
   // scroll inside the allocated pane instead of wrapping, and the cursor
   // cell is always kept visible.
   const paneWidth = width ?? stdout.columns ?? 80;
-  const avail = Math.max(10, paneWidth - 8);
+  const avail = Math.max(2, paneWidth - 7);
   const widths = chars.map((ch) => Math.max(1, codePointWidth(ch)));
   let start = 0;
   let end = chars.length;
@@ -68,34 +67,41 @@ export function InputBox({
   const clippedLeft = start > 0;
   const clippedRight = end < chars.length;
   const showCursorCell = !disabled && showCursor;
-  const shownPlaceholder = placeholder ?? STABLE_PLACEHOLDER;
+  const shownPlaceholder = disabled
+    ? 'Waiting for a decision…'
+    : (placeholder ?? STABLE_PLACEHOLDER);
 
   return (
     <Box
       paddingX={welcome ? 1 : 0}
-      paddingY={welcome ? 1 : 0}
       marginTop={1}
-      marginBottom={1}
-      width="100%"
+      width={paneWidth}
+      {...(welcome
+        ? {
+            borderStyle: 'single' as const,
+            borderLeft: false,
+            borderRight: false,
+            borderColor: ink.border,
+          }
+        : {})}
     >
-      <Text color={ink.textPrimary} bold>
+      <Text color={ink.accent} bold>
         {'❯ '}
       </Text>
       {input.length === 0 ? (
         <>
           {/* The caret sits at the first editable cell, before the example. */}
           {showCursorCell && <Text color={ink.accent}>{'█'}</Text>}
-          <Text color={ink.textMuted}>{shownPlaceholder}</Text>
+          <Text color={ink.textMuted}>
+            {truncateToWidth(` ${shownPlaceholder}`, paneWidth - 5)}
+          </Text>
         </>
       ) : (
         <Text color={ink.textPrimary}>
           {clippedLeft ? '…' : ''}
           {before}
           {atCursor ? (
-            <Text
-              color={ink.textPrimary}
-              {...(showCursorCell ? { backgroundColor: ink.accent } : {})}
-            >
+            <Text color={ink.accent} inverse={showCursorCell}>
               {atCursor}
             </Text>
           ) : null}
@@ -104,9 +110,6 @@ export function InputBox({
         </Text>
       )}
       {showCursorCell && input.length > 0 && !atCursor && <Text color={ink.accent}>{'█'}</Text>}
-      {disabled && (
-        <Text color={ink.textMuted}>[working{queued > 0 ? ` · ${queued} queued` : ''}]</Text>
-      )}
     </Box>
   );
 }

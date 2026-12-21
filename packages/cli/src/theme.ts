@@ -11,6 +11,7 @@ import {
   tokyoNight,
 } from '@helion/ui';
 import { defaultConfigDir } from './lib/paths.js';
+import { supportsTruecolor } from './lib/terminal-colors.js';
 
 export type { CliTheme };
 
@@ -38,7 +39,38 @@ export const themeRegistry = createThemeRegistry({
   },
 });
 
-export let theme: CliTheme = toCliTheme(themeRegistry.current());
+function activeTheme(): CliTheme {
+  const current = themeRegistry.current();
+  const cli = toCliTheme(current);
+  if (current.id !== helionDark.id) return cli;
+  const rich = supportsTruecolor(process.env);
+  const accent = rich ? '#ffc477' : 'yellow';
+  return {
+    ...cli,
+    ink: {
+      ...cli.ink,
+      accent,
+      brand: accent,
+      footerAccent: accent,
+      panelHighlight: accent,
+      ...(rich
+        ? {
+            textPrimary: '#faf5eb',
+            textSecondary: '#dcd6cf',
+            textMuted: '#bdb8b4',
+            border: '#918076',
+            panelBorder: '#918076',
+            dim: '#bdb8b4',
+            success: '#90d8ac',
+            warn: '#ffd892',
+            error: '#ff9586',
+          }
+        : {}),
+    },
+  };
+}
+
+export let theme: CliTheme = activeTheme();
 
 export function themeConfigPath(): string {
   return path.join(defaultConfigDir(), 'theme.json');
@@ -46,12 +78,12 @@ export function themeConfigPath(): string {
 
 export async function loadTheme(): Promise<void> {
   await themeRegistry.load();
-  theme = toCliTheme(themeRegistry.current());
+  theme = activeTheme();
 }
 
 export function applyTheme(id: string): void {
   themeRegistry.set(id);
-  theme = toCliTheme(themeRegistry.current());
+  theme = activeTheme();
 }
 
 export async function saveTheme(): Promise<void> {

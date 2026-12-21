@@ -66,6 +66,7 @@ import {
 } from './resolve-action.js';
 
 import { copyToClipboard } from '../lib/clipboard.js';
+import { displayWidth, padToWidth, truncateToWidth } from '../lib/display-cells.js';
 import { formatTokens } from '../lib/format.js';
 import { gitCommit, gitDiff, gitLog, gitStatus } from '../lib/git.js';
 import { clampPanelWidths, loadLayout, saveLayout } from '../lib/layout.js';
@@ -2585,7 +2586,7 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
   // row budget derives from the same terminal height as every other
   // surface instead of a second estimate in the menu component.
   const termRows = termStdout.rows ?? 24;
-  const menuMaxVisible = menuRowsForHeight(termRows);
+  const menuMaxVisible = Math.max(1, Math.min(menuRowsForHeight(termRows), termRows - 7));
   // Panel clamp computed once, before the pane: the welcome view budgets
   // against the same usable center width as every other surface.
   const panels = clampPanelWidths({
@@ -2605,32 +2606,32 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
   const resultPageSize = Math.max(3, termRows - 14);
   const resultStart = Math.min(resultOffset, Math.max(0, resultLines.length - resultPageSize));
   const visibleResultLines = resultLines.slice(resultStart, resultStart + resultPageSize);
-  const slashMenuItems =
-    autocompleteMode === 'slash' ? acCandidates('slash', input, subagents, opts.cwd) : [];
+  const menuItems = autocompleteMode
+    ? acCandidates(autocompleteMode, input, subagents, opts.cwd)
+    : [];
   const menuHint =
-    autocompleteMode === 'slash' && slashMenuItems.length > 0
+    autocompleteMode === 'slash' && menuItems.length > 0
       ? enterHint(
           resolveSlashToken(
             input.slice(1),
-            slashMenuItems[Math.min(autocompleteSelectedIdx, slashMenuItems.length - 1)]?.id,
+            menuItems[Math.min(autocompleteSelectedIdx, menuItems.length - 1)]?.id,
             acNavigatedRef.current,
           ),
         )
       : undefined;
-  const autocompleteMenu = autocompleteMode ? (
-    <InlineAutocomplete
-      items={acCandidates(autocompleteMode, input, subagents, opts.cwd)}
-      selectedIdx={autocompleteSelectedIdx}
-      maxVisible={menuMaxVisible}
-      {...(menuHint !== undefined ? { hint: menuHint } : {})}
-    />
-  ) : null;
+  const autocompleteMenu =
+    menuItems.length > 0 ? (
+      <InlineAutocomplete
+        items={menuItems}
+        width={centerWidth}
+        selectedIdx={autocompleteSelectedIdx}
+        maxVisible={menuMaxVisible}
+        {...(menuHint !== undefined ? { hint: menuHint } : {})}
+      />
+    ) : null;
 
   const chatPane = (
     <Box flexDirection="column" flexGrow={1}>
-      {/* Home: the menu sits above the welcome frame (whose prompt is its
-          composer). In chat it mounts directly above the one composer. */}
-      {showWelcome && autocompleteMenu}
       {showWelcome && overlay === 'none' ? (
         <WelcomePanel
           cwd={opts.cwd}
@@ -2644,7 +2645,8 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
           providerId={liveProviderId}
           width={centerWidth}
           rows={termRows}
-          compactHeader={autocompleteMode === 'slash'}
+          compactHeader={autocompleteMenu !== null}
+          suggestions={autocompleteMenu}
         />
       ) : (
         <>
@@ -2700,6 +2702,7 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
       {!showWelcome && autocompleteMenu}
       {!showWelcome && (
         <InputBox
+          width={centerWidth}
           disabled={pendingPermission !== null || pendingPlan !== null || executingPlan}
           placeholder={running ? 'Queue a follow-up…' : 'Describe the next step…'}
         />
@@ -2861,11 +2864,13 @@ function autonomyDescription(level: 'off' | 'low' | 'medium' | 'high'): string {
 
 const InlineAutocomplete = memo(function InlineAutocomplete({
   items,
+  width,
   selectedIdx,
   maxVisible,
   hint,
 }: {
   items: AcItem[];
+  width: number;
   selectedIdx: number;
   /** Visible row budget from the single shared layout allocation. */
   maxVisible: number;
@@ -2874,63 +2879,49 @@ const InlineAutocomplete = memo(function InlineAutocomplete({
   const theme = useTheme();
   if (items.length === 0) return null;
   const idx = Math.min(Math.max(selectedIdx, 0), items.length - 1);
-  const winStart = Math.max(0, Math.min(idx - 2, Math.max(0, items.length - maxVisible)));
+  const winStart = Math.max(
+    0,
+    Math.min(idx - Math.min(2, maxVisible - 1), items.length - maxVisible),
+  );
   const visible = items.slice(winStart, winStart + maxVisible);
-  const hiddenAbove = winStart;
-  const hiddenBelow = items.length - winStart - visible.length;
-
-  const categories = new Map<string, AcItem[]>();
-  for (const item of visible) {
-    const list = categories.get(item.cat) ?? [];
-    list.push(item);
-    categories.set(item.cat, list);
-  }
+  const nameWidth = Math.min(
+    width - 3,
+    Math.max(...visible.map((item) => displayWidth(item.name) + 1)),
+  );
+  const descriptionWidth = width - nameWidth - 4;
+  const counter = `${idx + 1}/${items.length}`;
 
   return (
-    <Box flexDirection="column" paddingX={1}>
-      {hiddenAbove > 0 && (
-        <Text color={theme.ink.textMuted} dimColor>
-          {' '}
-          {'\u22EE'} {hiddenAbove} more above
+    <Box flexDirection="column" width={width} marginTop={1}>
+      <Box justifyContent="space-between">
+        <Text color={theme.ink.accent} bold>
+          {truncateToWidth(items[idx]!.cat, width - counter.length - 1)}
         </Text>
-      )}
-      {[...categories.entries()].map(([cat, catItems]) => (
-        <Box key={cat} flexDirection="column">
-          <Text color={theme.ink.textMuted} dimColor>
-            {' '}
-            [{cat}]
+        <Text color={theme.ink.textMuted}>{counter}</Text>
+      </Box>
+      {visible.map((item, offset) => {
+        const selected = winStart + offset === idx;
+        const name = (item.kind === 'slash' ? '/' : '@') + item.name;
+        return (
+          <Text key={`${item.kind}:${item.id}`} wrap="truncate-end">
+            <Text color={selected ? theme.ink.accent : theme.ink.textSecondary} bold={selected}>
+              {selected ? '▸ ' : '  '}
+              {padToWidth(truncateToWidth(name, nameWidth), nameWidth)}
+            </Text>
+            {descriptionWidth > 3 && (
+              <Text color={selected ? theme.ink.textPrimary : theme.ink.textMuted}>
+                {'  '}
+                {truncateToWidth(item.desc, descriptionWidth)}
+              </Text>
+            )}
           </Text>
-          {catItems.map((item) => {
-            const globalIdx = items.indexOf(item);
-            const selected = globalIdx === idx;
-            return (
-              <Box key={item.name} paddingLeft={1}>
-                <Text color={selected ? theme.ink.accent : theme.ink.textSecondary}>
-                  {selected ? '\u25B8 ' : '  '}
-                </Text>
-                <Text color={selected ? theme.ink.textPrimary : theme.ink.textSecondary}>
-                  {item.kind === 'slash' ? '/' : '@'}
-                  {item.name}
-                </Text>
-                <Text color={theme.ink.textMuted}> {item.desc}</Text>
-              </Box>
-            );
-          })}
-        </Box>
-      ))}
-      {hiddenBelow > 0 && (
-        <Text color={theme.ink.textMuted} dimColor>
-          {' '}
-          {'\u22EE'} {hiddenBelow} more below
-        </Text>
-      )}
-      {hint !== undefined ? (
-        <Text color={theme.ink.textMuted}>
-          {' '}
-          <Text color={theme.ink.accent}>{hint}</Text>
-          {' \u00B7 \u2191\u2193 Move \u00B7 Tab Complete \u00B7 Esc Close'}
-        </Text>
-      ) : null}
+        );
+      })}
+      <Text color={theme.ink.textMuted} wrap="truncate-end">
+        <Text color={theme.ink.accent}>{hint ?? 'Tab Complete'}</Text>
+        {'   ↑↓ Move   Esc Close'}
+        {hint && '   Tab Complete'}
+      </Text>
     </Box>
   );
 });
