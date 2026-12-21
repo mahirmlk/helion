@@ -107,6 +107,7 @@ export function EditorTabs(): React.ReactElement | null {
     }
     const next = (activeIndex + delta + tabs.length) % tabs.length;
     setActiveTab(tabs[next]!.id);
+    event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
   };
 
   return (
@@ -151,7 +152,6 @@ export function EditorTabs(): React.ReactElement | null {
                   closeTab(tab.id);
                   return;
                 }
-                setActiveTab(tab.id);
               }}
               onClick={() => setActiveTab(tab.id)}
             >
@@ -165,6 +165,7 @@ export function EditorTabs(): React.ReactElement | null {
                 className="editor-tab-close"
                 role="button"
                 aria-label={`Close ${basename(tab.path)}`}
+                aria-disabled={tab.pinned}
                 tabIndex={-1}
                 onClick={(e) => {
                   e.stopPropagation();

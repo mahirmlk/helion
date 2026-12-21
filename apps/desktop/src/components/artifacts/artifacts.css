@@ -4,7 +4,7 @@
   min-height: 0;
   height: 100%;
   overflow-y: auto;
-  padding: var(--space-4) var(--space-5);
+  padding: var(--space-8) max(var(--space-5), (100% - 720px) / 2);
   background: var(--hl-bg);
 }
 
@@ -19,9 +19,9 @@
 
 .artifacts-title {
   margin: 0;
-  font-size: 1.05rem;
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  font-size: var(--text-page-title);
+  font-weight: var(--weight-title);
+  letter-spacing: -0.02em;
   color: var(--hl-text);
 }
 
@@ -34,7 +34,7 @@
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
   gap: var(--space-3);
 }
 
@@ -42,7 +42,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: var(--space-3);
+  padding: var(--space-5);
   border: 1px solid var(--hl-border);
   border-radius: var(--radius-md);
   background: var(--hl-surface);
@@ -80,6 +80,10 @@
 }
 
 .artifact-session {
+  font-family: var(--font-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 0.75rem;
   color: var(--hl-text-secondary);
 }
@@ -93,11 +97,12 @@
 }
 
 .artifacts-empty {
-  margin-top: var(--space-8);
+  margin-block: auto;
+  padding-bottom: var(--space-10);
 }
 
 .artifacts-delete-note {
   margin: 0;
-  color: var(--hl-fg);
+  color: var(--hl-text);
   word-break: break-word;
 }

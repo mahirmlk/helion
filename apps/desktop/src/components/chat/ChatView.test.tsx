@@ -26,6 +26,23 @@ beforeEach(() => {
 });
 
 describe('ChatView error presentation', () => {
+  it('offers project setup without a disabled composer when no project is open', () => {
+    useAppStore.setState({ cwd: '', id: null });
+    render(<ChatView />);
+    expect(screen.getByRole('button', { name: 'Open project' })).toBeDefined();
+    expect(screen.queryByLabelText('Message Helion')).toBeNull();
+  });
+
+  it('prepares a starter prompt without sending or overwriting an existing draft', () => {
+    useAppStore.setState({ draft: '' });
+    render(<ChatView />);
+    fireEvent.click(screen.getByText('Explore the code'));
+    expect(useAppStore.getState().draft).toContain('entry points');
+    expect(document.activeElement).toBe(screen.getByLabelText('Message Helion'));
+    expect(screen.queryByText('Review changes')).toBeNull();
+    expect(useAppStore.getState().sendUserMessage).not.toHaveBeenCalled();
+  });
+
   it('shows a friendly summary with technical details collapsed behind Details', () => {
     useAppStore.setState({ error: 'provider exploded mid-run' });
     render(<ChatView />);

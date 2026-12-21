@@ -63,6 +63,7 @@ export type GlobalHeaderProps = {
   appInfo: AppInfo | null;
   sidecar: SidecarStatus;
   sessionsOpen?: boolean | undefined;
+  canInspect?: boolean;
   utilityOpen?: boolean | undefined;
   onToggleSessions(): void;
   onToggleUtility(): void;
@@ -72,6 +73,7 @@ export function GlobalHeader({
   appInfo,
   sidecar,
   sessionsOpen,
+  canInspect = true,
   utilityOpen,
   onToggleSessions,
   onToggleUtility,
@@ -229,8 +231,6 @@ export function GlobalHeader({
     { kind: 'separator' },
     { id: 'copy-id', label: 'Copy ID', disabled: id === null, onSelect: copySessionId },
     { kind: 'separator' },
-    { id: 'duplicate', label: 'Duplicate (not yet available)', disabled: true },
-    { id: 'export', label: 'Export (not yet available)', disabled: true },
     {
       id: 'delete',
       label: 'Delete',
@@ -260,7 +260,7 @@ export function GlobalHeader({
     <header className="global-header" data-testid="title-bar">
       <div className="header-left">
         <IconButton
-          label="Toggle session list"
+          label={cwd ? 'Toggle session list' : 'Toggle navigation'}
           aria-expanded={sessionsOpen ?? false}
           onClick={onToggleSessions}
         >
@@ -272,28 +272,32 @@ export function GlobalHeader({
           aria-haspopup="menu"
           onClick={identityMenu.openFrom}
         >
-          <IconLogoMark size={18} />
+          <IconLogoMark size={24} />
           <span>Helion</span>
         </button>
-        <button
-          type="button"
-          className="header-project"
-          aria-haspopup="menu"
-          onClick={projectMenu.openFrom}
-          title={cwd || undefined}
-        >
-          {cwd ? basename(cwd) : 'No project'}
-          <IconChevronDown size={16} />
-        </button>
-        <button
-          type="button"
-          className="header-session"
-          aria-haspopup="menu"
-          onClick={sessionMenu.openFrom}
-        >
-          <span className="header-session-title">{sessionTitle}</span>
-          <IconMoreHorizontal size={16} />
-        </button>
+        {cwd && (
+          <button
+            type="button"
+            className="header-project"
+            aria-haspopup="menu"
+            onClick={projectMenu.openFrom}
+            title={cwd || undefined}
+          >
+            {basename(cwd)}
+            <IconChevronDown size={16} />
+          </button>
+        )}
+        {id && (
+          <button
+            type="button"
+            className="header-session"
+            aria-haspopup="menu"
+            onClick={sessionMenu.openFrom}
+          >
+            <span className="header-session-title">{sessionTitle}</span>
+            <IconMoreHorizontal size={16} />
+          </button>
+        )}
       </div>
       <button
         type="button"
@@ -319,27 +323,33 @@ export function GlobalHeader({
             pulse={status === 'working'}
             label={`Agent status: ${statusMeta.label}`}
           />
-          <span>{statusMeta.label}</span>
+          <span>{cwd ? statusMeta.label : 'Runtime'}</span>
         </button>
-        <button
-          type="button"
-          className="header-model"
-          aria-haspopup="menu"
-          onClick={modelMenu.openFrom}
-        >
-          {model ?? 'Model'}
-          <IconChevronDown size={16} />
-        </button>
-        <IconButton label="New session" onClick={() => openOverlay('newSession')}>
-          <IconEdit size={16} />
-        </IconButton>
-        <IconButton
-          label="Toggle utility panel"
-          aria-expanded={utilityOpen ?? false}
-          onClick={onToggleUtility}
-        >
-          <IconPanelRight size={16} />
-        </IconButton>
+        {cwd && (
+          <>
+            <button
+              type="button"
+              className="header-model"
+              aria-haspopup="menu"
+              onClick={modelMenu.openFrom}
+            >
+              {model ?? 'Model'}
+              <IconChevronDown size={16} />
+            </button>
+            <IconButton label="New session" onClick={() => openOverlay('newSession')}>
+              <IconEdit size={16} />
+            </IconButton>
+          </>
+        )}
+        {canInspect && (
+          <IconButton
+            label="Toggle utility panel"
+            aria-expanded={utilityOpen ?? false}
+            onClick={onToggleUtility}
+          >
+            <IconPanelRight size={16} />
+          </IconButton>
+        )}
         <IconButton label="Open settings" onClick={() => setQuickSettingsOpen(true)}>
           <IconSettings size={16} />
         </IconButton>

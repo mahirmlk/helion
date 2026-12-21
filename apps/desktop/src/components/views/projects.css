@@ -1,5 +1,8 @@
 .projects-view {
   flex: 1;
+  height: 100%;
+  min-width: 0;
+  container-type: inline-size;
   overflow: auto;
   background: var(--hl-bg);
 }
@@ -15,6 +18,7 @@
 
 .projects-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-4);
@@ -137,6 +141,8 @@
 }
 
 .projects-review {
+  min-width: 0;
+  overflow-wrap: anywhere;
   flex-basis: 100%;
   display: flex;
   flex-direction: column;
@@ -173,4 +179,24 @@
   padding: var(--space-4) 0;
   color: var(--hl-text-tertiary);
   font-style: italic;
+}
+
+.projects-error {
+  margin: 0;
+  color: var(--hl-danger);
+  overflow-wrap: anywhere;
+}
+
+@container (max-width: 530px) {
+  .projects-row-main {
+    flex-wrap: wrap;
+    padding: var(--space-3);
+    gap: var(--space-2);
+  }
+
+  .projects-row-meta {
+    flex-basis: 100%;
+    padding-left: var(--space-7);
+    white-space: normal;
+  }
 }

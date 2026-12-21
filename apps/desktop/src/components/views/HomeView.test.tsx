@@ -81,9 +81,15 @@ describe('outcomeLabel (persisted last-turn outcome)', () => {
 describe('HomeView', () => {
   it('renders the no-project empty state with an actionable next step', () => {
     render(<HomeView />);
-    expect(screen.getByText('No workspace yet')).toBeDefined();
-    expect(screen.getByText('Open a project to give Helion a place to work.')).toBeDefined();
+    expect(screen.getByRole('heading', { name: 'Welcome to Helion' })).toBeDefined();
+    expect(screen.getByText('Open a project to start working with your code.')).toBeDefined();
     expect(screen.getByRole('button', { name: 'Open project' })).toBeDefined();
+  });
+
+  it('opens setup before a project is selected', () => {
+    render(<HomeView />);
+    fireEvent.click(screen.getByRole('button', { name: 'Guided setup' }));
+    expect(useAppStore.getState().activeOverlay).toBe('onboarding');
   });
 
   it('offers recent projects when no workspace is open', () => {

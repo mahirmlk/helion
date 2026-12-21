@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import type React from 'react';
 import { getGitBranch } from '../../state/ipc.js';
-import { sessionDisplayTitle } from '../../state/slices/workspace.js';
 import { useAppStore } from '../../state/store.js';
 import { IconClose } from '../../ui/index.js';
 import { useNotifier } from '../overlays/toastBridge.js';
@@ -60,10 +59,6 @@ function basename(p: string): string {
 export function ContextStack(): React.ReactElement | null {
   const cwd = useAppStore((s) => s.cwd);
   const projects = useAppStore((s) => s.projects);
-  const id = useAppStore((s) => s.id);
-  const messages = useAppStore((s) => s.messages);
-  const sessions = useAppStore((s) => s.sessions);
-  const overrides = useAppStore((s) => s.sessionOverrides);
   const openFile = useAppStore((s) => s.openFile);
   const setOpenFile = useAppStore((s) => s.setOpenFile);
   const contextChips = useAppStore((s) => s.contextChips);
@@ -72,13 +67,11 @@ export function ContextStack(): React.ReactElement | null {
   const notify = useNotifier();
 
   const projectName = projects.find((p) => p.path === cwd)?.name ?? null;
-  const sessionTitle =
-    id !== null ? sessionDisplayTitle({ sessionId: id, messages, sessions, overrides }) : null;
 
   const chips = deriveContextChips({
     cwd,
     projectName,
-    sessionTitle,
+    sessionTitle: null,
     openFilePath: openFile?.path ?? null,
     extraChips: contextChips,
   });

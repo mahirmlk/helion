@@ -91,6 +91,7 @@ describe('EditorTabs', () => {
     render(<EditorTabs />);
     fireEvent.keyDown(screen.getByTestId('editor-tabs'), { key: 'ArrowRight' });
     expect(useAppStore.getState().activeTabId).toBe('src/b.ts');
+    expect(document.activeElement).toBe(screen.getByTestId('editor-tab-1'));
     fireEvent.keyDown(screen.getByTestId('editor-tab-1'), { key: 'ArrowRight', altKey: true });
     expect(useAppStore.getState().tabs.map((t) => t.path)).toEqual([
       'src/a.ts',

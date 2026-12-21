@@ -46,6 +46,15 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('SettingsView', () => {
+  it('opens the first search result with Enter and clears the filter with Escape', () => {
+    render(<SettingsView />);
+    const search = screen.getByLabelText('Search settings sections');
+    fireEvent.change(search, { target: { value: 'keyb' } });
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(screen.getByRole('heading', { level: 1, name: 'Keyboard' })).toBeDefined();
+    fireEvent.keyDown(search, { key: 'Escape' });
+    expect(screen.getByRole('button', { name: 'Appearance' })).toBeDefined();
+  });
   it('renders a nav item for all 14 sections', () => {
     render(<SettingsView />);
     const nav = screen.getByRole('navigation', { name: 'Settings sections' });

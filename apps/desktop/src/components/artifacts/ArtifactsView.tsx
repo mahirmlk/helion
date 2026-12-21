@@ -6,13 +6,15 @@ import {
   Button,
   Dialog,
   EmptyState,
+  IconArtifact,
   IconButton,
   IconCopy,
   IconExternalLink,
-  IconFiles,
   IconTrash,
   Input,
 } from '../../ui/index.js';
+import { openCodeFile } from '../files/open.js';
+import { useOptionalToast } from '../overlays/toastBridge.js';
 import './artifacts.css';
 
 function formatArtifactTime(at: number): string {
@@ -36,54 +38,59 @@ function artifactMatches(artifact: Artifact, query: string): boolean {
 export function ArtifactsView(): React.ReactElement {
   const artifacts = useAppStore((s) => s.artifacts);
   const changedFiles = useAppStore((s) => s.changedFiles);
+  const changeRecords = useAppStore((s) => s.changeRecords);
   const sessionId = useAppStore((s) => s.id);
   const syncFileArtifacts = useAppStore((s) => s.syncFileArtifacts);
   const removeArtifact = useAppStore((s) => s.removeArtifact);
-  const openTab = useAppStore((s) => s.openTab);
-  const setOpenFile = useAppStore((s) => s.setOpenFile);
+  const toast = useOptionalToast();
   const navigate = useAppStore((s) => s.navigate);
   const [query, setQuery] = useState('');
   const [deleting, setDeleting] = useState<Artifact | null>(null);
 
   useEffect(() => {
-    syncFileArtifacts(changedFiles, sessionId, Date.now());
-  }, [changedFiles, sessionId, syncFileArtifacts]);
+    const confirmedPaths = changeRecords.map((record) => record.path);
+    syncFileArtifacts([...confirmedPaths, ...changedFiles], sessionId, Date.now());
+  }, [changedFiles, changeRecords, sessionId, syncFileArtifacts]);
 
-  const visible = useMemo(
-    () => artifacts.filter((a) => artifactMatches(a, query)),
-    [artifacts, query],
+  const current = useMemo(
+    () => artifacts.filter((a) => a.sessionId === undefined || a.sessionId === sessionId),
+    [artifacts, sessionId],
   );
+  const visible = current.filter((a) => artifactMatches(a, query));
 
-  const openArtifact = (artifact: Artifact): void => {
-    if (artifact.path === undefined) return;
-    openTab(artifact.path);
-    setOpenFile({ path: artifact.path, content: '', dirty: false, loadedAt: Date.now() });
-    navigate({ name: 'files' });
-  };
-
-  const copyArtifact = (artifact: Artifact): void => {
-    if (artifact.path === undefined) return;
-    void navigator.clipboard?.writeText(artifact.path).catch(() => undefined);
+  const copyArtifact = async (path: string): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(path);
+      toast?.({ variant: 'success', title: 'Path copied' });
+    } catch {
+      toast?.({ variant: 'error', title: 'Could not copy path' });
+    }
   };
 
   return (
     <main className="artifacts-view">
       <div className="artifacts-toolbar">
-        <h2 className="artifacts-title">Artifacts</h2>
-        <Input
-          className="artifacts-search"
-          type="search"
-          placeholder={'Search artifacts\u2026'}
-          aria-label="Search artifacts"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
+        <div>
+          <h2 className="artifacts-title">Artifacts</h2>
+          {current.length > 0 ? <span className="artifact-session">This session</span> : null}
+        </div>
+        {current.length > 0 ? (
+          <Input
+            className="artifacts-search"
+            type="search"
+            placeholder={'Search artifacts\u2026'}
+            aria-label="Search artifacts"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        ) : null}
       </div>
-      {artifacts.length === 0 ? (
+      {current.length === 0 ? (
         <EmptyState
           className="artifacts-empty"
-          title="Artifacts will appear here"
-          description="when Helion creates files, images or reports."
+          icon={<IconArtifact size={24} />}
+          title="No artifacts in this session"
+          description="Files Helion creates or edits in this conversation will appear here."
           action={
             <Button
               onClick={() => navigate({ name: 'chat', sessionId: useAppStore.getState().id ?? '' })}
@@ -97,6 +104,11 @@ export function ArtifactsView(): React.ReactElement {
           className="artifacts-empty"
           title="No matching artifacts"
           description={`Nothing matches "${query.trim()}".`}
+          action={
+            <Button variant="secondary" onClick={() => setQuery('')}>
+              Clear search
+            </Button>
+          }
         />
       ) : (
         <ul className="artifacts-grid" aria-label="Artifacts">
@@ -109,44 +121,37 @@ export function ArtifactsView(): React.ReactElement {
               <div className="artifact-title" title={artifact.path ?? artifact.title}>
                 {artifact.title}
               </div>
-              <div className="artifact-session">
-                {artifact.sessionId !== undefined
-                  ? `Session ${artifact.sessionId.slice(0, 8)}`
-                  : 'This session'}
+              <div className="artifact-session" title={artifact.path}>
+                {artifact.path ?? 'This session'}
               </div>
               <div className="artifact-actions">
-                <IconButton
-                  label="Open artifact"
-                  disabled={artifact.path === undefined}
-                  onClick={() => openArtifact(artifact)}
-                >
-                  <IconExternalLink size={16} />
-                </IconButton>
-                <IconButton label="Reveal in folder (not yet available)" disabled>
-                  <IconFiles size={16} />
-                </IconButton>
-                <IconButton
-                  label="Copy path"
-                  disabled={artifact.path === undefined}
-                  onClick={() => copyArtifact(artifact)}
-                >
-                  <IconCopy size={16} />
-                </IconButton>
+                {artifact.path ? (
+                  <>
+                    <IconButton
+                      label="Open artifact"
+                      onClick={() => {
+                        if (artifact.path) openCodeFile(artifact.path);
+                      }}
+                    >
+                      <IconExternalLink size={16} />
+                    </IconButton>
+                    <IconButton
+                      label="Copy path"
+                      onClick={() => {
+                        if (artifact.path) void copyArtifact(artifact.path);
+                      }}
+                    >
+                      <IconCopy size={16} />
+                    </IconButton>
+                  </>
+                ) : null}
                 <Button
                   variant="ghost"
                   size="sm"
-                  disabled={artifact.sessionId === undefined}
-                  onClick={() => {
-                    if (artifact.sessionId !== undefined) {
-                      navigate({ name: 'chat', sessionId: artifact.sessionId });
-                    }
-                  }}
+                  onClick={() => navigate({ name: 'chat', sessionId: sessionId ?? '' })}
                 >
                   Jump to session
                 </Button>
-                <IconButton label="Export artifact (not yet available)" disabled>
-                  <IconExternalLink size={16} />
-                </IconButton>
                 <IconButton label="Remove from list" onClick={() => setDeleting(artifact)}>
                   <IconTrash size={16} />
                 </IconButton>

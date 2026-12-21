@@ -3,6 +3,8 @@ import type React from 'react';
 import type { AgentAction } from '../../state/slices/chat.js';
 import { useAppStore } from '../../state/store.js';
 
+import { openCodeFile } from '../files/open.js';
+
 function formatDuration(ms: number): string {
   if (ms < 1000) return `${Math.round(ms)}ms`;
   if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
@@ -21,8 +23,6 @@ function hasDetail(action: AgentAction): boolean {
 export function AgentActivity(): React.ReactElement | null {
   const actions = useAppStore((s) => s.agentActions);
   const running = useAppStore((s) => s.running);
-  const setOpenFile = useAppStore((s) => s.setOpenFile);
-  const navigate = useAppStore((s) => s.navigate);
   const [expanded, setExpanded] = useState(false);
   const [openDetails, setOpenDetails] = useState<ReadonlySet<string>>(new Set());
 
@@ -82,15 +82,7 @@ export function AgentActivity(): React.ReactElement | null {
                         type="button"
                         className="agent-activity-file"
                         title={`Open ${target}`}
-                        onClick={() => {
-                          setOpenFile({
-                            path: target,
-                            content: '',
-                            dirty: false,
-                            loadedAt: Date.now(),
-                          });
-                          navigate({ name: 'files' });
-                        }}
+                        onClick={() => openCodeFile(target)}
                       >
                         {action.label}
                       </button>

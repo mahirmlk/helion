@@ -1,27 +1,39 @@
 .settings-view {
   flex: 1;
+  min-width: 0;
+  height: 100%;
+  container-type: inline-size;
   overflow: auto;
   padding: var(--space-6) var(--space-7);
   background: var(--hl-bg);
 }
 
 .settings-layout {
+  height: 100%;
+  margin-inline: auto;
   display: flex;
   gap: var(--space-8);
   max-width: 980px;
 }
 
 .settings-layout .settings-nav {
+  overflow: auto;
   width: 220px;
   min-width: 220px;
 }
 
 .settings-content {
+  overflow: auto;
+  padding-inline: var(--space-2);
+  container-type: inline-size;
   flex: 1;
   min-width: 0;
 }
 
 .settings-page {
+  margin-inline: auto;
+  padding-block: var(--space-2) var(--space-8);
+  overflow-wrap: anywhere;
   max-width: 720px;
 }
 
@@ -46,7 +58,58 @@
 }
 
 .settings-nav-search {
+  min-width: 0;
+  flex-shrink: 0;
   margin: 0 var(--space-2) var(--space-3);
+}
+
+.settings-nav-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 34px;
+}
+
+.settings-nav-item svg {
+  color: var(--hl-text-tertiary);
+}
+
+.settings-nav-item-active svg {
+  color: var(--hl-accent);
+}
+
+@container (max-width: 675px) {
+  .settings-view .settings-layout {
+    flex-direction: column;
+    gap: var(--space-4);
+  }
+
+  .settings-layout .settings-nav {
+    width: 100%;
+    flex-direction: row;
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding-bottom: var(--space-2);
+  }
+
+  .settings-layout .settings-nav-search {
+    margin: 0 var(--space-2);
+    width: 150px;
+  }
+}
+
+@container (max-width: 480px) {
+  .settings-content .settings-row {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  .settings-row-control,
+  .settings-row-control .hl-segmented {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
 }
 
 .settings-nav-empty {

@@ -1,6 +1,5 @@
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Mock } from 'vitest';
 import { readFile, subscribeToFileChanges } from '../../state/ipc.js';
 import { useAppStore } from '../../state/store.js';
 import { MonacoShell } from './MonacoShell.js';
@@ -16,8 +15,8 @@ vi.mock('../MonacoEditor.js', () => ({
   languageForPath: () => 'plaintext',
 }));
 
-const readFileMock = readFile as unknown as Mock;
-const subscribeMock = subscribeToFileChanges as unknown as Mock;
+const readFileMock = vi.mocked(readFile);
+const subscribeMock = vi.mocked(subscribeToFileChanges);
 
 type WatchHandler = (ev: { path: string; kind: string }) => void;
 type ReadResult = { path: string; size: number; modifiedMs: number; text: string };
@@ -61,17 +60,39 @@ beforeEach(() => {
 });
 
 describe('MonacoShell', () => {
+  it('keeps the selected tab when returning with a stale context file', async () => {
+    useAppStore.setState({
+      openFile: { path: 'closed.ts', content: '', dirty: false, loadedAt: 1 },
+    });
+    readFileMock.mockResolvedValue({ path: TAB.path, size: 1, modifiedMs: 1, text: 'body' });
+    render(<MonacoShell />);
+    await act(async () => {});
+    expect(useAppStore.getState().tabs).toEqual([TAB]);
+    expect(useAppStore.getState().activeTabId).toBe(TAB.id);
+  });
+
+  it('shows read errors only on the affected tab and ends the loading state', async () => {
+    readFileMock.mockResolvedValueOnce({ path: TAB.path, size: 1, modifiedMs: 1, text: 'body' });
+    readFileMock.mockRejectedValueOnce(new Error('No file'));
+    render(<MonacoShell />);
+    await act(async () => {});
+    await act(async () => {
+      useAppStore.getState().openTab('missing.ts');
+    });
+    expect(await screen.findByText('No file')).toBeDefined();
+    expect(screen.queryByTestId('editor-loading')).toBeNull();
+    fireEvent.click(screen.getByTestId('editor-tab-0'));
+    expect(screen.queryByText('No file')).toBeNull();
+  });
+
   it('drops stale watcher reads so older responses never overwrite newer content', async () => {
     const initial = deferred<ReadResult>();
     const firstWatch = deferred<ReadResult>();
     const secondWatch = deferred<ReadResult>();
-    const reads = [initial.promise, firstWatch.promise, secondWatch.promise];
-    let call = 0;
-    readFileMock.mockImplementation(() => {
-      const value = reads[call];
-      call += 1;
-      return value;
-    });
+    readFileMock
+      .mockReturnValueOnce(initial.promise)
+      .mockReturnValueOnce(firstWatch.promise)
+      .mockReturnValueOnce(secondWatch.promise);
 
     render(<MonacoShell />);
 

@@ -30,7 +30,7 @@ function setSpores(): {
 }
 
 describe('NewSessionSheet', () => {
-  it('renders project, model and start-with options with unavailable ones disabled', () => {
+  it('renders project, model and start-with options with editable prompt starters', () => {
     setSpores();
     render(<NewSessionSheet open onClose={() => undefined} />);
     expect(screen.getByText('New session')).toBeDefined();
@@ -40,12 +40,21 @@ describe('NewSessionSheet', () => {
     expect((screen.getByLabelText('Continue from current') as HTMLInputElement).disabled).toBe(
       false,
     );
-    expect(
-      (screen.getByLabelText('Review project (not yet available)') as HTMLInputElement).disabled,
-    ).toBe(true);
-    expect(
-      (screen.getByLabelText('Fix failing tests (not yet available)') as HTMLInputElement).disabled,
-    ).toBe(true);
+    expect(screen.getByLabelText('Review project')).toHaveProperty('disabled', false);
+    expect(screen.getByLabelText('Fix failing tests')).toHaveProperty('disabled', false);
+  });
+
+  it('starts with the chosen model and a review draft for the new session', async () => {
+    const { startSession } = setSpores();
+    startSession.mockImplementation(async () =>
+      useAppStore.setState({ id: 'new', draft: '', error: null }),
+    );
+    render(<NewSessionSheet open onClose={() => undefined} />);
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'chosen' } });
+    fireEvent.click(screen.getByLabelText('Review project'));
+    fireEvent.click(screen.getByRole('button', { name: 'Create session' }));
+    await vi.waitFor(() => expect(useAppStore.getState().draft).toMatch(/Review this project/));
+    expect(startSession).toHaveBeenCalledWith('/proj', 'chosen');
   });
 
   it('creates a session in the selected project with the current model', async () => {

@@ -3,7 +3,19 @@ import type React from 'react';
 import { SETTINGS_SECTIONS, type SettingsSection } from '../../state/slices/navigation.js';
 import { useAppStore } from '../../state/store.js';
 import { type ThemeSetting, getThemeSetting, subscribeToTheme } from '../../state/theme.js';
-import { Button, Input } from '../../ui/index.js';
+import {
+  Button,
+  IconArtifact,
+  IconChat,
+  IconCommand,
+  IconFiles,
+  IconFolder,
+  IconHelp,
+  IconSettings,
+  IconSun,
+  IconTerminal,
+  Input,
+} from '../../ui/index.js';
 import { AboutPage } from '../settings/AboutPage.js';
 import { AdvancedPage } from '../settings/AdvancedPage.js';
 import { AgentPage } from '../settings/AgentPage.js';
@@ -37,6 +49,46 @@ const SECTION_LABEL: Record<SettingsSection, string> = {
   about: 'About',
 };
 
+const SECTION_ICONS = {
+  general: IconSettings,
+  appearance: IconSun,
+  models: IconArtifact,
+  providers: () => <SectionIcon path="M9 7V3m6 4V3M6 7h12v3a6 6 0 0 1-12 0ZM12 16v5" />,
+  agent: IconChat,
+  tools: () => (
+    <SectionIcon path="M20 7a6 6 0 0 1-7.6 7.1l-6.1 6.1a2.2 2.2 0 0 1-3.1-3.1L9.3 11A6 6 0 0 1 17 3.4L13 7.5l3 3Z" />
+  ),
+  permissions: () => (
+    <SectionIcon path="M12 2 3.5 6v5q0 6.5 8.5 11 8.5-4.5 8.5-11V6ZM8 12l2.5 2.5 5-5" />
+  ),
+  memory: IconFiles,
+  workspace: IconFolder,
+  keyboard: IconCommand,
+  notifications: () => <SectionIcon path="M5 10a7 7 0 0 1 14 0v3l2 4H3l2-4ZM10 20q2 2 4 0" />,
+  privacy: () => (
+    <SectionIcon path="M7 10V7a5 5 0 0 1 10 0v3M6 10h12q2 0 2 2v7q0 2-2 2H6q-2 0-2-2v-7q0-2 2-2ZM12 14v3" />
+  ),
+  advanced: IconTerminal,
+  about: IconHelp,
+};
+
+function SectionIcon({ path }: { path: string }): React.ReactElement {
+  return (
+    <svg
+      aria-hidden="true"
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      stroke="currentColor"
+      strokeWidth="1.65"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d={path} fill="currentColor" fillOpacity=".12" />
+    </svg>
+  );
+}
+
 function SettingsNavList({
   section,
   onSelect,
@@ -65,23 +117,39 @@ function SettingsNavList({
         placeholder="Search settings…"
         value={query}
         onChange={(event) => setQuery(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && visible[0]) {
+            event.preventDefault();
+            onSelect(visible[0]);
+          }
+          if (event.key === 'Escape' && query) {
+            event.stopPropagation();
+            setQuery('');
+          }
+        }}
       />
       {visible.length === 0 ? (
         <p className="settings-nav-empty">No sections match “{query.trim()}”.</p>
       ) : (
-        visible.map((name) => (
-          <button
-            key={name}
-            type="button"
-            className={
-              name === section ? 'settings-nav-item settings-nav-item-active' : 'settings-nav-item'
-            }
-            aria-current={name === section ? 'page' : undefined}
-            onClick={() => onSelect(name)}
-          >
-            {SECTION_LABEL[name]}
-          </button>
-        ))
+        visible.map((name) => {
+          const Icon = SECTION_ICONS[name];
+          return (
+            <button
+              key={name}
+              type="button"
+              className={
+                name === section
+                  ? 'settings-nav-item settings-nav-item-active'
+                  : 'settings-nav-item'
+              }
+              aria-current={name === section ? 'page' : undefined}
+              onClick={() => onSelect(name)}
+            >
+              <Icon />
+              {SECTION_LABEL[name]}
+            </button>
+          );
+        })
       )}
     </>
   );
@@ -142,7 +210,7 @@ export function SettingsView({ externalNav = false }: SettingsViewProps = {}): R
             />
           </nav>
         )}
-        <div className="settings-content">
+        <div className="settings-content" key={section}>
           {section === 'general' ? <GeneralPage /> : null}
           {section === 'appearance' ? <AppearancePage /> : null}
           {section === 'models' ? <ModelsPage /> : null}

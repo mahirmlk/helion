@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { pickProjectFolder } from '../../lib/project-dialog.js';
 import {
   getProjectReview,
   listSessions,
@@ -8,6 +9,8 @@ import {
 import { useAppStore } from '../../state/store.js';
 import type { SidebarProject } from '../../state/types.js';
 import { ProjectsView } from './ProjectsView.js';
+
+vi.mock('../../lib/project-dialog.js', () => ({ pickProjectFolder: vi.fn() }));
 
 vi.mock('../../state/ipc.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../state/ipc.js')>();
@@ -71,6 +74,8 @@ beforeEach(() => {
   vi.mocked(listSessions).mockClear();
   useAppStore.setState({
     cwd: '',
+    id: 's-current',
+    error: null,
     running: false,
     projects: [],
     route: { name: 'projects' },
@@ -80,6 +85,30 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('ProjectsView', () => {
+  it('returns to the current session instead of replacing it when its project is selected', () => {
+    useAppStore.setState({ cwd: '/work/helion', projects: [project({})] });
+    render(<ProjectsView />);
+    fireEvent.click(screen.getByTitle('/work/helion'));
+    expect(useAppStore.getState().route).toEqual({ name: 'chat', sessionId: 's-current' });
+    expect(startSessionMock).not.toHaveBeenCalled();
+  });
+
+  it('asks before switching via the folder picker while working', async () => {
+    useAppStore.setState({ cwd: '/work/helion', running: true });
+    vi.mocked(pickProjectFolder).mockResolvedValueOnce('/work/other');
+    render(<ProjectsView />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open project' }));
+    expect(await screen.findByText('Switch project?')).toBeDefined();
+    expect(startSessionMock).not.toHaveBeenCalled();
+  });
+
+  it('reports a failed project open on the current page', async () => {
+    startSessionMock.mockRejectedValueOnce(new Error('Folder unavailable'));
+    useAppStore.setState({ projects: [project({})] });
+    render(<ProjectsView />);
+    fireEvent.click(screen.getByTitle('/work/helion'));
+    expect((await screen.findByRole('alert')).textContent).toContain('Folder unavailable');
+  });
   it('renders the empty state when no projects exist', () => {
     render(<ProjectsView />);
     expect(screen.getByText('Projects')).toBeDefined();

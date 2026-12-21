@@ -32,6 +32,20 @@ beforeEach(() => {
 });
 
 describe('ArtifactsView', () => {
+  it('opens only files from the current session, even when another project has the same relative path', () => {
+    useAppStore.setState({
+      id: 'new',
+      changedFiles: ['src/result.ts'],
+      artifacts: [{ ...artifact, sessionId: 'old', path: 'src/result.ts' }],
+    });
+    render(<ArtifactsView />);
+    expect(screen.queryByText('Weekly summary')).toBeNull();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zzz' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open artifact' }));
+    expect(useAppStore.getState().activeTabId).toBe('src/result.ts');
+    expect(useAppStore.getState().route).toEqual({ name: 'files' });
+  });
   it('requires confirmation before removing an artifact from the list', async () => {
     render(<ArtifactsView />);
     expect(screen.getByText('Weekly summary')).toBeDefined();

@@ -21,6 +21,9 @@ body {
   color: var(--hl-text);
   background: var(--hl-bg);
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  font-feature-settings: "cv05", "cv11", "ss01";
+  letter-spacing: -.008em;
 }
 
 button,

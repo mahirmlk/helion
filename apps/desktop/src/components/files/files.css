@@ -8,6 +8,8 @@
 .files-view {
   display: flex;
   flex-direction: column;
+  container-type: inline-size;
+  flex: 1;
   height: 100%;
   min-height: 0;
   overflow: hidden;
@@ -38,6 +40,7 @@
 
 .files-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1);
   padding: 0 var(--space-3) var(--space-2);
@@ -45,7 +48,41 @@
 
 .files-sort {
   margin-left: auto;
-  max-width: 140px;
+  max-width: min(100%, 140px);
+}
+
+.files-view > .file-tree {
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+}
+
+.files-view > .hl-empty-state {
+  flex: 1;
+  overflow: auto;
+}
+
+.files-view .tree-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 28px;
+}
+
+.files-view .tree-item-meta {
+  white-space: nowrap;
+}
+
+@container (max-width: 270px) {
+  .files-toolbar .files-sort {
+    width: 100%;
+    max-width: none;
+  }
+
+  .files-view .tree-item-meta,
+  .files-view .files-title {
+    display: none;
+  }
 }
 
 .files-note {
@@ -117,8 +154,7 @@
 .editor-tabs-region {
   display: flex;
   flex-direction: column;
-  height: 100%;
-  min-height: 0;
+  flex: none;
   background: var(--hl-bg);
 }
 
@@ -253,13 +289,10 @@
   color: var(--hl-danger);
 }
 
-.monaco-shell-split {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-}
-
+.monaco-shell > .editor-stage,
+.monaco-shell-split,
 .monaco-shell-pane {
+  display: flex;
   flex: 1;
   min-width: 0;
   min-height: 0;

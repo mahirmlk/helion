@@ -1,4 +1,5 @@
 import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import { useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import { useMenuAnchor } from '../../lib/menu-anchor.js';
@@ -7,6 +8,7 @@ import { COMPOSER_MAX_LENGTH, exceedsComposerLimit } from '../../state/slices/co
 import { useAppStore } from '../../state/store.js';
 import {
   Button,
+  Dialog,
   IconAtSign,
   IconButton,
   IconChevronDown,
@@ -62,13 +64,14 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
   const removeContextChip = useAppStore((s) => s.removeContextChip);
   const clearContextChips = useAppStore((s) => s.clearContextChips);
   const viewingHistory = useAppStore((s) => s.viewingHistory);
+  const tabs = useAppStore((s) => s.tabs);
+  const starting = useAppStore((s) => s.startingSession);
+  const [pendingMode, setPendingMode] = useState<'build' | 'plan' | null>(null);
   const sessionMode = useAppStore((s) => s.sessionMode);
   const [modeChoice, setModeChoice] = useState<'build' | 'plan'>('build');
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [sendNotice, setSendNotice] = useState<string | null>(null);
 
-  // The toggle edits the mode for the NEXT session; the active session's
-  // echoed mode resyncs the control whenever a session starts elsewhere.
   useEffect(() => {
     if (sessionMode !== null) setModeChoice(sessionMode);
   }, [sessionMode]);
@@ -81,10 +84,13 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
 
   // Auto-grow the textarea from two lines up to 152px, then scroll.
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `draft` is an intentional re-run trigger — the effect measures the DOM after each draft change; it is not read in the body.
   useEffect(() => {
     const el = textareaRef.current;
     if (el === null) return;
+    if (!draft) {
+      el.style.height = 'auto';
+      return;
+    }
     el.style.height = 'auto';
     const next = Math.min(el.scrollHeight, 152);
     if (next > 0) el.style.height = `${next}px`;
@@ -108,6 +114,7 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
     draft.trim().length > 0 &&
     cwd.length > 0 &&
     !running &&
+    !starting &&
     !sending &&
     !viewingHistory &&
     !oversize;
@@ -150,7 +157,7 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
 
   const handleSend = async (): Promise<void> => {
     const text = draft.trim();
-    if (text.length === 0 || running || cwd.length === 0 || sending) return;
+    if (text.length === 0 || starting || running || cwd.length === 0 || sending) return;
     if (viewingHistory) {
       setSendNotice(
         'Viewing history is read-only. Resume this session or start a new one to send.',
@@ -181,6 +188,9 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
         return;
       }
       // Accepted: only now are the draft and its attachments consumed.
+      const state = useAppStore.getState();
+      if (state.route.name === 'home' && state.id)
+        state.navigate({ name: 'chat', sessionId: state.id });
       clearDraft();
       clearContextChips();
       recallIndex.current = null;
@@ -263,15 +273,43 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
     };
   }, [addContextChip]);
 
+  const attachFiles = async (): Promise<void> => {
+    try {
+      const selected = await openFileDialog({
+        title: 'Attach project files',
+        directory: false,
+        multiple: true,
+        defaultPath: cwd,
+      });
+      if (!selected || useAppStore.getState().cwd !== cwd) return;
+      const prefix = `${cwd.replaceAll('\\', '/').replace(/\/+$/, '')}/`;
+      const paths = selected.map((path) => path.replaceAll('\\', '/'));
+      if (paths.some((path) => !path.startsWith(prefix) || path.split('/').includes('..'))) {
+        setSendNotice('Choose files inside this project. No files were attached.');
+        return;
+      }
+      for (const path of paths) addContextChip(path.slice(prefix.length));
+      setSendNotice(null);
+      textareaRef.current?.focus();
+    } catch {
+      setSendNotice(
+        'Could not open the file picker. Drag a project file here or choose an open tab.',
+      );
+    }
+  };
   const plusEntries: MenuEntry[] = [
-    { id: 'attach-file', label: 'Attach file (not yet available)', disabled: true },
-    { id: 'attach-folder', label: 'Attach folder (not yet available)', disabled: true },
-    { id: 'image', label: 'Image (not yet available)', disabled: true },
-    { id: 'terminal-output', label: 'Terminal output (not yet available)', disabled: true },
+    { id: 'attach-file', label: 'Choose project files…', onSelect: () => void attachFiles() },
+    ...tabs
+      .filter((tab) => !contextChips.includes(tab.path))
+      .map((tab) => ({
+        id: `attach-${tab.id}`,
+        label: tab.path,
+        onSelect: () => addContextChip(tab.path),
+      })),
   ];
 
   const contextEntries: MenuEntry[] = [
-    { id: 'files-context', label: 'Files (not yet available)', disabled: true },
+    { id: 'files-context', label: 'Attach project files…', onSelect: () => void attachFiles() },
     ...(sessions.length > 0
       ? ([
           { kind: 'separator' as const },
@@ -523,7 +561,12 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
                 { value: 'plan', label: 'Plan' },
               ]}
               value={modeChoice}
-              onChange={(value) => setModeChoice(value)}
+              disabled={running || starting || viewingHistory}
+              onChange={(value) => {
+                if (value === modeChoice) return;
+                if (sessionId) setPendingMode(value);
+                else setModeChoice(value);
+              }}
             />
             <Button
               variant="ghost"
@@ -606,6 +649,35 @@ export function Composer({ autoFocus = false }: ComposerProps = {}): React.React
         aria-label="Commands"
         style={commandMenu.fixedStyle}
       />
+      <Dialog
+        open={pendingMode !== null}
+        title={pendingMode === 'plan' ? 'Start a Plan session?' : 'Start a Build session?'}
+        onClose={() => setPendingMode(null)}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setPendingMode(null)}>
+              Cancel
+            </Button>
+            <Button
+              disabled={running || starting || viewingHistory}
+              onClick={async () => {
+                if (!pendingMode) return;
+                setPendingMode(null);
+                await startSession(cwd, model ?? undefined, false, {
+                  plan: pendingMode === 'plan',
+                });
+                const current = useAppStore.getState();
+                if (current.error || current.sessionMode !== pendingMode)
+                  setSendNotice('Could not switch modes. Your draft was kept.');
+              }}
+            >
+              Start session
+            </Button>
+          </>
+        }
+      >
+        Changing modes starts a new conversation. Your draft stays editable and nothing is sent.
+      </Dialog>
       <SwitchModelDialog
         open={modelPickerOpen}
         onClose={() => setModelPickerOpen(false)}

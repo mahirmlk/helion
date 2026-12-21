@@ -11,12 +11,20 @@ import {
 import { type AppInfo, getAppInfo, getSidecarStatus } from '../../state/ipc.js';
 import type { Route } from '../../state/slices/navigation.js';
 import { useAppStore } from '../../state/store.js';
-import { IconPanelRight } from '../../ui/icons.js';
-import { Drawer, IconButton, ToastHost } from '../../ui/index.js';
+import { Drawer, ToastHost } from '../../ui/index.js';
 import { PermissionModal } from '../PermissionModal.js';
 import { ActivityView } from '../activity/ActivityView.js';
 import { ChatView } from '../chat/ChatView.js';
 import { OverlayHost } from '../overlays/OverlayHost.js';
+import {
+  DEFAULT_ACCENT,
+  applyAccent,
+  applyDensity,
+  applyFontScale,
+  applyMotion,
+  getAccentPreset,
+} from '../settings/apply-appearance.js';
+import { prefNumber, prefString } from '../settings/prefs.js';
 import { TasksView } from '../tasks/TasksView.js';
 import { HomeView } from '../views/HomeView.js';
 import { ProjectsView } from '../views/ProjectsView.js';
@@ -75,6 +83,22 @@ export function AppShell(): React.ReactElement {
 
   const panelsMode = mode === 'wide' || mode === 'medium';
   const isSettings = route.name === 'settings';
+  const hasProject = useAppStore((s) => Boolean(s.cwd));
+  const showNavigation = !hasProject && !isSettings;
+  const canInspect = hasProject && !isSettings;
+
+  useEffect(() => {
+    if (mode === 'wide' || (mode === 'medium' && sheet === 'context')) setSheet(null);
+  }, [mode, sheet]);
+
+  useEffect(
+    () =>
+      useAppStore.subscribe((current, previous) => {
+        if (current.route !== previous.route || current.activeOverlay !== previous.activeOverlay)
+          setSheet(null);
+      }),
+    [],
+  );
 
   const setSidebarCollapsed = useCallback(
     (collapsed: boolean): void => {
@@ -96,14 +120,21 @@ export function AppShell(): React.ReactElement {
   }, [panelsMode, setSidebarCollapsed, sidebarCollapsed]);
 
   const toggleUtility = useCallback((): void => {
+    if (!canInspect) return;
     if (mode === 'wide') {
       utility.toggle();
     } else {
       setSheet((current) => (current === 'utility' ? null : 'utility'));
     }
-  }, [mode, utility.toggle]);
+  }, [mode, utility.toggle, canInspect]);
 
   useEffect(() => {
+    const { density, prefs } = useAppStore.getState();
+    applyDensity(density);
+    applyAccent(getAccentPreset(prefString(prefs, 'accent', DEFAULT_ACCENT)));
+    applyFontScale(prefNumber(prefs, 'fontScale', 1));
+    const motion = prefString(prefs, 'motion', 'full');
+    applyMotion(motion === 'off' || motion === 'reduced' ? motion : 'full');
     perfMark('app_mount');
     const raf = globalThis.requestAnimationFrame;
     if (typeof raf === 'function') {
@@ -162,12 +193,18 @@ export function AppShell(): React.ReactElement {
 
   const ctx = contextPanelSizes(width);
   const util = utilityPanelSizes(width);
-  const showUtilityPanel = mode === 'wide' && !utility.collapsed;
-  const leftColumnOpen = panelsMode && !sidebarCollapsed;
+  const showUtilityPanel = canInspect && mode === 'wide' && !utility.collapsed;
+  const leftColumnOpen = panelsMode && !sidebarCollapsed && !showNavigation;
   const mainDefaultSize =
     100 - (leftColumnOpen ? ctx.defaultSize : 0) - (showUtilityPanel ? util.defaultSize : 0);
   const main = <MainWorkspace route={route} externalNav={leftColumnOpen && isSettings} />;
-  const leftColumn = isSettings ? <SettingsSectionColumn /> : <ContextSidebar />;
+  const leftColumn = isSettings ? (
+    <SettingsSectionColumn />
+  ) : showNavigation ? (
+    <NavigationRail expanded />
+  ) : (
+    <ContextSidebar />
+  );
 
   return (
     <div className="app-shell">
@@ -175,64 +212,57 @@ export function AppShell(): React.ReactElement {
         appInfo={appInfo}
         sidecar={sidecar}
         sessionsOpen={panelsMode ? !sidebarCollapsed : sheet === 'context'}
+        canInspect={canInspect}
         utilityOpen={mode === 'wide' ? !utility.collapsed : sheet === 'utility'}
         onToggleSessions={toggleSessions}
         onToggleUtility={toggleUtility}
       />
       {sidecar === 'missing' ? <SidecarMissingBanner info={appInfo} /> : null}
       <div className="app-body">
-        <NavigationRail />
+        <NavigationRail expanded={showNavigation && panelsMode && !sidebarCollapsed} />
         <div className="app-workspace">
           {panelsMode ? (
-            <>
-              <PanelGroup
-                direction="horizontal"
-                autoSaveId={`helion-shell-${mode}`}
-                className="shell-panels"
-              >
-                {leftColumnOpen ? (
-                  <>
-                    <Panel
-                      defaultSize={ctx.defaultSize}
-                      minSize={ctx.minSize}
-                      maxSize={ctx.maxSize}
-                    >
-                      {leftColumn}
-                    </Panel>
-                    <PanelResizeHandle className="subtle-divider" />
-                  </>
-                ) : null}
-                <Panel defaultSize={mainDefaultSize} minSize={35}>
-                  {main}
-                </Panel>
-                {showUtilityPanel ? (
-                  <>
-                    <PanelResizeHandle className="subtle-divider" />
-                    <Panel
-                      defaultSize={util.defaultSize}
-                      minSize={util.minSize}
-                      maxSize={util.maxSize}
-                    >
-                      <UtilityPanel
-                        tab={utility.tab}
-                        onTabChange={utility.setTab}
-                        onCollapse={() => utility.setCollapsed(true)}
-                      />
-                    </Panel>
-                  </>
-                ) : null}
-              </PanelGroup>
-              {mode === 'wide' && utility.collapsed ? (
-                <div className="utility-rail" data-testid="utility-rail">
-                  <IconButton
-                    label="Open utility panel"
-                    onClick={() => utility.setCollapsed(false)}
+            <PanelGroup
+              direction="horizontal"
+              autoSaveId={`helion-shell-${mode}`}
+              className="shell-panels"
+            >
+              {leftColumnOpen ? (
+                <>
+                  <Panel
+                    id="context"
+                    order={1}
+                    defaultSize={ctx.defaultSize}
+                    minSize={ctx.minSize}
+                    maxSize={ctx.maxSize}
                   >
-                    <IconPanelRight size={16} />
-                  </IconButton>
-                </div>
+                    {leftColumn}
+                  </Panel>
+                  <PanelResizeHandle className="subtle-divider" />
+                </>
               ) : null}
-            </>
+              <Panel id="workspace" order={2} defaultSize={mainDefaultSize} minSize={35}>
+                {main}
+              </Panel>
+              {showUtilityPanel ? (
+                <>
+                  <PanelResizeHandle className="subtle-divider" />
+                  <Panel
+                    id="inspector"
+                    order={3}
+                    defaultSize={util.defaultSize}
+                    minSize={util.minSize}
+                    maxSize={util.maxSize}
+                  >
+                    <UtilityPanel
+                      tab={utility.tab}
+                      onTabChange={utility.setTab}
+                      onCollapse={() => utility.setCollapsed(true)}
+                    />
+                  </Panel>
+                </>
+              ) : null}
+            </PanelGroup>
           ) : (
             main
           )}
@@ -241,13 +271,13 @@ export function AppShell(): React.ReactElement {
       <Drawer
         open={!panelsMode && sheet === 'context'}
         onClose={() => setSheet(null)}
-        title={isSettings ? 'Settings' : 'Sessions'}
+        title={isSettings ? 'Settings' : showNavigation ? 'Navigation' : 'Sessions'}
         side="left"
       >
         {leftColumn}
       </Drawer>
       <Drawer
-        open={mode !== 'wide' && sheet === 'utility'}
+        open={canInspect && mode !== 'wide' && sheet === 'utility'}
         onClose={() => setSheet(null)}
         title="Utility panel"
         side="right"

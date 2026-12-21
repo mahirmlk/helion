@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type React from 'react';
 
-export type MenuPosition = { x: number; y: number };
+export type MenuPosition = { x: number; y: number; above?: boolean };
 
 export type MenuAnchor = {
   position: MenuPosition | null;
@@ -15,7 +15,12 @@ export type MenuAnchor = {
 export function useMenuAnchor(align: 'left' | 'right' = 'left'): MenuAnchor {
   const [position, setPosition] = useState<MenuPosition | null>(null);
   const openRect = (rect: DOMRect): void => {
-    setPosition({ x: rect.left, y: rect.bottom + 4 });
+    const above = rect.top > window.innerHeight * 0.6;
+    setPosition({
+      x: align === 'right' ? window.innerWidth - rect.right : rect.left,
+      y: above ? window.innerHeight - rect.top + 4 : rect.bottom + 4,
+      above,
+    });
   };
   return {
     position,
@@ -29,9 +34,10 @@ export function useMenuAnchor(align: 'left' | 'right' = 'left'): MenuAnchor {
     close() {
       setPosition(null);
     },
-    fixedStyle:
-      align === 'right'
-        ? { position: 'fixed', right: 12, top: position?.y ?? 0 }
-        : { position: 'fixed', left: position?.x ?? 0, top: position?.y ?? 0 },
+    fixedStyle: {
+      position: 'fixed',
+      [align]: position?.x ?? 0,
+      [position?.above ? 'bottom' : 'top']: position?.y ?? 0,
+    },
   };
 }

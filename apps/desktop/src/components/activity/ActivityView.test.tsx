@@ -118,6 +118,8 @@ describe('ActivityView', () => {
 
     fireEvent.click(screen.getByRole('radio', { name: 'Terminal' }));
     expect(screen.getByText('No terminal events yet')).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Show all activity' }));
+    expect(screen.getByText('Read src/a.ts')).toBeDefined();
   });
 
   it('opens the target file from a timeline row', () => {

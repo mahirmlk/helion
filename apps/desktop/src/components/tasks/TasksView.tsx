@@ -3,7 +3,7 @@ import type React from 'react';
 import { type AgentTask, deriveAgentTasks } from '../../state/slices/tasks.js';
 import { sessionDisplayTitle } from '../../state/slices/workspace.js';
 import { useAppStore } from '../../state/store.js';
-import { Button, EmptyState } from '../../ui/index.js';
+import { Button, EmptyState, IconListChecks } from '../../ui/index.js';
 import './tasks.css';
 
 function formatElapsed(ms: number): string {
@@ -52,10 +52,15 @@ export function TasksView(): React.ReactElement {
   const navigate = useAppStore((s) => s.navigate);
   const queue = useAppStore((s) => s.queue);
   const queuePaused = useAppStore((s) => s.queuePaused);
+  const toggleQueuePaused = useAppStore((s) => s.toggleQueuePaused);
+  const removeQueued = useAppStore((s) => s.removeQueued);
+  const generation = useAppStore((s) => s.sessionGeneration);
+  const starting = useAppStore((s) => s.startingSession);
+  const stopping = useAppStore((s) => s.stopRequested);
 
   const sessionTitle =
     id === null ? 'Session' : sessionDisplayTitle({ sessionId: id, messages, sessions, overrides });
-  const prompt = messages.find((m) => m.role === 'user')?.text ?? null;
+  const prompt = messages.findLast((m) => m.role === 'user')?.text ?? null;
   const currentAction = agentActions.find((a) => a.status === 'running')?.label ?? null;
 
   const tasks = useMemo(
@@ -72,11 +77,15 @@ export function TasksView(): React.ReactElement {
         // workspace each entry was stamped with at enqueue time.
         queued: queue.map((entry) => ({
           id: entry.id,
-          title: truncate(entry.text, 80),
+          title: truncate(entry.text, 120),
           status: 'queued' as const,
-          sessionId: entry.sessionId ?? undefined,
-          prompt: entry.text,
-          currentAction: queuePaused ? 'Queue paused' : undefined,
+          sessionId: entry.cwd === cwd ? (entry.sessionId ?? undefined) : undefined,
+          currentAction:
+            entry.sessionId !== id || entry.cwd !== cwd || entry.generation !== generation
+              ? 'Held for a previous session'
+              : queuePaused
+                ? 'Queue paused'
+                : undefined,
           startedAt: entry.createdAt,
         })),
       }),
@@ -90,6 +99,8 @@ export function TasksView(): React.ReactElement {
       pendingPermission,
       queue,
       queuePaused,
+      cwd,
+      generation,
     ],
   );
 
@@ -102,12 +113,17 @@ export function TasksView(): React.ReactElement {
         <h2 className="tasks-title">Tasks</h2>
         <EmptyState
           className="tasks-empty"
+          icon={<IconListChecks size={24} />}
           title="No agent work right now"
           description="Running, queued and blocked agent work will appear here."
           action={
-            <Button disabled={cwd.length === 0} onClick={() => void startSession(cwd)}>
-              New session
-            </Button>
+            cwd.length === 0 ? (
+              <Button onClick={() => navigate({ name: 'projects' })}>Browse projects</Button>
+            ) : (
+              <Button loading={starting} onClick={() => void startSession(cwd)}>
+                New session
+              </Button>
+            )
           }
         />
       </main>
@@ -132,6 +148,11 @@ export function TasksView(): React.ReactElement {
                   {STATUS_META[status].glyph}
                 </span>
                 {STATUS_META[status].label}
+                {status === 'queued' ? (
+                  <Button size="sm" variant="secondary" onClick={toggleQueuePaused}>
+                    {queuePaused ? 'Resume queue' : 'Pause queue'}
+                  </Button>
+                ) : null}
               </div>
               {group.map((task) => {
                 const elapsed =
@@ -167,40 +188,32 @@ export function TasksView(): React.ReactElement {
                       ) : null}
                     </dl>
                     <div className="task-card-actions">
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        disabled={task.sessionId === undefined}
-                        onClick={() => {
-                          if (task.sessionId !== undefined) {
-                            navigate({ name: 'chat', sessionId: task.sessionId });
-                          }
-                        }}
-                      >
-                        Open session
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled
-                        aria-label="Pause task (not yet available)"
-                      >
-                        Pause
-                      </Button>
-                      <Button
-                        variant="danger"
-                        size="sm"
-                        disabled={
-                          task.sessionId === undefined ||
-                          task.sessionId !== id ||
-                          task.status === 'queued'
-                        }
-                        onClick={() => {
-                          if (task.sessionId !== undefined) void stopSession(task.sessionId);
-                        }}
-                      >
-                        Stop
-                      </Button>
+                      {id !== null && task.sessionId === id ? (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => navigate({ name: 'chat', sessionId: id })}
+                        >
+                          Open session
+                        </Button>
+                      ) : null}
+                      {task.status === 'queued' ? (
+                        <Button variant="ghost" size="sm" onClick={() => removeQueued(task.id)}>
+                          Remove from queue
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          loading={stopping}
+                          disabled={task.sessionId === undefined || task.sessionId !== id}
+                          onClick={() => {
+                            if (task.sessionId !== undefined) void stopSession(task.sessionId);
+                          }}
+                        >
+                          {stopping ? 'Stopping…' : 'Stop'}
+                        </Button>
+                      )}
                     </div>
                   </article>
                 );

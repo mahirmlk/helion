@@ -5,9 +5,10 @@ import { loadJson, saveJson } from '../../lib/persist.js';
 import { getGitBranch, getSandboxStatus } from '../../state/ipc.js';
 import type { AgentAction } from '../../state/slices/chat.js';
 import { useAppStore } from '../../state/store.js';
-import { IconPanelRight } from '../../ui/icons.js';
+import { IconArtifact, IconFiles, IconPanelRight } from '../../ui/icons.js';
 import { EmptyState, IconButton } from '../../ui/index.js';
 import { FilesView } from '../files/FilesView.js';
+import { openCodeFile } from '../files/open.js';
 
 export type UtilityTabId = 'outputs' | 'run' | 'sources' | 'files' | 'diff';
 
@@ -28,7 +29,7 @@ type UtilityPersisted = {
   tab: UtilityTabId;
 };
 
-const UTILITY_DEFAULTS: UtilityPersisted = { collapsed: false, tab: 'outputs' };
+const UTILITY_DEFAULTS: UtilityPersisted = { collapsed: true, tab: 'outputs' };
 const DiffView = lazy(async () => {
   const module = await import('../files/DiffView.js');
   return { default: module.DiffView };
@@ -41,7 +42,7 @@ function isUtilityTab(value: unknown): value is UtilityTabId {
 function loadPersisted(): UtilityPersisted {
   const stored = loadJson<Partial<UtilityPersisted>>(UTILITY_STORAGE_KEY, UTILITY_DEFAULTS);
   return {
-    collapsed: stored.collapsed === true,
+    collapsed: stored.collapsed !== false,
     tab: isUtilityTab(stored.tab) ? stored.tab : UTILITY_DEFAULTS.tab,
   };
 }
@@ -106,17 +107,12 @@ export function deriveReadSources(actions: readonly AgentAction[]): string[] {
   return sources;
 }
 
-function openConfirmedFile(path: string): void {
-  const state = useAppStore.getState();
-  state.setOpenFile({ path, content: '', dirty: false, loadedAt: Date.now() });
-  state.navigate({ name: 'files' });
-}
-
 function OutputsTab(): React.ReactElement {
   const changeRecords = useAppStore((s) => s.changeRecords);
   if (changeRecords.length === 0) {
     return (
       <EmptyState
+        icon={<IconArtifact size={24} />}
         title="No confirmed outputs yet"
         description="Files Helion actually writes during this run will appear here. Proposed edits do not count."
       />
@@ -130,7 +126,7 @@ function OutputsTab(): React.ReactElement {
             type="button"
             className="utility-output-item"
             title={`Open ${record.path}`}
-            onClick={() => openConfirmedFile(record.path)}
+            onClick={() => openCodeFile(record.path)}
           >
             <span>
               {record.path}
@@ -149,6 +145,7 @@ function SourcesTab(): React.ReactElement {
   if (sources.length === 0) {
     return (
       <EmptyState
+        icon={<IconFiles size={24} />}
         title="No read sources recorded"
         description="Files the run reads during this session will be listed here."
       />
@@ -162,7 +159,7 @@ function SourcesTab(): React.ReactElement {
             type="button"
             className="utility-output-item"
             title={`Open ${path}`}
-            onClick={() => openConfirmedFile(path)}
+            onClick={() => openCodeFile(path)}
           >
             <span>{path}</span>
           </button>
@@ -312,6 +309,29 @@ export function UtilityPanel({
             className={id === tab ? 'utility-tab utility-tab-active' : 'utility-tab'}
             data-testid={`utility-tab-${id}`}
             onClick={() => onTabChange(id)}
+            onKeyDown={(event) => {
+              const items =
+                event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(
+                  '[role="tab"]',
+                );
+              const index = UTILITY_TABS.indexOf(id);
+              const count = UTILITY_TABS.length;
+              const next =
+                event.key === 'ArrowRight'
+                  ? (index + 1) % count
+                  : event.key === 'ArrowLeft'
+                    ? (index + count - 1) % count
+                    : event.key === 'Home'
+                      ? 0
+                      : event.key === 'End'
+                        ? count - 1
+                        : -1;
+              const target = UTILITY_TABS[next];
+              if (!target) return;
+              event.preventDefault();
+              onTabChange(target);
+              items?.[next]?.focus();
+            }}
           >
             {UTILITY_TAB_LABEL[id]}
           </button>

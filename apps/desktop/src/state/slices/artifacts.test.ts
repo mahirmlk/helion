@@ -2,10 +2,27 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { useAppStore } from '../store.js';
 
 beforeEach(() => {
-  useAppStore.setState({ artifacts: [] });
+  useAppStore.setState({ artifacts: [], id: null, changeRecords: [] });
 });
 
 describe('artifacts slice', () => {
+  it('keeps a dismissal across refreshes until the next confirmed write, scoped to the session', () => {
+    const { syncFileArtifacts, removeArtifact } = useAppStore.getState();
+    const first = { path: 'output.ts', toolName: 'write_file', toolCallId: 'one' };
+    useAppStore.setState({ id: 'first', changeRecords: [first] });
+    syncFileArtifacts([first.path], 'first', 100);
+    removeArtifact('file:first:output.ts');
+    syncFileArtifacts([first.path], 'first', 200);
+    expect(useAppStore.getState().artifacts).toEqual([]);
+    syncFileArtifacts([first.path], 'second', 300);
+    expect(useAppStore.getState().artifacts.map((item) => item.sessionId)).toEqual(['second']);
+    useAppStore.setState({ changeRecords: [first, { ...first, toolCallId: 'two' }] });
+    syncFileArtifacts([first.path], 'first', 400);
+    expect(useAppStore.getState().artifacts.map((item) => item.sessionId)).toEqual([
+      'first',
+      'second',
+    ]);
+  });
   it('addArtifact prepends and removeArtifact filters', () => {
     const { addArtifact, removeArtifact } = useAppStore.getState();
     addArtifact({ id: 'a1', kind: 'file', title: 'one.ts', path: 'one.ts', createdAt: 1 });

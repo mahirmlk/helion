@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import type React from 'react';
+import { pickProjectFolder } from '../../lib/project-dialog.js';
 import { useAppStore } from '../../state/store.js';
-import { Button, Dialog, Select, type SelectOption } from '../../ui/index.js';
+import { Button, Dialog, IconFolder, Input, Select, type SelectOption } from '../../ui/index.js';
 import './sessions.css';
 
 export type StartWithOption = 'empty' | 'continue' | 'review' | 'fix-tests';
@@ -9,12 +10,20 @@ export type StartWithOption = 'empty' | 'continue' | 'review' | 'fix-tests';
 const START_WITH_OPTIONS: {
   value: StartWithOption;
   label: string;
-  available: boolean;
+  prompt?: string;
 }[] = [
-  { value: 'empty', label: 'Empty', available: true },
-  { value: 'continue', label: 'Continue from current', available: true },
-  { value: 'review', label: 'Review project', available: false },
-  { value: 'fix-tests', label: 'Fix failing tests', available: false },
+  { value: 'empty', label: 'Empty' },
+  { value: 'continue', label: 'Continue from current' },
+  {
+    value: 'review',
+    label: 'Review project',
+    prompt: 'Review this project and summarize the most important issues, with file references.',
+  },
+  {
+    value: 'fix-tests',
+    label: 'Fix failing tests',
+    prompt: 'Run the relevant tests, identify why they fail, and propose a focused fix.',
+  },
 ];
 
 export function NewSessionSheet(props: {
@@ -29,6 +38,8 @@ export function NewSessionSheet(props: {
   const overrides = useAppStore((s) => s.sessionOverrides);
   const startSession = useAppStore((s) => s.startSession);
   const navigate = useAppStore((s) => s.navigate);
+  const [modelId, setModelId] = useState(model ?? '');
+  const running = useAppStore((s) => s.running || s.startingSession);
   const [projectPath, setProjectPath] = useState(cwd);
   const [startWith, setStartWith] = useState<StartWithOption>('empty');
 
@@ -60,13 +71,24 @@ export function NewSessionSheet(props: {
     .slice()
     .sort((a, b) => b.updatedAt - a.updatedAt)[0];
 
-  const create = (): void => {
+  const create = async (): Promise<void> => {
+    if (!projectPath || running) return;
     onClose();
-    if (startWith === 'continue' && latestSession !== undefined) {
+    if (projectPath === cwd && startWith === 'continue' && latestSession !== undefined) {
       navigate({ name: 'chat', sessionId: latestSession.id });
       return;
     }
-    void startSession(projectPath, model ?? undefined);
+    const prompt = START_WITH_OPTIONS.find((option) => option.value === startWith)?.prompt;
+    await startSession(projectPath, modelId.trim() || undefined);
+    const current = useAppStore.getState();
+    if (
+      prompt &&
+      current.id &&
+      !current.error &&
+      current.cwd === projectPath &&
+      !current.draft.trim()
+    )
+      current.setDraft(prompt);
   };
 
   return (
@@ -81,7 +103,7 @@ export function NewSessionSheet(props: {
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={create} disabled={projectPath.length === 0}>
+          <Button onClick={create} disabled={!projectPath || running}>
             Create session
           </Button>
         </>
@@ -92,19 +114,38 @@ export function NewSessionSheet(props: {
           label="Project"
           aria-label="Project"
           value={projectPath}
-          onChange={(e) => setProjectPath(e.target.value)}
+          onChange={(e) => {
+            setProjectPath(e.target.value);
+            setStartWith('empty');
+          }}
           options={projectOptions}
         />
       </div>
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={async () => {
+          const path = await pickProjectFolder();
+          if (path) {
+            setProjectPath(path);
+            setStartWith('empty');
+          }
+        }}
+      >
+        <IconFolder /> Browse folders
+      </Button>
       <div className="new-session-field">
-        <Select
+        <Input
           label="Model"
-          aria-label="Model"
-          value={model ?? ''}
-          disabled
-          options={[{ value: model ?? '', label: model !== null ? model : 'Default model' }]}
+          value={modelId}
+          disabled={startWith === 'continue' && !!latestSession}
+          onChange={(event) => setModelId(event.target.value)}
+          placeholder="Default model"
         />
       </div>
+      {running && (
+        <p role="status">Wait for the current run to finish before starting a session.</p>
+      )}
       <fieldset className="new-session-startwith">
         <legend>Start with</legend>
         {START_WITH_OPTIONS.map((option) => (
@@ -114,15 +155,17 @@ export function NewSessionSheet(props: {
               name="new-session-start-with"
               value={option.value}
               checked={startWith === option.value}
-              disabled={!option.available}
+              disabled={option.value === 'continue' && projectPath !== cwd}
               onChange={() => setStartWith(option.value)}
             />
-            <span>
-              {option.label}
-              {option.available ? '' : ' (not yet available)'}
-            </span>
+            <span>{option.label}</span>
           </label>
         ))}
+        {(startWith === 'review' || startWith === 'fix-tests') && (
+          <div className="new-session-note">
+            Starts with an editable prompt. Any existing draft takes precedence.
+          </div>
+        )}
         {startWith === 'continue' && latestSession === undefined ? (
           <div className="new-session-note">
             No recent session to continue — a new session will be created.

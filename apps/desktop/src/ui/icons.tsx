@@ -1,7 +1,7 @@
-import { LION_PATH } from './lion-path.js';
+const helionBrand = new URL('../../../../Implementations/Helion-brand.png', import.meta.url).href;
 
 export type IconProps = {
-  size?: 16 | 18 | 20 | 24 | 32;
+  size?: 16 | 18 | 20 | 24 | 32 | 48 | 80;
 };
 
 type IconBaseProps = IconProps & {
@@ -17,7 +17,7 @@ function IconBase({ size = 16, children }: IconBaseProps): React.ReactElement {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.75"
+      strokeWidth="1.65"
       strokeLinecap="round"
       strokeLinejoin="round"
     >
@@ -28,17 +28,25 @@ function IconBase({ size = 16, children }: IconBaseProps): React.ReactElement {
 
 export function IconLogoMark(props: IconProps): React.ReactElement {
   const size = props.size ?? 16;
+  return <img className="helion-brand" alt="" width={size} height={size} src={helionBrand} />;
+}
+
+export function IconHome(props: IconProps): React.ReactElement {
   return (
-    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 764 804" fill="currentColor">
-      <path d={LION_PATH} fillRule="evenodd" />
-    </svg>
+    <IconBase {...props}>
+      <path d="M3 10 11 3.5Q12 2.7 13 3.5L21 10M5 9v10q0 1.5 1.5 1.5H10V14h4v6.5h3.5Q19 20.5 19 19V9" />
+    </IconBase>
   );
 }
 
 export function IconChat(props: IconProps): React.ReactElement {
   return (
     <IconBase {...props}>
-      <path d="M21 12a8 8 0 0 1-8 8H5l-2 2V12a8 8 0 0 1 8-8h2a8 8 0 0 1 8 8Z" />
+      <path
+        d="M3 21V7q0-4 4-4h10q4 0 4 4v7q0 4-4 4H9Z M8 9h8m-8 4h5"
+        fill="currentColor"
+        fillOpacity=".13"
+      />
     </IconBase>
   );
 }
@@ -46,7 +54,8 @@ export function IconChat(props: IconProps): React.ReactElement {
 export function IconFolder(props: IconProps): React.ReactElement {
   return (
     <IconBase {...props}>
-      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
+      <path d="M3 18V6a2 2 0 0 1 2-2h5l2.5 3H18a2 2 0 0 1 2 2v1" />
+      <path d="M3 18l2-8h17l-2 8q-.4 2-2.5 2H5q-2 0-2-2Z" fill="currentColor" fillOpacity=".15" />
     </IconBase>
   );
 }
@@ -54,8 +63,13 @@ export function IconFolder(props: IconProps): React.ReactElement {
 export function IconFiles(props: IconProps): React.ReactElement {
   return (
     <IconBase {...props}>
-      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z" />
-      <path d="M14 3v5h5" />
+      <path d="M4 7v12a2 2 0 0 0 2 2h10" />
+      <path
+        d="M8 5a2 2 0 0 1 2-2h6l4 4v9q0 1.5-2 1.5h-8q-2 0-2-2Z"
+        fill="currentColor"
+        fillOpacity=".13"
+      />
+      <path d="M15 3v5h5M11.5 12h5" />
     </IconBase>
   );
 }
@@ -63,7 +77,8 @@ export function IconFiles(props: IconProps): React.ReactElement {
 export function IconActivity(props: IconProps): React.ReactElement {
   return (
     <IconBase {...props}>
-      <path d="M3 12h4l3-8 4 16 3-8h4" />
+      <path d="M3 12a9 9 0 1 1 3 6.7M3 5v7h6" />
+      <path d="M12 7v5l4 2" strokeWidth="2" />
     </IconBase>
   );
 }
@@ -71,9 +86,8 @@ export function IconActivity(props: IconProps): React.ReactElement {
 export function IconArtifact(props: IconProps): React.ReactElement {
   return (
     <IconBase {...props}>
-      <path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z" />
-      <path d="M4 7.5 12 12l8-4.5" />
-      <path d="M12 12v9" />
+      <path d="m12 3 10 5-10 5L2 8Z" fill="currentColor" fillOpacity=".2" />
+      <path d="m2 12 10 5 10-5M2 16l10 5 10-5" />
     </IconBase>
   );
 }
@@ -89,8 +103,9 @@ export function IconCheck(props: IconProps): React.ReactElement {
 export function IconSettings(props: IconProps): React.ReactElement {
   return (
     <IconBase {...props}>
-      <circle cx="12" cy="12" r="3" />
-      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+      <path d="M4 7h3m5 0h8M4 17h8m5 0h3" />
+      <circle cx="9.5" cy="7" r="2.8" fill="currentColor" fillOpacity=".2" />
+      <circle cx="14.5" cy="17" r="2.8" fill="currentColor" fillOpacity=".2" />
     </IconBase>
   );
 }
@@ -106,8 +121,8 @@ export function IconCommand(props: IconProps): React.ReactElement {
 export function IconSearch(props: IconProps): React.ReactElement {
   return (
     <IconBase {...props}>
-      <circle cx="11" cy="11" r="7" />
-      <path d="m20 20-3.5-3.5" />
+      <circle cx="10.5" cy="10.5" r="7" fill="currentColor" fillOpacity=".1" />
+      <path d="m16 16 5 5" strokeWidth="2.2" />
     </IconBase>
   );
 }
@@ -199,7 +214,8 @@ export function IconPin(props: IconProps): React.ReactElement {
 export function IconEdit(props: IconProps): React.ReactElement {
   return (
     <IconBase {...props}>
-      <path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 3 21l.5-4.5L17 3Z" />
+      <path d="M12 4H6Q3 4 3 7v11q0 3 3 3h11q3 0 3-3v-6" />
+      <path d="m9 15 1-4 8-8q1-1 2 0l1 1q1 1 0 2l-8 8Z" fill="currentColor" fillOpacity=".24" />
     </IconBase>
   );
 }
@@ -280,8 +296,9 @@ export function IconMoon(props: IconProps): React.ReactElement {
 export function IconPanelRight(props: IconProps): React.ReactElement {
   return (
     <IconBase {...props}>
-      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <rect x="2" y="4" width="20" height="16" rx="3" />
       <path d="M15 4v16" />
+      <path strokeWidth="3" opacity=".45" d="M18.5 8v8" />
     </IconBase>
   );
 }
@@ -289,8 +306,9 @@ export function IconPanelRight(props: IconProps): React.ReactElement {
 export function IconPanelLeft(props: IconProps): React.ReactElement {
   return (
     <IconBase {...props}>
-      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <rect x="2" y="4" width="20" height="16" rx="3" />
       <path d="M9 4v16" />
+      <path strokeWidth="3" opacity=".45" d="M5.5 8v8" />
     </IconBase>
   );
 }
@@ -339,11 +357,8 @@ export function IconAtSign(props: IconProps): React.ReactElement {
 export function IconListChecks(props: IconProps): React.ReactElement {
   return (
     <IconBase {...props}>
-      <path d="m3 7 2 2 4-4" />
-      <path d="m3 17 2 2 4-4" />
-      <path d="M13 6h8" />
-      <path d="M13 12h8" />
-      <path d="M13 18h8" />
+      <rect x="3" y="3" width="18" height="18" rx="5" fill="currentColor" fillOpacity=".12" />
+      <path d="m7.5 12 3 3 6-6" strokeWidth="2" />
     </IconBase>
   );
 }

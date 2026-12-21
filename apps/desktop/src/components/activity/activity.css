@@ -4,7 +4,7 @@
   min-height: 0;
   height: 100%;
   overflow-y: auto;
-  padding: var(--space-4) var(--space-5);
+  padding: var(--space-8) max(var(--space-5), (100% - 720px) / 2);
   background: var(--hl-bg);
 }
 
@@ -17,11 +17,15 @@
   margin-bottom: var(--space-4);
 }
 
+.activity-toolbar .hl-segmented {
+  flex-wrap: wrap;
+}
+
 .activity-title {
   margin: 0;
-  font-size: 1.05rem;
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  font-size: var(--text-page-title);
+  font-weight: var(--weight-title);
+  letter-spacing: -0.02em;
   color: var(--hl-text);
 }
 
@@ -42,7 +46,7 @@
   align-items: center;
   gap: var(--space-3);
   width: 100%;
-  padding: var(--space-2) var(--space-2);
+  padding: var(--space-4) var(--space-2);
   border: none;
   background: transparent;
   text-align: left;
@@ -61,6 +65,7 @@ button.activity-row:focus-visible {
 }
 
 .activity-time {
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   color: var(--hl-text-tertiary);
   font-size: 0.8rem;
@@ -96,5 +101,6 @@ button.activity-row:focus-visible {
 }
 
 .activity-empty {
-  margin-top: var(--space-8);
+  margin-block: auto;
+  padding-bottom: var(--space-10);
 }

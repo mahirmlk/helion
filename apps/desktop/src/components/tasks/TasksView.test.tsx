@@ -18,6 +18,8 @@ beforeEach(() => {
     agentActions: [],
     runStartedAt: null,
     pendingPermission: null,
+    queue: [],
+    queuePaused: false,
     stopSession: vi.fn(async () => undefined),
     startSession: vi.fn(async () => undefined),
     navigate: vi.fn(),
@@ -31,17 +33,43 @@ describe('TasksView', () => {
     expect(screen.getByRole('button', { name: 'New session' })).toHaveProperty('disabled', false);
   });
 
-  it('disables the empty-state action when no project is open', () => {
+  it('points to project selection when no project is open', () => {
     useAppStore.setState({ cwd: '' });
     render(<TasksView />);
-    expect(screen.getByRole('button', { name: 'New session' })).toHaveProperty('disabled', true);
+    fireEvent.click(screen.getByRole('button', { name: 'Browse projects' }));
+    expect(useAppStore.getState().navigate).toHaveBeenCalledWith({ name: 'projects' });
+  });
+
+  it('controls the actual follow-up queue without stopping a run', () => {
+    useAppStore.setState({ id: 'sess-1' });
+    useAppStore.getState().enqueue('run tests');
+    render(<TasksView />);
+    fireEvent.click(screen.getByRole('button', { name: 'Pause queue' }));
+    expect(useAppStore.getState().queuePaused).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Resume queue' }));
+    expect(useAppStore.getState().queuePaused).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove from queue' }));
+    expect(useAppStore.getState().queue).toHaveLength(0);
+    expect(useAppStore.getState().stopSession).not.toHaveBeenCalled();
+  });
+
+  it('does not link an old queue entry to an unrelated chat', () => {
+    useAppStore.setState({ id: 'sess-1' });
+    useAppStore.getState().enqueue('run tests');
+    useAppStore.setState({ id: 'sess-2' });
+    render(<TasksView />);
+    expect(screen.getByText('Held for a previous session')).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Open session' })).toBeNull();
   });
 
   it('renders a running task and wires Stop to stopSession', () => {
     useAppStore.setState({
       running: true,
       id: 'sess-1',
-      messages: [{ id: 'u1', role: 'user', text: 'build the thing', createdAt: 1 }],
+      messages: [
+        { id: 'u0', role: 'user', text: 'first request', createdAt: 0 },
+        { id: 'u1', role: 'user', text: 'build the thing', createdAt: 1 },
+      ],
       agentActions: [
         { id: 't1', toolName: 'bash', label: 'Run npm test', target: null, status: 'running' },
       ],
@@ -52,7 +80,7 @@ describe('TasksView', () => {
     expect(screen.getByText('Running')).toBeDefined();
     expect(screen.getAllByText('build the thing').length).toBeGreaterThan(0);
     expect(screen.getByText('Run npm test')).toBeDefined();
-    expect(screen.queryByLabelText('Pause task (not yet available)')).not.toBeNull();
+    expect(screen.queryByText('Pause')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
     expect(useAppStore.getState().stopSession).toHaveBeenCalled();

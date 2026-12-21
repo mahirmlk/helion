@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react';
 import type React from 'react';
 import { useMenuAnchor } from '../../lib/menu-anchor.js';
-import { pickProjectFolder } from '../../lib/project-dialog.js';
-import { deriveAgentStatus, sessionDisplayTitle } from '../../state/slices/workspace.js';
+
+import { sessionDisplayTitle } from '../../state/slices/workspace.js';
 import { useAppStore } from '../../state/store.js';
 import {
   Button,
-  EmptyState,
+  IconActivity,
   IconButton,
-  IconChat,
   IconChevronLeft,
+  IconFiles,
+  IconListChecks,
   IconLogoMark,
   IconMoreHorizontal,
   Menu,
@@ -17,6 +18,7 @@ import {
 } from '../../ui/index.js';
 import { useNotifier } from '../overlays/toastBridge.js';
 import { RenameDialog } from '../shell/RenameDialog.js';
+import { HomeView } from '../views/HomeView.js';
 import { AgentActivity } from './AgentActivity.js';
 import { ChatScroll } from './ChatScroll.js';
 import { ChatSearchProvider } from './ChatSearch.js';
@@ -28,12 +30,6 @@ import { PlanProgress } from './PlanProgress.js';
 import { RunHeader } from './RunHeader.js';
 import './chat.css';
 import './chat-power.css';
-
-const STATUS_LABEL = {
-  ready: 'Ready',
-  working: 'Working',
-  'needs-attention': 'Needs attention',
-} as const;
 
 function isConnectionError(message: string): boolean {
   return /sidecar|connect|refused|unreachable|backend|runtime|ipc|invoke|fetch|network/i.test(
@@ -67,12 +63,14 @@ export function ChatView(): React.ReactElement {
   const resumeSession = useAppStore((s) => s.resumeSession);
   const viewingHistory = useAppStore((s) => s.viewingHistory);
   const turnOutcome = useAppStore((s) => s.turnOutcome);
-  const pendingPermission = useAppStore((s) => s.pendingPermission);
   const setDraft = useAppStore((s) => s.setDraft);
   const sendUserMessage = useAppStore((s) => s.sendUserMessage);
   const route = useAppStore((s) => s.route);
   const notify = useNotifier();
 
+  const draft = useAppStore((s) => s.draft);
+  const starting = useAppStore((s) => s.startingSession);
+  const hasHistory = useAppStore((s) => s.navPast.length > 0);
   const moreMenu = useMenuAnchor();
   const [renameOpen, setRenameOpen] = useState(false);
 
@@ -82,11 +80,6 @@ export function ChatView(): React.ReactElement {
     }
   }, [route, id, running, loadSession]);
 
-  const status = deriveAgentStatus({
-    running,
-    error,
-    hasPendingPermission: pendingPermission !== null,
-  });
   const title = sessionDisplayTitle({ sessionId: id, messages, sessions, overrides });
   const pinned = id !== null && overrides[id]?.pinned === true;
   const lastUserText = messages.findLast((m) => m.role === 'user')?.text ?? '';
@@ -120,28 +113,38 @@ export function ChatView(): React.ReactElement {
       },
     },
     { kind: 'separator' },
-    { id: 'export', label: 'Export (not yet available)', disabled: true },
-    { id: 'details', label: 'Session details (not yet available)', disabled: true },
+    { id: 'details', label: 'View activity', onSelect: () => navigate({ name: 'activity' }) },
   ];
 
-  const openProject = async (): Promise<void> => {
-    const path = await pickProjectFolder();
-    if (path) await startSession(path);
-  };
-
+  if (!cwd) return <HomeView />;
+  const examples = [
+    {
+      label: 'Explore the code',
+      icon: IconFiles,
+      prompt: 'Explain the structure of this project and walk me through its main entry points.',
+    },
+    {
+      label: 'Review changes',
+      icon: IconActivity,
+      prompt:
+        'Review my current changes for bugs and regressions. Include file paths and line numbers.',
+    },
+    {
+      label: 'Find test gaps',
+      icon: IconListChecks,
+      prompt:
+        'Identify untested behavior in this project and suggest the most valuable tests to add.',
+    },
+  ];
   return (
     <section className="chat-view">
       <header className="chat-header">
-        <IconButton label="Go back" onClick={back}>
+        <IconButton label="Go back" onClick={hasHistory ? back : () => navigate({ name: 'home' })}>
           <IconChevronLeft size={16} />
         </IconButton>
         <div className="chat-header-titles">
           <h2 className="chat-header-title">{title}</h2>
-          <span className={`chat-header-status chat-header-status-${status}`}>
-            {STATUS_LABEL[status]}
-          </span>
         </div>
-        <span className="chat-header-model">{model ?? ''}</span>
         <IconButton label="Session menu" aria-haspopup="menu" onClick={moreMenu.openFrom}>
           <IconMoreHorizontal size={16} />
         </IconButton>
@@ -155,27 +158,34 @@ export function ChatView(): React.ReactElement {
       </header>
       <ChatSearchProvider>
         <ChatScroll>
-          {messages.length === 0 ? (
-            cwd.length === 0 ? (
-              <EmptyState
-                className="chat-empty"
-                icon={<IconLogoMark size={32} />}
-                title="No workspace yet"
-                description="Open a project to give Helion a place to work."
-                action={<Button onClick={() => void openProject()}>Open project</Button>}
-              />
-            ) : (
-              <EmptyState
-                className="chat-empty"
-                icon={<IconChat size={24} />}
-                title="Ready when you are."
-                description="Start a new session or continue recent work."
-                action={<Button onClick={() => void startSession(cwd)}>New session</Button>}
-              />
-            )
-          ) : (
+          {messages.length > 0 ? (
             <MessageList />
-          )}
+          ) : !viewingHistory && !error ? (
+            <div className="chat-empty">
+              <div className="home-emblem">
+                <IconLogoMark size={48} />
+              </div>
+              <h2>{starting ? 'Opening project…' : 'What are we building?'}</h2>
+              {!draft && !running && (
+                <div className="chat-starters">
+                  {examples.map(({ label, icon: Icon, prompt }) => (
+                    <Button
+                      key={label}
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        setDraft(prompt);
+                        document.getElementById('chat-composer')?.focus();
+                      }}
+                    >
+                      <Icon />
+                      {label}
+                    </Button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : null}
           {error ? (
             <div role="alert" className="chat-error">
               <p className="chat-error-summary">{friendlyErrorSummary(error)}</p>
@@ -186,8 +196,10 @@ export function ChatView(): React.ReactElement {
               <div className="chat-error-actions">
                 <Button
                   size="sm"
-                  disabled={lastUserText.length === 0}
-                  onClick={() => void sendUserMessage(lastUserText)}
+                  disabled={running || starting || viewingHistory}
+                  onClick={() =>
+                    lastUserText ? void sendUserMessage(lastUserText) : void startSession(cwd)
+                  }
                 >
                   Retry
                 </Button>

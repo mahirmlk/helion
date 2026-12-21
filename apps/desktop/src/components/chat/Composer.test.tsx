@@ -1,13 +1,17 @@
+import { open } from '@tauri-apps/plugin-dialog';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAppStore } from '../../state/store.js';
 import { Composer } from './Composer.js';
 
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }));
 afterEach(() => cleanup());
 
 beforeEach(() => {
   useAppStore.setState({
     draft: '',
+    contextChips: [],
+    sessionMode: 'build',
     id: 'sess_1',
     cwd: '/proj',
     running: false,
@@ -172,18 +176,40 @@ describe('Composer', () => {
     expect(entry).toHaveProperty('disabled', true);
   });
 
-  it('shows attachment options as honestly disabled', () => {
+  it('attaches selected project files without sending a message', async () => {
+    vi.mocked(open).mockResolvedValueOnce(['/proj/src/main.ts']);
     render(<Composer />);
     fireEvent.click(screen.getByRole('button', { name: 'Add attachment' }));
+    fireEvent.click(screen.getByText('Choose project files…'));
+    await screen.findByText('src/main.ts');
+    expect(useAppStore.getState().contextChips).toEqual(['src/main.ts']);
+    expect(useAppStore.getState().sendUserMessage).not.toHaveBeenCalled();
+  });
 
-    for (const label of [
-      'Attach file (not yet available)',
-      'Attach folder (not yet available)',
-      'Image (not yet available)',
-      'Terminal output (not yet available)',
-    ]) {
-      expect(screen.getByRole('menuitem', { name: label })).toHaveProperty('disabled', true);
-    }
+  it('rejects files from a sibling project with a shared prefix', async () => {
+    vi.mocked(open).mockResolvedValueOnce(['/project/file.ts']);
+    render(<Composer />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add attachment' }));
+    fireEvent.click(screen.getByText('Choose project files…'));
+    await screen.findByText(/No files were attached/);
+    expect(useAppStore.getState().contextChips).toEqual([]);
+  });
+
+  it('confirms a new session when changing the active mode and keeps the draft', async () => {
+    useAppStore.setState({ draft: 'keep my draft', model: 'test-model' });
+    render(<Composer />);
+    fireEvent.click(screen.getByRole('radio', { name: 'Plan' }));
+    expect(useAppStore.getState().startSession).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('Start session'));
+    await waitFor(() =>
+      expect(useAppStore.getState().startSession).toHaveBeenCalledWith(
+        '/proj',
+        expect.anything(),
+        false,
+        { plan: true },
+      ),
+    );
+    expect(useAppStore.getState().draft).toBe('keep my draft');
   });
 });
 

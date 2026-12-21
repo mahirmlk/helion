@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import type React from 'react';
 import { createPortal } from 'react-dom';
 
@@ -37,6 +37,21 @@ export function Menu({
   ...rest
 }: MenuProps): React.ReactElement | null {
   const menuRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    if (!open || !menu || style?.position !== 'fixed') return;
+    const fit = (): void => {
+      menu.style.translate = '';
+      const rect = menu.getBoundingClientRect();
+      const dx = Math.max(8 - rect.left, Math.min(0, window.innerWidth - 8 - rect.right));
+      const dy = Math.max(8 - rect.top, Math.min(0, window.innerHeight - 8 - rect.bottom));
+      menu.style.translate = `${dx}px ${dy}px`;
+    };
+    fit();
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, [open, style]);
 
   useEffect(() => {
     if (!open) return;
@@ -85,12 +100,11 @@ export function Menu({
         }
         if (!FOCUSABLE_KEYS.has(event.key)) return;
         event.preventDefault();
-        const activeIndex = enabled.findIndex((action) => {
-          const button = menuRef.current?.querySelector<HTMLButtonElement>(
-            `[data-menu-id="${action.id}"]`,
-          );
-          return button === document.activeElement;
-        });
+        const activeIndex = enabled.findIndex(
+          (action) =>
+            document.activeElement instanceof HTMLElement &&
+            document.activeElement.dataset.menuId === action.id,
+        );
         if (event.key === 'ArrowDown') move(activeIndex, 1);
         else if (event.key === 'ArrowUp') move(activeIndex === -1 ? 0 : activeIndex, -1);
         else if (event.key === 'Enter' || event.key === ' ') {

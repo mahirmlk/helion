@@ -10,6 +10,7 @@ import {
   Dialog,
   IconClose,
   IconEdit,
+  IconFolder,
   IconPin,
   Input,
   type MenuEntry,
@@ -47,6 +48,7 @@ export function ContextSidebar(): React.ReactElement {
   const [filter, setFilter] = useState('');
   const [onlyCurrent, setOnlyCurrent] = useState(false);
   const [branch, setBranch] = useState<string | null>(null);
+  const busy = useAppStore((s) => s.running || s.startingSession);
   const currentId = useAppStore((s) => s.id);
 
   useEffect(() => {
@@ -158,8 +160,6 @@ export function ContextSidebar(): React.ReactElement {
           }
         : { id: 'archive', label: 'Archive', onSelect: () => archiveSession(session.id) },
       { kind: 'separator' },
-      { id: 'duplicate', label: 'Duplicate (not yet available)', disabled: true },
-      { id: 'export', label: 'Export (not yet available)', disabled: true },
       {
         id: 'delete',
         label: 'Delete',
@@ -172,12 +172,12 @@ export function ContextSidebar(): React.ReactElement {
   return (
     <aside className="context-sidebar">
       <div className="context-project">
-        <div className="context-section-label">Project</div>
         <div className="context-project-name" title={cwd || undefined}>
+          <IconFolder />
           {cwd ? basename(cwd) : 'No project'}
         </div>
         {branch !== null ? <div className="context-project-branch">{branch}</div> : null}
-        <Button variant="ghost" size="sm" onClick={() => void openProject()}>
+        <Button variant="ghost" size="sm" disabled={busy} onClick={() => void openProject()}>
           {cwd ? 'Switch project' : 'Open project'}
         </Button>
       </div>

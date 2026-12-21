@@ -92,7 +92,7 @@ export function OverlayHost(): React.ReactElement {
         <CommandCenter open={activeOverlay === 'commandCenter'} />
         <GlobalSearch open={activeOverlay === 'globalSearch'} />
         {activeOverlay === 'newSession' ? <NewSessionSheet open onClose={closeOverlay} /> : null}
-        <Onboarding />
+        {activeOverlay === 'onboarding' ? <Onboarding /> : null}
       </Suspense>
       <QueueEffects />
     </>

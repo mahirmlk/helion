@@ -2,6 +2,7 @@ import './ui.css';
 
 export {
   IconLogoMark,
+  IconHome,
   IconChat,
   IconFolder,
   IconFiles,

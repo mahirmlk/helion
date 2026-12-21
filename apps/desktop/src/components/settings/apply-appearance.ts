@@ -62,6 +62,7 @@ export function getAccentPreset(id: string): AccentPreset | null {
 }
 
 const ACCENT_PROPERTIES = [
+  '--hl-border-focus',
   '--hl-accent',
   '--hl-accent-hover',
   '--hl-accent-soft',
@@ -75,10 +76,23 @@ export function applyAccent(preset: AccentPreset | null): void {
     for (const property of ACCENT_PROPERTIES) root.style.removeProperty(property);
     return;
   }
-  root.style.setProperty('--hl-accent', preset.accent);
-  root.style.setProperty('--hl-accent-hover', preset.hover);
-  root.style.setProperty('--hl-accent-soft', preset.soft);
-  root.style.setProperty('--hl-accent-border', preset.border);
+  root.style.setProperty(
+    '--hl-accent',
+    `light-dark(${preset.hover}, color-mix(in srgb, ${preset.accent} 46%, white))`,
+  );
+  root.style.setProperty('--hl-border-focus', 'var(--hl-accent)');
+  root.style.setProperty(
+    '--hl-accent-hover',
+    'color-mix(in srgb, var(--hl-accent) 80%, var(--hl-text))',
+  );
+  root.style.setProperty(
+    '--hl-accent-soft',
+    `light-dark(${preset.soft}, color-mix(in srgb, var(--hl-accent) 14%, var(--hl-bg)))`,
+  );
+  root.style.setProperty(
+    '--hl-accent-border',
+    `light-dark(${preset.border}, color-mix(in srgb, var(--hl-accent) 45%, var(--hl-bg)))`,
+  );
 }
 
 export function applyDensity(density: Density): void {

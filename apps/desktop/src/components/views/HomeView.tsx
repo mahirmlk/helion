@@ -2,7 +2,15 @@ import type React from 'react';
 import { pickProjectFolder } from '../../lib/project-dialog.js';
 import { groupSessions } from '../../state/slices/workspace.js';
 import { useAppStore } from '../../state/store.js';
-import { Badge, Button, EmptyState, IconChat, IconLogoMark } from '../../ui/index.js';
+import {
+  Badge,
+  Button,
+  EmptyState,
+  IconChat,
+  IconFolder,
+  IconLogoMark,
+  IconSettings,
+} from '../../ui/index.js';
 import { Composer } from '../chat/Composer.js';
 import { basename, formatModified } from '../files/format.js';
 
@@ -59,6 +67,9 @@ export function HomeView(): React.ReactElement {
   const changedFiles = useAppStore((s) => s.changedFiles);
   const startSession = useAppStore((s) => s.startSession);
   const navigate = useAppStore((s) => s.navigate);
+  const openOverlay = useAppStore((s) => s.openOverlay);
+  const error = useAppStore((s) => s.error);
+  const running = useAppStore((s) => s.running);
   const setDraft = useAppStore((s) => s.setDraft);
 
   const openProject = async (): Promise<void> => {
@@ -69,14 +80,28 @@ export function HomeView(): React.ReactElement {
   if (cwd.length === 0) {
     const recentProjects = projects.slice(0, 5);
     return (
-      <main className="home">
+      <main className="home launch">
         <div className="home-inner">
-          <EmptyState
-            icon={<IconLogoMark size={32} />}
-            title="No workspace yet"
-            description="Open a project to give Helion a place to work."
-            action={<Button onClick={() => void openProject()}>Open project</Button>}
-          />
+          <div className="launch-logo">
+            <IconLogoMark size={80} />
+          </div>
+          <h1>Welcome to Helion</h1>
+          <p>Open a project to start working with your code.</p>
+          <div className="launch-actions">
+            <Button onClick={() => void openProject()}>
+              <IconFolder size={18} />
+              Open project
+            </Button>
+            <Button variant="secondary" onClick={() => openOverlay('onboarding')}>
+              <IconSettings size={18} />
+              Guided setup
+            </Button>
+          </div>
+          {error && (
+            <div role="alert" className="context-inline-error">
+              {error}
+            </div>
+          )}
           {recentProjects.length > 0 ? (
             <section className="home-recent" aria-label="Recent projects">
               <h2 className="home-recent-title">Recent projects</h2>
@@ -89,7 +114,9 @@ export function HomeView(): React.ReactElement {
                       title={project.path}
                       onClick={() => void startSession(project.path)}
                     >
+                      <IconFolder size={16} />
                       <span className="home-recent-session">{project.name}</span>
+                      <span className="project-path">{project.path}</span>
                       <Badge>{formatModified(project.lastOpenedAt) ?? ''}</Badge>
                     </button>
                   </li>
@@ -109,13 +136,26 @@ export function HomeView(): React.ReactElement {
   return (
     <main className="home">
       <div className="home-inner">
+        <div className="home-emblem">
+          <IconLogoMark size={48} />
+        </div>
         <h1 className="home-greeting">{greetingFor(new Date().getHours())}</h1>
         <p className="home-question">What are we building?</p>
+        {error && (
+          <div role="alert" className="context-inline-error">
+            {error}
+          </div>
+        )}
         <div className="home-composer">
           <Composer autoFocus />
         </div>
         <div className="home-actions" aria-label="Quick actions">
-          <Button variant="secondary" size="sm" onClick={() => void openProject()}>
+          <Button
+            disabled={running}
+            variant="secondary"
+            size="sm"
+            onClick={() => void openProject()}
+          >
             Open project
           </Button>
           <Button
@@ -143,7 +183,9 @@ export function HomeView(): React.ReactElement {
             variant="ghost"
             size="sm"
             onClick={() =>
-              setDraft('Make a small, focused edit to the code above and describe the change.')
+              setDraft(
+                'Suggest a small, focused edit to improve readability in this project. Explain the change before editing.',
+              )
             }
           >
             Try a sample edit
@@ -151,7 +193,11 @@ export function HomeView(): React.ReactElement {
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => setDraft('Review the plan above step by step before making changes.')}
+            onClick={() =>
+              setDraft(
+                'Explore this project and propose a step by step plan for improving test coverage.',
+              )
+            }
           >
             Review a plan
           </Button>

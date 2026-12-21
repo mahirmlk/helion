@@ -1,7 +1,16 @@
 import { useMemo, useState } from 'react';
 import type React from 'react';
 import { useAppStore } from '../../state/store.js';
-import { Button, EmptyState, SegmentedControl } from '../../ui/index.js';
+import {
+  Button,
+  EmptyState,
+  IconActivity,
+  IconAlert,
+  IconCheck,
+  SegmentedControl,
+  Spinner,
+} from '../../ui/index.js';
+import { openCodeFile } from '../files/open.js';
 import {
   type ActivityFilter,
   deriveActivityEvents,
@@ -33,8 +42,6 @@ export function ActivityView(): React.ReactElement {
   const agentActions = useAppStore((s) => s.agentActions);
   const changedFiles = useAppStore((s) => s.changedFiles);
   const pendingPermission = useAppStore((s) => s.pendingPermission);
-  const openTab = useAppStore((s) => s.openTab);
-  const setOpenFile = useAppStore((s) => s.setOpenFile);
   const navigate = useAppStore((s) => s.navigate);
   const [filter, setFilter] = useState<ActivityFilter>('all');
 
@@ -51,12 +58,6 @@ export function ActivityView(): React.ReactElement {
   );
   const visible = useMemo(() => filterActivityEvents(events, filter), [events, filter]);
 
-  const openTarget = (path: string): void => {
-    openTab(path);
-    setOpenFile({ path, content: '', dirty: false, loadedAt: Date.now() });
-    navigate({ name: 'files' });
-  };
-
   return (
     <main className="activity-view">
       <div className="activity-toolbar">
@@ -71,6 +72,7 @@ export function ActivityView(): React.ReactElement {
       {events.length === 0 ? (
         <EmptyState
           className="activity-empty"
+          icon={<IconActivity size={24} />}
           title="No activity yet"
           description="Helion's actions, file changes and permission requests will appear here as it works."
           action={
@@ -86,6 +88,11 @@ export function ActivityView(): React.ReactElement {
           className="activity-empty"
           title={`No ${FILTER_LABELS[filter]} yet`}
           description="Events of this kind will appear here when they happen."
+          action={
+            <Button variant="secondary" onClick={() => setFilter('all')}>
+              Show all activity
+            </Button>
+          }
         />
       ) : (
         <ol className="activity-timeline" aria-label="Agent activity timeline">
@@ -97,11 +104,13 @@ export function ActivityView(): React.ReactElement {
                   className={`activity-glyph activity-glyph-${event.status}`}
                   aria-hidden="true"
                 >
-                  {event.status === 'running'
-                    ? '\u25CC'
-                    : event.status === 'error'
-                      ? '\u2717'
-                      : '\u2713'}
+                  {event.status === 'running' ? (
+                    <Spinner size={16} />
+                  ) : event.status === 'error' ? (
+                    <IconAlert />
+                  ) : (
+                    <IconCheck />
+                  )}
                 </span>
                 <span className="activity-label">{event.label}</span>
               </>
@@ -114,7 +123,7 @@ export function ActivityView(): React.ReactElement {
                     type="button"
                     className="activity-row activity-row-link"
                     title={`Open ${target}`}
-                    onClick={() => openTarget(target)}
+                    onClick={() => openCodeFile(target)}
                   >
                     {content}
                   </button>

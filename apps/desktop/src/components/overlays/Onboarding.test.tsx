@@ -51,6 +51,21 @@ describe('Onboarding', () => {
     expect(screen.queryByRole('dialog', { name: 'Welcome to Helion' })).toBeNull();
   });
 
+  it('allows manual setup after dismissal and starts with the chosen model', async () => {
+    window.localStorage.setItem(ONBOARDING_STORAGE_KEY, JSON.stringify({ dismissed: true, at: 1 }));
+    useAppStore.setState({ activeOverlay: 'onboarding' });
+    render(<Onboarding />);
+    fireEvent.change(screen.getByLabelText('Model ID (optional)'), {
+      target: { value: ' custom-model ' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open project' }));
+    await waitFor(() =>
+      expect(useAppStore.getState().startSession).toHaveBeenCalledWith('/picked', 'custom-model'),
+    );
+    await waitFor(() => expect(useAppStore.getState().activeOverlay).toBeNull());
+  });
+
   it('advances to the project step', () => {
     render(<Onboarding />);
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));

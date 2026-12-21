@@ -59,6 +59,8 @@ describe('FilesView', () => {
     useAppStore.setState({ cwd: '' });
     render(<FilesView />);
     expect(screen.getByText('No workspace yet')).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Browse projects' }));
+    expect(useAppStore.getState().route).toEqual({ name: 'projects' });
   });
 
   it('renders the tree with directories and files', async () => {

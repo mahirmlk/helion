@@ -59,9 +59,9 @@ function Harness(): React.ReactElement {
 }
 
 describe('useUtilityPanelState', () => {
-  it('starts expanded on the outputs tab', () => {
+  it('starts collapsed on the outputs tab', () => {
     render(<Harness />);
-    expect(screen.getByTestId('toggle').textContent).toBe('open');
+    expect(screen.getByTestId('toggle').textContent).toBe('collapsed');
     expect(screen.getByTestId('current-tab').textContent).toBe('outputs');
   });
 
@@ -71,10 +71,10 @@ describe('useUtilityPanelState', () => {
     fireEvent.click(screen.getByTestId('set-diff'));
     unmount();
     render(<Harness />);
-    expect(screen.getByTestId('toggle').textContent).toBe('collapsed');
+    expect(screen.getByTestId('toggle').textContent).toBe('open');
     expect(screen.getByTestId('current-tab').textContent).toBe('diff');
     const stored: unknown = JSON.parse(window.localStorage.getItem('helion.utility.v1')!);
-    expect(stored).toEqual({ collapsed: true, tab: 'diff' });
+    expect(stored).toEqual({ collapsed: false, tab: 'diff' });
   });
 
   it('ignores invalid persisted tab values (including removed tabs)', () => {
@@ -98,6 +98,14 @@ describe('UtilityPanel tray', () => {
     expect(screen.queryByTestId('utility-tab-inspector')).toBeNull();
   });
 
+  it('moves focus and selection between inspector tabs with the keyboard', () => {
+    const select = vi.fn();
+    render(<UtilityPanel tab="outputs" onTabChange={select} onCollapse={() => {}} />);
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'Outputs' }), { key: 'ArrowLeft' });
+    expect(select).toHaveBeenCalledWith('diff');
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Diff' }));
+  });
+
   it('lists confirmed outputs and opens the file on click', () => {
     useAppStore.setState({
       changeRecords: [{ path: 'src/a.ts', toolCallId: 'tc-1', toolName: 'write_file' }],
@@ -105,6 +113,7 @@ describe('UtilityPanel tray', () => {
     render(<UtilityPanel tab="outputs" onTabChange={() => {}} onCollapse={() => {}} />);
     fireEvent.click(screen.getByRole('button', { name: /src\/a\.ts/ }));
     expect(useAppStore.getState().route.name).toBe('files');
+    expect(useAppStore.getState().activeTabId).toBe('src/a.ts');
   });
 
   it('states plainly when there are no confirmed outputs yet', () => {

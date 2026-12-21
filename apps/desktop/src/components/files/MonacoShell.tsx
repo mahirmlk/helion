@@ -17,20 +17,12 @@ export function MonacoShell(): React.ReactElement {
   const diffMode = useAppStore((s) => s.diffMode);
   const splitActive = useAppStore((s) => s.splitActive);
   const contentByPath = useAppStore((s) => s.contentByPath);
-  const openFile = useAppStore((s) => s.openFile);
-
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
   const requestTokensRef = useRef(new Map<string, number>());
   const requestedPathsRef = useRef(new Set<string>());
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
   const activePath = activeTab?.path ?? null;
-
-  useEffect(() => {
-    if (openFile?.path !== undefined && openFile.path.length > 0) {
-      useAppStore.getState().openTab(openFile.path);
-    }
-  }, [openFile?.path]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `activePath` is an intentional re-run trigger — the diff view is reset whenever the active file changes. It is not read in the body, but dropping it would leave a stale diff selected.
   useEffect(() => {
@@ -44,10 +36,11 @@ export function MonacoShell(): React.ReactElement {
       const key = contentKey(fullPath(cwd, path));
       const token = (requestTokensRef.current.get(key) ?? 0) + 1;
       requestTokensRef.current.set(key, token);
-      setLoadError(null);
+      setFailure(null);
       try {
         const read = await readFile(cwd, path);
-        if (requestTokensRef.current.get(key) !== token) return;
+        if (requestTokensRef.current.get(key) !== token || useAppStore.getState().cwd !== cwd)
+          return;
         const state = useAppStore.getState();
         const existing = state.contentByPath[key];
         state.setContent(fullPath(cwd, path), {
@@ -67,7 +60,9 @@ export function MonacoShell(): React.ReactElement {
       } catch (err) {
         if (requestTokensRef.current.get(key) !== token) return;
         requestedPathsRef.current.delete(key);
-        setLoadError(err instanceof Error ? err.message : String(err));
+        if (useAppStore.getState().activeTabId === contentKey(path)) {
+          setFailure({ key, message: err instanceof Error ? err.message : String(err) });
+        }
       }
     },
     [cwd],
@@ -146,7 +141,9 @@ export function MonacoShell(): React.ReactElement {
     );
   }
 
-  const content = contentByPath[contentKey(fullPath(cwd, activePath))];
+  const activeKey = contentKey(fullPath(cwd, activePath));
+  const content = contentByPath[activeKey];
+  const loadError = failure?.key === activeKey ? failure.message : null;
 
   return (
     <div className="monaco-shell" data-testid="monaco-shell">
@@ -168,10 +165,12 @@ export function MonacoShell(): React.ReactElement {
       ) : null}
       <div className="editor-stage">
         {content === undefined ? (
-          <div className="editor-stage-loading" data-testid="editor-loading">
-            <Spinner size={16} />
-            <span>{'Loading file\u2026'}</span>
-          </div>
+          loadError === null ? (
+            <div className="editor-stage-loading" data-testid="editor-loading">
+              <Spinner size={16} />
+              <span>{'Loading file\u2026'}</span>
+            </div>
+          ) : null
         ) : (
           <div className={splitActive ? 'monaco-shell-split' : 'monaco-shell-pane'}>
             <div className="monaco-shell-pane">

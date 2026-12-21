@@ -1,50 +1,46 @@
 [data-theme="dark"] {
   color-scheme: dark;
 
-  /* Desktop design surfaces (HELION_SHIP §6): canvas #060606, rail #090909,
-     sessions #111111, composer #1C1C1C, inspector/user bubbles #252525. */
-  --hl-bg: #060606;
-  --hl-bg-soft: #111111;
-  --hl-bg-muted: #1c1c1c;
-  --hl-surface: #111111;
-  --hl-surface-raised: #1c1c1c;
-  --hl-surface-hover: #1c1c1c;
-  --hl-surface-active: #252525;
-  --hl-rail: #090909;
-  --hl-sidebar: #111111;
-  --hl-composer: #1c1c1c;
-  --hl-inspector: #252525;
+  --hl-bg: #171719;
+  --hl-bg-soft: #1b1b1e;
+  --hl-bg-muted: #29292c;
+  --hl-surface: #212124;
+  --hl-surface-raised: #27272b;
+  --hl-surface-hover: #2c2c30;
+  --hl-surface-active: #333338;
+  --hl-rail: #1d1d20;
+  --hl-sidebar: #1d1d20;
+  --hl-composer: #242427;
+  --hl-inspector: #1d1d20;
 
-  --hl-border: #424242;
-  --hl-border-strong: #555555;
-  --hl-border-focus: #83b9ff;
+  --hl-border: #303034;
+  --hl-border-strong: #45454b;
+  --hl-border-focus: #86baff;
 
-  --hl-text: #f1f1f1;
-  --hl-text-secondary: #aaaaaa;
-  --hl-text-tertiary: #8b9096;
-  --hl-text-disabled: #6a7076;
+  --hl-text: #f5f5f7;
+  --hl-text-secondary: #bcbcc3;
+  --hl-text-tertiary: #9c9ca6;
+  --hl-text-disabled: #777781;
 
-  --hl-accent: #7778ef;
-  --hl-accent-hover: #8889f3;
-  --hl-accent-soft: #252648;
-  --hl-accent-border: #3a3b7a;
-  --hl-on-accent: #ffffff;
+  --hl-default-accent: #f3f3f5;
+  --hl-accent: var(--hl-default-accent);
+  --hl-accent-hover: #dcdcde;
+  --hl-accent-soft: #323236;
+  --hl-accent-border: #54545b;
+  --hl-on-accent: #18181a;
 
-  /* Functional colors (HELION_SHIP §6): send #3268C7, focus/file icons
-     #83B9FF, branch #C3EFA3, pass #8ADBA4, attention #EDC68B, failure #FF9C9C.
-     Always paired with a label or symbol, never color alone. */
-  --hl-send: #3268c7;
-  --hl-focus-icon: #83b9ff;
-  --hl-branch: #c3efa3;
+  --hl-send: var(--hl-accent);
+  --hl-focus-icon: #b5cbea;
+  --hl-branch: #9ec9be;
 
-  --hl-success: #8adba4;
-  --hl-success-soft: #1c2e25;
-  --hl-warning: #edc68b;
-  --hl-warning-soft: #2f2818;
-  --hl-danger: #ff9c9c;
-  --hl-danger-soft: #331d20;
-  --hl-info: #5b93dd;
-  --hl-info-soft: #1c2534;
+  --hl-success: #81d6ac;
+  --hl-success-soft: #1b302b;
+  --hl-warning: #f0c287;
+  --hl-warning-soft: #352a1e;
+  --hl-danger: #ff9b93;
+  --hl-danger-soft: #382125;
+  --hl-info: #9cbde6;
+  --hl-info-soft: #202c3a;
 
   --hl-scrim: rgb(6 8 12 / 55%);
 

@@ -24,30 +24,38 @@ import './projects.css';
 
 export function ProjectsView(): React.ReactElement {
   const cwd = useAppStore((s) => s.cwd);
-  const running = useAppStore((s) => s.running);
+  const starting = useAppStore((s) => s.startingSession);
   const projects = useAppStore((s) => s.projects);
-  const startSession = useAppStore((s) => s.startSession);
+  const [openError, setOpenError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [pendingOpen, setPendingOpen] = useState<string | null>(null);
   const toast = useOptionalToast();
 
-  const openProject = async (): Promise<void> => {
-    const path = await pickProjectFolder();
-    if (path) void startSession(path);
-  };
-
-  const requestOpen = (path: string): void => {
-    if (running && path !== cwd) {
+  const open = async (path: string, force = false): Promise<void> => {
+    const state = useAppStore.getState();
+    if (state.startingSession) return;
+    setOpenError(null);
+    if (path === state.cwd && state.id && state.error === null) {
+      state.navigate({ name: 'chat', sessionId: state.id });
+      return;
+    }
+    if (state.running && !force) {
       setPendingOpen(path);
       return;
     }
-    void startSession(path);
+    await state.startSession(path, undefined, force);
+    setOpenError(useAppStore.getState().error);
+  };
+
+  const openProject = async (): Promise<void> => {
+    const path = await pickProjectFolder();
+    if (path) void open(path);
   };
 
   const confirmPendingSwitch = (): void => {
     const path = pendingOpen;
     setPendingOpen(null);
-    if (path !== null) void startSession(path, undefined, true);
+    if (path !== null) void open(path, true);
   };
 
   const copyPath = (path: string): void => {
@@ -79,8 +87,16 @@ export function ProjectsView(): React.ReactElement {
                 : `${projects.length} ${projects.length === 1 ? 'project' : 'projects'} on this machine`}
             </p>
           </div>
-          <Button onClick={() => void openProject()}>Open project</Button>
+          <Button loading={starting} onClick={() => void openProject()}>
+            <IconFolder size={16} />
+            Open project
+          </Button>
         </header>
+        {openError !== null ? (
+          <p className="projects-error" role="alert">
+            {openError}
+          </p>
+        ) : null}
         {projects.length === 0 ? (
           <EmptyState
             icon={<IconFolder size={24} />}
@@ -105,7 +121,7 @@ export function ProjectsView(): React.ReactElement {
                     key={project.path}
                     project={project}
                     active={project.path === cwd}
-                    onOpen={requestOpen}
+                    onOpen={open}
                     onCopyPath={copyPath}
                   />
                 ))}

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { listDir } from '../../state/ipc.js';
 import { useAppStore } from '../../state/store.js';
-import { Button, EmptyState, Input, Select } from '../../ui/index.js';
+import { Button, EmptyState, IconFiles, Input, Select } from '../../ui/index.js';
 import { FileTree } from './FileTree.js';
 import { openCodeFile } from './open.js';
 import './files.css';
@@ -49,7 +49,8 @@ export function FilesView(): React.ReactElement {
   const requestTreeRefresh = useAppStore((s) => s.requestTreeRefresh);
   const treeRefreshToken = useAppStore((s) => s.treeRefreshToken);
   const changedFiles = useAppStore((s) => s.changedFiles);
-  const openFile = useAppStore((s) => s.openFile);
+  const activePath = useAppStore((s) => s.tabs.find((tab) => tab.id === s.activeTabId)?.path);
+  const navigate = useAppStore((s) => s.navigate);
   const ignoredPaths = useAppStore((s) => s.ignoredPaths);
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -103,8 +104,10 @@ export function FilesView(): React.ReactElement {
     return (
       <div className="files-view" data-testid="files-view">
         <EmptyState
+          icon={<IconFiles size={24} />}
           title="No workspace yet"
           description="Open a project folder to give Helion a place to work."
+          action={<Button onClick={() => navigate({ name: 'projects' })}>Browse projects</Button>}
         />
       </div>
     );
@@ -197,7 +200,7 @@ export function FilesView(): React.ReactElement {
         <FileTree
           root={cwd}
           onSelect={openCodeFile}
-          {...(openFile?.path !== undefined ? { selectedPath: openFile.path } : {})}
+          {...(activePath !== undefined ? { selectedPath: activePath } : {})}
           sort={sort}
           refreshToken={treeRefreshToken}
           collapseToken={collapseToken}

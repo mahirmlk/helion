@@ -86,7 +86,11 @@ export function GlobalSearch({ open }: GlobalSearchProps): React.ReactElement | 
         },
       }));
     const artifactItems: PaletteItem[] = artifacts
-      .filter((a) => a.title.toLowerCase().includes(lowerQuery))
+      .filter(
+        (a) =>
+          (a.sessionId === undefined || a.sessionId === id) &&
+          a.title.toLowerCase().includes(lowerQuery),
+      )
       .slice(0, 8)
       .map((a) => ({
         id: `search-artifact-${a.id}`,

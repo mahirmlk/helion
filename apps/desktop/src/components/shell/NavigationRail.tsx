@@ -7,12 +7,11 @@ import {
   IconArtifact,
   IconButton,
   IconChat,
-  IconEdit,
   IconFiles,
   IconFolder,
   IconHelp,
+  IconHome,
   IconListChecks,
-  IconLogoMark,
   type IconProps,
   IconSearch,
   IconSettings,
@@ -73,15 +72,26 @@ const RAIL_ENTRIES: RailEntry[] = [
   },
 ];
 
-export function NavigationRail(): React.ReactElement {
+export function NavigationRail({ expanded = false }: { expanded?: boolean }): React.ReactElement {
   const route = useAppStore((s) => s.route);
   const navigate = useAppStore((s) => s.navigate);
   const sessionId = useAppStore((s) => s.id);
   const openOverlay = useAppStore((s) => s.openOverlay);
+  const hasProject = useAppStore((s) => Boolean(s.cwd));
+  const home = route.name === 'home' || (!hasProject && route.name === 'chat');
   const helpMenu = useMenuAnchor();
 
   const helpEntries: MenuEntry[] = [
-    { id: 'docs', label: 'Documentation (not yet available)', disabled: true },
+    {
+      id: 'shortcuts',
+      label: 'Keyboard shortcuts',
+      onSelect: () => navigate({ name: 'settings', section: 'keyboard' }),
+    },
+    {
+      id: 'diagnostics',
+      label: 'Diagnostics',
+      onSelect: () => navigate({ name: 'settings', section: 'advanced' }),
+    },
     { kind: 'separator' },
     {
       id: 'about',
@@ -91,33 +101,33 @@ export function NavigationRail(): React.ReactElement {
   ];
 
   return (
-    <nav className="nav-rail" aria-label="Primary navigation">
+    <nav
+      className={expanded ? 'nav-rail nav-expanded' : 'nav-rail'}
+      aria-label="Primary navigation"
+    >
       <IconButton
         label="Home"
-        aria-current={route.name === 'home' ? 'page' : undefined}
-        className={route.name === 'home' ? 'rail-item rail-item-active' : 'rail-item'}
+        aria-current={home ? 'page' : undefined}
+        className={home ? 'rail-item rail-item-active' : 'rail-item'}
         onClick={() => navigate({ name: 'home' })}
       >
-        <IconLogoMark size={20} />
+        <IconHome size={20} />
+        {expanded && 'Home'}
       </IconButton>
       <div className="nav-rail-group">
-        <IconButton
-          label="New session"
-          className="rail-item"
-          onClick={() => openOverlay('newSession')}
-        >
-          <IconEdit size={20} />
-        </IconButton>
         <IconButton
           label="Search"
           className="rail-item"
           onClick={() => openOverlay('globalSearch')}
         >
           <IconSearch size={20} />
+          {expanded && 'Search'}
         </IconButton>
       </div>
       <div className="nav-rail-group">
+        {expanded && <span className="nav-caption">Workspace</span>}
         {RAIL_ENTRIES.map((entry) => {
+          if (entry.key === 'chat' && !hasProject) return null;
           const active = entry.isActive(route.name);
           return (
             <IconButton
@@ -128,6 +138,7 @@ export function NavigationRail(): React.ReactElement {
               onClick={() => navigate(entry.buildRoute(sessionId))}
             >
               <entry.icon size={20} />
+              {expanded && entry.label}
             </IconButton>
           );
         })}
@@ -135,13 +146,16 @@ export function NavigationRail(): React.ReactElement {
       <div className="nav-rail-group nav-rail-end">
         <IconButton label="Help" className="rail-item" onClick={helpMenu.openFrom}>
           <IconHelp size={20} />
+          {expanded && 'Help'}
         </IconButton>
         <IconButton
           label="Settings"
-          className="rail-item"
+          aria-current={route.name === 'settings' ? 'page' : undefined}
+          className={route.name === 'settings' ? 'rail-item rail-item-active' : 'rail-item'}
           onClick={() => navigate({ name: 'settings', section: 'general' })}
         >
           <IconSettings size={20} />
+          {expanded && 'Settings'}
         </IconButton>
       </div>
       <Menu

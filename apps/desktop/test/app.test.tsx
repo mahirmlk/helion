@@ -43,6 +43,13 @@ import { ToastProvider } from '../src/ui/index.js';
 
 beforeEach(() => {
   window.localStorage.clear();
+  useAppStore.setState({
+    cwd: '',
+    id: null,
+    route: { name: 'chat', sessionId: '' },
+    pendingPermission: null,
+    activeOverlay: null,
+  });
   invokeMock.mockReset();
   listenMock.mockReset();
   listenMock.mockResolvedValue(() => undefined);
@@ -85,21 +92,24 @@ afterEach(() => {
 });
 
 describe('App', () => {
-  it('renders the three-pane layout shell without a permanent status strip', async () => {
+  it('starts with the launcher and runtime details without a permanent status strip', async () => {
     render(<App />);
     await waitFor(() => {
-      expect(screen.getByText('Chat')).toBeDefined();
+      expect(screen.getByRole('heading', { name: 'Welcome to Helion' })).toBeDefined();
     });
     expect(screen.getByText('Helion')).toBeDefined();
     expect(screen.getByLabelText('Open settings')).toBeDefined();
-    expect(screen.getByLabelText('Message Helion')).toBeDefined();
+    expect(screen.queryByLabelText('Message Helion')).toBeNull();
+    expect(screen.queryByTestId('utility-panel')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Open project' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Guided setup' })).toBeDefined();
     // HELION_SHIP §6: no permanent bottom status strip competing with the
     // composer. Runtime facts live behind the header status control and
     // still show the mechanism's name, not a bare enum value, so a user
     // can tell "no containment" from "containment".
     expect(document.querySelector('.status-bar')).toBeNull();
     expect(screen.getByRole('button', { name: 'Search or jump to' })).toBeDefined();
-    fireEvent.click(screen.getByRole('button', { name: /Ready/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Runtime/ }));
     expect(screen.getByText(/helion v0\.1\.0/)).toBeDefined();
     expect(screen.getAllByText(/OS-level containment is disabled/).length).toBeGreaterThan(0);
   });
@@ -114,6 +124,7 @@ describe('App', () => {
   });
 
   it('toggles the context sidebar with Ctrl+B', async () => {
+    useAppStore.setState({ cwd: '/project' });
     render(<App />);
     await waitFor(() => {
       expect(document.querySelector('.context-sidebar')).not.toBeNull();
@@ -131,7 +142,7 @@ describe('App', () => {
       </ToastProvider>,
     );
     await waitFor(() => {
-      expect(screen.getByText('Chat')).toBeDefined();
+      expect(screen.getByRole('heading', { name: 'Welcome to Helion' })).toBeDefined();
     });
     expect(document.querySelector('.hl-toast')).toBeNull();
 

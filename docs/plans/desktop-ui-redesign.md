@@ -6,6 +6,15 @@
 
 ---
 
+## Current implementation
+
+The revised desktop opens on a project launcher with the official Helion mark. Graphite
+is the default, with a light theme available in Appearance. Guided setup is optional
+and takes two steps. The inspector starts collapsed and offers Outputs, Run, Sources,
+Files and Diff once a project is open. Project and session actions use the existing
+desktop commands. These choices supersede the corresponding defaults in the original
+plan below.
+
 ## 1. Summary
 
 Replace the current dark-first three-pane IDE shell with a white-first, premium, keyboard-first

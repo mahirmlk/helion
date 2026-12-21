@@ -99,7 +99,7 @@ export function AppearancePage(): React.ReactElement {
                   ? 'settings-swatch settings-swatch-selected'
                   : 'settings-swatch'
               }
-              style={{ background: 'var(--hl-accent)' }}
+              style={{ background: 'var(--hl-default-accent)' }}
               onClick={() => setPref('accent', DEFAULT_ACCENT)}
             />
             {ACCENT_PRESETS.map((preset) => (
