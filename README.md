@@ -1,15 +1,17 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/helion-lion.png">
-  <img src="docs/assets/helion-lion-dark.png" width="300" alt="Helion lion logo">
-</picture>
-
 # Helion
 
 **A local-first coding agent for the terminal and the desktop.**
 
-Bring any model. Your permissions, tools, sessions, and evaluations stay in your workspace.
+<a href="./docs/assets/helion-launch.mp4">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="./docs/assets/helion-launch-poster.webp">
+    <img src="./docs/assets/helion-launch.webp" width="960" alt="Helion launch film. Review changes in Desktop, inspect a Git diff in the terminal, and choose tool permissions and model providers.">
+  </picture>
+</a>
+
+[Watch with sound](./docs/assets/helion-launch.mp4) · [Download MP4](./docs/assets/helion-launch.mp4?raw=true)
 
 [![CI](https://github.com/mahirmlk/helion/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mahirmlk/helion/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
