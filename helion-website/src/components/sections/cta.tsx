@@ -1,81 +1,85 @@
-"use client";
+import { ArrowRight, Blocks, FolderGit2, Monitor, Terminal } from 'lucide-react';
+import { links, type Product, release, setup } from '@/lib/product';
+import { CopySteps } from '../copy-steps';
 
-import { motion } from "framer-motion";
-import { ArrowRight, Github, Terminal, BookOpen } from "lucide-react";
-import Link from "next/link";
-
-export function CTASection() {
+function BuildPath({ product }: { product: Product }) {
+  const desktop = product === 'Desktop';
   return (
-    <section id="get-started" className="relative py-[120px] overflow-hidden">
-      <div className="absolute inset-0 noise-bg" />
-      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[1000px] h-[600px] bg-white/[0.02] blur-[160px]" />
-      <div className="absolute bottom-0 left-1/4 w-[400px] h-[400px] bg-white/[0.01] blur-[120px]" />
+    <div className="build-path" aria-label="Build sequence">
+      <span><FolderGit2 />Source</span>
+      <ArrowRight />
+      <span><Blocks />{desktop ? 'CLI sidecar' : 'Bun'}</span>
+      <ArrowRight />
+      <span>{desktop ? <Monitor /> : <Terminal />}{desktop ? 'Tauri app' : 'Helion CLI'}</span>
+    </div>
+  );
+}
 
-      <div className="relative z-10 max-w-[800px] mx-auto px-6 text-center">
-        <motion.div
-          initial={{ opacity: 0, y: 16 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true }}
-          transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
-        >
-          <h2 className="text-[40px] sm:text-[48px] lg:text-[56px] font-bold mb-6 tracking-[-0.02em] leading-[1.1]">
-            <span className="text-white">Start building</span>
-            <br />
-            <span className="text-white">with Helion today.</span>
-          </h2>
-          <p className="text-[18px] text-[#A3A3A3] max-w-[480px] mx-auto mb-10 leading-relaxed">
-            Open source, no login required. Install Helion and start coding with
-            your favorite models in minutes.
-          </p>
-        </motion.div>
-
-        <motion.div
-          initial={{ opacity: 0, y: 16 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true }}
-          transition={{ duration: 0.5, delay: 0.2, ease: [0.22, 1, 0.36, 1] }}
-          className="flex flex-col sm:flex-row items-center justify-center gap-4 mb-14"
-        >
-          <Link
-            href="https://github.com/helion-ai/helion"
-            target="_blank"
-            className="flex items-center gap-2 px-8 py-3.5 rounded-full bg-white text-[#050505] font-medium text-[15px] hover:bg-white/90 transition-all duration-200"
-          >
-            <Github className="w-5 h-5" />
-            View on GitHub
-            <ArrowRight className="w-5 h-5" />
-          </Link>
-          <Link
-            href="#docs"
-            className="flex items-center gap-2 px-8 py-3.5 rounded-full border border-white/[0.12] text-white hover:bg-white/[0.06] transition-all duration-200 text-[15px]"
-          >
-            <BookOpen className="w-5 h-5" />
-            Read the Docs
-          </Link>
-        </motion.div>
-
-        <motion.div
-          initial={{ opacity: 0, y: 16 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true }}
-          transition={{ duration: 0.5, delay: 0.4, ease: [0.22, 1, 0.36, 1] }}
-          className="inline-block"
-        >
-          <div className="p-6 rounded-[20px] glass">
-            <div className="flex items-center gap-2.5 mb-4">
-              <Terminal className="w-4 h-4 text-[#A3A3A3]" />
-              <span className="text-[14px] text-[#A3A3A3]">Quick Install</span>
-            </div>
-            <div className="flex flex-col sm:flex-row gap-3">
-              <code className="px-5 py-2.5 rounded-[12px] bg-[#111111] text-[#A3A3A3] font-mono text-[13px] border border-white/[0.06]">
-                brew install helion-ai/tap/helion
-              </code>
-              <code className="px-5 py-2.5 rounded-[12px] bg-[#111111] text-[#A3A3A3] font-mono text-[13px] border border-white/[0.06]">
-                scoop install helion
-              </code>
+export function CTASection({ initial = 'CLI' }: { initial?: Product }) {
+  return (
+    <section id="start" data-default={initial}>
+      <span id="get-started" className="alias" />
+      <span id="start-cli" className="alias" />
+      <span id="start-desktop" className="alias" />
+      <div className="wrap grid">
+        <div className="build-intro">
+          <div className="eyebrow" id="setup-title">
+            {release.status} · {release.version}
+          </div>
+          <h2>Build with <em>Helion.</em></h2>
+          <div className="choices">
+            <a href="#start-cli"><Terminal size={18} /> CLI</a>
+            <a href="#start-desktop"><Monitor size={18} /> Desktop</a>
+          </div>
+          <div data-product="CLI">
+            <h3>Build the CLI from source</h3>
+            <p>Install Git, Bun and Rust. Helion uses Rust to build its native sandbox helper.
+              On Windows, keep <code>helion.exe</code> and <code>helion-sandbox.exe</code> together.</p>
+            <div>
+              <a href={links.prerequisites + '#prerequisites'}>Prerequisites</a> ·{' '}
+              <a href={links.build}>Build guide</a>
             </div>
           </div>
-        </motion.div>
+          <div data-product="Desktop">
+            <h3>Run Desktop from source</h3>
+            <p>Install Git, Bun, Rust and the system dependencies for your platform.
+              Build the CLI sidecar first. The Tauri app starts it when you open Desktop.</p>
+            <div>
+              <a href={links.tauri}>Tauri prerequisites</a> ·{' '}
+              <a href={links.desktop}>View Desktop source</a>
+            </div>
+          </div>
+        </div>
+        <div className="instructions">
+          {(['CLI', 'Desktop'] as const).map((product) => (
+            <div key={product} data-product={product}>
+              <BuildPath product={product} />
+              <div className="install">
+                <div>
+                  <Terminal size={17} /> {product} · Terminal <CopySteps steps={setup[product]} />
+                </div>
+                <pre tabIndex={0} aria-label={product + ' setup commands'}>
+                  {setup[product].split('\n').map((line, i) => (
+                    <span key={line}>{i > 0 && '\n'}<b>{line.split(' ')[0]}</b>{line.slice(line.indexOf(' '))}</span>
+                  ))}
+                </pre>
+              </div>
+              {product === 'CLI' ? (
+                <>
+                  <p>After the build, check your environment.</p>
+                  {Object.entries(release.doctor).map(([shell, command]) => (
+                    <div className="shell" key={shell}>
+                      {shell} <code>{command}</code>
+                    </div>
+                  ))}
+                  <a href={links.quick}>Connect a model and launch Helion ↗</a>
+                </>
+              ) : (
+                <a href={links.desktopGuide}>Desktop build instructions ↗</a>
+              )}
+            </div>
+          ))}
+        </div>
       </div>
     </section>
   );
