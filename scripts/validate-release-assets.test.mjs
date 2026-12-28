@@ -23,6 +23,9 @@ function createReleaseFixture() {
     ['helion-cli-windows', 'helion-cli-windows-x64.zip'],
     ['helion-cli-macos', 'helion-cli-macos.zip'],
     ['helion-cli-linux', 'helion-cli-linux-x64.tar.gz'],
+    ['helion-cli-windows', 'helion-cli-windows-x64.tgz'],
+    ['helion-cli-macos', 'helion-cli-macos-arm64.tgz'],
+    ['helion-cli-linux', 'helion-cli-linux-x64.tgz'],
   ];
   for (const [directory, filename] of files) {
     const fullDirectory = path.join(root, directory);
@@ -44,10 +47,13 @@ test('validates Desktop installers, standalone CLI archives, and checksums', () 
       env: { ...process.env, GITHUB_OUTPUT: output },
     });
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /four installers, three CLI archives, and three SBOMs/);
+    assert.match(
+      result.stdout,
+      /four installers, three CLI archives, three npm packages, and three SBOMs/,
+    );
 
     const checksumLines = readFileSync(path.join(root, 'SHA256SUMS'), 'utf8').trim().split('\n');
-    assert.equal(checksumLines.length, 10);
+    assert.equal(checksumLines.length, files.length);
     const filesByName = new Map(files.map((file) => [basename(file), file]));
     for (const line of checksumLines) {
       const match = /^([a-f0-9]{64}) {2}(.+)$/.exec(line);
@@ -62,6 +68,24 @@ test('validates Desktop installers, standalone CLI archives, and checksums', () 
     assert.match(readFileSync(output, 'utf8'), /helion-cli-windows-x64\.zip/);
     assert.match(readFileSync(output, 'utf8'), /helion-cli-macos\.zip/);
     assert.match(readFileSync(output, 'utf8'), /helion-cli-linux-x64\.tar\.gz/);
+    for (const file of files.filter((path) => path.endsWith('.tgz'))) {
+      assert.ok(readFileSync(output, 'utf8').includes(basename(file)));
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('rejects a missing platform npm package', () => {
+  const { root } = createReleaseFixture();
+  try {
+    rmSync(path.join(root, 'helion-cli-macos', 'helion-cli-macos-arm64.tgz'));
+    const result = spawnSync(process.execPath, [validator, root], {
+      encoding: 'utf8',
+      env: { ...process.env, GITHUB_OUTPUT: path.join(root, 'github-output.txt') },
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Expected one macOS npm package/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

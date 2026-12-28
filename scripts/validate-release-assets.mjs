@@ -66,17 +66,20 @@ requireOne(allFiles, platforms.linux, 'Linux Debian package', /\.deb$/i);
 requireOne(allFiles, platforms.windowsCli, 'Windows CLI archive', /^helion-cli-windows-x64\.zip$/i);
 requireOne(allFiles, platforms.macosCli, 'macOS CLI archive', /^helion-cli-macos\.zip$/i);
 requireOne(allFiles, platforms.linuxCli, 'Linux CLI archive', /^helion-cli-linux-x64\.tar\.gz$/i);
+requireOne(allFiles, platforms.windowsCli, 'Windows npm package', /^helion-cli-windows-x64\.tgz$/);
+requireOne(allFiles, platforms.macosCli, 'macOS npm package', /^helion-cli-macos-arm64\.tgz$/);
+requireOne(allFiles, platforms.linuxCli, 'Linux npm package', /^helion-cli-linux-x64\.tgz$/);
 
 const assets = allFiles
   .filter((path) =>
-    /(?:\.msi|-setup\.exe|\.dmg|\.deb|\.spdx\.json|helion-cli-(?:windows-x64|macos)\.zip|helion-cli-linux-x64\.tar\.gz)$/i.test(
+    /(?:\.msi|-setup\.exe|\.dmg|\.deb|\.spdx\.json|helion-cli-(?:windows-x64|macos)\.zip|helion-cli-linux-x64\.tar\.gz|\.tgz)$/i.test(
       basename(path),
     ),
   )
   .sort((left, right) => left.localeCompare(right));
-if (assets.length !== 10) {
+if (assets.length !== 13) {
   throw new Error(
-    `Expected four installers, three CLI archives, and three SBOMs; found ${assets.length} release assets.`,
+    `Expected four installers, three CLI archives, three npm packages, and three SBOMs; found ${assets.length} release assets.`,
   );
 }
 
@@ -104,5 +107,5 @@ appendFileSync(
   'utf8',
 );
 process.stdout.write(
-  `Validated four installers, three CLI archives, and three SBOMs; wrote ${manifestPath}.\n`,
+  `Validated four installers, three CLI archives, three npm packages, and three SBOMs; wrote ${manifestPath}.\n`,
 );

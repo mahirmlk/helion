@@ -20,7 +20,7 @@ jobs:
       - name: Install
         run: bun install --frozen-lockfile
       - name: Test release asset validation
-        run: node --test scripts/validate-release-assets.test.mjs
+        run: node --test scripts/validate-release-assets.test.mjs scripts/npm-launcher.test.mjs
       - name: Check workspace package boundaries
         run: bun run check:boundaries
       # bubblewrap is the Linux sandbox mechanism. Without it every shell
@@ -471,6 +471,9 @@ jobs:
           test -x "$RUNNER_TEMP/helion-cli-archive-check/helion-sandbox"
           node scripts/smoke-cli.mjs "$RUNNER_TEMP/helion-cli-archive-check/helion"
           node scripts/smoke-cli-edit.mjs "$RUNNER_TEMP/helion-cli-archive-check/helion"
+      - name: Pack and smoke test the npm CLI from the verified archive
+        shell: pwsh
+        run: node scripts/pack-cli.mjs (Join-Path $env:RUNNER_TEMP 'helion-cli-archive-check')
       - name: Build Windows desktop
         if: matrix.runs-on == 'windows-latest'
         shell: pwsh
@@ -584,6 +587,9 @@ jobs:
           $cliFiles = @(Get-ChildItem -Path (Join-Path 'release-cli' $cliPattern) -File -ErrorAction Stop)
           if ($cliFiles.Count -ne 1) { throw "Expected exactly one CLI archive subject for $env:BUNDLE_PLATFORM, found $($cliFiles.Count): $($cliFiles.FullName -join ', ')" }
           $files += $cliFiles | ForEach-Object FullName
+          $npmFiles = @(Get-ChildItem -Path (Join-Path $cliFiles[0].DirectoryName '*.tgz') -File -ErrorAction Stop)
+          if ($npmFiles.Count -ne 1) { throw "Expected exactly one npm package subject for $env:BUNDLE_PLATFORM, found $($npmFiles.Count)." }
+          $files += $npmFiles[0].FullName
           if ($files.Count -eq 0) { throw 'No distributable Desktop artifacts were found for attestation.' }
           $delimiter = 'HELION_RELEASE_SUBJECTS'
           "paths<<$delimiter" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
@@ -620,7 +626,10 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: helion-cli-${{ matrix.runs-on == 'windows-latest' && 'windows' || matrix.runs-on == 'macos-latest' && 'macos' || 'linux' }}
-          path: release-cli/*/*
+          path: |
+            release-cli/*/*.zip
+            release-cli/*/*.tar.gz
+            release-cli/*/*.tgz
           if-no-files-found: error
           retention-days: 7
 
