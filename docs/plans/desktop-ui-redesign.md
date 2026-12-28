@@ -15,6 +15,12 @@ Files and Diff once a project is open. Project and session actions use the exist
 desktop commands. These choices supersede the corresponding defaults in the original
 plan below.
 
+The launcher accepts a draft and a Build or Plan choice before folder selection.
+Opening a folder leaves the draft editable. Only prompts explicitly saved by the
+user enter the local prompt library. Projects offers pinned folders, calendar groups,
+sorting, and a remembered choice between grid and list views. The title bar follows
+the existing navigation history for Back and Forward.
+
 ## 1. Summary
 
 Replace the current dark-first three-pane IDE shell with a white-first, premium, keyboard-first

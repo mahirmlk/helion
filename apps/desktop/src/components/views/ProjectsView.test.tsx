@@ -85,6 +85,25 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('ProjectsView', () => {
+  it('remembers the layout and keeps pinned folders first when sorting', () => {
+    useAppStore.setState({
+      projects: [project({ name: 'Zinc' }), project({ name: 'Aster', path: '/a' })],
+    });
+    const view = render(<ProjectsView />);
+    fireEvent.change(screen.getByLabelText('Sort projects'), { target: { value: 'name' } });
+    expect(screen.getAllByRole('listitem')[0]?.textContent).toContain('Aster');
+    fireEvent.click(screen.getByRole('button', { name: 'Pin Zinc' }));
+    expect(screen.getByRole('list', { name: 'Pinned' }).textContent).toContain('Zinc');
+    expect(window.localStorage.getItem('helion.projects')).toContain('"pinned":true');
+    fireEvent.click(screen.getByRole('button', { name: 'List view' }));
+    view.unmount();
+    render(<ProjectsView />);
+    expect(screen.getByRole('button', { name: 'List view' }).getAttribute('aria-pressed')).toBe(
+      'true',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Unpin Zinc' }));
+    expect(screen.queryByRole('list', { name: 'Pinned' })).toBeNull();
+  });
   it('returns to the current session instead of replacing it when its project is selected', () => {
     useAppStore.setState({ cwd: '/work/helion', projects: [project({})] });
     render(<ProjectsView />);

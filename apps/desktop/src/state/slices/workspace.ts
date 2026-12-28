@@ -103,6 +103,7 @@ function parseProjects(value: unknown): SidebarProject[] {
     projects.push({
       path: record.path,
       name: record.name,
+      ...(record.pinned === true ? { pinned: true } : {}),
       sessionCount: typeof record.sessionCount === 'number' ? record.sessionCount : 0,
       lastOpenedAt: typeof record.lastOpenedAt === 'number' ? record.lastOpenedAt : 0,
     });

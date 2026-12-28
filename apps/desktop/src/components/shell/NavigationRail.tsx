@@ -7,6 +7,7 @@ import {
   IconArtifact,
   IconButton,
   IconChat,
+  IconCommand,
   IconFiles,
   IconFolder,
   IconHelp,
@@ -123,6 +124,16 @@ export function NavigationRail({ expanded = false }: { expanded?: boolean }): Re
           <IconSearch size={20} />
           {expanded && 'Search'}
         </IconButton>
+        {expanded && (
+          <IconButton
+            label="Commands"
+            className="rail-item"
+            onClick={() => openOverlay('commandCenter')}
+          >
+            <IconCommand size={20} />
+            Commands
+          </IconButton>
+        )}
       </div>
       <div className="nav-rail-group">
         {expanded && <span className="nav-caption">Workspace</span>}

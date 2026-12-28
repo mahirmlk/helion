@@ -65,36 +65,123 @@
   color: var(--hl-text-secondary);
 }
 
-.chat-empty {
-  margin: auto;
+.chat-fresh {
+  overflow: auto;
+  padding-block: 28px clamp(40px, 9vh, 110px);
+}
+.chat-fresh > * {
+  flex-shrink: 0;
+}
+.chat-fresh .context-stack {
+  width: min(790px, calc(100% - 48px));
+  justify-content: center;
+  padding: 0 0 12px;
+}
+.chat-fresh .context-chip {
+  background: color-mix(in srgb, var(--hl-surface) 78%, transparent);
+  border-radius: 7px;
+  padding: 4px 8px;
+  max-width: min(260px, 100%);
+}
+@media (min-width: 950px) {
+  .chat-fresh .chat-header {
+    display: none;
+  }
+}
+.chat-fresh .chat-scroll-region {
+  display: none;
+}
+.chat-fresh .chat-empty {
+  margin: auto auto 18px;
+  padding: 30px 12px 0;
   text-align: center;
-  padding: 24px 0;
+}
+.chat-empty .home-emblem {
+  margin-bottom: 18px;
+}
+.chat-empty span {
+  font-size: clamp(18px, 2vw, 26px);
+  font-weight: 450;
+  color: var(--hl-text-secondary);
+  letter-spacing: -.035em;
 }
 .chat-empty h2 {
-  font-size: calc(1.35 * var(--text-page-title));
-  font-weight: 560;
-  letter-spacing: -.04em;
-  line-height: 1.2;
-  margin: 12px 0 22px;
+  font-size: clamp(26px, 2.7vw, 35px);
+  font-weight: 530;
+  letter-spacing: -.046em;
+  line-height: 1.22;
+  margin: 3px 0 0;
 }
-.chat-starters {
+.chat-fresh .composer {
+  width: min(790px, calc(100% - 48px));
+  padding: 0;
+  align-self: center;
+}
+.chat-fresh > .prompt-shelf {
+  margin-bottom: auto;
+  padding-inline: 18px;
+}
+.prompt-shelf {
   display: flex;
-  gap: 8px;
   justify-content: center;
+  align-items: center;
+  gap: 8px;
+  margin: 18px auto 0;
   flex-wrap: wrap;
 }
-.chat-starters .hl-button {
-  height: 34px;
+.prompt-shelf > button {
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid color-mix(in srgb, var(--hl-border-strong) 72%, transparent);
+  border-radius: 100px;
+  padding: 9px 13px;
+  font: inherit;
+  background: color-mix(in srgb, var(--hl-surface) 60%, transparent);
   color: var(--hl-text-secondary);
-  border-color: var(--hl-border);
-  border-radius: 10px;
+  font-size: var(--text-secondary-body);
+  font-weight: 480;
+  transition: background var(--duration-base), border-color var(--duration-base), color
+    var(--duration-base);
 }
-.chat-starters .hl-button svg {
-  color: var(--hl-accent);
+.prompt-shelf > button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
-.chat-starters .hl-button:hover {
-  color: var(--hl-text);
+.prompt-shelf > button:hover:enabled {
   border-color: var(--hl-accent-border);
+  background: var(--hl-surface-hover);
+  color: var(--hl-text);
+}
+.prompt-information {
+  font-size: var(--text-secondary-body);
+  color: var(--hl-text-secondary);
+  margin: 0 0 12px;
+}
+.prompt-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-top: 1px solid var(--hl-border);
+  padding-block: 8px;
+}
+.prompt-item > button:first-child {
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+  background: transparent;
+  color: var(--hl-text);
+  font: inherit;
+  border: none;
+  border-radius: 8px;
+  text-align: left;
+  padding: 9px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.prompt-item > button:first-child:hover {
+  background: var(--hl-surface-hover);
 }
 .chat-header {
   background: var(--hl-bg);
@@ -523,16 +610,22 @@
   margin-inline: auto;
   padding: var(--space-4) var(--space-4) var(--space-3);
   border: 1px solid var(--hl-border-strong);
-  border-radius: 18px;
+  border-radius: 22px;
   container-type: inline-size;
-  box-shadow: 0 8px 32px color-mix(in srgb, var(--hl-scrim) 22%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--hl-text) 8%, transparent), 0 2px 4px
+    rgb(0 0 0 / 5%), 0 12px 36px color-mix(in srgb, var(--hl-scrim) 30%, transparent);
   transition: border-color var(--duration-base), box-shadow var(--duration-base);
-  background: var(--hl-composer);
+  background: linear-gradient(
+    155deg,
+    color-mix(in srgb, var(--hl-composer), var(--hl-text) 4%),
+    var(--hl-composer)
+  );
 }
 
 .composer-box:focus-within {
-  border-color: var(--hl-border-focus);
-  box-shadow: 0 0 0 3px var(--hl-accent-soft);
+  border-color: color-mix(in srgb, var(--hl-text-secondary) 52%, var(--hl-border-strong));
+  box-shadow: 0 0 0 2px var(--hl-accent-soft), 0 14px 38px
+    color-mix(in srgb, var(--hl-scrim) 38%, transparent);
 }
 
 .composer-suggest {
@@ -628,6 +721,22 @@
   overflow: hidden;
   justify-content: start;
   white-space: nowrap;
+}
+.composer-box .hl-segmented {
+  border-radius: 99px;
+  padding: 3px;
+  background: color-mix(in srgb, var(--hl-bg) 56%, transparent);
+}
+.composer-box .hl-segmented-item {
+  border-radius: 99px;
+  padding-inline: 12px;
+}
+.composer-box .hl-segmented-item-selected {
+  box-shadow: var(--shadow-panel);
+  background: var(--hl-surface-active);
+}
+.composer-box .composer-textarea {
+  font-size: calc(var(--text-body) + 1px);
 }
 .composer-textarea::placeholder {
   color: var(--hl-text-tertiary);
