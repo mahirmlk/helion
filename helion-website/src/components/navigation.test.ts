@@ -1,12 +1,20 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { Footer } from './footer';
 import { Navigation } from './navigation';
 import { CTASection } from './sections/cta';
 import Home from '../app/page';
 import { ProvidersSection } from './sections/providers';
 import { HeroSection } from './sections/hero';
+import { release, repo } from '../lib/product';
+
+afterEach(() => vi.unstubAllGlobals());
+
+async function renderHome() {
+  vi.stubGlobal('fetch', async () => new Response(null, { status: 404 }));
+  return renderToStaticMarkup(await Home());
+}
 
 it('keeps the illustrations in the hero and closing scene', () => {
   expect(renderToStaticMarkup(createElement(HeroSection))).toContain('%2Fblue-arch-landscape.png');
@@ -16,8 +24,8 @@ it('keeps the illustrations in the hero and closing scene', () => {
   expect(footer).toContain('%2Fmountain-landscape.png');
 });
 
-it('renders a readable original search, proposed fix and deep links before hydration', () => {
-  const html = renderToStaticMarkup(createElement(Home));
+it('renders a readable original search, proposed fix and deep links before hydration', async () => {
+  const html = await renderHome();
   expect(html).not.toContain('class="sun"');
   expect(html).toContain('London, Lisbon, Tokyo');
   expect(html.replace(/<[^>]+>/g, '')).toContain('if (!term) return []');
@@ -59,8 +67,8 @@ it('links to the setup section and prioritizes the current product', () => {
   }
 });
 
-it('keeps one accessible set of providers and real endpoint examples', () => {
-  const html = renderToStaticMarkup(createElement(Home));
+it('keeps one accessible set of providers and real endpoint examples', async () => {
+  const html = await renderHome();
   expect(html).not.toContain('Sample project · No setup required');
   const marquee = renderToStaticMarkup(createElement(ProvidersSection));
   expect(marquee).not.toMatch(/Works with|Model setup|<button|<input|<a /);
@@ -69,4 +77,65 @@ it('keeps one accessible set of providers and real endpoint examples', () => {
   expect(renderToStaticMarkup(createElement(HeroSection))).not.toContain('Developer preview');
   expect(html).toContain('http://127.0.0.1:11434/v1');
   expect(html).toContain('https://api.anthropic.com');
+});
+
+it('offers source setup and no speculative downloads on GitHub errors', async () => {
+  for (const fetcher of [
+    async () => new Response(null, { status: 404 }),
+    async () => { throw new Error('offline'); },
+  ]) {
+    vi.stubGlobal('fetch', fetcher);
+    const html = renderToStaticMarkup(await Home());
+    expect(html).toContain(repo + '/releases');
+    expect(html).toContain('tauri:dev');
+    expect(html).toContain('build:cli');
+    expect(html).not.toContain('releases/download/');
+    expect(html).toContain('node scripts/pack-cli.mjs');
+    expect(html).toMatch(/checkout [0-9a-f]{40}/);
+    for (const [directory, arch] of [['windows', 'x64'], ['macos', 'arm64'], ['linux', 'x64']]) {
+      const file = `./release-cli/${directory}/helion-cli-${directory}-${arch}.tgz`;
+      for (const manager of ['npm install -g', 'pnpm add -g']) {
+        expect(html).toContain('>' + manager + ' ' + file + '<');
+      }
+      for (const manager of ['bun add -g', 'yarn global add']) {
+        expect(html).toContain('>' + manager + ' &quot;$PWD/' + file.slice(2) + '&quot;<');
+      }
+    }
+  }
+});
+
+it('renders published installers, archives, checksums and copyable platform commands', async () => {
+  const base = repo + '/releases/download/' + release.version + '/';
+  const packages = ['windows-x64', 'macos-arm64', 'linux-x64'].map((os) => 'helion-cli-' + os + '.tgz');
+  const files = [
+    'Helion-setup.exe', 'Helion.msi', 'Helion.dmg', 'helion.deb', 'SHA256SUMS',
+    'helion-cli-windows-x64.zip', 'helion-cli-macos.zip', 'helion-cli-linux-x64.tar.gz',
+  ];
+  const data = {
+    tag_name: release.version,
+    draft: false,
+    published_at: '2026-12-28T00:00:00Z',
+    assets: [...files, ...packages].map((name) => ({
+      name, browser_download_url: base + name, state: 'uploaded', size: 1024,
+    })),
+  };
+  vi.stubGlobal('fetch', async () => Response.json(data));
+  const html = renderToStaticMarkup(await Home());
+  for (const file of files) expect(html).toContain('href="' + base + file + '"');
+  for (const file of packages) {
+    for (const prefix of ['npm install -g', 'pnpm add -g', 'bun add -g', 'yarn global add']) {
+      expect(html).toContain('>' + prefix + ' ' + base + file + '<');
+    }
+  }
+  expect(html.match(/>Copy<\/button>/g)).toHaveLength(14);
+  expect(html).not.toContain('node scripts/pack-cli.mjs');
+  for (const invalid of [
+    { draft: true },
+    { tag_name: 'v1.1.0' },
+    { assets: data.assets.filter((asset) => asset.name !== 'SHA256SUMS') },
+    { assets: data.assets.map((asset) => ({ ...asset, browser_download_url: 'https://example.org/' + asset.name })) },
+  ]) {
+    vi.stubGlobal('fetch', async () => Response.json({ ...data, ...invalid }));
+    expect(renderToStaticMarkup(await Home())).not.toContain('releases/download/');
+  }
 });

@@ -4,8 +4,9 @@ import { DesktopSection } from '@/components/sections/desktop';
 import { ArchitectureSection } from '@/components/sections/architecture';
 import { DocsSection } from '@/components/sections/docs';
 import { CTASection } from '@/components/sections/cta';
+import { getDownloads } from '@/lib/downloads';
 
-export default function ProductPage() {
+export default async function ProductPage() {
   return (
     <>
       <Atlas>
@@ -14,7 +15,7 @@ export default function ProductPage() {
       </Atlas>
       <ArchitectureSection product="CLI" />
       <DocsSection />
-      <CTASection initial="CLI" />
+      <CTASection initial="CLI" downloads={await getDownloads()} />
     </>
   );
 }

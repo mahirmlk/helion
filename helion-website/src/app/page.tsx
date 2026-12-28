@@ -8,8 +8,9 @@ import { DocsSection } from '@/components/sections/docs';
 import { CTASection } from '@/components/sections/cta';
 import { ModelsSection } from '@/components/sections/models';
 import { FAQSection } from '@/components/sections/faq';
+import { getDownloads } from '@/lib/downloads';
 
-export default function Home() {
+export default async function Home() {
   return (
     <>
       <HeroSection />
@@ -20,7 +21,7 @@ export default function Home() {
         <FeaturesSection />
       </Atlas>
       <ModelsSection />
-      <CTASection />
+      <CTASection downloads={await getDownloads()} />
       <FAQSection />
       <DocsSection />
     </>

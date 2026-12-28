@@ -1152,6 +1152,31 @@ details a {
 .instructions [data-product] {
   grid-template-columns: minmax(0, 1fr);
 }
+.downloads, .packages {
+  margin-bottom: 32px;
+  font-size: 16px;
+}
+.download-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-block: 14px;
+  border-bottom: 1px solid #ffffff38;
+}
+.download-row span { margin-right: auto; }
+.download-row:last-of-type { margin-bottom: 16px; }
+.download-row a { font: 500 15px var(--mono); }
+.packages details { border-color: #ffffff38; }
+.packages.local { margin: 32px 0 0; }
+.packages details[open] summary { color: var(--sky-light); }
+.packages .install pre {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  margin: 0;
+  line-height: 1.6;
+}
+.packages .install > div { flex-wrap: wrap; }
 .instructions a {
   justify-self: start;
   margin-top: 8px;

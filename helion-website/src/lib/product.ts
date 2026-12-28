@@ -3,7 +3,8 @@ const tree = repo + '/blob/main/';
 export const docs = tree + 'docs/';
 export type Product = 'CLI' | 'Desktop';
 
-const clone = 'git clone ' + repo + '.git\ncd helion\nbun install\n';
+const candidate = '5e5e8adcfecaaca4739332eec425377bb332c4ba';
+const clone = `git clone ${repo}.git\ncd helion\ngit checkout ${candidate}\nbun install --frozen-lockfile\n`;
 export const release = {
   version: 'v0.1.0',
   status: 'Developer preview',
