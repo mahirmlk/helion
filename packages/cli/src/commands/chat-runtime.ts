@@ -6,6 +6,7 @@ import { PermissionLocalStore, type StaticRuleConfig } from '@helion/permissions
 import { type SessionMetadata, SessionStore } from '@helion/sessions';
 import { render } from 'ink';
 import React from 'react';
+import { welcomeOutput } from '../components/brand/lion-output.js';
 import { builtInFileStore, loadProjectRules } from '../lib/built-in-tools.js';
 import {
   createSessionBranch,
@@ -264,7 +265,10 @@ async function runChatWithLease(flags: ChatFlags): Promise<void> {
           }
         },
       }),
-      { exitOnCtrlC: false },
+      {
+        exitOnCtrlC: false,
+        stdout: await welcomeOutput(process.stdin, process.stdout, process.env),
+      },
     );
 
     await waitUntilExit();
