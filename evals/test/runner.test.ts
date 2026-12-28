@@ -90,6 +90,17 @@ function options(
 }
 
 describe('real-model case runner', () => {
+  it('keeps the next event when a model turn takes longer than 500 ms', async () => {
+    async function* slowTurn(): AsyncIterable<AgentEvent> {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      yield { type: 'session_end', reason: 'completed' };
+    }
+
+    const result = await collectWithDeadline(slowTurn(), 5000, new AbortController());
+    expect(result.timedOut).toBe(false);
+    expect(result.events).toEqual([{ type: 'session_end', reason: 'completed' }]);
+  });
+
   it('drives the actual agent and an independent verifier', async () => {
     const provider = new RecordingProvider([
       { tool: { name: 'write', arguments: { path: 'answer.txt', content: '42\n' } } },
