@@ -252,9 +252,9 @@ Measured December 28–29, 2026 on Windows 11 x64 with Node.js 24.13.0 and Bun 1
 
 | Check | Result | Coverage |
 |---|---:|---|
-| `bun run test` | 2,299 passed, 32 skipped | CLI, agent, tools, permissions, sessions and eval harness |
+| `bun run test` | Windows 2,299 passed, 32 skipped · [Linux CI](https://github.com/mahirmlk/helion/actions/runs/52454236740/job/162267458323) 2,326 passed, 5 skipped | CLI, agent, tools, permissions, sessions and eval harness |
 | `bun run test:desktop` | 584 passed | React components and application state in jsdom |
-| Rust tests | 55 desktop, 25 helper passed | Native desktop shell and mutation broker |
+| Rust tests | Windows 55 desktop, 25 helper · [Linux CI](https://github.com/mahirmlk/helion/actions/runs/52454236740/job/162267457994) 57 desktop, 22 helper | Native desktop shell and mutation broker |
 | `bun run --cwd helion-website test` | 14 passed | Interactive demo, navigation, release assets and staging fallback |
 | `bun run evals` and `evals:v2`, `evals:v3`, `evals:v4` | 15/15, 10/10, 4/4, 2/2 | Scripted tool use, context, resume, compaction and MCP |
 | `bun run evals:security` | 11/11 verified | Zero permission violations and zero escapes. Cancellation and CLI/sidecar startup both passed. |
@@ -271,7 +271,7 @@ The first attempt exposed a collector bug that lost events after a 500 ms pause.
 
 ### Performance
 
-All values are milliseconds. Each row reports the median and nearest-rank 95th percentile. With fewer than 20 samples, p95 is the slowest observation.
+The first table covers the Windows host. All values are milliseconds. Each row reports the median and nearest-rank 95th percentile. With fewer than 20 samples, p95 is the slowest observation.
 
 | Operation | Samples | p50 | p95 | Command |
 |---|---:|---:|---:|---|
@@ -296,6 +296,22 @@ All values are milliseconds. Each row reports the median and nearest-rank 95th p
 The initial run overlapped packaging. Under that load, `--version` p95 was 1,101 ms and BM25 p95 was 8,719 ms. The table uses separate repeat runs for these paths. Retrieval still took about five seconds per query with the index already built, making it the slowest measured subsystem. These comparisons do not isolate the cause of the difference.
 
 A fresh WebView profile reached a titled Helion window in 949 ms in one local staging launch. This measures window creation only. Packaged launch distributions and time to an interactive chat still need measurement.
+
+#### Hosted Linux comparison
+
+The [Ubuntu 26.04 runner](https://github.com/mahirmlk/helion/actions/runs/52454236740/job/162267458323) ran the same CLI and workload benchmarks. Hardware, runtime versions, filesystem and background load differ between hosts. Compare repeat runs on the same host when investigating a regression.
+
+| Operation | Samples | p50 (ms) | p95 (ms) |
+|---|---:|---:|---:|
+| CLI `--version` | 9 | 96.3 | 97.7 |
+| CLI `--help` | 9 | 95.0 | 102.2 |
+| CLI `sessions list` | 9 | 106.2 | 110.5 |
+| CLI `providers list` | 9 | 101.1 | 106.1 |
+| Read 8 KiB | 25 | 0.51 | 1.79 |
+| Replace text in 10,000 lines | 15 | 4.13 | 6.66 |
+| Append a 2 KiB journal entry | 50 | 0.44 | 0.56 |
+| Sidecar through first authenticated session | 5 | 457 | 512 |
+| BM25 query across 100,000 chunks | 15 | 1,201 | 1,433 |
 
 ---
 
