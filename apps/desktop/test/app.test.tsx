@@ -81,6 +81,14 @@ beforeEach(() => {
         policyPath: '',
         policyLoaded: false,
       };
+    if (cmd === 'sidecar_status')
+      return {
+        binaryPresent: true,
+        connected: false,
+        ready: false,
+        sessionId: null,
+        generation: 0,
+      };
     if (cmd === 'ping') return 'pong';
     if (cmd === 'list_sessions') return [];
     return undefined;
@@ -110,6 +118,7 @@ describe('App', () => {
     expect(document.querySelector('.status-bar')).toBeNull();
     expect(screen.getByRole('button', { name: 'Search or jump to' })).toBeDefined();
     fireEvent.click(screen.getByRole('button', { name: /Runtime/ }));
+    expect(await screen.findByText('idle')).toBeDefined();
     expect(screen.getByText(/helion v0\.1\.0/)).toBeDefined();
     expect(screen.getAllByText(/OS-level containment is disabled/).length).toBeGreaterThan(0);
   });

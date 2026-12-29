@@ -81,8 +81,8 @@ export function useSidecarStatus(): SidecarStatus {
   const measured = useRef(false);
   useEffect(() => {
     let cancelled = false;
-    void getSidecarStatus().then(
-      (snapshot) => {
+    void getSidecarStatus()
+      .then((snapshot) => {
         if (cancelled) return;
         if (!snapshot.binaryPresent) setStatus('missing');
         else if (starting) setStatus('starting');
@@ -93,13 +93,12 @@ export function useSidecarStatus(): SidecarStatus {
           measured.current = true;
           perfSpan('sidecar_status_ready', 'app_mount');
         }
-      },
-      (err: unknown) => {
+      })
+      .catch((err: unknown) => {
         if (cancelled) return;
         console.warn('sidecar status failed', err);
         setStatus('unknown');
-      },
-    );
+      });
     return () => {
       cancelled = true;
     };
