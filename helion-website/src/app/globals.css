@@ -1180,7 +1180,7 @@ details a {
 .install-bar [role="tab"] {
   position: relative;
   min-height: 54px;
-  font: 520 15px var(--sans);
+  font: 520 15px var(--mono);
 }
 .install-bar [role="tab"][data-state="active"]::after {
   content: "";

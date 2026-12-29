@@ -92,7 +92,10 @@ it('offers unsigned CI artifacts and no speculative downloads on GitHub errors',
   ]) {
     vi.stubGlobal('fetch', fetcher);
     const html = renderToStaticMarkup(await Home());
-    expect(html).toContain(repo + '/actions/runs/52452633988');
+    expect(html).toContain(release.links.staging);
+    expect(html).toContain('EXE / MSI');
+    expect(html).toContain('DMG');
+    expect(html).toContain('DEB');
     expect(html).toContain('Unsigned CI build');
     expect(html).toContain('pnpm add -g ./helion-cli-windows-x64.tgz');
     expect(html).not.toContain('releases/download/');
@@ -126,6 +129,7 @@ it('renders published installers, archives, checksums and copyable platform comm
   ];
   const data = {
     tag_name: release.version,
+    prerelease: false,
     draft: false,
     published_at: '2026-12-28T00:00:00Z',
     assets: [...files, ...packages].map((name) => ({
@@ -137,7 +141,9 @@ it('renders published installers, archives, checksums and copyable platform comm
   for (const file of files.slice(0, 6)) expect(html).toContain('href="' + base + file + '"');
   expect(html).toContain('pnpm add -g ' + base + packages[0]);
   expect(html).not.toContain('Unsigned CI build');
+  expect(html).not.toContain('Pre-release');
   for (const invalid of [
+    { prerelease: true },
     { draft: true },
     { tag_name: 'v1.1.0' },
     { assets: data.assets.filter((asset) => asset.name !== 'SHA256SUMS') },

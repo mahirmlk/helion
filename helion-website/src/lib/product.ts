@@ -5,11 +5,11 @@ export type Product = 'CLI' | 'Desktop';
 
 export const release = {
   version: 'v0.1.0',
-  previewTag: 'preview-0.1.0-aba37a5',
-  status: 'Developer preview',
+  previewTag: 'preview-0.1.0-2f22b0c',
+  status: 'Pre-release',
   links: {
     quick: docs + 'guide/quick-start.md',
-    staging: repo + '/actions/runs/52452633988',
+    staging: repo + '/actions/runs/52454236740',
     prerequisites: tree + 'CONTRIBUTING.md',
     desktopGuide: docs + 'desktop/index.md',
     models: docs + 'configuration/models-yaml.md',

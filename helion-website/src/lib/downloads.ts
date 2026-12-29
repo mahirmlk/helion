@@ -46,7 +46,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export function parseDownloads(data: unknown) {
   if (!isRecord(data) || data.draft !== false || !data.published_at || !Array.isArray(data.assets)) return null;
   const preview = data.tag_name === release.previewTag && data.prerelease === true;
-  if (data.tag_name !== release.version && !preview) return null;
+  if (!preview && (data.tag_name !== release.version || data.prerelease !== false)) return null;
 
   const assets = new Map<string, string>();
   for (const asset of data.assets) {

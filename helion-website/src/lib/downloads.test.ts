@@ -17,6 +17,7 @@ it('selects the published package and native archive for each platform', () => {
   const names = ['SHA256SUMS', ...platforms.flatMap((item) => [item.package, item.archive])];
   const downloads = parseDownloads({
     tag_name: release.version,
+    prerelease: false,
     draft: false,
     published_at: '2026-12-28T00:00:00Z',
     assets: names.map((name) => ({

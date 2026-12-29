@@ -58,9 +58,9 @@ function InstallCards({ downloads }: { downloads: Downloads }) {
         <p>
           {!build?.package && (
             <>
-              <strong>Unsigned CI build.</strong> Sign in to <a href={links.staging}>GitHub Actions</a> and
-              extract <code>helion-cli-{platform.directory}</code> if available. Run this command
-              in {shell} from the folder containing the <code>.tgz</code>.{' '}
+              <strong>Unsigned CI build.</strong> Sign in to <a href={links.staging}>GitHub Actions</a>.
+              Download and extract <code>helion-cli-{platform.directory}</code> under Artifacts.
+              Run this command in {shell} beside the <code>.tgz</code>. Builds expire after 7 days.{' '}
             </>
           )}
           Requires Node.js 20+{manager === 'yarn' && ' and Yarn Classic'}.
@@ -88,6 +88,7 @@ function InstallCards({ downloads }: { downloads: Downloads }) {
                 {installers?.length ? installers.map(({ format, url }) => (
                   <a key={format} href={url}>Download {format}</a>
                 )) : <a href={links.staging}>View {item.os} builds on GitHub ↗</a>}
+                {!installers?.length && <span>{item.installers.map(([format]) => format).join(' / ')}</span>}
               </Tabs.Content>
             );
           })}
@@ -97,6 +98,7 @@ function InstallCards({ downloads }: { downloads: Downloads }) {
             <>
               <strong>Unsigned CI build.</strong> Sign in to GitHub and look for{' '}
               <code>helion-desktop-{os === 'macOS' ? 'darwin' : platform.directory}</code> under Artifacts.
+              Builds expire after 7 days.
             </>
           )}
         </p>
@@ -114,7 +116,7 @@ export function CTASection({ initial = 'CLI', downloads = null }: { initial?: Pr
       <span id="start-desktop" className="alias" />
       <div className="wrap grid">
         <div>
-          <div className="eyebrow">{downloads?.preview ? 'Unsigned developer preview' : release.status} · {release.version}</div>
+          <div className="eyebrow">{downloads?.preview ? 'Unsigned developer preview' : downloads ? 'Release' : release.status} · {release.version}</div>
           <h2>Get <em>Helion.</em></h2>
           <div className="choices">
             <a href="#start-cli"><Terminal size={18} /> CLI</a>
