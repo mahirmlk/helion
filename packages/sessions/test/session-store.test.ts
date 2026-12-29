@@ -326,10 +326,10 @@ describe('SessionStore — replay persistence (Phase 9-F)', () => {
   it('survives close and reopen', async () => {
     const rec = await store.create({});
     await store.appendReplayLine(rec.metadata.id, '{"t":0,"event":"x"}');
-    const store2 = new SessionStore(tmpDir);
-    const lines = await store2.loadReplayLines(rec.metadata.id);
+    await store.close();
+    store = new SessionStore(tmpDir);
+    const lines = await store.loadReplayLines(rec.metadata.id);
     expect(lines).toEqual(['{"t":0,"event":"x"}']);
-    await store2.close();
   });
 });
 
@@ -339,11 +339,11 @@ describe('SessionStore — persistence roundtrip', () => {
     await store.appendMany(rec.metadata.id, sampleMessages);
     await store.appendFileSnapshot(rec.metadata.id, { path: 'a.ts', content: 'x' });
 
-    const store2 = new SessionStore(tmpDir);
-    const loaded = await store2.load(rec.metadata.id);
+    await store.close();
+    store = new SessionStore(tmpDir);
+    const loaded = await store.load(rec.metadata.id);
     expect(loaded?.messages).toHaveLength(3);
     expect(loaded?.fileJournal).toHaveLength(1);
     expect(loaded?.metadata.title).toBe('roundtrip');
-    await store2.close();
   });
 });
