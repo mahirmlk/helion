@@ -20,7 +20,9 @@ sign-off and the [website plan](helion-website.md) for setup and navigation.
    signatures, notarization, checksums, SBOMs and attestations on downloaded
    artifacts. Record clean-machine install, launch, upgrade, rollback,
    uninstall and timing results before approving public release.
-5. Publish approved artifacts to GitHub and the authorized npm scope.
-   Show only verified downloads and package commands on the website and in
-   the README. Keep source setup accessible when publication is pending.
+5. Replace source commands with a tabbed pnpm, Yarn Classic, npm and Bun
+   installer and a matching Windows, macOS and Linux desktop panel. Until
+   publication, identify the unsigned Actions builds and use local package
+   paths. Keep public downloads and registry publication separate from staging.
    Test unavailable releases, links, copy controls and the production build.
+   Publish only approved assets with checksums.
