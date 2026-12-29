@@ -549,25 +549,21 @@ fn new_session_id() -> Result<String, String> {
 }
 
 pub fn ensure_sidecar_built() -> bool {
-    if let Ok(path) = std::env::var("HELION_SIDECAR_PATH") {
-        if std::path::Path::new(&path).exists() {
-            return true;
-        }
-    }
-    let candidates = sidecar_binary_candidates();
-    candidates.iter().any(|p| p.exists())
+    assert_sidecar_present().is_ok()
 }
 
-fn sidecar_binary_candidates() -> Vec<PathBuf> {
+fn sidecar_binary_candidates(executable: Option<&Path>) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
+    if let Some(parent) = executable.and_then(Path::parent) {
+        out.push(parent.join(format!("helion{}", std::env::consts::EXE_SUFFIX)));
+        out.push(parent.join(sidecar_filename()));
+        out.push(parent.join("bin").join(sidecar_filename()));
+    }
+    if let Some(path) = std::env::var_os("HELION_SIDECAR_PATH") {
+        out.push(PathBuf::from(path));
+    }
     if let Ok(dir) = std::env::var("HELION_SIDECAR_DIR") {
         out.push(PathBuf::from(dir).join(sidecar_filename()));
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(parent) = exe.parent() {
-            out.push(parent.join(sidecar_filename()));
-            out.push(parent.join("bin").join(sidecar_filename()));
-        }
     }
     if let Ok(cwd) = std::env::current_dir() {
         out.push(
@@ -609,10 +605,10 @@ fn sidecar_filename() -> String {
 }
 
 pub fn assert_sidecar_present() -> Result<PathBuf, String> {
-    let candidates = sidecar_binary_candidates();
+    let candidates = sidecar_binary_candidates(std::env::current_exe().ok().as_deref());
     candidates
         .into_iter()
-        .find(|p| p.exists())
+        .find(|p| p.is_file())
         .ok_or_else(|| {
             format!(
                 "helion sidecar not found. Build it with `bun run build:sidecar` and place it at apps/desktop/src-tauri/bin/{} (or set HELION_SIDECAR_PATH).",
@@ -733,6 +729,16 @@ mod tests {
         assert!(!snapshot.ready);
         assert_eq!(snapshot.session_id, None);
         assert_eq!(snapshot.generation, 0);
+    }
+
+    #[test]
+    fn installed_sidecar_uses_the_unqualified_name_next_to_the_desktop_app() {
+        let folder = Path::new("Helion Install");
+        let executable = folder.join("helion-desktop");
+        let installed = if cfg!(windows) { "helion.exe" } else { "helion" };
+        let candidates = sidecar_binary_candidates(Some(&executable));
+        assert_eq!(candidates.first(), Some(&folder.join(installed)));
+        assert!(candidates.contains(&folder.join(sidecar_filename())));
     }
 
     #[test]
