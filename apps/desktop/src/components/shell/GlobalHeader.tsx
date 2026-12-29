@@ -38,7 +38,7 @@ import { useNotifier } from '../overlays/toastBridge.js';
 import { RenameDialog } from './RenameDialog.js';
 import { SwitchModelDialog } from './SwitchModelDialog.js';
 
-type SidecarStatus = 'checking' | 'ready' | 'starting' | 'missing' | 'unknown';
+export type SidecarStatus = 'checking' | 'idle' | 'ready' | 'starting' | 'missing' | 'unknown';
 
 const STATUS_META = {
   ready: { label: 'Ready', tone: 'success' as const, glyph: '\u25CF' },
