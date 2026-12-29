@@ -62,8 +62,14 @@ it('links to the setup section and prioritizes the current product', () => {
     const html = renderToStaticMarkup(createElement(CTASection, { initial }));
     expect(html).toContain('id="get-started"');
     expect(html).toContain('data-default="' + initial + '"');
-    expect(html.replace(/<[^>]+>/g, '')).toContain('bun run build:cli');
-    expect(html).toContain('tauri:dev');
+    expect(html).not.toMatch(/git clone|bun run|scripts\/pack-cli|tauri:dev/);
+    expect(html).toContain('aria-label="Package manager"');
+    expect(html).toContain('aria-label="Desktop platform"');
+    expect(html).toContain('aria-selected="true"');
+    expect(html).toContain('Copy command');
+    for (const item of ['pnpm', 'yarn', 'npm', 'bun', 'Windows', 'macOS', 'Linux']) {
+      expect(html).toContain('>' + item + '</button>');
+    }
   }
 });
 
@@ -79,29 +85,36 @@ it('keeps one accessible set of providers and real endpoint examples', async () 
   expect(html).toContain('https://api.anthropic.com');
 });
 
-it('offers source setup and no speculative downloads on GitHub errors', async () => {
+it('offers unsigned CI artifacts and no speculative downloads on GitHub errors', async () => {
   for (const fetcher of [
     async () => new Response(null, { status: 404 }),
     async () => { throw new Error('offline'); },
   ]) {
     vi.stubGlobal('fetch', fetcher);
     const html = renderToStaticMarkup(await Home());
-    expect(html).toContain(repo + '/releases');
-    expect(html).toContain('tauri:dev');
-    expect(html).toContain('build:cli');
+    expect(html).toContain(repo + '/actions/runs/52452633988');
+    expect(html).toContain('Unsigned CI build');
+    expect(html).toContain('pnpm add -g ./helion-cli-windows-x64.tgz');
     expect(html).not.toContain('releases/download/');
-    expect(html).toContain('node scripts/pack-cli.mjs');
-    expect(html).toMatch(/checkout [0-9a-f]{40}/);
-    for (const [directory, arch] of [['windows', 'x64'], ['macos', 'arm64'], ['linux', 'x64']]) {
-      const file = `./release-cli/${directory}/helion-cli-${directory}-${arch}.tgz`;
-      for (const manager of ['npm install -g', 'pnpm add -g']) {
-        expect(html).toContain('>' + manager + ' ' + file + '<');
-      }
-      for (const manager of ['bun add -g', 'yarn global add']) {
-        expect(html).toContain('>' + manager + ' &quot;$PWD/' + file.slice(2) + '&quot;<');
-      }
-    }
   }
+});
+
+it('labels the separate unsigned preview when the signed release is unavailable', async () => {
+  const base = repo + '/releases/download/' + release.previewTag + '/';
+  const preview = {
+    tag_name: release.previewTag, prerelease: true, published_at: '2026-12-29', draft: false,
+    assets: ['Helion-setup.exe', 'SHA256SUMS', 'helion-cli-windows-x64.tgz'].map(name => ({
+      name, state: 'uploaded', size: 2048, browser_download_url: base + name,
+    })),
+  };
+  vi.stubGlobal('fetch', async (url: string) => url.endsWith(release.previewTag)
+    ? Response.json(preview) : new Response(null, { status: 404 }));
+  const html = renderToStaticMarkup(await Home());
+  expect(html).toContain('Unsigned developer preview');
+  expect(html).toContain(base + 'Helion-setup.exe');
+  expect(html).toContain('pnpm add -g ' + base + 'helion-cli-windows-x64.tgz');
+  preview.prerelease = false;
+  expect(renderToStaticMarkup(await Home())).not.toContain(base);
 });
 
 it('renders published installers, archives, checksums and copyable platform commands', async () => {
@@ -121,14 +134,9 @@ it('renders published installers, archives, checksums and copyable platform comm
   };
   vi.stubGlobal('fetch', async () => Response.json(data));
   const html = renderToStaticMarkup(await Home());
-  for (const file of files) expect(html).toContain('href="' + base + file + '"');
-  for (const file of packages) {
-    for (const prefix of ['npm install -g', 'pnpm add -g', 'bun add -g', 'yarn global add']) {
-      expect(html).toContain('>' + prefix + ' ' + base + file + '<');
-    }
-  }
-  expect(html.match(/>Copy<\/button>/g)).toHaveLength(14);
-  expect(html).not.toContain('node scripts/pack-cli.mjs');
+  for (const file of files.slice(0, 6)) expect(html).toContain('href="' + base + file + '"');
+  expect(html).toContain('pnpm add -g ' + base + packages[0]);
+  expect(html).not.toContain('Unsigned CI build');
   for (const invalid of [
     { draft: true },
     { tag_name: 'v1.1.0' },

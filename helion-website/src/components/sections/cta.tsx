@@ -1,162 +1,129 @@
-import { ArrowRight, Blocks, FolderGit2, Minus, Monitor, Plus, Terminal } from 'lucide-react';
-import { links, type Product, release, repo, setup } from '@/lib/product';
-import { type Downloads, localPackages, managers } from '@/lib/downloads';
+'use client';
+
+import * as Tabs from '@radix-ui/react-tabs';
+import { ChevronDown, Download, Monitor, Terminal } from 'lucide-react';
+import { useState } from 'react';
+import { type Downloads, installCommand, managers, platforms } from '@/lib/downloads';
+import { links, type Product, release, repo } from '@/lib/product';
 import { CopySteps } from '../copy-steps';
 
-function BuildPath({ product }: { product: Product }) {
-  const desktop = product === 'Desktop';
+const managerNames = Object.keys(managers) as (keyof typeof managers)[];
+
+function PackageMark() {
   return (
-    <div className="build-path" aria-label="Build sequence">
-      <span><FolderGit2 />Source</span>
-      <ArrowRight />
-      <span><Blocks />{desktop ? 'CLI sidecar' : 'Bun'}</span>
-      <ArrowRight />
-      <span>{desktop ? <Monitor /> : <Terminal />}{desktop ? 'Tauri app' : 'Helion CLI'}</span>
-    </div>
+    <svg width="17" height="17" viewBox="0 0 17 17" aria-hidden="true" fill="currentColor">
+      <path d="M0 0h5v5H0zM6 0h5v5H6zM12 0h5v5h-5zM12 6h5v5h-5z" />
+      <path opacity=".65" d="M6 6h5v5H6zM0 12h5v5H0zM6 12h5v5H6zM12 12h5v5h-5z" />
+    </svg>
   );
 }
 
-function DownloadList({ product, downloads }: { product: Product; downloads: Downloads }) {
-  const cli = product === 'CLI';
-  const builds = downloads?.builds.filter((build) => cli ? build.archive : build.installers.length);
+function InstallCards({ downloads }: { downloads: Downloads }) {
+  const [os, setOS] = useState<string>(platforms[0].os);
+  const [manager, setManager] = useState<keyof typeof managers>('pnpm');
+  const platform = platforms.find((item) => item.os === os) ?? platforms[0];
+  const build = downloads?.builds.find((item) => item.os === os);
+  const command = installCommand(manager, platform.package, build?.package);
+  const shell = os === 'Windows' ? 'PowerShell' : 'your terminal';
+
   return (
-    <div className="downloads">
-      {downloads && builds?.length ? (
-        <>
-          <h3>Download {product}</h3>
-          {builds.map((build) => (
-            <div key={build.label} className="download-row">
-              <span>{build.label}</span>
-              {cli ? (
-                <a href={build.archive} aria-label={build.label + ' ' + build.format}>{build.format}</a>
-              ) : build.installers.map(({ format, url }) => (
-                <a key={format} href={url} aria-label={build.label + ' ' + format}>{format}</a>
+    <div className="instructions">
+      <div data-product="CLI">
+        <label className="platform-picker">
+          <span className="sr-only">CLI platform</span>
+          <select value={os} onChange={(event) => setOS(event.currentTarget.value)}>
+            {platforms.map((item) => <option key={item.os} value={item.os}>{item.label}</option>)}
+          </select>
+          <ChevronDown size={15} aria-hidden />
+        </label>
+        <Tabs.Root className="install-card" value={manager} onValueChange={(name) => {
+          const selected = managerNames.find((item) => item === name);
+          if (selected) setManager(selected);
+        }}>
+          <div className="install-bar">
+            <PackageMark />
+            <Tabs.List aria-label="Package manager">
+              {managerNames.map((name) => (
+                <Tabs.Trigger key={name} value={name}>{name}</Tabs.Trigger>
               ))}
-            </div>
+            </Tabs.List>
+            <CopySteps key={command} steps={command} />
+          </div>
+          {managerNames.map((name) => (
+            <Tabs.Content key={name} value={name} className="install-line">
+              <span aria-hidden>$</span><code>{command}</code>
+            </Tabs.Content>
           ))}
-          {cli && <p>Extract both files and keep the sandbox helper beside the CLI.</p>}
-          <a href={downloads.checksums}>SHA-256 checksums</a> ·{' '}
-        </>
-      ) : (
+        </Tabs.Root>
         <p>
-          {cli
-            ? 'CLI archives are unavailable here. Build from source, then install locally with npm, pnpm, Bun or Yarn Classic.'
-            : 'Windows, macOS and Linux installers are unavailable here. Run Desktop from source below.'}
+          {!build?.package && (
+            <>
+              <strong>Unsigned CI build.</strong> Sign in to <a href={links.staging}>GitHub Actions</a> and
+              extract <code>helion-cli-{platform.directory}</code> if available. Run this command
+              in {shell} from the folder containing the <code>.tgz</code>.{' '}
+            </>
+          )}
+          Requires Node.js 20+{manager === 'yarn' && ' and Yarn Classic'}.
+          {build?.archive && <> <a href={build.archive}>Download {build.format}</a></>}
         </p>
-      )}
-      <a href={repo + '/releases'}>GitHub releases ↗</a>
-    </div>
-  );
-}
-
-function Command({ label, command }: { label: string; command: string }) {
-  return (
-    <div className="install">
-      <div>{label}<CopySteps steps={command} /></div>
-      <pre tabIndex={0} aria-label={label + ' command'}>{command}</pre>
-    </div>
-  );
-}
-
-function PackageCommands({ packages }: { packages?: typeof localPackages }) {
-  const local = !packages;
-  return (
-    <div className={local ? 'packages local' : 'packages'}>
-      <h3>{local ? 'Install your local build' : 'Install the CLI'}</h3>
-      {local ? (
-        <>
-          <p>After building the CLI, use Node.js 20+ and npm to package it from the repository root.</p>
-          <Command label="Package CLI" command="node scripts/pack-cli.mjs" />
-        </>
-      ) : <p>Requires Node.js 20+.</p>}
-      <p>Choose your platform and run one command. Then run <code>helion doctor</code>.</p>
-      {(packages ?? localPackages).map((build) => (
-        <details key={build.label} name="platform">
-          <summary>{build.label}<Plus /><Minus /></summary>
-          {Object.entries(managers).map(([manager, prefix]) => {
-            const file = local && (manager === 'Yarn Classic' || manager === 'Bun')
-              ? '"$PWD/' + build.package.slice(2) + '"'
-              : build.package;
-            return <Command key={manager} label={manager} command={prefix + ' ' + file} />;
+      </div>
+      <div data-product="Desktop">
+        <Tabs.Root className="install-card" value={os} onValueChange={setOS}>
+          <div className="install-bar">
+            <Monitor size={18} aria-hidden />
+            <Tabs.List aria-label="Desktop platform">
+              {platforms.map((item) => (
+                <Tabs.Trigger key={item.os} value={item.os}>{item.os}</Tabs.Trigger>
+              ))}
+            </Tabs.List>
+            <a className="desktop-download" href={build?.installers[0]?.url ?? links.staging}
+              aria-label={build?.installers.length ? 'Download Helion for ' + os : 'View unsigned builds on GitHub'}>
+              <Download size={18} aria-hidden />
+            </a>
+          </div>
+          {platforms.map((item) => {
+            const installers = downloads?.builds.find((entry) => entry.os === item.os)?.installers;
+            return (
+              <Tabs.Content key={item.os} value={item.os} className="install-line" forceMount>
+                {installers?.length ? installers.map(({ format, url }) => (
+                  <a key={format} href={url}>Download {format}</a>
+                )) : <a href={links.staging}>View {item.os} builds on GitHub ↗</a>}
+              </Tabs.Content>
+            );
           })}
-        </details>
-      ))}
+        </Tabs.Root>
+        <p>
+          {platform.label} · {build?.installers.length ? 'Helion Desktop ' + release.version : (
+            <>
+              <strong>Unsigned CI build.</strong> Sign in to GitHub and look for{' '}
+              <code>helion-desktop-{os === 'macOS' ? 'darwin' : platform.directory}</code> under Artifacts.
+            </>
+          )}
+        </p>
+      </div>
+      <noscript><a href={downloads ? repo + '/releases' : links.staging}>See all platforms on GitHub ↗</a></noscript>
     </div>
   );
 }
 
 export function CTASection({ initial = 'CLI', downloads = null }: { initial?: Product; downloads?: Downloads }) {
-  const packages = downloads?.builds.flatMap((build) =>
-    build.package ? [{ label: build.label, package: build.package }] : [],
-  );
   return (
     <section id="start" data-default={initial}>
       <span id="get-started" className="alias" />
       <span id="start-cli" className="alias" />
       <span id="start-desktop" className="alias" />
       <div className="wrap grid">
-        <div className="build-intro">
-          <div className="eyebrow" id="setup-title">
-            {release.status} · {release.version}
-          </div>
+        <div>
+          <div className="eyebrow">{downloads?.preview ? 'Unsigned developer preview' : release.status} · {release.version}</div>
           <h2>Get <em>Helion.</em></h2>
           <div className="choices">
             <a href="#start-cli"><Terminal size={18} /> CLI</a>
             <a href="#start-desktop"><Monitor size={18} /> Desktop</a>
           </div>
-          <div data-product="CLI">
-            <DownloadList product="CLI" downloads={downloads} />
-            <h3>Build the CLI from source</h3>
-            <p>Install Git, Bun and Rust. Helion uses Rust to build its native sandbox helper.
-              On Windows, keep <code>helion.exe</code> and <code>helion-sandbox.exe</code> together.</p>
-            <div>
-              <a href={links.prerequisites + '#prerequisites'}>Prerequisites</a> ·{' '}
-              <a href={links.build}>Build guide</a>
-            </div>
-          </div>
-          <div data-product="Desktop">
-            <DownloadList product="Desktop" downloads={downloads} />
-            <h3>Run Desktop from source</h3>
-            <p>Install Git, Bun, Rust and the system dependencies for your platform.
-              Build the CLI sidecar first. The Tauri app starts it when you open Desktop.</p>
-            <div>
-              <a href={links.tauri}>Tauri prerequisites</a> ·{' '}
-              <a href={links.desktop}>View Desktop source</a>
-            </div>
-          </div>
+          {downloads && <a href={downloads.checksums}>SHA-256 checksums</a>}
+          {downloads?.preview && <p>These builds are unsigned. Windows and macOS may block the installer.</p>}
         </div>
-        <div className="instructions">
-          {(['CLI', 'Desktop'] as const).map((product) => (
-            <div key={product} data-product={product}>
-              {product === 'CLI' && !!packages?.length && <PackageCommands packages={packages} />}
-              <BuildPath product={product} />
-              <div className="install">
-                <div>
-                  <Terminal size={17} /> {product} · Terminal <CopySteps steps={setup[product]} />
-                </div>
-                <pre tabIndex={0} aria-label={product + ' setup commands'}>
-                  {setup[product].split('\n').map((line, i) => (
-                    <span key={line}>{i > 0 && '\n'}<b>{line.split(' ')[0]}</b>{line.slice(line.indexOf(' '))}</span>
-                  ))}
-                </pre>
-              </div>
-              {product === 'CLI' ? (
-                <>
-                  <p>After the build, check your environment.</p>
-                  {Object.entries(release.doctor).map(([shell, command]) => (
-                    <div className="shell" key={shell}>
-                      {shell} <code>{command}</code>
-                    </div>
-                  ))}
-                  <a href={links.quick}>Connect a model and launch Helion ↗</a>
-                  {!packages?.length && <PackageCommands />}
-                </>
-              ) : (
-                <a href={links.desktopGuide}>Desktop build instructions ↗</a>
-              )}
-            </div>
-          ))}
-        </div>
+        <InstallCards downloads={downloads} />
       </div>
     </section>
   );

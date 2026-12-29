@@ -3,24 +3,15 @@ const tree = repo + '/blob/main/';
 export const docs = tree + 'docs/';
 export type Product = 'CLI' | 'Desktop';
 
-const candidate = '5e5e8adcfecaaca4739332eec425377bb332c4ba';
-const clone = `git clone ${repo}.git\ncd helion\ngit checkout ${candidate}\nbun install --frozen-lockfile\n`;
 export const release = {
   version: 'v0.1.0',
+  previewTag: 'preview-0.1.0-aba37a5',
   status: 'Developer preview',
-  setup: {
-    CLI: clone + 'bun run build:cli',
-    Desktop:
-      clone + 'bun run --cwd apps/desktop build:sidecar\nbun run --cwd apps/desktop tauri:dev',
-  },
-  doctor: { Unix: './dist/helion doctor', PowerShell: '.\\dist\\helion.exe doctor' },
   links: {
     quick: docs + 'guide/quick-start.md',
-    build: tree + 'README.md#quick-start',
+    staging: repo + '/actions/runs/52452633988',
     prerequisites: tree + 'CONTRIBUTING.md',
-    desktop: repo + '/tree/main/apps/desktop',
-    tauri: 'https://v2.tauri.app/start/prerequisites/',
-    desktopGuide: docs + 'desktop/building.md',
+    desktopGuide: docs + 'desktop/index.md',
     models: docs + 'configuration/models-yaml.md',
     permissions: docs + 'concepts/permissions.md',
     policy: docs + 'configuration/permissions.md',
@@ -34,4 +25,4 @@ export const release = {
     changes: tree + 'CHANGELOG.md',
   },
 };
-export const { links, setup } = release;
+export const { links } = release;
