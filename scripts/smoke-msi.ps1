@@ -204,6 +204,8 @@ try {
   if ($helperOutput.ExitCode -ne 0 -or $helperOutput.Output -notmatch 'helion-sandbox-smoke') {
     throw "Installed Windows sandbox helper smoke failed: $($helperOutput.Output)"
   }
+  node (Join-Path $repoRoot 'scripts/smoke-installed-desktop.mjs') $installDirectory
+  if ($LASTEXITCODE -ne 0) { throw 'Installed MSI desktop check failed.' }
 } finally {
   if ($installationMayExist) {
     $uninstall = Invoke-SmokeProcess -FilePath 'msiexec.exe' -Arguments @(

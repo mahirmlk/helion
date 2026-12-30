@@ -12,6 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { verifyNative } from './lib/native-target.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const platform = { 'win32-x64': 'windows', 'darwin-arm64': 'macos', 'linux-x64': 'linux' }[
@@ -31,6 +32,7 @@ try {
   mkdirSync(join(stage, 'bin'), { recursive: true });
   for (const name of ['helion', 'helion-sandbox']) {
     const file = windows ? `${name}.exe` : name;
+    verifyNative(join(source, file));
     copyFileSync(join(source, file), join(stage, 'bin', file));
     chmodSync(join(stage, 'bin', file), 0o755);
   }
@@ -82,6 +84,15 @@ try {
     'bin',
     windows ? 'helion.exe' : 'helion',
   );
+  for (const file of ['helion', 'helion-sandbox']) {
+    const name = windows ? `${file}.exe` : file;
+    const installed = join(install, 'node_modules', manifest.name, 'bin', name);
+    verifyNative(installed);
+    assert.ok(
+      readFileSync(installed).equals(readFileSync(join(source, name))),
+      `Changed binary: ${name}`,
+    );
+  }
   execFileSync(process.execPath, [join(root, 'scripts/smoke-cli-edit.mjs'), binary], {
     stdio: 'inherit',
   });

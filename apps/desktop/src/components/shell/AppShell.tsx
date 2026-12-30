@@ -364,9 +364,8 @@ function WorkspaceLoading({ label }: { label: string }): React.ReactElement {
 function SidecarMissingBanner({ info }: { info: AppInfo | null }): React.ReactElement {
   return (
     <div data-testid="sidecar-missing-banner" className="sidecar-banner">
-      <strong>Helion sidecar not found.</strong> Build it with <code>bun run build:sidecar</code>{' '}
-      and restart the desktop, or set the <code>HELION_SIDECAR_PATH</code> env var.{' '}
-      {info?.sandboxStatus?.shellAllowed === false ? '(OS sandbox unavailable.)' : ''}
+      <strong>Helion sidecar not found.</strong> Reinstall the complete desktop package and restart
+      Helion. {info?.sandboxStatus?.shellAllowed === false ? '(OS sandbox unavailable.)' : ''}
     </div>
   );
 }

@@ -559,22 +559,6 @@ fn sidecar_binary_candidates(executable: Option<&Path>) -> Vec<PathBuf> {
         out.push(parent.join(sidecar_filename()));
         out.push(parent.join("bin").join(sidecar_filename()));
     }
-    if let Some(path) = std::env::var_os("HELION_SIDECAR_PATH") {
-        out.push(PathBuf::from(path));
-    }
-    if let Ok(dir) = std::env::var("HELION_SIDECAR_DIR") {
-        out.push(PathBuf::from(dir).join(sidecar_filename()));
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        out.push(
-            cwd.join("apps")
-                .join("desktop")
-                .join("src-tauri")
-                .join("bin")
-                .join(sidecar_filename()),
-        );
-        out.push(cwd.join("src-tauri").join("bin").join(sidecar_filename()));
-    }
     out
 }
 
@@ -606,15 +590,9 @@ fn sidecar_filename() -> String {
 
 pub fn assert_sidecar_present() -> Result<PathBuf, String> {
     let candidates = sidecar_binary_candidates(std::env::current_exe().ok().as_deref());
-    candidates
-        .into_iter()
-        .find(|p| p.is_file())
-        .ok_or_else(|| {
-            format!(
-                "helion sidecar not found. Build it with `bun run build:sidecar` and place it at apps/desktop/src-tauri/bin/{} (or set HELION_SIDECAR_PATH).",
-                sidecar_filename()
-            )
-        })
+    candidates.into_iter().find(|p| p.is_file()).ok_or_else(|| {
+        "Helion sidecar not found. Reinstall the complete desktop package.".to_string()
+    })
 }
 
 #[cfg(test)]
@@ -735,7 +713,11 @@ mod tests {
     fn installed_sidecar_uses_the_unqualified_name_next_to_the_desktop_app() {
         let folder = Path::new("Helion Install");
         let executable = folder.join("helion-desktop");
-        let installed = if cfg!(windows) { "helion.exe" } else { "helion" };
+        let installed = if cfg!(windows) {
+            "helion.exe"
+        } else {
+            "helion"
+        };
         let candidates = sidecar_binary_candidates(Some(&executable));
         assert_eq!(candidates.first(), Some(&folder.join(installed)));
         assert!(candidates.contains(&folder.join(sidecar_filename())));
@@ -743,25 +725,7 @@ mod tests {
 
     #[test]
     fn assert_sidecar_present_returns_error_when_missing() {
-        let prev = std::env::var("HELION_SIDECAR_PATH").ok();
-        let prev_dir = std::env::var("HELION_SIDECAR_DIR").ok();
-        std::env::remove_var("HELION_SIDECAR_PATH");
-        std::env::remove_var("HELION_SIDECAR_DIR");
-        let result = assert_sidecar_present();
-        std::env::set_var(
-            "HELION_SIDECAR_DIR",
-            "Z:\\this-path-does-not-exist-anywhere",
-        );
-        let result2 = assert_sidecar_present();
-        if let Some(v) = prev_dir {
-            std::env::set_var("HELION_SIDECAR_DIR", v);
-        } else {
-            std::env::remove_var("HELION_SIDECAR_DIR");
-        }
-        if let Some(v) = prev {
-            std::env::set_var("HELION_SIDECAR_PATH", v);
-        }
-        assert!(result.is_err());
-        assert!(result2.is_err());
+        assert!(sidecar_binary_candidates(None).is_empty());
+        assert!(assert_sidecar_present().is_err());
     }
 }
