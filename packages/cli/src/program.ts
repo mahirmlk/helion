@@ -456,8 +456,8 @@ export function buildProgram(opts: ProgramOptions): Command {
 
   providers
     .command('add <id>')
-    .description('Add a provider to models.yaml (interactive if flags not provided)')
-    .option('--api-key <key>', 'API key (writes to .env.local)')
+    .description('Add a provider to models.yaml (use connect for interactive setup)')
+    .option('--api-key <key>', 'API key (writes to models.yaml and .env.local)')
     .option('--base-url <url>', 'baseURL for OpenAI-compatible providers')
     .option('--model <model>', 'default model for this provider')
     .option('--tool-calling <mode>', 'tool calling mode: native|prompted|none')

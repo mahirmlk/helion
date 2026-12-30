@@ -144,6 +144,8 @@ try {
     throw "Installed Windows sandbox helper smoke failed: $($helperOutput.Output)"
   }
 
+  node (Join-Path $repoRoot 'scripts/smoke-installed-desktop.mjs') $installDirectory
+  if ($LASTEXITCODE -ne 0) { throw 'Installed NSIS desktop check failed.' }
   $uninstall = Invoke-SmokeProcess -FilePath $uninstaller -Arguments @('/S') -TimeoutMilliseconds 120000 -Label 'NSIS uninstaller'
   if ($uninstall.ExitCode -ne 0) {
     throw "NSIS uninstaller exited with code $($uninstall.ExitCode): $($uninstall.Output)"

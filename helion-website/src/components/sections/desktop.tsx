@@ -15,8 +15,8 @@ export function DesktopSection({ detail = false }) {
           Review the <em>change.</em>
         </Heading>
         {detail ? (
-          <a className="text-link" href="#start">
-            Build Desktop <ArrowRight />
+          <a className="text-link" href="#start-desktop">
+            Get Desktop <ArrowRight />
           </a>
         ) : (
           <Link className="text-link" href="/product/desktop">

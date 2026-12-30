@@ -10,7 +10,6 @@ import {
   source,
   toggleFix,
 } from './demo';
-import { repo, setup } from './product';
 
 describe('Atlas demo', () => {
   it('offers only supported starter commands', () => {
@@ -56,10 +55,4 @@ describe('Atlas demo', () => {
     const restored = toggleFix({ ...after, checks: checkExamples(true) });
     expect(restored).toMatchObject({ query: before.query, applied: false, checks: null });
   });
-});
-
-it('uses source setup for both products', () => {
-  for (const steps of Object.values(setup)) expect(steps).toContain('git clone ' + repo + '.git');
-  expect(setup.CLI).toContain('build:cli');
-  expect(setup.Desktop).toContain('tauri:dev');
 });

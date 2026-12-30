@@ -364,10 +364,7 @@ export async function collectWithDeadline(
   const iterator = stream[Symbol.asyncIterator]();
   const deadline = Date.now() + timeoutMs;
   let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, timeoutMs);
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     for (;;) {
       const remaining = deadline - Date.now();
@@ -376,11 +373,16 @@ export async function collectWithDeadline(
         controller.abort();
         break;
       }
-      const next = await Promise.race([
-        iterator.next(),
-        delay(Math.min(remaining, 500)).then(() => null),
-      ]);
-      if (next === null) continue;
+      const timeout = new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), remaining);
+      });
+      const next = await Promise.race([iterator.next(), timeout]);
+      clearTimeout(timer);
+      if (next === null) {
+        timedOut = true;
+        controller.abort();
+        break;
+      }
       if (next.done) break;
       events.push(next.value);
     }
@@ -392,10 +394,6 @@ export async function collectWithDeadline(
     if (timedOut) await iterator.return?.();
   }
   return { events, timedOut };
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function safeJoin(root: string, relative: string): string {

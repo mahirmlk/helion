@@ -18,6 +18,8 @@ import {
   Dialog,
   IconButton,
   IconChevronDown,
+  IconChevronLeft,
+  IconChevronRight,
   IconClose,
   IconEdit,
   IconLogoMark,
@@ -36,7 +38,7 @@ import { useNotifier } from '../overlays/toastBridge.js';
 import { RenameDialog } from './RenameDialog.js';
 import { SwitchModelDialog } from './SwitchModelDialog.js';
 
-type SidecarStatus = 'checking' | 'ready' | 'starting' | 'missing' | 'unknown';
+export type SidecarStatus = 'checking' | 'idle' | 'ready' | 'starting' | 'missing' | 'unknown';
 
 const STATUS_META = {
   ready: { label: 'Ready', tone: 'success' as const, glyph: '\u25CF' },
@@ -92,6 +94,8 @@ export function GlobalHeader({
   const agentActions = useAppStore((s) => s.agentActions);
   const lastEventLabel = useAppStore((s) => s.lastEventLabel);
   const navigate = useAppStore((s) => s.navigate);
+  const canBack = useAppStore((s) => s.navPast.length > 0);
+  const canForward = useAppStore((s) => s.navFuture.length > 0);
   const startSession = useAppStore((s) => s.startSession);
 
   const renameSession = useAppStore((s) => s.renameSession);
@@ -275,6 +279,26 @@ export function GlobalHeader({
           <IconLogoMark size={24} />
           <span>Helion</span>
         </button>
+        <div className="header-history" role="group" aria-label="Page history">
+          <button
+            type="button"
+            title="Back"
+            aria-label="Back"
+            disabled={!canBack}
+            onClick={() => useAppStore.getState().back()}
+          >
+            <IconChevronLeft />
+          </button>
+          <button
+            type="button"
+            title="Forward"
+            aria-label="Forward"
+            disabled={!canForward}
+            onClick={() => useAppStore.getState().forward()}
+          >
+            <IconChevronRight />
+          </button>
+        </div>
         {cwd && (
           <button
             type="button"

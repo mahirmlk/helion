@@ -10,13 +10,15 @@ import {
   Dialog,
   IconClose,
   IconEdit,
-  IconFolder,
   IconPin,
+  IconPlus,
+  IconSearch,
   Input,
   type MenuEntry,
   Skeleton,
 } from '../../ui/index.js';
 import { setSessionArchived } from '../sessions/sessionOverrides.js';
+import { ProjectFolder } from '../views/ProjectFolder.js';
 import { RenameDialog } from './RenameDialog.js';
 import '../sessions/sessions.css';
 
@@ -173,7 +175,7 @@ export function ContextSidebar(): React.ReactElement {
     <aside className="context-sidebar">
       <div className="context-project">
         <div className="context-project-name" title={cwd || undefined}>
-          <IconFolder />
+          <ProjectFolder size={25} />
           {cwd ? basename(cwd) : 'No project'}
         </div>
         {branch !== null ? <div className="context-project-branch">{branch}</div> : null}
@@ -186,17 +188,22 @@ export function ContextSidebar(): React.ReactElement {
         variant="secondary"
         size="sm"
         className="context-new-session"
+        aria-label="+ New session"
         onClick={() => openOverlay('newSession')}
       >
-        + New session
+        <IconPlus />
+        New session
       </Button>
-      <Input
-        className="context-filter"
-        aria-label="Filter sessions"
-        placeholder="Filter sessions…"
-        value={filter}
-        onChange={(event) => setFilter(event.target.value)}
-      />
+      <div className="context-query">
+        <IconSearch />
+        <Input
+          className="context-filter"
+          aria-label="Filter sessions"
+          placeholder="Filter sessions…"
+          value={filter}
+          onChange={(event) => setFilter(event.target.value)}
+        />
+      </div>
       <button
         type="button"
         className="context-current-toggle"

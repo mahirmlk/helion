@@ -1,18 +1,24 @@
 import type React from 'react';
+import { useState } from 'react';
 import { pickProjectFolder } from '../../lib/project-dialog.js';
+import { COMPOSER_MAX_LENGTH } from '../../state/slices/composer.js';
 import { groupSessions } from '../../state/slices/workspace.js';
 import { useAppStore } from '../../state/store.js';
 import {
   Badge,
   Button,
-  EmptyState,
   IconChat,
-  IconFolder,
+  IconDiff,
   IconLogoMark,
+  IconPin,
+  IconSend,
   IconSettings,
+  SegmentedControl,
 } from '../../ui/index.js';
 import { Composer } from '../chat/Composer.js';
+import { PromptShelf } from '../chat/PromptShelf.js';
 import { basename, formatModified } from '../files/format.js';
+import { ProjectFolder } from './ProjectFolder.js';
 
 /** Persisted last-turn outcome label (SHIP §7.1); null when unrecorded. */
 export function outcomeLabel(session: {
@@ -53,7 +59,7 @@ function outcomeVariant(session: { lastOutcome?: string | null; lastChecks?: str
   return 'neutral';
 }
 
-function greetingFor(hour: number): string {
+export function greetingFor(hour: number): string {
   if (hour < 12) return 'Good morning';
   if (hour < 18) return 'Good afternoon';
   return 'Good evening';
@@ -72,13 +78,19 @@ export function HomeView(): React.ReactElement {
   const running = useAppStore((s) => s.running);
   const setDraft = useAppStore((s) => s.setDraft);
 
+  const draft = useAppStore((s) => s.draft);
+  const starting = useAppStore((s) => s.startingSession);
+  const [mode, setMode] = useState<'build' | 'plan'>('build');
+  const launch = (path: string) => startSession(path, undefined, false, { plan: mode === 'plan' });
   const openProject = async (): Promise<void> => {
     const path = await pickProjectFolder();
-    if (path) await startSession(path);
+    if (path) await launch(path);
   };
 
   if (cwd.length === 0) {
-    const recentProjects = projects.slice(0, 5);
+    const recentProjects = [...projects]
+      .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.lastOpenedAt - a.lastOpenedAt)
+      .slice(0, 4);
     return (
       <main className="home launch">
         <div className="home-inner">
@@ -86,44 +98,105 @@ export function HomeView(): React.ReactElement {
             <IconLogoMark size={80} />
           </div>
           <h1>Welcome to Helion</h1>
-          <p>Open a project to start working with your code.</p>
-          <div className="launch-actions">
-            <Button onClick={() => void openProject()}>
-              <IconFolder size={18} />
-              Open project
-            </Button>
-            <Button variant="secondary" onClick={() => openOverlay('onboarding')}>
-              <IconSettings size={18} />
-              Guided setup
-            </Button>
+          <p className="launch-lead">Open a project to start working with your code.</p>
+          <div className="composer-box launch-box">
+            <textarea
+              className="composer-textarea"
+              id="project-brief"
+              aria-label="Draft a task"
+              placeholder="What would you like to build?"
+              rows={2}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (
+                  e.key === 'Enter' &&
+                  (e.ctrlKey || e.metaKey) &&
+                  !starting &&
+                  !e.nativeEvent.isComposing
+                ) {
+                  e.preventDefault();
+                  void openProject();
+                }
+              }}
+            />
+            {draft.length > COMPOSER_MAX_LENGTH && (
+              <div role="alert" className="composer-notice">
+                Shorten your draft to {COMPOSER_MAX_LENGTH} characters before sending.
+              </div>
+            )}
+            <div className="composer-footer">
+              <Button
+                className="folder-picker"
+                variant="secondary"
+                disabled={starting}
+                onClick={() => void openProject()}
+              >
+                <ProjectFolder size={21} />
+                Open project
+              </Button>
+              <SegmentedControl
+                aria-label="Session mode"
+                value={mode}
+                onChange={setMode}
+                options={[
+                  { value: 'build', label: 'Build' },
+                  { value: 'plan', label: 'Plan' },
+                ]}
+              />
+              <Button
+                className="launch-setup"
+                variant="ghost"
+                onClick={() => openOverlay('onboarding')}
+              >
+                <IconSettings />
+                Guided setup
+              </Button>
+              <Button
+                className="composer-send"
+                aria-label="Choose a folder and continue with draft"
+                title="Choose a folder and continue editing"
+                disabled={starting || !draft.trim()}
+                onClick={() => void openProject()}
+              >
+                <IconSend size={18} />
+              </Button>
+            </div>
           </div>
+          <PromptShelf target="project-brief" />
           {error && (
             <div role="alert" className="context-inline-error">
               {error}
             </div>
           )}
-          {recentProjects.length > 0 ? (
+          {recentProjects.length > 0 && (
             <section className="home-recent" aria-label="Recent projects">
-              <h2 className="home-recent-title">Recent projects</h2>
-              <ul className="home-recent-list">
-                {recentProjects.map((project) => (
-                  <li key={project.path} className="home-recent-row">
-                    <button
-                      type="button"
-                      className="home-recent-open"
-                      title={project.path}
-                      onClick={() => void startSession(project.path)}
-                    >
-                      <IconFolder size={16} />
-                      <span className="home-recent-session">{project.name}</span>
-                      <span className="project-path">{project.path}</span>
-                      <Badge>{formatModified(project.lastOpenedAt) ?? ''}</Badge>
-                    </button>
-                  </li>
+              <div className="recent-heading">
+                <h2>Recent projects</h2>
+                <button type="button" onClick={() => navigate({ name: 'projects' })}>
+                  View all
+                </button>
+              </div>
+              <div className="recent-folders">
+                {recentProjects.map((p) => (
+                  <button
+                    key={p.path}
+                    type="button"
+                    disabled={starting}
+                    title={p.path}
+                    onClick={() => void launch(p.path)}
+                  >
+                    <ProjectFolder size={39} />
+                    <span>
+                      <strong>{p.name}</strong>
+                      <small>{formatModified(p.lastOpenedAt) || p.path}</small>
+                    </span>
+                    {p.pinned && <IconPin />}
+                  </button>
                 ))}
-              </ul>
+              </div>
             </section>
-          ) : null}
+          )}
         </div>
       </main>
     );
@@ -134,7 +207,7 @@ export function HomeView(): React.ReactElement {
     .slice(0, 5);
 
   return (
-    <main className="home">
+    <main className="home project-home">
       <div className="home-inner">
         <div className="home-emblem">
           <IconLogoMark size={48} />
@@ -148,6 +221,7 @@ export function HomeView(): React.ReactElement {
         )}
         <div className="home-composer">
           <Composer autoFocus />
+          {!running && <PromptShelf projectHome />}
         </div>
         <div className="home-actions" aria-label="Quick actions">
           <Button
@@ -156,6 +230,7 @@ export function HomeView(): React.ReactElement {
             size="sm"
             onClick={() => void openProject()}
           >
+            <ProjectFolder size={18} />
             Open project
           </Button>
           <Button
@@ -167,50 +242,17 @@ export function HomeView(): React.ReactElement {
                 : () => void startSession(cwd)
             }
           >
+            <IconChat />
             {recent[0] ? 'Continue session' : `New session on ${basename(cwd)}`}
           </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={changedFiles.length === 0}
-            onClick={() => navigate({ name: 'files' })}
-          >
-            Review changes
-          </Button>
+          {changedFiles.length > 0 && (
+            <Button variant="secondary" size="sm" onClick={() => navigate({ name: 'files' })}>
+              <IconDiff />
+              Review changes ({changedFiles.length})
+            </Button>
+          )}
         </div>
-        <div className="home-actions" aria-label="Sample prompts">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() =>
-              setDraft(
-                'Suggest a small, focused edit to improve readability in this project. Explain the change before editing.',
-              )
-            }
-          >
-            Try a sample edit
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() =>
-              setDraft(
-                'Explore this project and propose a step by step plan for improving test coverage.',
-              )
-            }
-          >
-            Review a plan
-          </Button>
-        </div>
-        {recent.length === 0 ? (
-          <EmptyState
-            className="home-empty"
-            icon={<IconChat size={24} />}
-            title="Ready when you are."
-            description="Start a new session or continue recent work."
-            action={<Button onClick={() => void startSession(cwd)}>New session</Button>}
-          />
-        ) : (
+        {recent.length > 0 && (
           <section className="home-recent" aria-label="Recent work">
             <h2 className="home-recent-title">Recent work</h2>
             <ul className="home-recent-list">

@@ -6,7 +6,9 @@ import { PermissionLocalStore, type StaticRuleConfig } from '@helion/permissions
 import { type SessionMetadata, SessionStore } from '@helion/sessions';
 import { render } from 'ink';
 import React from 'react';
+import { welcomeOutput } from '../components/brand/lion-output.js';
 import { builtInFileStore, loadProjectRules } from '../lib/built-in-tools.js';
+import { openChatInput } from '../lib/chat-input.js';
 import {
   createSessionBranch,
   currentBranch as getCurrentBranch,
@@ -222,52 +224,61 @@ async function runChatWithLease(flags: ChatFlags): Promise<void> {
       return;
     }
 
-    const { waitUntilExit } = render(
-      React.createElement(ChatApp, {
-        initialMessages,
-        provider,
-        tools: allTools,
-        systemPrompt: flags.systemPrompt,
-        ...(rules ? { rules } : {}),
-        cwd: flags.cwd,
-        env,
-        gitBranches,
-        ...(currentBranch ? { branch: currentBranch } : {}),
-        recentSessions,
-        ...(flags.plan !== undefined ? { plan: flags.plan } : {}),
-        ...(flags.yolo ? { yolo: true } : {}),
-        permissionRules,
-        permissionLocalStore: PermissionLocalStore.forProject(flags.cwd, defaultConfigDir()),
-        ...(permissionDefaultDecision !== undefined ? { permissionDefaultDecision } : {}),
-        providerFactory: flags.providerFactory,
-        sessionStore: store,
-        ...(repoMap ? { repoMap } : {}),
-        retrieveSnippets: (query: string) => retrieveSnippets(flags.cwd, query),
-        mcpSummariesProvider: () => summarizeRegistry(registry),
-        onExit: async (reason) => {
-          if (flags.yolo) return;
-          switch (reason) {
-            case 'error':
-              process.exitCode = 1;
-              break;
-            case 'aborted':
-              process.exitCode = 130;
-              break;
-            case 'budget_exceeded':
-              process.exitCode = 2;
-              break;
-            case 'max_steps':
-              process.exitCode = 3;
-              break;
-            default:
-              process.exitCode = 0;
-          }
+    const input = openChatInput(process.stdin);
+    try {
+      const { waitUntilExit } = render(
+        React.createElement(ChatApp, {
+          initialMessages,
+          provider,
+          tools: allTools,
+          systemPrompt: flags.systemPrompt,
+          ...(rules ? { rules } : {}),
+          cwd: flags.cwd,
+          env,
+          gitBranches,
+          ...(currentBranch ? { branch: currentBranch } : {}),
+          recentSessions,
+          ...(flags.plan !== undefined ? { plan: flags.plan } : {}),
+          ...(flags.yolo ? { yolo: true } : {}),
+          permissionRules,
+          permissionLocalStore: PermissionLocalStore.forProject(flags.cwd, defaultConfigDir()),
+          ...(permissionDefaultDecision !== undefined ? { permissionDefaultDecision } : {}),
+          providerFactory: flags.providerFactory,
+          sessionStore: store,
+          ...(repoMap ? { repoMap } : {}),
+          retrieveSnippets: (query: string) => retrieveSnippets(flags.cwd, query),
+          mcpSummariesProvider: () => summarizeRegistry(registry),
+          onExit: async (reason) => {
+            if (flags.yolo) return;
+            switch (reason) {
+              case 'error':
+                process.exitCode = 1;
+                break;
+              case 'aborted':
+                process.exitCode = 130;
+                break;
+              case 'budget_exceeded':
+                process.exitCode = 2;
+                break;
+              case 'max_steps':
+                process.exitCode = 3;
+                break;
+              default:
+                process.exitCode = 0;
+            }
+          },
+        }),
+        {
+          exitOnCtrlC: false,
+          stdin: input.stream,
+          stdout: await welcomeOutput(input.stream, process.stdout, process.env),
         },
-      }),
-      { exitOnCtrlC: false },
-    );
+      );
 
-    await waitUntilExit();
+      await waitUntilExit();
+    } finally {
+      await input.close();
+    }
   } finally {
     await registry.stopAll();
     await store.close();

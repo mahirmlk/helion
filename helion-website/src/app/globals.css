@@ -124,7 +124,7 @@ svg {
   outline: 3px solid var(--focus-light);
   outline-offset: 3px;
 }
-:where(.cli, .app-window, .install, footer) :focus-visible {
+:where(.cli, .app-window, footer) :focus-visible {
   outline-color: var(--focus-dark);
 }
 :where(body, main, section)[tabindex="-1"]:focus {
@@ -524,8 +524,7 @@ main > .desktop:first-child {
   width: 18px;
 }
 .console,
-.app-window,
-.install {
+.app-window {
   font-size: 15px;
   line-height: 1.5;
   background: var(--night);
@@ -540,13 +539,11 @@ main > .desktop:first-child {
   min-width: 0;
 }
 .console :is(button, a),
-.app-window :is(button, a),
-.install button {
+.app-window :is(button, a) {
   font: 520 14px / 1.45 "DM Sans Variable", sans-serif;
 }
 .window-bar,
-.app-bar,
-.install > div {
+.app-bar {
   position: relative;
   display: flex;
   align-items: center;
@@ -557,8 +554,7 @@ main > .desktop:first-child {
   font: 500 14px / 1.5 "DM Sans Variable", sans-serif;
 }
 .window-bar,
-.status,
-.install > div {
+.status {
   justify-content: space-between;
 }
 .lights {
@@ -578,14 +574,12 @@ main > .desktop:first-child {
   background: #36ce75;
 }
 .console button,
-.app-window button,
-.install button {
+.app-window button {
   min-width: 44px;
   border-radius: 8px;
 }
 .console button:hover,
-.app-window button:hover,
-.install button:hover {
+.app-window button:hover {
   background: #ffffff16;
 }
 .screen {
@@ -647,8 +641,7 @@ input:focus-visible {
 .commands button,
 .tools button:not(.pill),
 .workspace > button,
-.checks button,
-.install button {
+.checks button {
   padding: 0 13px;
   border: 1px solid #ffffff40;
 }
@@ -755,8 +748,7 @@ input:focus-visible {
   color: #c7d0d4;
   white-space: pre-line;
 }
-.workspace pre,
-.install pre {
+.workspace pre {
   overflow-x: auto;
   white-space: pre;
   overscroll-behavior-inline: contain;
@@ -1096,27 +1088,24 @@ details a {
     linear-gradient(90deg, #c8e9d70a 1px, transparent 1px) 0 0 / 32px 32px,
     #102d55;
 }
-#start .eyebrow, #start h2 em, #start a:not(.choices a), .install pre b {
+#start .eyebrow, #start h2 em, #start a:not(.choices a) {
   color: var(--sky-light);
   text-decoration-color: #96caff7a;
 }
 #start :focus-visible { outline-color: var(--focus-dark); }
 #start a:not(.choices a):hover { color: white; }
+#start .grid { align-items: center; }
 #start p {
   color: var(--on-navy-muted);
-  margin: 12px 0;
-  max-width: 40ch;
-}
-.build-intro {
-  padding-right: 5%;
-}
-.build-intro code {
-  font-size: .85em;
+  margin-top: 16px;
+  font-size: 15px;
   overflow-wrap: anywhere;
 }
+#start p a { display: inline; font-size: inherit; }
+#start p code { font-size: .9em; }
 .choices {
   width: fit-content;
-  margin: 24px 0 32px;
+  margin: 24px 0 0;
   gap: 4px;
   padding: 5px;
   border-radius: 32px;
@@ -1149,67 +1138,95 @@ details a {
 }
 [data-product="CLI"] { display: var(--cli, none); }
 [data-product="Desktop"] { display: var(--desktop, none); }
-.instructions [data-product] {
-  grid-template-columns: minmax(0, 1fr);
-}
-.instructions a {
-  justify-self: start;
-  margin-top: 8px;
-}
-.build-path {
-  display: flex;
+.instructions [data-product] { grid-template-columns: minmax(0, 1fr); }
+.platform-picker {
+  display: inline-flex;
   align-items: center;
-  justify-content: space-evenly;
-  margin-bottom: 24px;
-  color: var(--sky-light);
+  justify-self: end;
+  margin-bottom: 8px;
+  color: var(--on-navy-muted);
+  position: relative;
 }
-.build-path span {
-  display: grid;
-  justify-items: center;
-  gap: 10px;
-  color: var(--on-navy);
-  font: 500 clamp(12px,1vw,15px) var(--mono);
-}
-.build-path span svg {
-  width: 50px;
-  height: 50px;
-  padding: 11px;
-  border-radius: 14px;
-  background: #1a3d6d;
-  border: 1px solid #cae6d859;
-}
-.build-path span:last-child svg {
-  background: var(--sky-light);
-  color: var(--navy);
-}
-.build-path > svg {
-  margin-bottom: 26px;
-}
-.install {
-  margin-bottom: 12px;
-}
-.install button {
-  margin-left: auto;
-}
-.install pre {
-  padding: 20px;
-  font-size: clamp(13px, 1.15vw, 17px);
-  line-height: 2;
-  white-space: pre-wrap;
-}
-.shell {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin: 4px 0;
-  font-size: 16px;
-}
-.shell code {
+.platform-picker select {
+  appearance: none;
   font-size: 14px;
-  padding: 5px 9px;
-  background: #ffffff12;
-  border-radius: 5px;
+  padding: 8px 24px 8px 8px;
+  text-align-last: right;
+}
+.platform-picker option { background: var(--navy); }
+.platform-picker svg { position: absolute; right: 2px; pointer-events: none; }
+.install-card {
+  --pad: clamp(14px, 2vw, 24px);
+  border: 1px solid #424247;
+  border-radius: 15px;
+  background: #1b1b1e;
+  color: #f4f4f5;
+  box-shadow: 0 8px 24px #0002;
+}
+.install-bar, .install-bar [role="tablist"], .install-line {
+  display: flex;
+  align-items: center;
+}
+.install-bar {
+  padding-inline: var(--pad);
+  gap: clamp(10px, 1.5vw, 22px);
+  border-bottom: 1px solid #353538;
+  color: #aaaab1;
+}
+.install-bar [role="tablist"] {
+  gap: clamp(12px, 2vw, 28px);
+  margin-right: auto;
+}
+.install-bar [role="tab"] {
+  position: relative;
+  min-height: 54px;
+  font: 520 15px var(--mono);
+}
+.install-bar [role="tab"][data-state="active"]::after {
+  content: "";
+  position: absolute;
+  bottom: -1px;
+  width: 100%;
+  height: 2px;
+  background: currentColor;
+}
+.install-bar [data-state="active"], .install-bar button:hover {
+  color: white;
+  background: transparent;
+}
+.copy-command, #start a.desktop-download {
+  position: relative;
+  width: 44px;
+  margin-right: -13px;
+  color: inherit;
+}
+.copy-status {
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  width: max-content;
+  background: #f4f4f5;
+  color: var(--night);
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 14px;
+}
+.install-line {
+  flex-wrap: wrap;
+  min-height: 68px;
+  padding: 12px var(--pad);
+  gap: 12px;
+  font: 450 clamp(13px, 1.2vw, 16px)/1.65 var(--mono);
+}
+.install-line[data-state="inactive"] { display: none; }
+.install-line span { color: #aaaab1; user-select: none; }
+.install-line code { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#start .install-line a:not(.choices a) { color: inherit; font-size: inherit; }
+@media (max-width: 440px) {
+  .install-card { --pad: 12px; }
+  .install-bar [role="tab"] { font-size: 13px; }
+  .install-bar, .install-bar [role="tablist"] { gap: 10px; }
+  .install-line { gap: 8px; }
 }
 #faq dt {
   padding: 20px 0 8px;
@@ -1476,8 +1493,6 @@ footer a:hover {
   #result { display: grid; grid-template-columns: 1fr 1fr; }
   .atlas-sky { display: flex; flex-direction: column; justify-content: end; gap: 12px; }
   .engine { max-width: 380px; margin-inline: auto; }
-  .build-intro { padding-right: 0; }
-  #start p { max-width: 58ch; }
   .footer-grid {
     grid-template-columns: repeat(3, 1fr);
     gap: 32px 16px;
@@ -1585,8 +1600,6 @@ footer a:hover {
   .workspace pre { font-size: 13px; }
   .diff-heading span:last-child { margin-left: 0; }
   .route { max-width: 420px; }
-  .build-path { justify-content: space-between; }
-  .build-path > svg { width: 16px; }
   .checks li {
     grid-template-columns: 1fr;
     gap: 2px;
@@ -1599,14 +1612,6 @@ footer a:hover {
   }
   .endpoint dd {
     margin: 14px 0;
-  }
-  .install > div {
-    flex-wrap: wrap;
-    gap: 4px;
-    padding: 8px 12px;
-  }
-  .install pre {
-    padding: 14px;
   }
   .docs div,
   .workflow .wrap > div {
@@ -1740,7 +1745,8 @@ footer a:hover {
   .window-bar button,
   .rail,
   .workspace button,
-  .install button,
+  .install-bar,
+  .platform-picker,
   #result .tools,
   .versions,
   .checks {

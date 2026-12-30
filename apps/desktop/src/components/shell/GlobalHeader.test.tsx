@@ -46,6 +46,15 @@ function spores(): { startSession: ReturnType<typeof vi.fn> } {
   return { startSession };
 }
 
+it('moves through page history in both directions', () => {
+  useAppStore.setState({ route: { name: 'projects' }, navPast: [{ name: 'home' }], navFuture: [] });
+  renderHeader();
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+  expect(useAppStore.getState().route.name).toBe('home');
+  fireEvent.click(screen.getByRole('button', { name: 'Forward' }));
+  expect(useAppStore.getState().route.name).toBe('projects');
+});
+
 function renderHeader(): void {
   render(
     <GlobalHeader

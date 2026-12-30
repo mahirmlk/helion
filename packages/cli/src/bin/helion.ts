@@ -53,8 +53,7 @@ async function main(): Promise<void> {
     }
     const resolved = resolvedRef.current;
     const slot = pickSlot(resolved.config, modelHint);
-    const providerConfig =
-      resolved.providers[slot.providerId] ?? resolved.providers[defaultProviderId(modelHint)];
+    const providerConfig = resolved.providers[slot.providerId];
     try {
       return await createProvider({
         providerId: slot.providerId,
@@ -100,13 +99,6 @@ function pickSlot(
     return { providerId: config.default.providerId, model: modelHint };
   }
   return config.default;
-}
-
-function defaultProviderId(modelHint: string | undefined): string {
-  if (modelHint?.includes(':')) {
-    return modelHint.split(':', 1)[0]!;
-  }
-  return 'anthropic';
 }
 
 function providerConfigToOptions(p: ProviderConfig | undefined): ProviderOptions {

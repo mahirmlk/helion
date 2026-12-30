@@ -17,6 +17,7 @@
     "./commands": "./src/commands/index.ts"
   },
   "scripts": {
+    "build:lion": "node scripts/compile-lion.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p packages/cli/tsconfig.json"
   },
@@ -56,6 +57,7 @@
   "devDependencies": {
     "@types/react": "^18.3.18",
     "ink-testing-library": "^4.0.0",
+    "sharp": "0.35.4",
     "vitest": "^4.1.11"
   }
 }

@@ -21,8 +21,8 @@ export function CLISection({ detail = false }) {
             propose a fix.
           </p>
           {detail ? (
-            <a className="text-link" href="#start">
-              Build the CLI <ArrowRight />
+            <a className="text-link" href="#start-cli">
+              Install the CLI <ArrowRight />
             </a>
           ) : (
             <Link className="text-link" href="/product/cli">

@@ -1,4 +1,12 @@
-import { Suspense, lazy, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 import { perfMark, perfSpan } from '../../lib/perf.js';
 import { loadJson, saveJson } from '../../lib/persist.js';
@@ -30,7 +38,7 @@ import { HomeView } from '../views/HomeView.js';
 import { ProjectsView } from '../views/ProjectsView.js';
 import { SettingsSectionColumn, SettingsView } from '../views/SettingsView.js';
 import { ContextSidebar } from './ContextSidebar.js';
-import { GlobalHeader } from './GlobalHeader.js';
+import { GlobalHeader, type SidecarStatus } from './GlobalHeader.js';
 import { NavigationRail } from './NavigationRail.js';
 import { UtilityPanel, useUtilityPanelState } from './UtilityPanel.js';
 import {
@@ -53,8 +61,6 @@ const FilesWorkspace = lazy(async () => {
   return { default: module.FilesWorkspace };
 });
 
-type SidecarStatus = 'checking' | 'ready' | 'starting' | 'missing' | 'unknown';
-
 const SHELL_STORAGE_KEY = 'helion.shell.v1';
 
 function loadSidebarPreferences(): SidebarPreferences {
@@ -68,11 +74,42 @@ function saveSidebarPreferences(prefs: SidebarPreferences): void {
   });
 }
 
+export function useSidecarStatus(): SidecarStatus {
+  const starting = useAppStore((s) => s.startingSession);
+  const id = useAppStore((s) => s.id);
+  const [status, setStatus] = useState<SidecarStatus>('checking');
+  const measured = useRef(false);
+  useEffect(() => {
+    let cancelled = false;
+    void getSidecarStatus()
+      .then((snapshot) => {
+        if (cancelled) return;
+        if (!snapshot.binaryPresent) setStatus('missing');
+        else if (starting) setStatus('starting');
+        else if (id && snapshot.connected && snapshot.ready && snapshot.sessionId === id)
+          setStatus('ready');
+        else setStatus(snapshot.connected ? 'unknown' : 'idle');
+        if (!measured.current) {
+          measured.current = true;
+          perfSpan('sidecar_status_ready', 'app_mount');
+        }
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        console.warn('sidecar status failed', err);
+        setStatus('unknown');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [starting, id]);
+  return status;
+}
+
 export function AppShell(): React.ReactElement {
   const route = useAppStore((s) => s.route);
   const { mode, width } = useLayoutMode();
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
-  const [sidecar, setSidecar] = useState<SidecarStatus>('checking');
   const [sidebarPrefs, setSidebarPrefs] = useState<SidebarPreferences>(loadSidebarPreferences);
   // Collapse is remembered per width range (§6): wide and medium each keep
   // their own choice; ranges without one inherit the legacy preference.
@@ -151,21 +188,6 @@ export function AppShell(): React.ReactElement {
       } catch (err) {
         if (!cancelled) console.warn('get_app_info failed', err);
       }
-      try {
-        // Real sidecar facts, not host ping: missing binary blocks the
-        // banner state; present-but-unacknowledged is "starting" while
-        // a session startup is in flight.
-        const status = await getSidecarStatus();
-        if (!cancelled) {
-          setSidecar(!status.binaryPresent ? 'missing' : status.ready ? 'ready' : 'starting');
-          perfSpan('sidecar_status_ready', 'app_mount');
-        }
-      } catch (err) {
-        if (!cancelled) {
-          console.warn('sidecar status failed', err);
-          setSidecar('unknown');
-        }
-      }
     })();
     return () => {
       cancelled = true;
@@ -191,6 +213,7 @@ export function AppShell(): React.ReactElement {
     };
   }, [shortcuts, toggleUtility, toggleSessions]);
 
+  const sidecar = useSidecarStatus();
   const ctx = contextPanelSizes(width);
   const util = utilityPanelSizes(width);
   const showUtilityPanel = canInspect && mode === 'wide' && !utility.collapsed;
@@ -341,9 +364,8 @@ function WorkspaceLoading({ label }: { label: string }): React.ReactElement {
 function SidecarMissingBanner({ info }: { info: AppInfo | null }): React.ReactElement {
   return (
     <div data-testid="sidecar-missing-banner" className="sidecar-banner">
-      <strong>Helion sidecar not found.</strong> Build it with <code>bun run build:sidecar</code>{' '}
-      and restart the desktop, or set the <code>HELION_SIDECAR_PATH</code> env var.{' '}
-      {info?.sandboxStatus?.shellAllowed === false ? '(OS sandbox unavailable.)' : ''}
+      <strong>Helion sidecar not found.</strong> Reinstall the complete desktop package and restart
+      Helion. {info?.sandboxStatus?.shellAllowed === false ? '(OS sandbox unavailable.)' : ''}
     </div>
   );
 }

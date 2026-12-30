@@ -2741,6 +2741,8 @@ clock: ${animationLoop.clock.now().toFixed(0)}ms @ ${animationLoop.clock.frameCo
     </ErrorBoundary>
   );
 
+  if (pendingPermission || pendingPlan || pendingConfirm) return renderLayout();
+
   if (overlay === 'command-palette') {
     return renderLayout(
       <CommandPalette

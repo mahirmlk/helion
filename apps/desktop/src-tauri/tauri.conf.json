@@ -44,7 +44,12 @@
     ],
     "category": "DeveloperTool",
     "shortDescription": "Helion: dual-interface AI agent harness",
-    "longDescription": "Helion Desktop is a Tauri-2 shell over the Helion headless agent core. Three-pane UI: file tree / Monaco editor on the left, chat in the middle, and a status bar at the bottom.",
+    "longDescription": "Helion Desktop provides project navigation, chat, file editing and permission review with a bundled Helion agent and sandbox helper.",
+    "linux": {
+      "deb": {
+        "depends": ["libwebkit2gtk-4.1-0", "libgtk-3-0", "bubblewrap"]
+      }
+    },
     "externalBin": [
       "bin/helion",
       "bin/helion-sandbox"

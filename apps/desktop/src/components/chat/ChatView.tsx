@@ -6,11 +6,8 @@ import { sessionDisplayTitle } from '../../state/slices/workspace.js';
 import { useAppStore } from '../../state/store.js';
 import {
   Button,
-  IconActivity,
   IconButton,
   IconChevronLeft,
-  IconFiles,
-  IconListChecks,
   IconLogoMark,
   IconMoreHorizontal,
   Menu,
@@ -18,7 +15,7 @@ import {
 } from '../../ui/index.js';
 import { useNotifier } from '../overlays/toastBridge.js';
 import { RenameDialog } from '../shell/RenameDialog.js';
-import { HomeView } from '../views/HomeView.js';
+import { HomeView, greetingFor } from '../views/HomeView.js';
 import { AgentActivity } from './AgentActivity.js';
 import { ChatScroll } from './ChatScroll.js';
 import { ChatSearchProvider } from './ChatSearch.js';
@@ -27,6 +24,7 @@ import { ContextStack } from './ContextStack.js';
 import { ConversationTimeline } from './ConversationTimeline.js';
 import { MessageList } from './MessageList.js';
 import { PlanProgress } from './PlanProgress.js';
+import { PromptShelf } from './PromptShelf.js';
 import { RunHeader } from './RunHeader.js';
 import './chat.css';
 import './chat-power.css';
@@ -68,7 +66,6 @@ export function ChatView(): React.ReactElement {
   const route = useAppStore((s) => s.route);
   const notify = useNotifier();
 
-  const draft = useAppStore((s) => s.draft);
   const starting = useAppStore((s) => s.startingSession);
   const hasHistory = useAppStore((s) => s.navPast.length > 0);
   const moreMenu = useMenuAnchor();
@@ -117,27 +114,9 @@ export function ChatView(): React.ReactElement {
   ];
 
   if (!cwd) return <HomeView />;
-  const examples = [
-    {
-      label: 'Explore the code',
-      icon: IconFiles,
-      prompt: 'Explain the structure of this project and walk me through its main entry points.',
-    },
-    {
-      label: 'Review changes',
-      icon: IconActivity,
-      prompt:
-        'Review my current changes for bugs and regressions. Include file paths and line numbers.',
-    },
-    {
-      label: 'Find test gaps',
-      icon: IconListChecks,
-      prompt:
-        'Identify untested behavior in this project and suggest the most valuable tests to add.',
-    },
-  ];
+  const fresh = messages.length === 0 && !viewingHistory && !error && !running && !turnOutcome;
   return (
-    <section className="chat-view">
+    <section className={fresh ? 'chat-view chat-fresh' : 'chat-view'}>
       <header className="chat-header">
         <IconButton label="Go back" onClick={hasHistory ? back : () => navigate({ name: 'home' })}>
           <IconChevronLeft size={16} />
@@ -158,34 +137,7 @@ export function ChatView(): React.ReactElement {
       </header>
       <ChatSearchProvider>
         <ChatScroll>
-          {messages.length > 0 ? (
-            <MessageList />
-          ) : !viewingHistory && !error ? (
-            <div className="chat-empty">
-              <div className="home-emblem">
-                <IconLogoMark size={48} />
-              </div>
-              <h2>{starting ? 'Opening project…' : 'What are we building?'}</h2>
-              {!draft && !running && (
-                <div className="chat-starters">
-                  {examples.map(({ label, icon: Icon, prompt }) => (
-                    <Button
-                      key={label}
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => {
-                        setDraft(prompt);
-                        document.getElementById('chat-composer')?.focus();
-                      }}
-                    >
-                      <Icon />
-                      {label}
-                    </Button>
-                  ))}
-                </div>
-              )}
-            </div>
-          ) : null}
+          {messages.length > 0 ? <MessageList /> : null}
           {error ? (
             <div role="alert" className="chat-error">
               <p className="chat-error-summary">{friendlyErrorSummary(error)}</p>
@@ -260,8 +212,18 @@ export function ChatView(): React.ReactElement {
           </span>
         </div>
       ) : null}
+      {fresh && (
+        <div className="chat-empty">
+          <div className="home-emblem">
+            <IconLogoMark size={48} />
+          </div>
+          <span>{greetingFor(new Date().getHours())}</span>
+          <h2>{starting ? 'Opening project…' : 'What are we building?'}</h2>
+        </div>
+      )}
       <ContextStack />
       <Composer />
+      {fresh && !starting && <PromptShelf />}
       <RenameDialog
         open={renameOpen}
         title="Rename session"

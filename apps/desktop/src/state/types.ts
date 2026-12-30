@@ -102,6 +102,7 @@ export type OpenFile = {
 };
 
 export type SidebarProject = {
+  pinned?: boolean;
   path: string;
   name: string;
   sessionCount: number;

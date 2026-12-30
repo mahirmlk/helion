@@ -1,8 +1,15 @@
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
+import { createInterface } from 'node:readline';
+import { Writable } from 'node:stream';
+import { defaultModelsConfig } from '../lib/models-config.js';
 import { defaultConfigDir, modelsConfigPath, pathExists } from '../lib/paths.js';
-import { BUILTIN_PROVIDERS, probeOllamaReachable } from '../lib/provider-factory.js';
+import {
+  BUILTIN_PROVIDERS,
+  probeEnvProvider,
+  probeOllamaReachable,
+} from '../lib/provider-factory.js';
 
 type Command = 'list' | 'add' | 'remove' | 'test';
 
@@ -102,7 +109,10 @@ async function readProvidersConfig(): Promise<Record<string, Record<string, unkn
   return parsed?.providers ?? {};
 }
 
-async function writeProvidersConfig(providers: Record<string, unknown>): Promise<void> {
+async function writeProvidersConfig(
+  providers: Record<string, unknown>,
+  initial?: { providerId: string; model: string },
+): Promise<void> {
   const p = modelsConfigPath();
   await fsp.mkdir(path.dirname(p), { recursive: true });
   const existing = (await pathExists(p))
@@ -111,13 +121,22 @@ async function writeProvidersConfig(providers: Record<string, unknown>): Promise
         unknown
       > | null) ?? {})
     : {};
-  const merged: Record<string, unknown> = { ...existing, providers };
+  const merged = {
+    models: initial ? { default: initial } : defaultModelsConfig(),
+    ...existing,
+    providers,
+  };
   const yaml = await import('js-yaml');
   await fsp.writeFile(p, yaml.dump(merged), { mode: 0o600 });
+  if (process.platform !== 'win32') await fsp.chmod(p, 0o600);
 }
 
-async function runAdd(flags: ProvidersFlags): Promise<void> {
+async function runAdd(flags: ProvidersFlags, environmentKey?: string): Promise<void> {
   const id = flags.id!;
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(id) || Object.hasOwn(Object.prototype, id)) {
+    throw new Error('Invalid provider id.');
+  }
+  if (flags.apiKey && /[\r\n]/.test(flags.apiKey)) throw new Error('Invalid API key.');
   const known = BUILTIN_PROVIDERS.find((p) => p.id === id);
   const type: 'anthropic' | 'openai' | 'custom' = !known
     ? 'custom'
@@ -128,6 +147,7 @@ async function runAdd(flags: ProvidersFlags): Promise<void> {
   const providerConfig: Record<string, unknown> = {
     type,
     ...(flags.apiKey ? { apiKey: flags.apiKey } : {}),
+    ...(environmentKey ? { apiKey: `\${env:${environmentKey}}` } : {}),
     ...(flags.baseURL ? { baseURL: flags.baseURL } : {}),
     ...(flags.model ? { defaultModel: flags.model } : {}),
     ...(flags.toolCalling ? { toolCalling: flags.toolCalling } : {}),
@@ -140,7 +160,10 @@ async function runAdd(flags: ProvidersFlags): Promise<void> {
 
   const current = await readProvidersConfig();
   current[id] = providerConfig;
-  await writeProvidersConfig(current);
+  await writeProvidersConfig(
+    current,
+    flags.model ? { providerId: id, model: flags.model } : undefined,
+  );
 
   process.stdout.write(`Added provider "${id}" to ${modelsConfigPath()}\n`);
   if (flags.apiKey) {
@@ -177,7 +200,7 @@ async function runTest(id: string): Promise<void> {
   }
   if (!baseURL) {
     throw new Error(
-      `Provider "${id}" has no baseURL configured. Add one with: helion providers add ${id} --baseURL <url>`,
+      `Provider "${id}" has no baseURL configured. Add one with: helion providers add ${id} --base-url <url>`,
     );
   }
   const start = Date.now();
@@ -224,79 +247,99 @@ async function removeEnvEntry(id: string): Promise<void> {
   await fsp.writeFile(file, `${lines.filter((l) => l.length > 0).join('\n')}\n`, { mode: 0o600 });
 }
 
-export async function runConnectInteractive(opts: { yes?: boolean } = {}): Promise<void> {
-  process.stdout.write('Welcome to Helion.\n\n');
-  process.stdout.write('Choose a provider to configure:\n\n');
-  for (let i = 0; i < BUILTIN_PROVIDERS.length; i++) {
-    const p = BUILTIN_PROVIDERS[i]!;
-    process.stdout.write(
-      `  ${(i + 1).toString().padStart(2)}. ${p.id.padEnd(10)} ${p.description}\n`,
-    );
-  }
-  process.stdout.write('\n');
-  const choiceRaw = await prompt('Enter a number (or "q" to quit): ');
-  if (choiceRaw === 'q') return;
-  const idx = Number.parseInt(choiceRaw, 10) - 1;
-  if (Number.isNaN(idx) || idx < 0 || idx >= BUILTIN_PROVIDERS.length) {
-    process.stdout.write('Invalid choice.\n');
-    return;
-  }
-  const chosen = BUILTIN_PROVIDERS[idx]!;
-
-  let apiKey: string | undefined;
-  let baseURL: string | undefined;
-  if (chosen.envVars.length > 0) {
-    const envVar = chosen.envVars[0]!;
-    const detected = process.env[envVar];
-    if (detected) {
-      const use = await prompt(`Detected ${envVar} in environment. Use it? [Y/n] `);
-      if (use.toLowerCase() !== 'n') {
-        apiKey = detected;
-      }
-    }
-    if (!apiKey) {
-      apiKey = await prompt(`Enter ${envVar} (input hidden): `, { hidden: true });
-    }
-  }
-  if (chosen.id === 'ollama' || chosen.id === 'vllm' || chosen.id === 'custom') {
-    const def = chosen.defaultBaseURL ?? '';
-    baseURL = await prompt(`Enter baseURL [${def}]: `);
-    if (!baseURL) baseURL = def;
-  }
-
-  await runAdd({
-    cmd: 'add',
-    id: chosen.id,
-    ...(apiKey ? { apiKey } : {}),
-    ...(baseURL ? { baseURL } : {}),
-    yes: opts.yes ?? false,
+export async function runConnectInteractive(
+  opts: { yes?: boolean; input?: NodeJS.ReadableStream } = {},
+): Promise<void> {
+  const detected = probeEnvProvider();
+  if (opts.yes && !detected)
+    throw new Error('Set a provider API key or OLLAMA_HOST before using --yes.');
+  const input = opts.input ?? process.stdin;
+  const interactive = input === process.stdin && process.stdin.isTTY === true;
+  const terminal =
+    interactive && !opts.yes && !(process.platform === 'win32' && process.versions.bun);
+  let hidden = false;
+  const reader = createInterface({
+    input,
+    output: new Writable({
+      write(chunk, _encoding, done) {
+        if (!hidden) process.stdout.write(chunk);
+        done();
+      },
+    }),
+    terminal,
+    crlfDelay: Number.POSITIVE_INFINITY,
+    historySize: 0,
   });
+  reader.on('SIGINT', () => reader.close());
+  const lines = reader[Symbol.asyncIterator]();
+  async function ask(question: string, secret = false): Promise<string> {
+    hidden = secret;
+    process.stdout.write(question);
+    const line = await lines.next();
+    if (secret) process.stdout.write('\n');
+    hidden = false;
+    if (line.done) throw new Error('Setup cancelled. No provider saved.');
+    return line.value.trim();
+  }
 
-  process.stdout.write(
-    `\nSetup complete. Run 'helion chat' to start, or 'helion --model ${chosen.id}:<model>' to pick a model.\n`,
-  );
-}
-
-async function prompt(question: string, opts: { hidden?: boolean } = {}): Promise<string> {
-  process.stdout.write(question);
-  return new Promise((resolve) => {
-    let input = '';
-    const onData = (chunk: Buffer): void => {
-      const str = chunk.toString('utf8');
-      if (opts.hidden) {
-        process.stdout.write('*'.repeat(str.length));
+  try {
+    let chosen = BUILTIN_PROVIDERS.find((p) => p.id === detected?.providerId);
+    if (!opts.yes) {
+      process.stdout.write('Welcome to Helion.\n\nChoose a provider to configure:\n\n');
+      BUILTIN_PROVIDERS.forEach((provider, i) => {
+        process.stdout.write(`  ${i + 1}. ${provider.id.padEnd(10)} ${provider.description}\n`);
+      });
+      const choice = await ask('\nEnter a number (or "q" to quit): ');
+      if (choice === 'q') return;
+      chosen = BUILTIN_PROVIDERS[Number(choice) - 1];
+    }
+    if (!chosen) throw new Error('Invalid provider choice.');
+    const flags: ProvidersFlags = { cmd: 'add', id: chosen.id };
+    let environmentKey: string | undefined;
+    const key = chosen.id === 'ollama' ? undefined : chosen.envVars[0];
+    if (key) {
+      if (
+        process.env[key] &&
+        (opts.yes || /^(y(es)?)?$/i.test(await ask(`Use detected ${key}? [Y/n] `)))
+      ) {
+        environmentKey = key;
       } else {
-        process.stdout.write(str);
+        if (interactive && !terminal) {
+          throw new Error(
+            `Hidden input unavailable in this terminal. Set ${key} in your environment and run helion connect again.`,
+          );
+        }
+        flags.apiKey = await ask(`Enter ${key} (hidden, saved locally in plaintext): `, true);
+        if (!flags.apiKey) throw new Error('An API key is required.');
       }
-      input += str;
-    };
-    const onClose = (): void => {
-      process.stdin.removeListener('data', onData);
-      process.stdin.removeListener('close', onClose);
-      resolve(input.trim());
-    };
-    process.stdin.resume();
-    process.stdin.on('data', onData);
-    process.stdin.once('close', onClose);
-  });
+    } else {
+      const fallback =
+        (chosen.id === 'ollama' && process.env.OLLAMA_HOST) || chosen.defaultBaseURL || '';
+      const url = opts.yes ? fallback : (await ask(`Enter base URL [${fallback}]: `)) || fallback;
+      if (
+        !URL.canParse(url) ||
+        !/^https?:\/\//i.test(url) ||
+        new URL(url).username ||
+        new URL(url).password ||
+        /[?#]/.test(url)
+      ) {
+        throw new Error('Enter an HTTP or HTTPS base URL without credentials, query or fragment.');
+      }
+      flags.baseURL = chosen.id === 'ollama' ? `${url.replace(/(?:\/v1)?\/?$/, '')}/v1` : url;
+    }
+    const suggestion =
+      detected?.providerId === chosen.id
+        ? detected.model
+        : (process.env.HELION_DEFAULT_MODEL ?? '');
+    flags.model = opts.yes
+      ? suggestion
+      : (await ask(`Model ID${suggestion ? ` [${suggestion}]` : ''}: `)) || suggestion;
+    if (!flags.model) throw new Error('A model ID is required.');
+    await runAdd(flags, environmentKey);
+    process.stdout.write(
+      `Setup complete. Run helion --model ${chosen.id}:${flags.model} to use it.\n`,
+    );
+  } finally {
+    reader.close();
+  }
 }

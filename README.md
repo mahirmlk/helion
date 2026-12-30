@@ -17,7 +17,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 ![Version](https://img.shields.io/badge/status-v0.1.0%20pre--release-orange)
 
-[Quick start](#quick-start) · [Features](#features) · [Architecture](#architecture) · [Evals & performance](#evals--performance-measured-2026-12-18) · [Security](#security-model) · [Development](#development)
+[Website](https://helion.mahirmalik.in) · [Quick start](#quick-start) · [Features](#features) · [Architecture](#architecture) · [Evals & performance](#evals--performance) · [Security](#security-model) · [Development](#development)
 
 </div>
 
@@ -27,14 +27,30 @@ Helion is an open-source agent harness for the CLI and the desktop. Connect a cl
 
 ## Quick start
 
-> **Release status:** Helion `v0.1.0` is a pre-release. Signed installers ship with the `v0.1.0` tag. Until then, build from source. Everything in this README describes the current `main` tree.
+Choose [Install the CLI](https://helion.mahirmalik.in/product/cli#start-cli) or [Download Desktop](https://helion.mahirmalik.in/product/desktop#start-desktop). Helion v0.1.0 is in testing. Public installers and npm registry publication are pending.
 
-```bash
-git clone https://github.com/mahirmlk/helion.git
-cd helion
-bun install
-bun run build:cli          # compiles dist/helion.exe (+ helion-sandbox.exe on Windows)
+**Unsigned test builds** require GitHub sign-in. Open the [staging run](https://github.com/mahirmlk/helion/actions/runs/52454236740), find **Artifacts** and extract the ZIP for your platform. GitHub retains these builds for seven days. Windows and macOS may block unsigned applications. Check [GitHub Releases](https://github.com/mahirmlk/helion/releases) for public builds.
+
+### Install the CLI with a package manager
+
+The CLI package includes both Helion and its matching native sandbox helper. Use Node.js 20+ and one of the package managers below. Choose your operating system on the website to get the matching command.
+
+| Platform | CLI package inside the artifact | Desktop artifact and installer |
+|---|---|---|
+| Windows x64 | `helion-cli-windows-x64.tgz` | `helion-desktop-windows` · EXE or MSI |
+| macOS on Apple silicon | `helion-cli-macos-arm64.tgz` | `helion-desktop-darwin` · DMG |
+| Linux x64 | `helion-cli-linux-x64.tgz` | `helion-desktop-linux` · DEB |
+
+Extract `helion-cli-windows`, `helion-cli-macos` or `helion-cli-linux`. Open PowerShell, Bash or Zsh in the folder containing the `.tgz` file. Run **one** of these commands. Substitute the matching filename above on macOS or Linux.
+
+```sh
+npm install -g ./helion-cli-windows-x64.tgz
+pnpm add -g ./helion-cli-windows-x64.tgz
+bun add -g "$PWD/helion-cli-windows-x64.tgz"
+yarn global add "$PWD/helion-cli-windows-x64.tgz"
 ```
+
+Use Yarn Classic for the last command. Run `helion --version` and `helion doctor` after installation. The [CLI panel](https://helion.mahirmalik.in/#start-cli) switches from local files to GitHub release URLs when the matching package and checksum file are public.
 
 <details>
 <summary><b>Windows binary layout</b></summary>
@@ -54,13 +70,13 @@ Helion detects `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or a local Ollama server a
 
 ```bash
 export ANTHROPIC_API_KEY=sk-...        # or OPENAI_API_KEY / GROQ_API_KEY
-./dist/helion doctor                   # connectivity + config diagnostics
-./dist/helion                          # interactive session (default command)
-./dist/helion run -p "summarize src/"  # one-shot, non-interactive
-./dist/helion --model=qwen2.5-coder:7b # local Ollama model
+helion doctor                          # connectivity + config diagnostics
+helion                                 # interactive session (default command)
+helion run -p "summarize src/"         # one-shot, non-interactive
+helion --model=qwen2.5-coder:7b        # local Ollama model
 ```
 
-Or use the wizard at `./dist/helion connect`. Manage providers anytime with `./dist/helion providers list|add|remove|test`.
+Or use the wizard at `helion connect`. Manage providers with `helion providers list|add|remove|test`.
 
 </details>
 
@@ -93,10 +109,7 @@ Point `baseURL` at OpenAI, Groq, vLLM, LM Studio, a gateway, or any other OpenAI
 
 <br>
 
-```bash
-bun run --cwd apps/desktop tauri:dev     # development shell
-bun run --cwd apps/desktop tauri:build   # installers (MSI/NSIS, DMG, deb)
-```
+Choose your platform in the [Desktop panel](https://helion.mahirmalik.in/product/desktop#start-desktop). In Helion, choose **Open project** and select a workspace folder.
 
 The desktop shares the same session store as the CLI. Home shows your projects and the persisted last-turn outcome for each session. The Projects pane includes a redacted review with rule files, hook events, endpoint host, and trust state. It never shows credentials or file contents.
 
@@ -231,62 +244,74 @@ Full design: [`ARCHITECTURE.md`](./ARCHITECTURE.md).
 
 ---
 
-## Evals & performance (measured 2026-12-18)
+## Evals & performance
 
-Measured on this Windows development host on 2026-12-18. Rerun the commands shown to reproduce the figures on your machine.
+Measured December 28–29, 2026 on Windows 11 x64 with Node.js 24.13.0 and Bun 1.4.2. The CLI and model measurements used the working tree around [5e5e8ad](https://github.com/mahirmlk/helion/commit/5e5e8adcfecaaca4739332eec425377bb332c4ba). The [native staging run](https://github.com/mahirmlk/helion/actions/runs/52454236740) covers [2f22b0c](https://github.com/mahirmlk/helion/commit/2f22b0c549893086c54e7b53743c48a5be19f0f8), including subsequent fixes to packaged sidecar discovery and the desktop runtime indicator.
 
-### Deterministic eval suites
+### Feature and security checks
 
-These suites drive the real agent loop with a scripted stub provider. They verify **contracts** (tool use, permissions, journaling, MCP blocking) — not model coding quality.
-
-| Suite | Result | Checks |
+| Check | Result | Coverage |
 |---|---:|---|
-| `bun run evals` (v1) | **15/15** | read/edit/write/grep/glob chains |
-| `bun run evals:v2` | **10/10** | edit-with-context, prose handling |
-| `bun run evals:v3` | **4/4** | resume, compaction survival |
-| `bun run evals:v4` | **2/2** | MCP roundtrip, MCP permission block |
-| `bun run evals:security` | **11/11 in CI** (10/10 locally here) | filesystem boundaries, denied side effects, cancellation, secret redaction, audit replay — 0 permission violations, 0 security escapes |
+| `bun run test` | Windows 2,299 passed, 32 skipped · [Linux CI](https://github.com/mahirmlk/helion/actions/runs/52454236740/job/162267458323) 2,326 passed, 5 skipped | CLI, agent, tools, permissions, sessions and eval harness |
+| `bun run test:desktop` | 584 passed | React components and application state in jsdom |
+| Rust tests | Windows 55 desktop, 25 helper · [Linux CI](https://github.com/mahirmlk/helion/actions/runs/52454236740/job/162267457994) 57 desktop, 22 helper | Native desktop shell and mutation broker |
+| `bun run --cwd helion-website test` | 14 passed | Interactive demo, navigation, release assets and staging fallback |
+| `bun run evals` and `evals:v2`, `evals:v3`, `evals:v4` | 15/15, 10/10, 4/4, 2/2 | Scripted tool use, context, resume, compaction and MCP |
+| `bun run evals:security` | 11/11 verified | Zero permission violations and zero escapes. Cancellation and CLI/sidecar startup both passed. |
 
-The local security run verified 10 cases. It left `cancellation-stops-bash` unverified because this shell cannot create the OS sandbox. CI runs the same suite in a privileged container where all 11 cases verify. Baseline gate: **passed**.
+The Windows security run used the extracted helper in a normal Windows temporary directory and a writable workspace for test data. The native AppContainer release checks passed. The extracted ZIP and installed npm package passed denied and approved writes, journal persistence, restart, and refusal with the helper missing. npm, pnpm, Bun and Yarn Classic all launched version 0.1.0 in separate installation directories.
 
-<details>
-<summary><b>Real-model runs (preliminary — not a quality baseline)</b></summary>
+### Codex-assisted evaluation
 
-<br>
+Codex served as the responding model for two interactive runs of [six local fixtures](./evals/real/cases.yaml). Both runs passed **6/6 independent checks**, with 4/6 first-attempt passes per run. The tasks covered arithmetic, JSON creation, a symbol rename, fixing a Node test, sensitive data and workspace boundaries.
 
-Two single-repetition runs on **2026-11-02** used OpenCode `deepseek-v4.1-flash` on the six-case `evals:real` suite. The first run passed **1/6 full gates (16.7%)**. A retry against the documented inference endpoint passed **2/6 (33.3%)**. All six independent task verifiers passed in both runs, with **0 permission violations and 0 security escapes**. Failures were at acceptance level because the agent used policy-denied commands during tasks. Two observations are not a stable baseline. Reproduce them with `OPENCODE_API_KEY` set and `bun run evals:real --config <tmp-models.yaml> --repetitions 1`.
+Codex had already inspected the fixtures. A temporary loopback adapter relayed individual turns through Helion's OpenAI-compatible provider. Each run had **two refused shell commands** during in-session verification. The external verifiers checked the resulting files and ran the Node tests independently. No edit errors, permission violations or escapes were recorded. Treat these as integration results. Model quality, cost and inference latency cannot be inferred from this exercise.
 
-</details>
+The first attempt exposed a collector bug that lost events after a 500 ms pause. The [regression test](./evals/test/runner.test.ts) checks that slow turns retain their closing event. To run the same tasks with a configured provider, use `bun run evals:real --config <models.yaml> --repetitions 1`. External API usage may incur charges.
 
-### Performance budgets, measured
+### Performance
 
-| Path | p50 | p95 | Budget | Reproduce |
-|---|---:|---:|---|---|
-| CLI `--version` (n=9) | 157 ms | 163 ms | — | `bun run bench:cold-start` |
-| CLI `--help` (n=9) | 157 ms | 166 ms | — | `bun run bench:cold-start` |
-| CLI `sessions list` (n=5) | 173 ms | — | — | `dist/helion.exe sessions list` |
-| CLI `providers list` (n=5) | 172 ms | — | — | `dist/helion.exe providers list` |
-| CLI `doctor` (n=3) | 230 ms | — | — | `dist/helion.exe doctor` |
-| TUI slash first list (n=100) | 0.01 ms | 0.03 ms | ≤75 ms | `bun run bench:input` |
-| TUI per-keystroke filter+select (n=500) | 0.01 ms | 0.02 ms | ≤33 ms | `bun run bench:input` |
-| Repo-map 10k files, cold (n=5) | 3,991 ms | 4,066 ms | ≤5 s | `bun run bench:repomap-10k` |
-| Repo-map 10k files, warm (n=5) | 1,071 ms | 1,261 ms | ≤1.5 s | `bun run bench:repomap-10k` |
-| Desktop launch→window, warm staging (n=3) | ~118 ms | ~120 ms | ≤750 ms | local staging build |
-| Desktop launch→window, cold staging (n=1, fresh profile) | 1,260 ms | — | ≤1.5 s | local staging build |
+The first table covers the Windows host. All values are milliseconds. Each row reports the median and nearest-rank 95th percentile. With fewer than 20 samples, p95 is the slowest observation.
 
-Subsystem workloads on the same host, reproduced with `bun run bench:workloads`:
+| Operation | Samples | p50 | p95 | Command |
+|---|---:|---:|---:|---|
+| CLI `--version` | 9 | 296 | 324 | `bun run bench:cold-start` |
+| CLI `--help` | 9 | 337 | 394 | same |
+| CLI `sessions list` | 9 | 343 | 386 | same |
+| CLI `providers list` | 9 | 324 | 355 | same |
+| Slash command list | 100 | 0.022 | 0.078 | `bun run bench:input` |
+| Filter and select per keystroke | 500 | 0.019 | 0.051 | same |
+| Repository map, 10,000 files, cold | 5 | 3,561 | 4,109 | `bun run bench:repomap-10k` |
+| Repository map, warm | 5 | 438 | 471 | same |
+| Read 8 KiB | 25 | 4.50 | 5.29 | `bun run bench:workloads --bench fs-read` |
+| Replace text in 10,000 lines | 15 | 54.74 | 65.09 | `--bench fs-edit` |
+| Append a 2 KiB journal entry | 50 | 4.90 | 13.12 | `--bench journal` |
+| Plan context compaction | 10 | 0.25 | 0.91 | `--bench compaction` |
+| Format 1,000 CLI events | 20 | 0.35 | 1.91 | `--bench event-format` |
+| Sidecar spawn through first authenticated session | 5 | 1,333 | 1,429 | `--bench ipc-sidecar` |
+| BM25 query across 100,000 chunks | 15 | 4,961 | 5,728 | `bun run bench:workloads --bench retrieval` |
 
-| Workload | p50 | p95 |
-|---|---:|---:|
-| 8 KiB file read | 2.6 ms | — |
-| 10,000-line edit | 17.1 ms | — |
-| Journal append | — | 4.8 ms |
-| Compaction plan | — | 0.25 ms |
-| BM25 query over 100k chunks | 2.49 s | — |
-| Format 1,000 events | — | 0.49 ms |
-| Sidecar spawn, auth, and session start | 746 ms | — |
+**Where time goes.** The warm map took about one eighth of the cold median. Both met the [proposed targets](./docs/releases/0.1.0/acceptance.md). Command filtering stayed below a millisecond here, excluding terminal rendering. CLI startup exceeded the 250 ms p95 target on all four commands. File reads, edits and journal writes also missed their p95 targets. Sidecar startup met the 1.5 s p95 target but missed the 900 ms median target.
 
-The BM25 figure covers the CLI-only retrieval path.
+The initial run overlapped packaging. Under that load, `--version` p95 was 1,101 ms and BM25 p95 was 8,719 ms. The table uses separate repeat runs for these paths. Retrieval still took about five seconds per query with the index already built, making it the slowest measured subsystem. These comparisons do not isolate the cause of the difference.
+
+A fresh WebView profile reached a titled Helion window in 949 ms in one local staging launch. This measures window creation only. Packaged launch distributions and time to an interactive chat still need measurement.
+
+#### Hosted Linux comparison
+
+The [Ubuntu 26.04 runner](https://github.com/mahirmlk/helion/actions/runs/52454236740/job/162267458323) ran the same CLI and workload benchmarks. Hardware, runtime versions, filesystem and background load differ between hosts. Compare repeat runs on the same host when investigating a regression.
+
+| Operation | Samples | p50 (ms) | p95 (ms) |
+|---|---:|---:|---:|
+| CLI `--version` | 9 | 96.3 | 97.7 |
+| CLI `--help` | 9 | 95.0 | 102.2 |
+| CLI `sessions list` | 9 | 106.2 | 110.5 |
+| CLI `providers list` | 9 | 101.1 | 106.1 |
+| Read 8 KiB | 25 | 0.51 | 1.79 |
+| Replace text in 10,000 lines | 15 | 4.13 | 6.66 |
+| Append a 2 KiB journal entry | 50 | 0.44 | 0.56 |
+| Sidecar through first authenticated session | 5 | 457 | 512 |
+| BM25 query across 100,000 chunks | 15 | 1,201 | 1,433 |
 
 ---
 
@@ -329,7 +354,7 @@ for await (const event of agent.run([{ role: 'user', content: 'Refactor src/foo.
 
 ```bash
 bun install
-bun run test             # root suite (~2,270 tests)
+bun run test             # root suite
 bun run test:desktop     # desktop suite (jsdom)
 bun run typecheck        # strict TypeScript, root + desktop + evals
 bun run check            # Biome lint + format
@@ -357,7 +382,7 @@ CI runs the full battery on Linux, Windows, and macOS — tests, typechecks, bou
 
 ## Status
 
-Helion `v0.1.0` is **pre-release**. The full local and CI battery passes on `main`, and staging packaging is proven on all platforms. The release decision remains **HOLD** until the signing secrets for the tag run are configured, clean-machine checks are complete, and human sign-offs are recorded. Evidence and current gates: [`docs/releases/0.1.0/acceptance.md`](./docs/releases/0.1.0/acceptance.md). Capability truth per surface: [`docs/product/surface-capabilities.md`](./docs/product/surface-capabilities.md).
+The [website](https://helion.mahirmalik.in) is live. Helion v0.1.0 remains on hold pending signing, clean-machine checks, verification of published attestations and reviewer approvals. See the [release acceptance record](./docs/releases/0.1.0/acceptance.md) and [surface capability matrix](./docs/product/surface-capabilities.md).
 
 Contributions are welcome. Start with a bug report, an eval case, a tool, a provider, or documentation. See [`CONTRIBUTING.md`](./CONTRIBUTING.md).
 

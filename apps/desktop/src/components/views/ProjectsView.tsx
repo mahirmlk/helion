@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import type React from 'react';
 import { useMenuAnchor } from '../../lib/menu-anchor.js';
+import { loadString, saveString } from '../../lib/persist.js';
 import { pickProjectFolder } from '../../lib/project-dialog.js';
 import { type ProjectReviewSnapshot, getProjectReview } from '../../state/ipc.js';
+import { startOfDay } from '../../state/slices/workspace.js';
 import { useAppStore } from '../../state/store.js';
 import type { SidebarProject } from '../../state/types.js';
 import {
@@ -14,12 +16,14 @@ import {
   IconButton,
   IconFolder,
   IconMoreHorizontal,
+  IconPin,
   Input,
   Menu,
   type MenuEntry,
 } from '../../ui/index.js';
 import { basename, formatModified } from '../files/format.js';
 import { useOptionalToast } from '../overlays/toastBridge.js';
+import { ProjectFolder } from './ProjectFolder.js';
 import './projects.css';
 
 export function ProjectsView(): React.ReactElement {
@@ -28,6 +32,10 @@ export function ProjectsView(): React.ReactElement {
   const projects = useAppStore((s) => s.projects);
   const [openError, setOpenError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const [layout, setLayout] = useState(() =>
+    loadString('helion.projects.layout') === 'list' ? 'list' : 'grid',
+  );
+  const [sort, setSort] = useState('recent');
   const [pendingOpen, setPendingOpen] = useState<string | null>(null);
   const toast = useOptionalToast();
 
@@ -75,8 +83,40 @@ export function ProjectsView(): React.ReactElement {
           (p) => p.name.toLowerCase().includes(trimmed) || p.path.toLowerCase().includes(trimmed),
         );
 
+  const today = startOfDay(Date.now());
+  const yesterday = new Date(today);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const week = new Date(today);
+  week.setDate(week.getDate() - 6);
+  const groups = new Map<string, SidebarProject[]>();
+  const sorted = [...visible].sort(
+    (a, b) =>
+      Number(!!b.pinned) - Number(!!a.pinned) ||
+      (sort === 'name'
+        ? a.name.localeCompare(b.name, undefined, { numeric: true })
+        : sort === 'sessions'
+          ? b.sessionCount - a.sessionCount
+          : b.lastOpenedAt - a.lastOpenedAt),
+  );
+  for (const project of sorted) {
+    const when = project.lastOpenedAt;
+    const group = project.pinned
+      ? 'Pinned'
+      : sort !== 'recent'
+        ? 'All projects'
+        : when >= today
+          ? 'Today'
+          : when >= yesterday.getTime()
+            ? 'Yesterday'
+            : when >= week.getTime()
+              ? 'Previous 7 days'
+              : 'Earlier';
+    const items = groups.get(group) ?? [];
+    items.push(project);
+    groups.set(group, items);
+  }
   return (
-    <main className="projects-view">
+    <main className="projects-view" data-layout={layout}>
       <div className="projects-inner">
         <header className="projects-header">
           <div>
@@ -99,33 +139,87 @@ export function ProjectsView(): React.ReactElement {
         ) : null}
         {projects.length === 0 ? (
           <EmptyState
-            icon={<IconFolder size={24} />}
+            icon={<ProjectFolder size={98} />}
             title="No projects yet"
             description="Projects you open with Helion are listed here."
           />
         ) : (
           <>
-            <Input
-              className="projects-search"
-              placeholder="Search projects..."
-              aria-label="Search projects"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
+            <div className="projects-toolbar">
+              <Input
+                className="projects-search"
+                placeholder="Search projects..."
+                aria-label="Search projects"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              <select
+                aria-label="Sort projects"
+                value={sort}
+                onChange={(e) => setSort(e.target.value)}
+              >
+                <option value="recent">Last opened</option>
+                <option value="name">Name</option>
+                <option value="sessions">Session count</option>
+              </select>
+              <div role="group" aria-label="Project layout" className="projects-layout">
+                {['grid', 'list'].map((choice) => (
+                  <button
+                    type="button"
+                    key={choice}
+                    title={choice === 'grid' ? 'Grid view' : 'List view'}
+                    aria-label={choice === 'grid' ? 'Grid view' : 'List view'}
+                    aria-pressed={layout === choice}
+                    onClick={() => {
+                      setLayout(choice);
+                      saveString('helion.projects.layout', choice);
+                    }}
+                  >
+                    <svg
+                      width="17"
+                      height="17"
+                      viewBox="0 0 20 20"
+                      stroke="currentColor"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                      fill="none"
+                      aria-hidden="true"
+                    >
+                      {choice === 'grid' ? (
+                        [2, 12].flatMap((x) =>
+                          [2, 12].map((y) => (
+                            <rect key={`${x}-${y}`} x={x} y={y} width="6" height="6" rx="1.6" />
+                          )),
+                        )
+                      ) : (
+                        <path d="M2 4h1m4 0h11M2 10h1m4 0h11M2 16h1m4 0h11" />
+                      )}
+                    </svg>
+                  </button>
+                ))}
+              </div>
+            </div>
             {visible.length === 0 ? (
               <p className="projects-no-match">{`No projects match "${query.trim()}".`}</p>
             ) : (
-              <ul className="projects-list" aria-label="Projects">
-                {visible.map((project) => (
-                  <ProjectRow
-                    key={project.path}
-                    project={project}
-                    active={project.path === cwd}
-                    onOpen={open}
-                    onCopyPath={copyPath}
-                  />
-                ))}
-              </ul>
+              Array.from(groups, ([label, items]) => (
+                <section key={label} className="project-group">
+                  <h2>
+                    {label} <span>{items.length}</span>
+                  </h2>
+                  <ul className="projects-list" aria-label={label}>
+                    {items.map((project) => (
+                      <ProjectRow
+                        key={project.path}
+                        project={project}
+                        active={project.path === cwd}
+                        onOpen={open}
+                        onCopyPath={copyPath}
+                      />
+                    ))}
+                  </ul>
+                </section>
+              ))
             )}
           </>
         )}
@@ -179,7 +273,16 @@ function ProjectRow({
     }
   };
 
+  function pin() {
+    const state = useAppStore.getState();
+    state.setProjects(
+      state.projects.map((item) =>
+        item.path === project.path ? { ...item, pinned: !item.pinned } : item,
+      ),
+    );
+  }
   const entries: MenuEntry[] = [
+    { id: 'pin', label: project.pinned ? 'Unpin project' : 'Pin project', onSelect: pin },
     { id: 'open', label: 'Open', onSelect: () => onOpen(project.path) },
     { id: 'review', label: 'Review configuration', onSelect: toggleReview },
     { id: 'copy-path', label: 'Copy path', onSelect: () => onCopyPath(project.path) },
@@ -206,7 +309,7 @@ function ProjectRow({
           title={project.path}
         >
           <span className="projects-row-icon" aria-hidden="true">
-            <IconFolder size={18} />
+            <ProjectFolder size={88} />
           </span>
           <span className="projects-row-body">
             <span className="projects-row-name">{project.name}</span>
@@ -221,6 +324,13 @@ function ProjectRow({
         </button>
       </ContextMenu>
       <span className="projects-row-actions">
+        <IconButton
+          label={`${project.pinned ? 'Unpin' : 'Pin'} ${project.name}`}
+          aria-pressed={!!project.pinned}
+          onClick={pin}
+        >
+          <IconPin />
+        </IconButton>
         <IconButton label={`Actions for ${project.name}`} onClick={menu.openFrom}>
           <IconMoreHorizontal size={16} />
         </IconButton>
@@ -232,7 +342,13 @@ function ProjectRow({
         aria-label={`Actions for ${project.name}`}
         style={menu.fixedStyle}
       />
-      {reviewOpen ? <ProjectReviewPane review={review} error={reviewError} /> : null}
+      <Dialog
+        open={reviewOpen}
+        onClose={() => setReviewOpen(false)}
+        title={`Configuration · ${project.name}`}
+      >
+        <ProjectReviewPane review={review} error={reviewError} />
+      </Dialog>
     </li>
   );
 }

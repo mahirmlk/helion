@@ -25,9 +25,12 @@ const startSessionMock = vi.mocked(startSessionIpc);
 afterEach(() => cleanup());
 
 beforeEach(() => {
+  window.localStorage.clear();
   startSessionMock.mockClear();
   useAppStore.setState({
     cwd: '',
+    draft: '',
+    startingSession: false,
     projects: [],
     sessions: [],
     sessionOverrides: {},
@@ -79,6 +82,35 @@ describe('outcomeLabel (persisted last-turn outcome)', () => {
 });
 
 describe('HomeView', () => {
+  it('carries a draft and plan choice into the selected folder without sending', async () => {
+    useAppStore.setState({
+      projects: [{ path: '/demo', name: 'Demo', sessionCount: 2, lastOpenedAt: 1 }],
+    });
+    render(<HomeView />);
+    fireEvent.click(screen.getByRole('button', { name: 'Explore the code' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Plan' }));
+    fireEvent.click(screen.getByTitle('/demo'));
+    await waitFor(() =>
+      expect(startSessionMock).toHaveBeenCalledWith({ cwd: '/demo', plan: true }),
+    );
+    expect(useAppStore.getState().draft).toContain('entry points');
+    expect(useAppStore.getState().messages).toEqual([]);
+  });
+
+  it('saves, reuses and removes a prompt without replacing a draft', () => {
+    useAppStore.setState({ draft: 'Write tests' });
+    const view = render(<HomeView />);
+    fireEvent.click(screen.getByRole('button', { name: 'Save prompt' }));
+    view.unmount();
+    useAppStore.setState({ draft: 'Review the changes' });
+    render(<HomeView />);
+    fireEvent.click(screen.getByRole('button', { name: 'Saved prompts (1)' }));
+    fireEvent.click(screen.getByText('Write tests'));
+    expect(useAppStore.getState().draft).toBe('Review the changes\nWrite tests');
+    fireEvent.click(screen.getByRole('button', { name: 'Saved prompts (1)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove saved prompt' }));
+    expect(screen.queryByText('Write tests')).toBeNull();
+  });
   it('renders the no-project empty state with an actionable next step', () => {
     render(<HomeView />);
     expect(screen.getByRole('heading', { name: 'Welcome to Helion' })).toBeDefined();
@@ -144,12 +176,13 @@ describe('HomeView', () => {
     expect(useAppStore.getState().draft).toContain('step by step');
   });
 
-  it('renders the no-session empty state when there is no recent work', () => {
+  it('keeps one new-session action without an empty history list', async () => {
     useAppStore.setState({ cwd: '/proj', sessions: [] });
     render(<HomeView />);
-    expect(screen.getByText('Ready when you are.')).toBeDefined();
-    expect(screen.getByText('Start a new session or continue recent work.')).toBeDefined();
-    expect(screen.getByRole('button', { name: 'New session' })).toBeDefined();
+    expect(screen.queryByText('Recent work')).toBeNull();
+    expect(screen.getAllByRole('button', { name: /New session/ })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'New session on proj' }));
+    await waitFor(() => expect(startSessionMock).toHaveBeenCalledWith({ cwd: '/proj' }));
   });
 
   it('lists recent work when sessions exist', () => {

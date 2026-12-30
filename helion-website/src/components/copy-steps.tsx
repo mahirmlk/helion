@@ -4,15 +4,17 @@ import { useEffect, useState } from 'react';
 import { Copy, Check } from 'lucide-react';
 
 export function CopySteps({ steps }: { steps: string }) {
-  const [label, setLabel] = useState('Copy');
+  const [label, setLabel] = useState('Copy command');
   useEffect(() => {
-    if (label !== 'Copied') return;
-    const timer = setTimeout(() => setLabel('Copy'), 2000);
+    if (label === 'Copy command') return;
+    const timer = setTimeout(() => setLabel('Copy command'), 2400);
     return () => clearTimeout(timer);
   }, [label]);
   return (
     <button
       type="button"
+      className="copy-command"
+      title={label}
       aria-live="polite"
       onClick={async () => {
         try {
@@ -23,8 +25,8 @@ export function CopySteps({ steps }: { steps: string }) {
         }
       }}
     >
-      {label === 'Copied' ? <Check size={16} /> : <Copy size={16} />}
-      {label}
+      {label === 'Copied' ? <Check size={17} /> : <Copy size={17} />}
+      <span className={label === 'Copy command' ? 'sr-only' : 'copy-status'}>{label}</span>
     </button>
   );
 }
