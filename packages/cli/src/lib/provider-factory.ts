@@ -152,11 +152,14 @@ async function sanitizeProjectOptions(cfg: {
 async function makeOpenAICompat(providerId: string, config: ModelConfig): Promise<ModelProvider> {
   const options = config.options ?? {};
   const entry = BUILTIN_PROVIDERS.find((p) => p.id === providerId);
-  const envVar = entry?.envVars[0];
+  const envVar = providerId === 'ollama' ? undefined : entry?.envVars[0];
   const apiKey =
     stringOpt(options, 'apiKey') ?? (envVar ? process.env[envVar] : undefined) ?? 'no-key-required';
+  const host = providerId === 'ollama' ? process.env.OLLAMA_HOST : undefined;
   const baseURL =
-    stringOpt(options, 'baseURL') ?? entry?.defaultBaseURL ?? defaultBaseURLFor(providerId);
+    stringOpt(options, 'baseURL') ??
+    (host ? `${host.replace(/(?:\/v1)?\/?$/, '')}/v1` : entry?.defaultBaseURL) ??
+    defaultBaseURLFor(providerId);
   if (!baseURL) {
     throw new Error(
       `Provider "${providerId}" needs a baseURL. Set it in models.yaml under models.default.options.baseURL, or set the appropriate env var.`,

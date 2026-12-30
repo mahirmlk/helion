@@ -1,8 +1,10 @@
 import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { runProvidersCli } from '../src/commands/providers.js';
+import { runConnectInteractive, runProvidersCli } from '../src/commands/providers.js';
+import { loadModelsConfig } from '../src/lib/models-config.js';
 import { defaultConfigDir } from '../src/lib/paths.js';
 
 let tmp: string;
@@ -25,6 +27,52 @@ afterEach(async () => {
   process.env = savedEnv;
   process.stdout.write = originalStdoutWrite;
   await fsp.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+});
+
+describe('connect', () => {
+  it('reads multiple lines and persists a usable model without printing the secret', async () => {
+    process.env.ANTHROPIC_API_KEY = '';
+    await runConnectInteractive({ input: Readable.from(['1\r\nmock-secret\r\nfixture\r\n']) });
+    const { config, providers } = await loadModelsConfig();
+    expect(config.default).toMatchObject({ providerId: 'anthropic', model: 'fixture' });
+    expect(providers.anthropic?.apiKey).toBe('mock-secret');
+    expect(stdoutBuffer.join('')).not.toContain('mock-secret');
+  });
+
+  it('stores an environment reference and preserves existing routing', async () => {
+    process.env.ANTHROPIC_API_KEY = 'mock-secret';
+    await runProvidersCli({
+      cmd: 'add',
+      id: 'custom',
+      baseURL: 'http://localhost:8900/v1',
+      model: 'local',
+    });
+    await runConnectInteractive({ yes: true, input: Readable.from([]) });
+    const { config, providers } = await loadModelsConfig();
+    expect(config.default.model).toBe('local');
+    expect(providers.anthropic?.apiKey).toBe('${env:ANTHROPIC_API_KEY}');
+    expect(await fsp.readdir(tmp)).toEqual(['models.yaml']);
+    expect(await fsp.readFile(path.join(tmp, 'models.yaml'), 'utf8')).not.toContain('mock-secret');
+  });
+
+  it('uses OLLAMA_HOST as an endpoint without sending it as an API key', async () => {
+    process.env.OLLAMA_HOST = 'http://localhost:12345/v1/';
+    await runConnectInteractive({ input: Readable.from(['4\n\nfixture:7b\n']) });
+    const { config, providers } = await loadModelsConfig();
+    expect(config.default.model).toBe('fixture:7b');
+    expect(providers.ollama?.baseURL).toBe('http://localhost:12345/v1');
+    expect(providers.ollama?.apiKey).toBeUndefined();
+  });
+
+  it('leaves no partial config on EOF or invalid URL', async () => {
+    await expect(runConnectInteractive({ input: Readable.from(['5\n']) })).rejects.toThrow(
+      'cancelled',
+    );
+    await expect(
+      runConnectInteractive({ input: Readable.from(['5\nfile:///tmp\n']) }),
+    ).rejects.toThrow('HTTP');
+    expect(await fsp.readdir(tmp)).toEqual([]);
+  });
 });
 
 describe('runProvidersCli', () => {
