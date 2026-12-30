@@ -129,7 +129,6 @@ type RouteContext = {
   wakeup: Wakeup;
   pendingPermissions: Map<string, PendingPermission>;
   stderr: NodeJS.WritableStream;
-  requestModel: (model: string) => void;
   /** Abort the run immediately (the queue is only drained between turns). */
   abort: () => void;
 };
@@ -158,9 +157,8 @@ function routeMessage(msg: StdinMessage, ctx: RouteContext): void {
     }
     return;
   }
-  if (msg.type === 'switch_model') {
-    ctx.requestModel(msg.model);
-    return;
+  if (msg.type === 'switch_model' && ctx.queue.at(-1)?.type === 'switch_model') {
+    ctx.queue.pop();
   }
   ctx.queue.push(msg);
   ctx.wakeup.notify();
@@ -301,7 +299,6 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
   const pendingPermissions = new Map<string, PendingPermission>();
   let queuedUserMessageCount = 0;
   let queuedUserMessageBytes = 0;
-  let pendingModel: string | null = null;
 
   const route = (msg: StdinMessage): void => {
     if (msg.type === 'user_message') {
@@ -321,10 +318,6 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
       wakeup,
       pendingPermissions,
       stderr,
-      requestModel: (model) => {
-        pendingModel = model;
-        wakeup.notify();
-      },
       abort: () => abortController.abort(),
     });
   };
@@ -431,9 +424,7 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
   const acSignal = abortController.signal;
   const tools = opts.tools;
 
-  let provider: ModelProvider = opts.provider;
-
-  const makeAgent = (): Agent =>
+  const makeAgent = (provider: ModelProvider): Agent =>
     buildAgent({
       provider,
       tools,
@@ -457,7 +448,10 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
       },
     });
 
-  let agent = makeAgent();
+  let agent: Agent | null = makeAgent(opts.provider);
+  const modelError = {
+    message: 'Model unavailable. Select a configured model and resend your message.',
+  };
 
   let reason: 'completed' | 'aborted' | 'error' | 'budget_exceeded' | 'max_steps' | 'plan' =
     'completed';
@@ -469,11 +463,25 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
   try {
     while (!acSignal.aborted) {
       while (queue.length > 0) {
+        if (pending.length > 0 && queue[0]?.type === 'switch_model') break;
         const next = queue.shift();
         if (!next) break;
         if (next.type === 'abort') {
           abortController.abort();
           break;
+        }
+        if (next.type === 'switch_model') {
+          let provider: ModelProvider | null | undefined;
+          try {
+            provider = await opts.providerFactory?.(next.model);
+          } catch {
+            provider = null;
+          }
+          agent = provider ? makeAgent(provider) : null;
+          if (!agent && queue[0]?.type !== 'user_message') {
+            reason = 'error';
+            write({ type: 'error', error: modelError });
+          }
         }
         if (next.type === 'user_message') {
           queuedUserMessageCount -= 1;
@@ -481,26 +489,18 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
           pending.push({ role: 'user', content: next.content });
         }
       }
-      if (pendingModel !== null) {
-        if (opts.providerFactory) {
-          const newProvider = await opts.providerFactory(pendingModel);
-          if (newProvider) {
-            provider = newProvider;
-            agent = makeAgent();
-          } else {
-            stderr.write(
-              `# headless: switch_model "${pendingModel}" failed (no provider available)\n`,
-            );
-          }
-          pendingModel = null;
-        } else {
-          stderr.write(`# headless: switch_model "${pendingModel}" ignored (no providerFactory)\n`);
-          pendingModel = null;
-        }
-      }
+      if (acSignal.aborted) break;
       if (pending.length === 0) {
         if (stdinClosed) break;
         await wakeup.wait(50);
+        continue;
+      }
+      if (!agent) {
+        pending.length = 0;
+        reason = 'error';
+        write({ type: 'error', error: modelError });
+        write({ type: 'session_end', reason, error: modelError });
+        turnEnded = true;
         continue;
       }
       // With a session store the agent rebuilds the history from the

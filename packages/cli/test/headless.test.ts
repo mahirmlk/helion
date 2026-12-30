@@ -121,6 +121,79 @@ async function waitForOutput(output: { read(): string }, expected: string): Prom
 }
 
 describe('runHeadless', () => {
+  it.each(['missing', 'unavailable', 'rejected'])(
+    'blocks subsequent messages when the model factory is %s',
+    async (failure) => {
+      const stdin = new PassThrough();
+      const stdout = new PassThrough();
+      const out = sink(stdout);
+      const done = runHeadless({
+        provider: echoProvider(),
+        ...(failure === 'missing'
+          ? {}
+          : {
+              providerFactory: async () => {
+                if (failure === 'rejected') throw new Error('private provider detail');
+                return null;
+              },
+            }),
+        tools: NO_TOOLS,
+        systemPrompt: 'sys',
+        cwd: process.cwd(),
+        leaseDirectory: TEST_LEASE_DIRECTORY,
+        env: {},
+        stdin,
+        stdout,
+        stderr: new PassThrough(),
+      });
+      stdin.write('{"type":"switch_model","model":"unknown"}\n');
+      stdin.end('{"type":"user_message","content":"blocked input"}\n');
+      expect(await done).toBe(1);
+      expect(out.read()).toContain('Select a configured model');
+      expect(out.read()).toContain('"reason":"error"');
+      expect(out.read()).not.toContain('private provider detail');
+      expect(out.read()).not.toContain('blocked input');
+      expect(out.read()).not.toContain('text_delta');
+    },
+  );
+
+  it('keeps rejected input out of history and only dispatches new input after recovery', async () => {
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const out = sink(stdout);
+    const inputs: string[] = [];
+    const provider: ModelProvider = {
+      ...echoProvider(),
+      async *complete(request) {
+        inputs.push(JSON.stringify(request.messages));
+        yield { type: 'text_delta', text: 'recovered' };
+        yield { type: 'message_end', finish_reason: 'stop' };
+      },
+    };
+    const done = runHeadless({
+      provider: echoProvider(),
+      providerFactory: async (name) => (name === 'available' ? provider : null),
+      tools: NO_TOOLS,
+      systemPrompt: 'sys',
+      cwd: process.cwd(),
+      leaseDirectory: TEST_LEASE_DIRECTORY,
+      env: {},
+      stdin,
+      stdout,
+      stderr: new PassThrough(),
+    });
+    stdin.write('{"type":"switch_model","model":"unknown"}\n');
+    stdin.write('{"type":"user_message","content":"blocked input"}\n');
+    stdin.write('{"type":"switch_model","model":"available"}\n');
+    stdin.end('{"type":"user_message","content":"new input"}\n');
+    expect(await done).toBe(0);
+    expect(out.read()).toContain('Select a configured model');
+    expect(out.read()).toContain('recovered');
+    expect(inputs).toHaveLength(1);
+    expect(inputs[0]).toContain('new input');
+    expect(inputs[0]).not.toContain('blocked input');
+  });
+
   it('emits session_start and an assistant turn for the initial prompt', async () => {
     const stdin = new PassThrough();
     const stdout = new PassThrough();
