@@ -175,11 +175,35 @@ describe('ChatApp slash routing (HELION_TUI §2/§4)', () => {
     await vi.waitFor(() => {
       expect(useCliStore.getState().overlay).toBe('help');
       expect(view.lastFrame()).toContain('Toggle / dismiss');
+      expect(view.lastFrame()).not.toContain('Ctrl+W Layouts');
+      expect(view.lastFrame()).not.toContain('Describe the next step');
     });
     view.stdin.write('\u001b');
     await tick();
     expect(useCliStore.getState().input).toBe('');
     expect(providerCalls).toBe(0);
+    view.unmount();
+  });
+
+  it('keeps new permission decisions visible above an open overlay', async () => {
+    const cwd = await tempWorkspace('helion-route-');
+    const view = mount(cwd);
+    useCliStore.getState().setOverlay('help');
+    await vi.waitFor(() => expect(view.lastFrame()).toContain('Toggle / dismiss'));
+    useCliStore.getState().enqueuePermission({
+      id: 'overlay-check',
+      tool: 'write',
+      detail: 'Edit example.txt',
+      cwd,
+      workspace: cwd,
+      resolve: () => undefined,
+    });
+    await vi.waitFor(() => {
+      expect(view.lastFrame()).toContain('Edit example.txt');
+      expect(view.lastFrame()).not.toContain('Toggle / dismiss');
+    });
+    view.stdin.write('n');
+    await vi.waitFor(() => expect(useCliStore.getState().pendingPermission).toBeNull());
     view.unmount();
   });
 

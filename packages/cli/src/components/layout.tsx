@@ -39,38 +39,34 @@ export function ThreePanelLayout(props: Props): React.ReactElement {
 
   return (
     <Box flexDirection="column" minHeight={frameHeight}>
-      <Box flexDirection="row" flexGrow={1}>
-        {sessionsOpen ? (
-          <Box
-            width={Math.max(1, Math.round(animatedSessions))}
-            flexShrink={0}
-            flexDirection="column"
-          >
-            {sessions}
+      <Box flexDirection="column" flexGrow={1} display={overlay ? 'none' : 'flex'}>
+        <Box flexDirection="row" flexGrow={1}>
+          {sessionsOpen ? (
+            <Box
+              width={Math.max(1, Math.round(animatedSessions))}
+              flexShrink={0}
+              flexDirection="column"
+            >
+              {sessions}
+            </Box>
+          ) : null}
+          <Box flexDirection="column" flexGrow={1}>
+            {chat}
           </Box>
-        ) : null}
-        <Box flexDirection="column" flexGrow={1}>
-          {chat}
+          {contextOpen ? (
+            <Box
+              width={Math.max(1, Math.round(animatedContext))}
+              flexShrink={0}
+              flexDirection="column"
+            >
+              {context}
+            </Box>
+          ) : null}
         </Box>
-        {contextOpen ? (
-          <Box
-            width={Math.max(1, Math.round(animatedContext))}
-            flexShrink={0}
-            flexDirection="column"
-          >
-            {context}
-          </Box>
-        ) : null}
+        {footer}
       </Box>
-      {footer}
       {overlay && (
-        <Box
-          position="absolute"
-          width="100%"
-          height="100%"
-          justifyContent="center"
-          alignItems="center"
-        >
+        <Box flexGrow={1} width="100%" justifyContent="center" alignItems="center">
           {overlay}
         </Box>
       )}
